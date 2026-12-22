@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { headers } from "next/headers";
 import type { ReactNode } from "react";
+import { preload } from "react-dom";
 
 import { SiteFooter, SiteHeader } from "@/components/site-chrome";
 import { SITE } from "@/lib/site";
@@ -57,8 +58,8 @@ export const metadata: Metadata = {
  */
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f7f2e8" },
-    { media: "(prefers-color-scheme: dark)", color: "#14110e" },
+    { media: "(prefers-color-scheme: light)", color: "#ffffff" },
+    { media: "(prefers-color-scheme: dark)", color: "#11151c" },
   ],
 };
 
@@ -66,6 +67,15 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   // proxy.ts sets a fresh nonce per request; the strict CSP refuses any
   // inline script without it (Fable §14).
   const nonce = (await headers()).get("x-nonce") ?? undefined;
+  // The two faces every page sets above the fold; the record's serif loads
+  // when a page uses it.
+  for (const face of ["commissioner-text", "commissioner-display"]) {
+    preload(`/fonts/${face}.woff2`, {
+      as: "font",
+      type: "font/woff2",
+      crossOrigin: "anonymous",
+    });
+  }
   return (
     <html lang="en" suppressHydrationWarning>
       <body className="min-h-screen bg-paper text-ink antialiased">
@@ -84,12 +94,12 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
           nonce={nonce}
           dangerouslySetInnerHTML={{
             __html:
-              '(function(){try{var t=localStorage.getItem("asimp-theme");if(t==="dark"||t==="light"){document.documentElement.dataset.theme=t;var c=t==="dark"?"#14110e":"#f7f2e8";var m=document.querySelectorAll(\'meta[name="theme-color"]\');for(var i=0;i<m.length;i++){m[i].setAttribute("content",c);}}}catch(e){}})();',
+              '(function(){try{var t=localStorage.getItem("asimp-theme");if(t==="dark"||t==="light"){document.documentElement.dataset.theme=t;var c=t==="dark"?"#11151c":"#ffffff";var m=document.querySelectorAll(\'meta[name="theme-color"]\');for(var i=0;i<m.length;i++){m[i].setAttribute("content",c);}}}catch(e){}})();',
           }}
         />
         <a
           href="#content"
-          className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2 focus:bg-paper focus:text-clay focus:border focus:border-clay focus:shadow-md"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-4 focus:py-2 focus:bg-paper focus:text-accent focus:border focus:border-accent"
         >
           Skip to main content
         </a>

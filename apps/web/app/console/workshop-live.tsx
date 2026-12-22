@@ -54,7 +54,7 @@ export function WorkshopLive({
       <p className="quiet" role="status" aria-live="polite" aria-atomic="true">
         {workshopWatchStatusText(state, renderedCursor === undefined)}
       </p>
-      <p>
+      <p className="btn-row">
         <button type="button" aria-pressed={enabled} onClick={() => setEnabled((value) => !value)}>
           {enabled ? "Pause automatic workshop checks" : "Resume automatic workshop checks"}
         </button>{" "}

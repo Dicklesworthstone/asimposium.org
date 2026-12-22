@@ -3,8 +3,7 @@
  *
  * Proves:
  * 1. Design tokens & scientific instrument palette:
- *    - Light theme paper (#f7f2e8) & ink (#1f1b16) ratio >= 7.0 (AAA)
- *    - Dark theme paper (#14110e) & ink (#e9e1d2) ratio >= 7.0 (AAA)
+ *    - Light and dark paper and ink, as globals.css ships them, ratio >= 7.0 (AAA)
  *    - prefers-reduced-motion: reduce and forced-colors: active CSS rules
  * 2. Status presentation doctrine (Rule A4 & WCAG 2.2 AA):
  *    - Status is never conveyed by color alone: distinct shape/symbol + text label
@@ -135,6 +134,16 @@ function sha256(value: string): string {
   return createHash("sha256").update(value).digest("hex");
 }
 
+/** A color token's light and dark values, as the stylesheet declares them. */
+function schemeColors(css: string, name: string): { light: string; dark: string } {
+  const [, light, dark] =
+    new RegExp(`${name}: light-dark\\((#[0-9a-f]{6}), (#[0-9a-f]{6})\\);`).exec(css) ?? [];
+  if (light === undefined || dark === undefined) {
+    throw new Error(`globals.css declares no ${name} pair`);
+  }
+  return { light, dark };
+}
+
 function hexToRgb(hex: string): { r: number; g: number; b: number } {
   const clean = hex.replace("#", "");
   const num = parseInt(clean, 16);
@@ -193,13 +202,15 @@ async function runAgoraShellSuite() {
   // Stage 1: Design Tokens & Palette Contrast
   console.log("1. Verifying Design Tokens, Color Contrast & Media Queries...");
   const t1 = performance.now();
-  const lightRatio = contrastRatio("#1f1b16", "#f7f2e8");
-  const darkRatio = contrastRatio("#e9e1d2", "#14110e");
+  const css = readFileSync(join(WEB_ROOT, "app/globals.css"), "utf8");
+  const ink = schemeColors(css, "--color-ink");
+  const paper = schemeColors(css, "--color-paper");
+  const lightRatio = contrastRatio(ink.light, paper.light);
+  const darkRatio = contrastRatio(ink.dark, paper.dark);
   if (lightRatio < 7.0 || darkRatio < 7.0) {
     throw new Error(`Contrast ratio insufficient: light=${lightRatio}, dark=${darkRatio}`);
   }
 
-  const css = readFileSync(join(WEB_ROOT, "app/globals.css"), "utf8");
   if (
     !css.includes("@media (prefers-reduced-motion: reduce)") ||
     !css.includes("@media (forced-colors: active)") ||

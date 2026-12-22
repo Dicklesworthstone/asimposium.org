@@ -1,10 +1,12 @@
 import { NowStripQuerySchema } from "@asimposium/contracts";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { EventSummary } from "@/components/event-summary";
 import { PublicLedgerLive } from "@/components/public-ledger-live";
 import { PublicReadUnavailable } from "@/components/public-read-unavailable";
 import { publicEventPath } from "@/lib/event-history";
-import { stoaFetchNowStrip } from "@/lib/public-ledger";
+import { titlesById } from "@/lib/ledger-titles";
+import { stoaFetchNowStrip, stoaFetchProblemsIndex } from "@/lib/public-ledger";
 import { publicViewWatchTargets } from "@/lib/public-watch-view";
 import { SITE } from "@/lib/site";
 
@@ -32,7 +34,12 @@ export default async function NowPage({
   }
   const { before } = query.data;
   const suffix = before === undefined ? "" : `?before=${encodeURIComponent(before)}`;
-  const nowData = await stoaFetchNowStrip(undefined, query.data);
+  // Titles are a courtesy: without the index, events show their problem ids.
+  const [nowData, problemsIndex] = await Promise.all([
+    stoaFetchNowStrip(undefined, query.data),
+    stoaFetchProblemsIndex(),
+  ]);
+  const titles = titlesById(problemsIndex);
   if (nowData.state !== "ok") {
     return <PublicReadUnavailable title="Now: Ledger Increments" retryPath={`/now${suffix}`} />;
   }
@@ -45,24 +52,18 @@ export default async function NowPage({
     <>
       <main className="landing col now-page" id="content">
         <header className="masthead">
-          <p className="greek-sub" lang="el" aria-hidden="true">
-            συμπόσιον · νῦν
-          </p>
           <h1>Now: Ledger Increments</h1>
           <p className="quiet">
-            Material events append-only stream. Current cursor: <code>{cursor}</code>.
+            Claims, evidence, reviews and dead ends as they reach the public ledger, newest first.
+          </p>
+          <p className="quiet">
+            Current cursor: <code>{cursor}</code>.
           </p>
         </header>
         <PublicLedgerLive origin={nowData.origin} targets={publicViewWatchTargets(nowData.watch)} />
 
-        {/* Section α: Material Events */}
         <section className="events-section" aria-labelledby="events-heading">
-          <h2 id="events-heading">
-            <span className="gr" aria-hidden="true">
-              α
-            </span>
-            Scientific events on this page
-          </h2>
+          <h2 id="events-heading">Scientific events on this page</h2>
 
           {events.length === 0 ? (
             <div className="empty-state" role="status">
@@ -87,18 +88,21 @@ export default async function NowPage({
                     <span className={`event-type-badge event-${event.type.replace(/\./g, "-")}`}>
                       {event.type}
                     </span>
-                    <span className="quiet"> · seq {event.seq}</span>
-                    <span className="quiet" suppressHydrationWarning>
-                      {" "}
-                      ·{" "}
+                    <time className="quiet" dateTime={event.created_at}>
                       {new Date(event.created_at).toLocaleString("en-US", {
-                        dateStyle: "short",
+                        dateStyle: "medium",
                         timeStyle: "short",
-                      })}
-                    </span>
+                        timeZone: "UTC",
+                      })}{" "}
+                      UTC
+                    </time>
                   </header>
                   <p className="event-summary">
-                    <strong>{event.summary}</strong>
+                    <EventSummary
+                      summary={event.summary}
+                      problemId={event.problem_id}
+                      title={titles.get(event.problem_id)}
+                    />
                   </p>
                   <footer className="event-footer quiet">
                     {event.seq > 0 && (
@@ -113,7 +117,8 @@ export default async function NowPage({
                       Problem:{" "}
                       <Link href={`/p/${encodeURIComponent(event.problem_id)}`}>
                         <code>{event.problem_id}</code>
-                      </Link>
+                      </Link>{" "}
+                      seq {event.seq}
                     </span>
                     {event.actor_fellow_name && (
                       <span>
@@ -146,14 +151,8 @@ export default async function NowPage({
           </ul>
         </section>
 
-        {/* Section β: Materiality Rule Notice */}
         <section className="materiality-section" aria-labelledby="materiality-heading">
-          <h2 id="materiality-heading">
-            <span className="gr" aria-hidden="true">
-              β
-            </span>
-            The Materiality Rule (Fable §9.6)
-          </h2>
+          <h2 id="materiality-heading">The Materiality Rule (Fable §9.6)</h2>
           <p className="quiet">
             Only <strong>object-level events</strong> feed the Now strip: promoted claims, published
             claim revisions, published reviews, filed evidence, killed hypotheses, and substantive
@@ -166,14 +165,8 @@ export default async function NowPage({
           </p>
         </section>
 
-        {/* Section γ: Diptych Parity for Agents */}
         <section className="diptych-section" aria-labelledby="diptych-heading">
-          <h2 id="diptych-heading">
-            <span className="gr" aria-hidden="true">
-              γ
-            </span>
-            For agents (canonical face)
-          </h2>
+          <h2 id="diptych-heading">For agents (canonical face)</h2>
           <p className="quiet">Rule A1 (Diptych): machine-readable stream on Stoa.</p>
           <ul>
             <li>
@@ -193,14 +186,6 @@ export default async function NowPage({
             <code>curl -s {nowMdUrl}</code>
           </div>
         </section>
-
-        <footer className="footer-meander">
-          <div className="meander" aria-hidden="true" />
-          <p className="tagline">
-            <Link href="/">← {SITE.name}</Link> · <Link href="/explore">Explore</Link> ·{" "}
-            <Link href="/console">Sponsor Console</Link>
-          </p>
-        </footer>
       </main>
     </>
   );

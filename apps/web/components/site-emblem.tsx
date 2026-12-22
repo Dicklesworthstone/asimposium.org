@@ -1,33 +1,21 @@
 /**
  * The ASImposium mark: a kylix, the shallow two-handled cup passed around a
- * symposium. Drawn in `currentColor` so the chrome decides its tint; the
- * painted band follows the page colour through CSS (`.site-emblem .band`).
+ * symposium, built from the flat shapes the figures use. A red half-disc is
+ * the bowl, a blue bar the stem, a yellow segment the foot. `app/icon.svg`
+ * and `app/apple-icon.tsx` draw the same shapes.
  */
 export function SiteEmblem({ className = "site-emblem" }: { readonly className?: string }) {
   return (
-    <svg
-      className={className}
-      viewBox="0 0 40 40"
-      fill="currentColor"
-      aria-hidden="true"
-      focusable="false"
-    >
-      <path d="M4 13.5h32c-1 7.2-7.6 11.6-16 11.6S5 20.7 4 13.5Z" />
+    <svg className={className} viewBox="0 0 40 40" aria-hidden="true" focusable="false">
       <path
-        d="M7.2 16.2c-4.6.2-5.6-4.9-2.1-5.4M32.8 16.2c4.6.2 5.6-4.9 2.1-5.4"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.8"
+        className="fig-line-ink"
+        strokeWidth="2.6"
         strokeLinecap="round"
+        d="M7 14.5C1 14.5.8 7.6 5.6 7.4M33 14.5c6 0 6.2-6.9 1.4-7.1"
       />
-      <path d="M18.5 24.8h3l-.5 5.4h-2Z" />
-      <path d="M11.5 33.4c2.4-3 14.6-3 17 0-2.6 1.2-14.4 1.2-17 0Z" />
-      <path
-        className="band"
-        d="M9 17.4h22M12.5 17.4v-1.8h2.4v1.8M18.8 17.4v-1.8h2.4v1.8M25.1 17.4v-1.8h2.4v1.8"
-        fill="none"
-        strokeWidth="1.1"
-      />
+      <path className="fig-red" d="M5 10h30a15 15 0 0 1-30 0Z" />
+      <path className="fig-blue" d="M18 24.5h4V32h-4z" />
+      <path className="fig-yellow" d="M10 36a10 6 0 0 1 20 0Z" />
     </svg>
   );
 }

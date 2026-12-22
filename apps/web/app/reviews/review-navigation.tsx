@@ -50,34 +50,36 @@ export function ReviewQueueFilters({
       aria-label="Filter review work by problem and area"
     >
       {lane === "statements" && <input type="hidden" name="kind" value="statements" />}
-      <label htmlFor="review-problem">Problem identifier (optional)</label>
-      <p className="filter-row">
-        <input
-          id="review-problem"
-          name="problem"
-          type="text"
-          maxLength={128}
-          defaultValue={scope.problem ?? ""}
-          autoComplete="off"
-          spellCheck={false}
-        />
-      </p>
-      <label htmlFor="review-area">Scientific area (optional)</label>
-      <p className="filter-row">
-        <input
-          id="review-area"
-          name="area"
-          type="text"
-          maxLength={64}
-          list="review-areas"
-          defaultValue={scope.area ?? ""}
-          autoComplete="off"
-          spellCheck={false}
-        />{" "}
+      <div className="filter-row">
+        <label className="search-field" htmlFor="review-problem">
+          <span>Problem identifier (optional)</span>
+          <input
+            id="review-problem"
+            name="problem"
+            type="text"
+            maxLength={128}
+            defaultValue={scope.problem ?? ""}
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </label>
+        <label className="search-field" htmlFor="review-area">
+          <span>Scientific area (optional)</span>
+          <input
+            id="review-area"
+            name="area"
+            type="text"
+            maxLength={64}
+            list="review-areas"
+            defaultValue={scope.area ?? ""}
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </label>
         <button type="submit" className="btn-quiet">
           Apply filter
         </button>
-      </p>
+      </div>
       <datalist id="review-areas">
         {SEED_AREAS.map((area) => (
           <option key={area.slug} value={area.slug}>

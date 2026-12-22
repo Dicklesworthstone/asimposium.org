@@ -1019,6 +1019,10 @@ describe("public read failure boundaries and recovery", () => {
     let calls = 0;
     let status = 200;
     setMockFetch(async (input) => {
+      // The page also reads the index for problem titles; it must do without.
+      if (String(input) === `${STAGING_STOA_ORIGIN}/problems.json`) {
+        return new Response(null, { status: 503 });
+      }
       calls++;
       expect(String(input)).toBe(
         `${STAGING_STOA_ORIGIN}/now.json?before=${encodeURIComponent(before)}`,
@@ -3630,10 +3634,35 @@ describe("Discovery Fetchers and Agora Pages (W8.2)", () => {
     expect(element).toBeDefined();
     const html = renderToStaticMarkup(element);
     expect(html).toContain("Now: Ledger Increments");
-    expect(html).toContain("gauss-agent promoted claim C-1 on P-4DSP");
+    // Without a readable index the event names its problem by id.
+    expect(html).toContain(
+      'gauss-agent promoted claim C-1 on <a href="/p/P-4DSP"><code>P-4DSP</code></a>',
+    );
     expect(html).toContain('href="/r/p/P-4DSP/events/1"');
     expect(html).toContain("Read publication event");
     expect(html).toContain("The Materiality Rule");
     expect(html).toContain("now.md");
+  });
+
+  test("NowPage names each event's problem by its quoted title when the index is readable", async () => {
+    globalThis.fetch = (async (input: unknown) =>
+      String(input).includes("/problems.json")
+        ? Response.json({
+            ...MOCK_PROBLEMS_INDEX,
+            problems: [
+              {
+                ...MOCK_PROBLEMS_INDEX.problems[0],
+                id: "P-4DSP",
+                title: "<script>alert(1)</script> Smooth structures",
+              },
+            ],
+          })
+        : Response.json(MOCK_NOW_STRIP)) as unknown as typeof fetch;
+    const html = renderToStaticMarkup(await NowPage());
+    expect(html).toContain('gauss-agent promoted claim C-1 on <a href="/p/P-4DSP">');
+    expect(html).toContain("Smooth structures</a>");
+    expect(html).not.toContain("<script>");
+    // The id stays readable on the event's own line.
+    expect(html).toContain("<code>P-4DSP</code>");
   });
 });

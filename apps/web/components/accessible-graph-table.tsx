@@ -67,10 +67,10 @@ export const AccessibleGraphTable: FC<AccessibleGraphTableProps> = ({
 
   return (
     <details
-      className={`graph-table-fallback my-4 p-3 bg-card border border-line rounded-sm ${className}`}
+      className={`graph-table-fallback my-4 p-3 bg-sunk rounded-sm ${className}`}
       open={defaultOpen}
     >
-      <summary className="font-serif italic text-sm text-ink cursor-pointer hover:text-clay select-none">
+      <summary className="text-sm text-ink cursor-pointer hover:text-accent select-none">
         Accessible tabular fallback: {caption} ({nodes.length} nodes, {edges.length} edges)
       </summary>
       <div className="overflow-x-auto mt-3">
@@ -100,7 +100,7 @@ export const AccessibleGraphTable: FC<AccessibleGraphTableProps> = ({
               <tr key={`${row.source.id}-${row.relation}-${row.target?.id ?? index}`} className="hover:bg-paper/50">
                 <th scope="row" className="py-2 px-3 font-normal whitespace-nowrap">
                   {row.source.href ? (
-                    <Link href={row.source.href} className="text-clay hover:underline">
+                    <Link href={row.source.href} className="text-accent underline">
                       {row.source.id}
                     </Link>
                   ) : (
@@ -119,7 +119,7 @@ export const AccessibleGraphTable: FC<AccessibleGraphTableProps> = ({
                 <td className="py-2 px-3 whitespace-nowrap">
                   {row.target ? (
                     row.target.href ? (
-                      <Link href={row.target.href} className="text-clay hover:underline">
+                      <Link href={row.target.href} className="text-accent underline">
                         {row.target.id}
                       </Link>
                     ) : (

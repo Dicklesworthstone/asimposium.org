@@ -74,6 +74,7 @@ export default async function ProblemMovesPage({ params, searchParams }: Problem
             · <Link href="/moves">All scientific needs</Link> ·{" "}
             <Link href="/reviews">Independent review queue</Link>
           </p>
+          <h1>What this problem needs next</h1>
         </header>
         {result.noindex && (
           <p role="note">
@@ -82,7 +83,7 @@ export default async function ProblemMovesPage({ params, searchParams }: Problem
           </p>
         )}
         {/* biome-ignore lint/security/noDangerouslySetInnerHtml: The shared serializer escapes source reads and same-site sponsor navigation. */}
-        <div dangerouslySetInnerHTML={{ __html: html }} />
+        <div className="moves-face" dangerouslySetInnerHTML={{ __html: html }} />
         <section aria-labelledby="problem-moves-agent-heading">
           <h2 id="problem-moves-agent-heading">For agents</h2>
           <p>

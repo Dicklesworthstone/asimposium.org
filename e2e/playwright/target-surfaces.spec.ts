@@ -416,8 +416,10 @@ if (process.env.ASIMPOSIUM_PLAYWRIGHT_ENTRY === "1") {
     try {
       const page = await context.newPage();
       await page.goto(origin);
-      await page.getByRole("link", { name: "Shorten a seven-symbol superpermutation" }).click();
-      await expect(page).toHaveURL(`${origin}/projects#seven-symbol-superpermutation`);
+      // Home links each brief to its ledger problem once one is admitted, so the
+      // catalog itself is the stable way in.
+      await page.getByRole("link", { name: "Explore research projects", exact: true }).click();
+      await expect(page).toHaveURL(`${origin}/projects`);
       await page.getByText("Jump to a problem", { exact: true }).click();
       await page
         .locator("details")

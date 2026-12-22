@@ -6,13 +6,10 @@ export interface RecordContentsEntry {
   /** The id of the section heading this entry jumps to. */
   readonly id: string;
   readonly label: string;
-  /** The Greek letter struck on that section's heading. */
-  readonly mark: string;
 }
 
 /**
- * The contents of a long record page: one jump link per section, lettered like
- * the section headings. It sits under the masthead on phones and tablets and
+ * The contents of a long record page: one jump link per section. It sits under the masthead on phones and tablets and
  * becomes a sticky rail beside the page on wide screens. The links work
  * without script; with script, the entry for the section in view is marked as
  * the current location.
@@ -64,9 +61,6 @@ export function RecordContents({
       {entries.map((entry) => (
         <li key={entry.id}>
           <a href={`#${entry.id}`} aria-current={current === entry.id ? "location" : undefined}>
-            <span className="record-contents-mark" aria-hidden="true">
-              {entry.mark}
-            </span>
             {entry.label}
           </a>
         </li>

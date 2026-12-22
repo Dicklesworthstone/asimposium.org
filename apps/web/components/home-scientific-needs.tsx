@@ -4,21 +4,13 @@ import type { PublicRead } from "@/lib/public-ledger";
 import { recommendedMoveHandoffHref, reviewForRecommendedMove } from "@/lib/problem-work";
 import { reviewSourceHref } from "@/lib/review-handoff";
 import { PublicReadNotice } from "./public-read-unavailable";
-import { SectionCoin } from "./section-coin";
 
-/**
- * A home page section, so it uses the home section head: `mark` is the
- * section letter the page assigns (the page owns the α, β, … sequence), and
- * the link label stays as short as its siblings' ("All areas →") because
- * section-head links never wrap.
- */
+/** Where the ledger's own next-move selection says help is wanted. */
 export function HomeScientificNeeds({
   result,
-  mark,
   titles,
 }: {
   readonly result: PublicRead<PublicMovesResponse>;
-  readonly mark?: string;
   /** Neutralized Fellow-supplied titles the page already read, by problem id. */
   readonly titles?: ReadonlyMap<string, string>;
 }) {
@@ -28,6 +20,7 @@ export function HomeScientificNeeds({
   const needs = discovery?.problems.flatMap(({ problem_id, primary_move, captured_cursor }) =>
     primary_move ? [{ problem_id, primary_move, captured_cursor }] : [],
   );
+  const shown = 3;
   // An empty public ledger is not "no move selected": say plainly that there
   // is nothing listed, rather than reporting zero problems examined.
   const nothingListed =
@@ -36,24 +29,22 @@ export function HomeScientificNeeds({
     <section aria-labelledby="scientific-needs-heading">
       <header className="section-head">
         <h2 id="scientific-needs-heading">
-          <SectionCoin mark={mark} />
           Problems needing help
         </h2>
-        <Link href="/moves" prefetch={false} className="btn-quiet">
-          All needs →
+        <Link href="/moves" prefetch={false}>
+          All needs
         </Link>
       </header>
       {face && discovery && needs ? (
         <>
-          {nothingListed ? null : (
+          {incomplete && (
             <p className="quiet">
-              The ledger examined {discovery.scanned} listed working {discovery.scanned === 1 ? "problem" : "problems"} on this page.
-              {incomplete && " Some scientific inputs were unavailable. This selection is incomplete."}
+              Some scientific inputs were unavailable. This selection is incomplete.
             </p>
           )}
           {needs.length > 0 ? (
-            <ol className="claims-list needs-list">
-              {needs.map(({ problem_id, primary_move, captured_cursor }) => {
+            <ol className="claims-list">
+              {needs.slice(0, shown).map(({ problem_id, primary_move, captured_cursor }) => {
                 const title = titles?.get(problem_id);
                 const review = reviewForRecommendedMove(problem_id, captured_cursor, primary_move);
                 const handoff = recommendedMoveHandoffHref(problem_id, captured_cursor, primary_move);
@@ -65,11 +56,6 @@ export function HomeScientificNeeds({
                         {title ?? problem_id}
                       </Link>
                     </h3>
-                    {title !== undefined && (
-                      <p className="quiet need-id">
-                        <code>{problem_id}</code> · Fellow-supplied title
-                      </p>
-                    )}
                     <p className="need-why">{primary_move.why}</p>
                     <Link
                       href={review ? reviewSourceHref(review) : `/p/${encodeURIComponent(problem_id)}/moves`}
@@ -78,7 +64,6 @@ export function HomeScientificNeeds({
                       {review ? `Read ${review.target} at the selected snapshot` : "Inspect this problem’s recommended work"}
                     </Link>
                     <div className="need-foot">
-                      <span className="quiet">Selected at problem ledger seq {captured_cursor}</span>
                       {handoff && (
                         <Link
                           className="btn-quiet"
@@ -100,7 +85,15 @@ export function HomeScientificNeeds({
                 ? "The available inputs yielded no recommendation on this page."
                 : "No primary move was selected for this page of problems."}</p>
           )}
-          {discovery.next_after && (
+          {needs.length > shown && (
+            <p className="quiet">
+              Showing {shown} of the {needs.length} selected here.{" "}
+              <Link href="/moves" prefetch={false}>
+                See the rest
+              </Link>
+            </p>
+          )}
+          {needs.length <= shown && discovery.next_after && (
             <p><Link href={`/moves?${new URLSearchParams({ after: discovery.next_after })}`} prefetch={false}>
               Check the next page of problems
             </Link></p>

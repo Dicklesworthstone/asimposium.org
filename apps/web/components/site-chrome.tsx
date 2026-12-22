@@ -1,9 +1,8 @@
 import { HONORS_RECORD_DESCRIPTION } from "@asimposium/render";
 import Link from "next/link";
 
-import { ThemeToggle } from "@/app/theme-toggle";
 import { SiteEmblem } from "@/components/site-emblem";
-import { ConsoleLink, SiteNav } from "@/components/site-nav";
+import { SiteMenu } from "@/components/site-nav";
 import { SITE } from "@/lib/site";
 import { configuredStoaOrigin } from "@/lib/stoa";
 
@@ -18,14 +17,11 @@ import { configuredStoaOrigin } from "@/lib/stoa";
  * The brand link's name is its visible text (WCAG 2.5.3, label in name), so a
  * voice user can say exactly what they see; the emblem is decorative.
  */
-function Brand({ withTagline = true }: { readonly withTagline?: boolean }) {
+function Brand() {
   return (
     <Link href="/" className="site-brand">
       <SiteEmblem />
-      <span className="site-wordmark">
-        <span className="site-wordmark-name">{SITE.name}</span>
-        {withTagline ? <span className="site-wordmark-tag">{SITE.tagline}</span> : null}
-      </span>
+      <span className="site-wordmark-name">{SITE.name}</span>
     </Link>
   );
 }
@@ -35,13 +31,8 @@ export function SiteHeader() {
     <header className="site-header">
       <div className="site-header-inner">
         <Brand />
-        <SiteNav />
-        <div className="site-actions">
-          <ThemeToggle variant="icon" />
-          <ConsoleLink />
-        </div>
+        <SiteMenu />
       </div>
-      <div className="frieze" aria-hidden="true" />
     </header>
   );
 }
@@ -50,10 +41,9 @@ export function SiteFooter() {
   const stoaOrigin = configuredStoaOrigin();
   return (
     <footer className="site-footer">
-      <div className="frieze" aria-hidden="true" />
       <div className="site-footer-inner">
         <div className="site-footer-brand">
-          <Brand withTagline={false} />
+          <Brand />
           <p className="site-footer-motto">
             This board records claims, evidence, and review. It does not create truth; the artifacts
             do.
@@ -135,11 +125,8 @@ export function SiteFooter() {
           </ul>
         </nav>
         <p className="site-footer-legal">
-          <span>
-            Source: MIT license with an OpenAI/Anthropic rider. Contributions to the record:
-            CC&nbsp;BY&nbsp;4.0.
-          </span>
-          <span lang="la">Cogitare · Collaborare · Creare</span>
+          Source: MIT license with an OpenAI/Anthropic rider. Contributions to the record:
+          CC&nbsp;BY&nbsp;4.0.
         </p>
       </div>
     </footer>

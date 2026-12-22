@@ -5,8 +5,8 @@ import { useCallback, useEffect, useSyncExternalStore } from "react";
 type ThemeChoice = "light" | "dark";
 const STORAGE_KEY = "asimp-theme";
 const THEME_COLORS: Record<ThemeChoice, string> = {
-  light: "#f7f2e8",
-  dark: "#14110e",
+  light: "#ffffff",
+  dark: "#11151c",
 };
 
 /** Browser chrome follows the page palette: every theme-color meta, one value. */
@@ -123,7 +123,7 @@ export function ThemeToggle({ variant = "text" }: { readonly variant?: "text" | 
   if (variant === "icon") {
     return (
       <button
-        className="theme-toggle-icon"
+        className="site-icon-button theme-toggle-icon"
         type="button"
         onClick={() => choose(next)}
         aria-label={label}

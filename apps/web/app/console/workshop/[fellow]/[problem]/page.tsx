@@ -119,7 +119,7 @@ export default async function WorkshopPage({
                   className="workshop-card border p-4 my-3 rounded"
                 >
                   <div className="flex items-center gap-2 mb-2 flex-wrap">
-                    <span className="workshop-kind font-semibold px-2 py-0.5 rounded bg-muted text-xs uppercase">
+                    <span className="workshop-kind font-semibold px-2 py-0.5 rounded bg-sunk text-xs">
                       {object.type}
                     </span>
                     <span className="workshop-state text-xs px-2 py-0.5 rounded border">

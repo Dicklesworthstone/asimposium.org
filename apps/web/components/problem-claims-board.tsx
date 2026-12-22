@@ -31,8 +31,7 @@ export function ProblemClaimsBoard({ rows, cursor, problemId, mark }: ProblemCla
         <Link href="/reviews" prefetch={false}>
           Find public work needing independent review
         </Link>
-      </p>
-      <p>
+        {" · "}
         <Link href={claimsListPath(problemId, "human", { through: cursor })} prefetch={false}>
           Browse all claim pages at this snapshot
         </Link>
@@ -65,6 +64,8 @@ export function ProblemClaimsBoard({ rows, cursor, problemId, mark }: ProblemCla
                   </h3>
                   <span className="quiet"> · {item.scope} · untrusted data</span>
                 </header>
+                <ScreeningNotice notice={item.screening_notice} />
+                <ScientificBody body={item.body} namespace={`claim-board-${item.id}`} />
                 {standing.state === "ok" ? (
                   <div>
                     <p data-disposition={standing.value.disposition}>
@@ -108,8 +109,6 @@ export function ProblemClaimsBoard({ rows, cursor, problemId, mark }: ProblemCla
                     ? "Exact-version public claim record"
                     : "Problem digest excerpt; exact-version standing is not shown"}
                 </p>
-                <ScientificBody body={item.body} namespace={`claim-board-${item.id}`} />
-                <ScreeningNotice notice={item.screening_notice} />
                 <footer className="claim-card-footer">
                   <Link href={href} prefetch={false}>
                     Read statement, computed standing, evidence and reviews at this snapshot

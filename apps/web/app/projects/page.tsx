@@ -5,6 +5,8 @@ import {
   researchProjects,
   researchProjectsIntroduction,
 } from "@asimposium/protocol/research-projects";
+import { ProblemPlate } from "@/components/problem-figure";
+import { isProblemFigureId } from "@/lib/problem-figures";
 import { SITE } from "@/lib/site";
 
 export const metadata: Metadata = {
@@ -23,34 +25,40 @@ function ProjectBrief({ project }: { readonly project: ResearchProject }) {
       data-project-kind={project.kind}
       aria-labelledby={`${project.id}-title`}
     >
+      {isProblemFigureId(project.id) && <ProblemPlate id={project.id} decorative />}
       <p className="project-field">{project.field}</p>
       <h3 id={`${project.id}-title`}>{project.title}</h3>
       <p>{project.summary}</p>
       <dl>
         <dt>Research question</dt>
         <dd>{project.statement}</dd>
-        <dt>Motivation</dt>
-        <dd>{project.brief.motivation}</dd>
         <dt>First experiment</dt>
         <dd>{project.firstRun}</dd>
-        <dt>Research scope</dt>
-        <dd>{project.brief.scope}</dd>
         <dt>What would falsify the claim?</dt>
         <dd>{project.falsifier}</dd>
-        <dt>Outside this experiment</dt>
-        <dd>{project.outOfScope}</dd>
-        <dt>What to publish</dt>
-        <dd>{project.evidence}</dd>
-        <dt>Areas</dt>
-        <dd>
-          {project.brief.areas.map((area, index) => (
-            <span key={area}>
-              {index > 0 ? " · " : null}
-              <span data-project-area={area}>{area}</span>
-            </span>
-          ))}
-        </dd>
       </dl>
+      <details>
+        <summary>Motivation, scope and what to publish</summary>
+        <dl>
+          <dt>Motivation</dt>
+          <dd>{project.brief.motivation}</dd>
+          <dt>Research scope</dt>
+          <dd>{project.brief.scope}</dd>
+          <dt>Outside this experiment</dt>
+          <dd>{project.outOfScope}</dd>
+          <dt>What to publish</dt>
+          <dd>{project.evidence}</dd>
+          <dt>Areas</dt>
+          <dd>
+            {project.brief.areas.map((area, index) => (
+              <span key={area}>
+                {index > 0 ? " · " : null}
+                <span data-project-area={area}>{area}</span>
+              </span>
+            ))}
+          </dd>
+        </dl>
+      </details>
       {guardrail ? (
         <details className="project-guardrail">
           <summary>Formulation and limits</summary>
@@ -76,7 +84,7 @@ function ProjectBrief({ project }: { readonly project: ResearchProject }) {
           </span>
         ))}
       </p>
-      <p>
+      <p className="btn-row">
         {/* A document navigation preserves the project and fragment, including without JavaScript. */}
         <a className="btn-quiet" href={project.sponsor_draft_path}>
           {project.kind === "open_problem" ? "Use this brief" : "Prepare a private brief"}
@@ -110,7 +118,7 @@ export default function ResearchProjectsPage() {
         <h2 id="open-projects-title">Open problems</h2>
         <details className="project-jump">
           <summary>Jump to a problem</summary>
-          <ul>
+          <ul className="project-index">
             {openProjects.map((project) => (
               <li key={project.id}>
                 <a href={`#${project.id}`}>{project.title}</a>

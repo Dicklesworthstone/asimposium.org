@@ -90,7 +90,7 @@ export const MathFormula: FC<MathFormulaProps> = ({
         <button
           type="button"
           onClick={handleCopy}
-          className="text-xs font-mono px-2 py-1 bg-paper border border-line hover:border-clay rounded text-ink2 transition-colors cursor-pointer shrink-0"
+          className="text-xs font-mono px-2 py-1 bg-paper border border-line hover:border-accent rounded text-ink2 transition-colors cursor-pointer shrink-0"
           aria-label="Copy LaTeX formula"
           title="Copy LaTeX formula to clipboard"
         >

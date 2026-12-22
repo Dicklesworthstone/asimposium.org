@@ -28,6 +28,7 @@ import {
   buildClaimPageViewModel,
   claimFormalRecords,
   claimRecordSourceHref,
+  parseJsonBody,
 } from "@/lib/claim-page-view";
 import { directiveDisclosureHref } from "@/lib/directive-disclosure-target";
 import { stoaFetchClaimFace } from "@/lib/public-ledger";
@@ -233,6 +234,14 @@ export default async function ClaimPage(props: ClaimPageProps) {
         )
       : undefined;
   const currentItem = face.items.find((item) => item.kind === "claim-detail" && item.id === exact);
+  // The claim itself opens the page; its complete record stays under Published records.
+  const currentBody = currentItem === undefined ? null : parseJsonBody(currentItem.body);
+  const lead = [
+    { label: "Statement", className: "problem-lead", text: currentBody?.statement },
+    { label: "Falsifier", className: "problem-refute", text: currentBody?.falsifier },
+  ].flatMap(({ label, className, text }) =>
+    typeof text === "string" && text.length > 0 ? [{ label, className, text }] : [],
+  );
   // The page's sections in reading order, decided before render so the
   // contents and the heading letters agree and never skip a letter.
   const { contents, mark } = letterSections([
@@ -264,10 +273,25 @@ export default async function ClaimPage(props: ClaimPageProps) {
           {shareData.guardrailNotice && (
             <p className="guardrail-alert-banner">{shareData.guardrailNotice}</p>
           )}
-          <p className="lede">{face.preamble}</p>
+          {lead.length > 0 && (
+            <div className="claim-lead" data-untrusted="true">
+              <ScreeningNotice notice={currentItem?.screening_notice} />
+              {lead.map(({ label, className, text }) => (
+                <article key={label} className={className} aria-label={label}>
+                  <h2>{label}</h2>
+                  <ScientificBody
+                    body={text}
+                    namespace={`claim-lead-${label.toLowerCase()}`}
+                    includeSourceToggle={text.includes("$")}
+                  />
+                </article>
+              ))}
+            </div>
+          )}
+          <p className="quiet">{face.preamble}</p>
         </header>
 
-        <RecordContents entries={contents} />
+        <RecordContents entries={contents} collapseOnNarrowScreens />
 
         <div className="record-body">
           <PublicLedgerLive

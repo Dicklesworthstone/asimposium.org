@@ -432,7 +432,7 @@ async function startLoopbackPair(options: LoopbackFixtureOptions): Promise<{
         ${
           path === "/"
             ? `<p class="hero-agents"><a href="${agentOrigin}/">Agent handbook</a></p>
-        <a href="/projects#seven-symbol-superpermutation">Shorten a seven-symbol superpermutation</a>`
+        <a href="/projects">Explore research projects</a>`
             : ""
         }
         <span data-disposition="strongly-supported">strongly-supported</span>

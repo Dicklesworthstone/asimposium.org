@@ -13,6 +13,7 @@ import { SponsorFellowCursorSchema } from "@asimposium/contracts";
 import type { SponsorDirectiveReceipt } from "@asimposium/contracts/directives";
 import Link from "next/link";
 import { auth, signIn, signOut } from "@/auth";
+import { RecordContents } from "@/components/record-contents";
 import { findOpenProblemStarter } from "@/lib/open-problem-starters";
 import {
   briefEnrollmentFromQuery,
@@ -383,10 +384,28 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
     (card) => card.enrollment_id === noticeId && card.status === "pending",
   );
   const linkedProposal = matches.length === 1 ? matches[0] : undefined;
+  const contents = [
+    { id: "followed-research-title", label: "Follows" },
+    { id: "account-title", label: "Account" },
+    ...(reviewRequested ? [{ id: "review-request-title", label: "Review request" }] : []),
+    ...(workProblem !== undefined ? [{ id: "problem-work-title", label: "Work request" }] : []),
+    { id: "onboard-title", label: "Onboarding" },
+    { id: "proposals-title", label: "Proposals" },
+    { id: "fellows-title", label: "Fellows" },
+    ...(sponsorId !== undefined && configured
+      ? [{ id: "posture-title", label: "Screening" }]
+      : []),
+    { id: "directives-title", label: "Directives" },
+    { id: "transfers-title", label: "Transfers" },
+    { id: "problems-title", label: "Problems" },
+    { id: "workshops-title", label: "Workshops" },
+    { id: "planes-title", label: "Service status" },
+    { id: "surfaces-title", label: "References" },
+  ];
 
   return (
     <main
-      className="landing col console"
+      className="landing col console with-contents"
       id="content"
       data-sponsor-id={sponsorId}
       data-stoa-origin={stoaOrigin}
@@ -409,6 +428,8 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
           </form>
         </div>
       </header>
+      <RecordContents entries={contents} collapseOnNarrowScreens />
+      <div className="record-body">
         {/* Interim liveness until Herald (W7): real re-renders while the
             sponsor watches for an agent's proposal. Renders nothing. */}
         <ConsoleAutoRefresh />
@@ -992,6 +1013,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
             </li>
           </ul>
         </section>
-      </main>
+      </div>
+    </main>
   );
 }

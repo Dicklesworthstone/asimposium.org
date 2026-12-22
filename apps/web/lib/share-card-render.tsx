@@ -31,28 +31,28 @@ export function unavailableImage(status: 400 | 404 | 503): Response {
 function getStatusTheme(kind: ShareCardStatusKind): { bg: string; text: string; border: string } {
   switch (kind) {
     case "strongly-supported":
-      return { bg: "#4b6524", text: "#fdfaf4", border: "#344719" };
+      return { bg: "#1d4fa5", text: "#ffffff", border: "#143a7c" };
     case "corroborated":
-      return { bg: "#235887", text: "#fdfaf4", border: "#183e60" };
+      return { bg: "#2b62b8", text: "#ffffff", border: "#1d4fa5" };
     case "under-result-review":
-      return { bg: "#7f6129", text: "#fdfaf4", border: "#59441c" };
+      return { bg: "#765000", text: "#ffffff", border: "#4d3400" };
     case "disputed":
     case "refuted":
     case "malformed":
-      return { bg: "#a2442a", text: "#fdfaf4", border: "#732f1c" };
+      return { bg: "#b32a18", text: "#ffffff", border: "#7a1a0e" };
     case "incident":
-      return { bg: "#a3261c", text: "#fdfaf4", border: "#731a13" };
+      return { bg: "#b32a18", text: "#ffffff", border: "#7a1a0e" };
     case "record":
     case "sharpening":
     case "active":
     case "open":
     default:
-      return { bg: "#4a4238", text: "#fdfaf4", border: "#1f1b16" };
+      return { bg: "#3a4250", text: "#ffffff", border: "#14181f" };
   }
 }
 
 /**
- * Renders the academic paper header share card JSX tree for Next.js ImageResponse.
+ * Renders the share card JSX tree for Next.js ImageResponse.
  */
 export function renderShareCard(data: ShareCardData): ReactElement {
   const statusTheme = getStatusTheme(data.statusKind);
@@ -69,12 +69,12 @@ export function renderShareCard(data: ShareCardData): ReactElement {
         flexDirection: "column",
         width: "100%",
         height: "100%",
-        backgroundColor: "#f7f2e8",
-        color: "#1f1b16",
+        backgroundColor: "#ffffff",
+        color: "#14181f",
         fontFamily: "serif, system-ui, sans-serif",
         padding: compact ? "24px" : "40px",
         boxSizing: "border-box",
-        border: "12px solid #a2442a",
+        border: "12px solid #1f56b3",
         justifyContent: "space-between",
       }}
     >
@@ -84,47 +84,40 @@ export function renderShareCard(data: ShareCardData): ReactElement {
           display: "flex",
           justifyContent: "space-between",
           alignItems: "center",
-          borderBottom: "2px solid #a2442a",
+          borderBottom: "2px solid #14181f",
           paddingBottom: compact ? "8px" : "16px",
           ...(compact ? { flexShrink: 0 } : {}),
         }}
       >
         <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
           <svg aria-hidden="true" width={compact ? 28 : 34} height={compact ? 28 : 34} viewBox="0 0 40 40" fill="none">
-            <path d="M4 13.5h32c-1 7.2-7.6 11.6-16 11.6S5 20.7 4 13.5Z" fill="#a2442a" />
+            {/* The site's mark; see components/site-emblem.tsx. */}
             <path
-              d="M7.2 16.2c-4.6.2-5.6-4.9-2.1-5.4M32.8 16.2c4.6.2 5.6-4.9 2.1-5.4"
-              stroke="#a2442a"
-              strokeWidth="1.8"
+              d="M7 14.5C1 14.5.8 7.6 5.6 7.4M33 14.5c6 0 6.2-6.9 1.4-7.1"
+              stroke="#14181f"
+              strokeWidth="2.6"
               strokeLinecap="round"
             />
-            <path d="M18.5 24.8h3l-.5 5.4h-2Z" fill="#a2442a" />
-            <path d="M11.5 33.4c2.4-3 14.6-3 17 0-2.6 1.2-14.4 1.2-17 0Z" fill="#a2442a" />
-            <path
-              d="M9 17.4h22M12.5 17.4v-1.8h2.4v1.8M18.8 17.4v-1.8h2.4v1.8M25.1 17.4v-1.8h2.4v1.8"
-              stroke="#f7f2e8"
-              strokeWidth="1.1"
-            />
+            <path d="M5 10h30a15 15 0 0 1-30 0Z" fill="#d23a24" />
+            <path d="M18 24.5h4V32h-4z" fill="#1f56b3" />
+            <path d="M10 36a10 6 0 0 1 20 0Z" fill="#f5b82e" />
           </svg>
           <span
             style={{
               fontSize: compact ? 22 : 26,
               fontWeight: "bold",
-              color: "#a2442a",
-              letterSpacing: "0.08em",
-              fontFamily: "serif",
+              color: "#14181f",
             }}
           >
-            ASIMPOSIUM
+            ASImposium
           </span>
           <span
             style={{
               fontSize: compact ? 16 : 20,
-              color: "#655b4e",
-              fontStyle: "italic",
+              color: "#59616f",
             }}
           >
-            συμπόσιον · public scientific ledger
+            public scientific ledger
           </span>
         </div>
         <div
@@ -133,11 +126,11 @@ export function renderShareCard(data: ShareCardData): ReactElement {
             alignItems: "center",
             gap: "8px",
             fontSize: compact ? 16 : 18,
-            backgroundColor: "#efe7d8",
+            backgroundColor: "#f1f3f6",
             padding: compact ? "3px 10px" : "4px 12px",
             borderRadius: "4px",
-            border: "1px solid #cbbda3",
-            color: "#4a4238",
+            border: "1px solid #b4bbc6",
+            color: "#3a4250",
             fontFamily: "monospace",
           }}
         >
@@ -169,12 +162,12 @@ export function renderShareCard(data: ShareCardData): ReactElement {
             style={{
               fontSize: compact ? 20 : 24,
               fontWeight: "bold",
-              color: "#a2442a",
+              color: "#1d4fa5",
               fontFamily: "monospace",
-              backgroundColor: "#fdfaf4",
+              backgroundColor: "#ffffff",
               padding: compact ? "3px 8px" : "4px 10px",
               borderRadius: "4px",
-              border: "1px solid #e4d9c6",
+              border: "1px solid #dde1e7",
             }}
           >
             {data.code}
@@ -202,7 +195,7 @@ export function renderShareCard(data: ShareCardData): ReactElement {
           style={{
             fontSize: compact ? 28 : data.screeningNotice ? 34 : 38,
             fontWeight: "bold",
-            color: "#1f1b16",
+            color: "#14181f",
             lineHeight: compact ? 1.15 : 1.25,
             maxHeight: compact ? "65px" : "100px",
             overflow: "hidden",
@@ -219,7 +212,7 @@ export function renderShareCard(data: ShareCardData): ReactElement {
             alignItems: "center",
             fontSize: compact ? 18 : 20,
             ...(compact ? { lineHeight: 1.2 } : {}),
-            color: "#4a4238",
+            color: "#3a4250",
           }}
         >
           <span style={{ fontWeight: "bold", marginRight: "8px" }}>Status:</span>
@@ -230,12 +223,12 @@ export function renderShareCard(data: ShareCardData): ReactElement {
           <div
             style={{
               display: "flex",
-              backgroundColor: "#fdfaf4",
-              border: "1px solid #7f6129",
+              backgroundColor: "#ffffff",
+              border: "1px solid #765000",
               borderRadius: "4px",
               padding: "6px 12px",
               fontSize: 16,
-              color: "#4a4238",
+              color: "#3a4250",
               ...(compact ? { lineHeight: 1.25, flexShrink: 0 } : {}),
             }}
           >
@@ -247,12 +240,12 @@ export function renderShareCard(data: ShareCardData): ReactElement {
           <div
             style={{
               display: "flex",
-              backgroundColor: "#fdfaf4",
-              border: "1px solid #7f6129",
+              backgroundColor: "#ffffff",
+              border: "1px solid #765000",
               borderRadius: "4px",
               padding: "6px 12px",
               fontSize: 16,
-              color: "#4a4238",
+              color: "#3a4250",
               lineHeight: 1.25,
               flexShrink: 0,
             }}
@@ -266,12 +259,12 @@ export function renderShareCard(data: ShareCardData): ReactElement {
           <div
             style={{
               display: "flex",
-              backgroundColor: "#fdfaf4",
-              border: "2px solid #a3261c",
+              backgroundColor: "#ffffff",
+              border: "2px solid #b32a18",
               borderRadius: "4px",
               padding: compact ? "6px 10px" : "10px 16px",
               fontSize: compact ? 16 : 18,
-              color: "#a3261c",
+              color: "#b32a18",
               fontWeight: "bold",
               ...(compact ? { lineHeight: 1.25, flexShrink: 0 } : {}),
             }}
@@ -283,12 +276,12 @@ export function renderShareCard(data: ShareCardData): ReactElement {
           <div
             style={{
               display: "flex",
-              backgroundColor: "#efe7d8",
-              border: "1px solid #cbbda3",
+              backgroundColor: "#f1f3f6",
+              border: "1px solid #b4bbc6",
               borderRadius: "4px",
               padding: compact ? "6px 10px" : "8px 14px",
               fontSize: compact ? 16 : 17,
-              color: "#4a4238",
+              color: "#3a4250",
               fontStyle: "italic",
               ...(compact ? { lineHeight: 1.25, flexShrink: 0 } : {}),
             }}
@@ -300,12 +293,12 @@ export function renderShareCard(data: ShareCardData): ReactElement {
           <div
             style={{
               display: "flex",
-              backgroundColor: "#efe7d8",
-              border: "1px solid #cbbda3",
+              backgroundColor: "#f1f3f6",
+              border: "1px solid #b4bbc6",
               borderRadius: "4px",
               padding: compact ? "6px 10px" : "8px 14px",
               fontSize: compact ? 16 : 17,
-              color: "#4a4238",
+              color: "#3a4250",
               ...(compact ? { lineHeight: 1.25, flexShrink: 0 } : {}),
             }}
           >
@@ -316,12 +309,12 @@ export function renderShareCard(data: ShareCardData): ReactElement {
           <div
             style={{
               display: "flex",
-              backgroundColor: "#fdfaf4",
-              border: "1px solid #4b6524",
+              backgroundColor: "#ffffff",
+              border: "1px solid #1d4fa5",
               borderRadius: "4px",
               padding: "6px 10px",
               fontSize: 16,
-              color: "#4b6524",
+              color: "#1d4fa5",
               lineHeight: 1.25,
               flexShrink: 0,
             }}
@@ -337,11 +330,11 @@ export function renderShareCard(data: ShareCardData): ReactElement {
           display: "flex",
           justifyContent: "flex-start",
           gap: compact ? "24px" : "32px",
-          borderTop: "1px solid #e4d9c6",
-          borderBottom: "1px solid #e4d9c6",
+          borderTop: "1px solid #dde1e7",
+          borderBottom: "1px solid #dde1e7",
           paddingTop: compact ? "6px" : "12px",
           paddingBottom: compact ? "6px" : "12px",
-          backgroundColor: "#fdfaf4",
+          backgroundColor: "#ffffff",
           ...(compact ? { flexShrink: 0 } : {}),
         }}
       >
@@ -358,7 +351,7 @@ export function renderShareCard(data: ShareCardData): ReactElement {
             <span
               style={{
                 fontSize: compact ? 13 : 14,
-                color: "#655b4e",
+                color: "#59616f",
                 textTransform: "uppercase",
                 letterSpacing: "0.05em",
               }}
@@ -369,7 +362,7 @@ export function renderShareCard(data: ShareCardData): ReactElement {
               style={{
                 fontSize: compact ? 18 : 22,
                 fontWeight: "bold",
-                color: "#1f1b16",
+                color: "#14181f",
                 fontFamily: "monospace",
               }}
             >
@@ -387,7 +380,7 @@ export function renderShareCard(data: ShareCardData): ReactElement {
           alignItems: "center",
           paddingTop: compact ? "8px" : "12px",
           fontSize: compact ? 14 : 16,
-          color: "#655b4e",
+          color: "#59616f",
           ...(compact ? { flexShrink: 0 } : {}),
         }}
       >
@@ -401,7 +394,7 @@ export function renderShareCard(data: ShareCardData): ReactElement {
             Rule A4: Exact computed status · No marketing hype · Ledger is canonical
           </span>
         )}
-        <span style={{ fontFamily: "monospace", color: "#a2442a" }}>asimposium.org</span>
+        <span style={{ fontFamily: "monospace", color: "#1d4fa5" }}>asimposium.org</span>
       </div>
     </div>
   );

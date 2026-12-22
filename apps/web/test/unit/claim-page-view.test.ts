@@ -501,6 +501,20 @@ describe("Claim Page View-Model & Diptych Honesty Panels", () => {
     expect(vm.whatRemainsUnverified.gaps.some((gap) => gap.code === "NO_REFUTATIONS")).toBe(true);
   });
 
+  test("the refutation badge needs a recorded attempt, not only a missing unchallenged flag", () => {
+    const facet = (recorded_refutation_attempts: number) => {
+      const face = makeClaimFace();
+      face.claim_state = {
+        ...face.claim_state,
+        unchallenged: false,
+        recorded_refutation_attempts,
+      };
+      return buildClaimPageViewModel(face, ORIGIN).badges.facet;
+    };
+    expect(facet(0)).toBe("no recorded refutation attempts");
+    expect(facet(1)).toBe("refutation-tested");
+  });
+
   test("open · unchallenged claim produces honesty panels with refutation and tier gaps", () => {
     const face = makeClaimFace();
     const vm = buildClaimPageViewModel(face, ORIGIN);

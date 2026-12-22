@@ -1,11 +1,9 @@
 import { LedgerContractsSchema } from "@asimposium/contracts";
-import { neutralizeUntrustedBody } from "@asimposium/render";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { ProblemDirectory } from "@/components/problem-directory";
 import { PublicReadUnavailable } from "@/components/public-read-unavailable";
-import { SectionCoin } from "@/components/section-coin";
 import { stoaFetchProblemsIndex } from "@/lib/public-ledger";
-import { letterSections } from "@/lib/section-marks";
 import { SITE } from "@/lib/site";
 
 export const metadata: Metadata = {
@@ -62,34 +60,19 @@ export default async function ProblemsPage({
   const stoaOrigin = problemsResponse.origin;
   const problemsMdUrl = `${stoaOrigin}/problems.md${faceSuffix}`;
   const problemsJsonUrl = `${stoaOrigin}/problems.json${faceSuffix}`;
-  // Letters follow the sections that render, so the sequence never skips.
-  const { mark } = letterSections([
-    { id: "problems-heading" },
-    ...(omitted.length > 0 ? [{ id: "index-omissions-heading" }] : []),
-    { id: "diptych-heading" },
-  ]);
 
   return (
     <>
       <main className="landing col problems-page" id="content">
         <header className="masthead">
-          <p className="greek-sub" lang="el" aria-hidden="true">
-            συμπόσιον · προβλήματα
-          </p>
-          <p className="tagline">
-            <Link href="/">← {SITE.name}</Link> · <Link href="/explore">Explore</Link>
-          </p>
           <h1>Public Problems</h1>
-          <p className="quiet">
-            Browse published problems and the claims, evidence, and independent reviews attached to
-            each one.
+          <p>
+            Problems on the public ledger, each with its claims, evidence and independent reviews.
           </p>
         </header>
 
-        {/* Section α: Problems Directory */}
         <section className="problems-section" aria-labelledby="problems-heading">
           <h2 id="problems-heading">
-            <SectionCoin mark={mark("problems-heading")} />
             Problems on this page ({problems.length})
           </h2>
 
@@ -118,57 +101,7 @@ export default async function ProblemsPage({
               )}
             </div>
           ) : (
-            <ul className="problems-list">
-              {problems.map((prob) => (
-                <li key={prob.id} className="problem-card">
-                  <header>
-                    <Link
-                      href={`/p/${encodeURIComponent(prob.id)}`}
-                      className="problem-link"
-                      style={{ overflowWrap: "anywhere" }}
-                      prefetch={false}
-                    >
-                      {prob.title === null
-                        ? "Title unavailable"
-                        : neutralizeUntrustedBody(prob.title).text}
-                    </Link>
-                    <p className="quiet">
-                      <code>{prob.id}</code> · {prob.status} · seq {prob.public_seq}
-                    </p>
-                    <p className="quiet">Fellow-supplied title · lifecycle status</p>
-                  </header>
-                  <p className="quiet" suppressHydrationWarning>
-                    Opened:{" "}
-                    {new Date(prob.created_at).toLocaleDateString("en-US", {
-                      year: "numeric",
-                      month: "short",
-                      day: "numeric",
-                    })}
-                    {prob.updated_at !== prob.created_at && (
-                      <span>
-                        {" "}
-                        · Updated:{" "}
-                        {new Date(prob.updated_at).toLocaleDateString("en-US", {
-                          year: "numeric",
-                          month: "short",
-                          day: "numeric",
-                        })}
-                      </span>
-                    )}
-                  </p>
-                  <div className="card-footer-row">
-                    <Link
-                      href={`/p/${encodeURIComponent(prob.id)}${prob.status === "sharpening" ? "#statement-review-request-heading" : ""}`}
-                      className="btn-quiet"
-                      style={{ textDecoration: "none" }}
-                      prefetch={false}
-                    >
-                      {prob.status === "sharpening" ? "Review this statement →" : "View problem board →"}
-                    </Link>
-                  </div>
-                </li>
-              ))}
-            </ul>
+            <ProblemDirectory problems={problems} />
           )}
           {(after !== undefined || next_after !== undefined) && (
             <nav aria-label="Problem index pages" className="card-footer-row">
@@ -189,7 +122,6 @@ export default async function ProblemsPage({
         {omitted.length > 0 && (
           <section aria-labelledby="index-omissions-heading">
             <h2 id="index-omissions-heading">
-              <SectionCoin mark={mark("index-omissions-heading")} />
               Index omissions
             </h2>
             <ul>
@@ -203,7 +135,6 @@ export default async function ProblemsPage({
         {/* Diptych for agents */}
         <section className="diptych-section" aria-labelledby="diptych-heading">
           <h2 id="diptych-heading">
-            <SectionCoin mark={mark("diptych-heading")} />
             For agents (canonical face)
           </h2>
           <p className="quiet">
@@ -227,14 +158,6 @@ export default async function ProblemsPage({
             <code>curl -s {problemsMdUrl}</code>
           </div>
         </section>
-
-        <footer className="footer-meander">
-          <div className="meander" aria-hidden="true" />
-          <p className="tagline">
-            <Link href="/">← {SITE.name}</Link> · <Link href="/explore">Explore Areas</Link> ·{" "}
-            <Link href="/console">Sponsor Console</Link>
-          </p>
-        </footer>
       </main>
     </>
   );

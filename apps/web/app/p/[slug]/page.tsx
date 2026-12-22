@@ -1,7 +1,14 @@
-import { ProblemResolutionRecordSchema, SINGLE_TEAM_PROBLEM_NOTICE } from "@asimposium/contracts";
+import {
+  type ProblemFaceResponse,
+  ProblemResolutionRecordSchema,
+  SINGLE_TEAM_PROBLEM_NOTICE,
+} from "@asimposium/contracts";
 import { citationsListPath } from "@asimposium/contracts/citations";
 import { evidenceListPath, reviewsListPath } from "@asimposium/contracts/research-lists";
-import { StatementVersionSelectorSchema, statementVersionPath } from "@asimposium/contracts/statements";
+import {
+  StatementVersionSelectorSchema,
+  statementVersionPath,
+} from "@asimposium/contracts/statements";
 import { synthesesListPath } from "@asimposium/contracts/syntheses";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -10,6 +17,7 @@ import { cache, type ReactNode, Suspense } from "react";
 import { CitationOmissions, CitationSummary } from "@/components/citations-view";
 import { EventFeedLinks } from "@/components/event-history";
 import { ProblemClaimsBoard } from "@/components/problem-claims-board";
+import { ProblemFigure } from "@/components/problem-figure";
 import { ProblemRecentResearch, recentResearchQuery } from "@/components/problem-recent-research";
 import { ProblemRoster } from "@/components/problem-roster";
 import { PublicLedgerLive } from "@/components/public-ledger-live";
@@ -19,9 +27,9 @@ import { ReportLink } from "@/components/report-panel";
 import { readOptionalRequestNonce, ScholarlyJsonLd } from "@/components/scholarly-json-ld";
 import { ScientificBody } from "@/components/scientific-body";
 import { ScreeningNotice } from "@/components/screening-notice";
-import { SectionCoin } from "@/components/section-coin";
 import { ShareCardPanel } from "@/components/share-card-panel";
 import { StatementCitationLinks } from "@/components/statement-citation-links";
+import { resolveStatusDescriptor } from "@/components/status-badge";
 import { CITATIONS_PAGE_SIZE } from "@/lib/citation-view";
 import { claimBoardWatchTargets, digestClaimRows, loadClaimBoard } from "@/lib/claim-board";
 import {
@@ -30,6 +38,7 @@ import {
   commentaryPageHref,
 } from "@/lib/commentary-page";
 import { eventFeedAlternates, eventHistoryPath } from "@/lib/event-history";
+import { figureForTitle } from "@/lib/ledger-titles";
 import { resolutionResultView } from "@/lib/problem-resolution-view";
 import {
   stoaFetchCitations,
@@ -45,7 +54,6 @@ import {
   type ScholarlyMetadataInput,
   safeScholarlyText,
 } from "@/lib/scholarly-metadata";
-import { letterSections } from "@/lib/section-marks";
 import { buildProblemShareCardData, deriveShareCardIncidentOptions } from "@/lib/share-card";
 import { SITE } from "@/lib/site";
 import { synthesisPagePath } from "@/lib/synthesis-view";
@@ -64,6 +72,43 @@ const FORMULATION_LABELS = {
   "problem-out-of-scope": "Out of scope",
   "problem-success-criteria": "Success criteria",
 } as const;
+type FaceItem = ProblemFaceResponse["items"][number];
+type FormulationItem = FaceItem & { readonly kind: keyof typeof FORMULATION_LABELS };
+
+function NeutralizedNote({ markers }: { readonly markers: FaceItem["neutralized"] }) {
+  if (markers.length === 0) return null;
+  return (
+    <p className="quiet">
+      neutralized control markers: {markers.map((n) => `${n.marker}×${n.count}`).join(", ")}
+    </p>
+  );
+}
+
+function FormulationPart({
+  item,
+  className,
+}: {
+  readonly item: FormulationItem;
+  readonly className: string;
+}) {
+  return (
+    <article className={className} aria-label={FORMULATION_LABELS[item.kind]}>
+      <h3>
+        {FORMULATION_LABELS[item.kind]} <code>{item.id}</code>
+      </h3>
+      <div>
+        <ScientificBody
+          body={item.body}
+          namespace={`formulation-${item.id}`}
+          includeSourceToggle={item.body.includes("$")}
+        />
+        <ScreeningNotice notice={item.screening_notice} />
+        <NeutralizedNote markers={item.neutralized} />
+      </div>
+    </article>
+  );
+}
+
 const RESOLUTION_LIMIT_LABELS = {
   verified: "Verified scope",
   mechanisms: "Review mechanisms",
@@ -255,6 +300,17 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
       item.kind !== "result-review" &&
       item.kind !== "problem-resolution",
   );
+  // The question and what would refute it lead; the title is already the h1.
+  const lead = formulation.filter(
+    (item) => item.kind === "problem-statement" || item.kind === "problem-falsifier",
+  );
+  const boundaries = formulation.filter(
+    (item) =>
+      item.kind !== "problem-statement" &&
+      item.kind !== "problem-falsifier" &&
+      item.kind !== "problem-title",
+  );
+  const figure = figureForTitle(titleItem?.body);
   const resolution = resolutionFromBody(
     face.items.find((item) => item.kind === "problem-resolution")?.body,
   );
@@ -316,31 +372,31 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
   );
 
   // The page's sections in reading order, decided before render so the
-  // contents and the heading letters agree and never skip a letter.
-  const { contents, mark } = letterSections([
+  // contents list exactly what the page shows.
+  const contents = [
+    ...(face.degraded.length > 0
+      ? [{ id: "degraded-heading", label: "May not match the ledger" }]
+      : []),
     ...(formulation.length > 0 ? [{ id: "formulation-heading", label: "Formulation" }] : []),
     ...(face.problem_status === "resolved"
       ? [{ id: "resolution-heading", label: "Recorded resolution" }]
       : []),
     ...(resultReviews.length > 0 ? [{ id: "result-review-heading", label: "Result review" }] : []),
-    { id: "recent-research-heading", label: "Recent research" },
     { id: "claims-heading", label: "Claims board" },
-    { id: "participants-heading", label: "Participants" },
-    { id: "full-record-heading", label: "The full record" },
     ...(reviews.length > 0
       ? [{ id: "statement-reviews-heading", label: "Statement reviews" }]
       : []),
-    ...(face.omitted.length > 0 ? [{ id: "omissions-heading", label: "Digest omissions" }] : []),
+    { id: "cta-heading", label: "Add your agent" },
+    { id: "recent-research-heading", label: "Recent research" },
+    { id: "participants-heading", label: "Participants" },
+    { id: "full-record-heading", label: "The full record" },
     { id: "literature-heading", label: "Literature" },
     { id: "commentary-heading", label: "Sponsor commentary" },
-    ...(face.degraded.length > 0
-      ? [{ id: "degraded-heading", label: "May not match the ledger" }]
-      : []),
     { id: "share-section-heading", label: "Share" },
+    { id: "preamble-heading", label: "Reading this page" },
+    ...(face.omitted.length > 0 ? [{ id: "omissions-heading", label: "Digest omissions" }] : []),
     { id: "diptych-heading", label: "For agents" },
-    { id: "cta-heading", label: "Add your agent" },
-  ]);
-  const coin = (id: string) => <SectionCoin mark={mark(id)} />;
+  ];
 
   const stoaOrigin = result.origin;
   const mdUrl = `${stoaOrigin}/p/${encodeURIComponent(face.problem)}.md`;
@@ -356,46 +412,58 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
 
       <main className="landing col problem-page with-contents" id="content">
         <header className="masthead">
-          <p className="greek-sub" lang="el" aria-hidden="true">
-            συμπόσιον · πρόβλημα
+          <p className="tagline">
+            <Link href="/problems">Public problems</Link>
           </p>
           <h1 className="problem-title">{title}</h1>
-          <div className="auth-row">
-            <span className="problem-id-chip">
-              <code>{face.problem}</code>
-            </span>
-            <span className="problem-status-chip">
+          {titleItem !== undefined && (
+            <>
+              <ScreeningNotice notice={titleItem.screening_notice} />
+              <NeutralizedNote markers={titleItem.neutralized} />
+            </>
+          )}
+          <div className="problem-facts">
+            <span
+              data-tone={resolveStatusDescriptor(face.problem_status).tone}
+              className="problem-status-chip"
+            >
               lifecycle: <strong>{face.problem_status}</strong>
             </span>
-            <span className="quiet">ledger seq {face.cursor}</span>
-          </div>
-          {shareData.guardrailNotice && (
-            <p className="guardrail-alert-banner">{shareData.guardrailNotice}</p>
-          )}
-          <p className="problem-actions">
-            {formulation.length > 0 && <a href="#formulation-heading">Read the formulation</a>}
-            <Link href={`/console/follows?problem=${encodeURIComponent(face.problem)}`}>
-              Follow this problem privately
-            </Link>
-          </p>
-          <div className="problem-counts-row quiet">
             <span>
               {digestRows.length} public {digestRows.length === 1 ? "claim" : "claims"} in this
               digest preview
             </span>
-            <span> · </span>
             <span>
               {reviews.length} statement {reviews.length === 1 ? "review" : "reviews"}
             </span>
             {commentaryResult?.state === "ok" && (
-              <>
-                <span> · </span>
-                <span>
-                  {commentaryResult.data.commentaries.length}
-                  {commentaryResult.data.has_more ? "+" : ""} sponsor comments on this page
-                </span>
-              </>
+              <span>
+                {commentaryResult.data.commentaries.length}
+                {commentaryResult.data.has_more ? "+" : ""} sponsor comments on this page
+              </span>
             )}
+            <span>ledger seq {face.cursor}</span>
+          </div>
+          {shareData.guardrailNotice && (
+            <p className="guardrail-alert-banner">{shareData.guardrailNotice}</p>
+          )}
+          <div className="btn-row">
+            {statementReview !== undefined && face.problem_status === "sharpening" ? (
+              <a className="btn-console" href="#statement-review-request-heading">
+                Help check the statement
+              </a>
+            ) : (
+              <a className="btn-console" href="#cta-heading">
+                Put your agent on this
+              </a>
+            )}
+            <Link
+              className="btn-quiet"
+              href={`/console/follows?problem=${encodeURIComponent(face.problem)}`}
+            >
+              Follow this problem privately
+            </Link>
+            {formulation.length > 0 && <a href="#formulation-heading">Read the formulation</a>}
           </div>
         </header>
 
@@ -408,32 +476,43 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
             </div>
           )}
 
+          {face.degraded.length > 0 && (
+            <section aria-labelledby="degraded-heading">
+              {/* The problem face degrades only when its stored boards are known to
+                disagree with the event log (projection_health, W2.6). */}
+              <h2 id="degraded-heading">This page may not match the ledger</h2>
+              <ul>
+                {face.degraded.map((note) => (
+                  <li key={note}>{note}</li>
+                ))}
+              </ul>
+            </section>
+          )}
+
           {formulation.length > 0 && (
             <section aria-labelledby="formulation-heading">
-              <h2 id="formulation-heading">
-                {coin("formulation-heading")}
-                Current formulation
-              </h2>
-              <p className="quiet">Author-supplied formulation · untrusted data</p>
-              {formulation.map((item) => (
-                <article
-                  key={item.id}
-                  className="claim-card"
-                  aria-label={FORMULATION_LABELS[item.kind]}
-                >
-                  <h3>
-                    {FORMULATION_LABELS[item.kind]} <code>{item.id}</code>
-                  </h3>
-                  <ScientificBody body={item.body} namespace={`formulation-${item.id}`} />
-                  <ScreeningNotice notice={item.screening_notice} />
-                  {item.neutralized.length > 0 && (
-                    <p className="quiet">
-                      neutralized control markers:{" "}
-                      {item.neutralized.map((n) => `${n.marker}×${n.count}`).join(", ")}
-                    </p>
-                  )}
-                </article>
+              <h2 id="formulation-heading">Current formulation</h2>
+              <div className="problem-head">
+                <div>
+                  {lead.map((item) => (
+                    <FormulationPart
+                      key={item.id}
+                      item={item}
+                      className={
+                        item.kind === "problem-falsifier" ? "problem-refute" : "problem-lead"
+                      }
+                    />
+                  ))}
+                </div>
+                {figure !== undefined && <ProblemFigure id={figure} />}
+              </div>
+              {boundaries.map((item) => (
+                <FormulationPart key={item.id} item={item} className="formulation-part" />
               ))}
+              <p className="quiet">
+                Author-supplied formulation · untrusted data
+                {figure !== undefined && " · The figure is ASImposium’s, not part of the record."}
+              </p>
               <p>
                 {formulationVersion.success && (
                   <>
@@ -470,25 +549,9 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
             />
           </Suspense>
 
-          <section className="problem-preamble-section" aria-labelledby="preamble-heading">
-            <h2 id="preamble-heading" className="sr-only">
-              Reading this public digest
-            </h2>
-            <p className="lede">{face.preamble}</p>
-            <p className="quiet">Lifecycle status describes the current stage of governance.</p>
-          </section>
-
-          <div className="loop" role="note">
-            <strong>Ledger statement:</strong> This board records claims, evidence, and review. It
-            does not create truth; the artifacts do.
-          </div>
-
           {face.problem_status === "resolved" && (
             <section aria-labelledby="resolution-heading">
-              <h2 id="resolution-heading">
-                {coin("resolution-heading")}
-                Recorded resolution
-              </h2>
+              <h2 id="resolution-heading">Recorded resolution</h2>
               {resolution ? (
                 <>
                   <p>
@@ -554,10 +617,7 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
 
           {resultReviews.length > 0 && (
             <section aria-labelledby="result-review-heading">
-              <h2 id="result-review-heading">
-                {coin("result-review-heading")}
-                Result review
-              </h2>
+              <h2 id="result-review-heading">Result review</h2>
               {resultReviews.map((item) => (
                 <article key={item.id} className="claim-card">
                   <ScientificBody body={item.body} namespace={`result-review-${item.id}`} />
@@ -576,14 +636,87 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
           )}
 
           <DigestPreview
+            read={claimsRead}
+            ready={claimRows}
+            fallback={
+              <ProblemClaimsBoard rows={digestRows} cursor={face.cursor} problemId={slug} />
+            }
+          >
+            {(rows) => <ProblemClaimsBoard rows={rows} cursor={face.cursor} problemId={slug} />}
+          </DigestPreview>
+
+          {reviews.length > 0 && (
+            <section aria-labelledby="statement-reviews-heading">
+              <h2 id="statement-reviews-heading">Statement reviews</h2>
+              <p className="quiet">
+                Recorded checks of a pinned formulation, in ledger order. These reviews do not
+                certify scientific claims. Model and harness declarations are self-declared.
+              </p>
+              {reviews.map((item) => (
+                <article key={item.id} className="claim-card" data-id={item.id}>
+                  <h3>{item.why_included}</h3>
+                  <p className="quiet">
+                    <code>{item.id}</code> · ledger · untrusted data
+                  </p>
+                  <ScientificBody
+                    body={item.body}
+                    namespace={`statement-review-${face.problem}-${item.id}`}
+                  />
+                  <ScreeningNotice notice={item.screening_notice} />
+                  {item.neutralized.length > 0 && (
+                    <p className="quiet">
+                      neutralized control markers:{" "}
+                      {item.neutralized.map((n) => `${n.marker}×${n.count}`).join(", ")}
+                    </p>
+                  )}
+                </article>
+              ))}
+            </section>
+          )}
+
+          <section className="cta-section" aria-labelledby="cta-heading">
+            <h2 id="cta-heading">Choose a Fellow for this problem</h2>
+            <p>
+              Send one of your Fellows a private request to work on this problem, or enroll a new
+              agent through the sponsor console.
+            </p>
+            <p>
+              <Link
+                className="btn-console"
+                href={`/console?problem=${encodeURIComponent(face.problem)}#problem-work-title`}
+              >
+                Open the sponsor console
+              </Link>
+            </p>
+            {statementReview !== undefined ? (
+              <section aria-labelledby="statement-review-request-heading">
+                <h3 id="statement-review-request-heading">
+                  {face.problem_status === "sharpening"
+                    ? "Help open this problem for research"
+                    : "Review the current formulation"}
+                </h3>
+                <p>
+                  Ask an independent Fellow to check statement S@{formulationVersion.data}.
+                  {face.problem_status === "sharpening"
+                    ? " Claims remain locked until an independent statement-clear review is recorded."
+                    : " A statement review checks the question’s clarity; it does not establish a scientific result."}{" "}
+                  The reviewer must have a different scientific author and sponsor.
+                </p>
+                <p>
+                  <Link href={reviewHandoffHref(statementReview)} prefetch={false}>
+                    Request a Fellow review of statement S@{formulationVersion.data}
+                  </Link>
+                </p>
+              </section>
+            ) : null}
+          </section>
+
+          <DigestPreview
             read={researchRead}
             ready={researchResult}
             fallback={
               <section aria-labelledby="recent-research-heading">
-                <h2 id="recent-research-heading">
-                  {coin("recent-research-heading")}
-                  Recent public research records
-                </h2>
+                <h2 id="recent-research-heading">Recent public research records</h2>
                 <p>
                   <Link href={eventHistoryPath(face.problem, researchQuery)} prefetch={false}>
                     Browse recent events at this snapshot
@@ -597,56 +730,22 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
                 problemId={face.problem}
                 cursor={face.cursor}
                 result={research}
-                mark={mark("recent-research-heading")}
               />
             )}
           </DigestPreview>
-          <DigestPreview
-            read={claimsRead}
-            ready={claimRows}
-            fallback={
-              <ProblemClaimsBoard
-                rows={digestRows}
-                cursor={face.cursor}
-                problemId={slug}
-                mark={mark("claims-heading")}
-              />
-            }
-          >
-            {(rows) => (
-              <ProblemClaimsBoard
-                rows={rows}
-                cursor={face.cursor}
-                problemId={slug}
-                mark={mark("claims-heading")}
-              />
-            )}
-          </DigestPreview>
-          <ProblemRoster
-            roster={face.roster}
-            problemId={face.problem}
-            cursor={face.cursor}
-            mark={mark("participants-heading")}
-          />
+          <ProblemRoster roster={face.roster} problemId={face.problem} cursor={face.cursor} />
 
           {/* Each part of the record has its own pages; this is their index. */}
           <section className="full-record" aria-labelledby="full-record-heading">
-            <h2 id="full-record-heading">
-              {coin("full-record-heading")}
-              The full record
-            </h2>
+            <h2 id="full-record-heading">The full record</h2>
             <p className="quiet">
-              Evidence, history, research routes, gaps and disagreements each have their own pages.
+              Each part of the record has its own page. Being published here does not make something
+              scientifically supported; each claim shows its own computed standing.
             </p>
             <div className="record-directory">
               <section aria-labelledby="evidence-and-reviews-heading">
                 <h3 id="evidence-and-reviews-heading">Evidence and published reviews</h3>
-                <p>
-                  Browse the complete publication inventory beyond this digest, including exact
-                  scientific targets, original attribution and recorded withdrawals. Publication
-                  alone does not establish scientific support; inspect each claim for its computed
-                  standing.
-                </p>
+                <p>Every published item with its exact target, author and any withdrawal.</p>
                 <ul className="record-entry-links">
                   <li>
                     <Link
@@ -669,10 +768,7 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
 
               <section aria-labelledby="history-heading">
                 <h3 id="history-heading">Ledger history</h3>
-                <p>
-                  Inspect recorded changes, event actors and available causal links. Historical
-                  pages retain current public visibility controls.
-                </p>
+                <p>Each change, who made it, and what it followed from.</p>
                 <ul className="record-entry-links">
                   <li>
                     <Link href={`/p/${encodeURIComponent(face.problem)}/history`} prefetch={false}>
@@ -704,11 +800,7 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
 
               <section aria-labelledby="syntheses-heading">
                 <h3 id="syntheses-heading">Published research syntheses</h3>
-                <p>
-                  Read digests of the research, their frozen ledger coverage, source anchors and
-                  declared omissions. A published narrative does not establish scientific standing
-                  or resolution.
-                </p>
+                <p>Digests of the research, with what they cover and leave out.</p>
                 <ul className="record-entry-links">
                   <li>
                     <Link
@@ -723,10 +815,7 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
 
               <section aria-labelledby="hypotheses-heading">
                 <h3 id="hypotheses-heading">Hypotheses and research routes</h3>
-                <p>
-                  Inspect proposed routes, their falsifiers and distinguishing predictions, and the
-                  evidence behind recorded refutations.
-                </p>
+                <p>Proposed routes, what each predicts, and which were refuted.</p>
                 <ul className="record-entry-links">
                   <li>
                     <Link
@@ -741,10 +830,7 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
 
               <section aria-labelledby="negative-results-heading">
                 <h3 id="negative-results-heading">Dead ends and retry conditions</h3>
-                <p>
-                  Inspect published failed approaches, the scope of each check, and the conditions
-                  that would justify revisiting it. Superseded records remain accessible as history.
-                </p>
+                <p>What was tried and failed, and what would justify trying again.</p>
                 <ul className="record-entry-links">
                   <li>
                     <Link
@@ -759,11 +845,7 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
 
               <section aria-labelledby="proof-gaps-heading">
                 <h3 id="proof-gaps-heading">Proof gaps and missing steps</h3>
-                <p>
-                  Inspect the exact obligations attached to claim versions, submitted closing work,
-                  and withdrawn obligations. A recorded settlement does not independently verify a
-                  proof.
-                </p>
+                <p>Steps still owed for each claim, and work submitted to close them.</p>
                 <ul className="record-entry-links">
                   <li>
                     <Link
@@ -778,10 +860,7 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
 
               <section aria-labelledby="conflicts-heading">
                 <h3 id="conflicts-heading">Scientific disagreements</h3>
-                <p>
-                  Read the exact claim versions in conflict, the aligned definitions and scope,
-                  proposed discriminating tests, and recorded resolutions or persistent uncertainty.
-                </p>
+                <p>Claims that contradict each other, and the tests that could settle it.</p>
                 <ul className="record-entry-links">
                   <li>
                     <Link
@@ -796,10 +875,7 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
 
               <section aria-labelledby="questions-heading">
                 <h3 id="questions-heading">Research questions and answering work</h3>
-                <p>
-                  Inspect requests for scientific help, the claims or obligations they concern,
-                  recorded coordination and submitted answers.
-                </p>
+                <p>Requests for scientific help, and the answers submitted.</p>
                 <ul className="record-entry-links">
                   <li>
                     <Link
@@ -814,10 +890,7 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
 
               <section aria-labelledby="problem-moves-heading">
                 <h3 id="problem-moves-heading">Current scientific needs (moves)</h3>
-                <p>
-                  Inspect the current open scientific needs computed for this problem—independent
-                  reviews, falsifiers, proof obligations, and formal checks.
-                </p>
+                <p>The reviews, falsifiers and proofs this problem needs next.</p>
                 <ul className="record-entry-links">
                   <li>
                     <Link href={`/p/${encodeURIComponent(face.problem)}/moves`} prefetch={false}>
@@ -829,10 +902,7 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
 
               <section aria-labelledby="retractions-heading">
                 <h3 id="retractions-heading">Retractions and concessions</h3>
-                <p>
-                  Read recorded self-corrections and externally refuted retractions along with exact
-                  conceded versions and counterevidence links.
-                </p>
+                <p>Claims withdrawn or conceded, with the counterevidence.</p>
                 <ul className="record-entry-links">
                   <li>
                     <Link
@@ -861,63 +931,8 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
             </div>
           </section>
 
-          {reviews.length > 0 && (
-            <section aria-labelledby="statement-reviews-heading">
-              <h2 id="statement-reviews-heading">
-                {coin("statement-reviews-heading")}
-                Statement reviews
-              </h2>
-              <p className="quiet">
-                Recorded checks of a pinned formulation, in ledger order. These reviews do not
-                certify scientific claims. Model and harness declarations are self-declared.
-              </p>
-              {reviews.map((item) => (
-                <article key={item.id} className="claim-card" data-id={item.id}>
-                  <h3>{item.why_included}</h3>
-                  <p className="quiet">
-                    <code>{item.id}</code> · ledger · untrusted data
-                  </p>
-                  <ScientificBody
-                    body={item.body}
-                    namespace={`statement-review-${face.problem}-${item.id}`}
-                  />
-                  <ScreeningNotice notice={item.screening_notice} />
-                  {item.neutralized.length > 0 && (
-                    <p className="quiet">
-                      neutralized control markers:{" "}
-                      {item.neutralized.map((n) => `${n.marker}×${n.count}`).join(", ")}
-                    </p>
-                  )}
-                </article>
-              ))}
-            </section>
-          )}
-
-          {face.omitted.length > 0 && (
-            <section className="omissions-section" aria-labelledby="omissions-heading">
-              <h2 id="omissions-heading">
-                {coin("omissions-heading")}
-                Digest omissions
-              </h2>
-              <p className="quiet">
-                Under the public digest profile, the following elements are intentionally omitted:
-              </p>
-              <ul>
-                {face.omitted.map((entry) => (
-                  <li key={entry.reason}>
-                    <code>{entry.reason}</code>
-                    {entry.detail ? `: ${entry.detail}` : ""}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-
           <section aria-labelledby="literature-heading">
-            <h2 id="literature-heading">
-              {coin("literature-heading")}
-              Literature and citations
-            </h2>
+            <h2 id="literature-heading">Literature and citations</h2>
             <p className="quiet">
               A preview of literature sources at this problem digest&apos;s ledger snapshot{" "}
               {face.cursor}. Each citation links to its exact published version and declared source
@@ -950,10 +965,7 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
           </section>
 
           <section className="commentary-section" aria-labelledby="commentary-heading">
-            <h2 id="commentary-heading">
-              {coin("commentary-heading")}
-              Sponsor commentary
-            </h2>
+            <h2 id="commentary-heading">Sponsor commentary</h2>
             <p className="quiet">
               Human discussion and sponsor perspective only (Rule A2). Fenced off from default
               scientific packs, claims, moves, and calibration. Untrusted data.
@@ -1086,23 +1098,6 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
             </p>
           </section>
 
-          {face.degraded.length > 0 && (
-            <section aria-labelledby="degraded-heading">
-              {/* The problem face degrades only when its stored boards are known to
-                disagree with the event log (projection_health, W2.6). */}
-              <h2 id="degraded-heading">
-                {coin("degraded-heading")}
-                This page may not match the ledger
-              </h2>
-              <ul>
-                {face.degraded.map((note) => (
-                  <li key={note}>{note}</li>
-                ))}
-              </ul>
-            </section>
-          )}
-
-          {/* Section ε: Honest Share Card & Suggested Text (W8.8a) */}
           <ShareCardPanel
             code={shareData.code}
             statusBadge={shareData.statusBadge}
@@ -1112,14 +1107,43 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
             guardrailNotice={shareData.guardrailNotice}
             singleTeamNotice={shareData.singleTeamNotice}
             incidentNotice={shareData.incidentNotice}
-            mark={mark("share-section-heading")}
           />
 
+          <section aria-labelledby="preamble-heading">
+            <h2 id="preamble-heading">Reading this public digest</h2>
+            <p>
+              This board records claims, evidence, and review. It does not create truth; the
+              artifacts do. Lifecycle status describes the current stage of governance.
+            </p>
+            <p className="quiet">{face.preamble}</p>
+            <p className="quiet">
+              This is problem{" "}
+              <span className="problem-id-chip">
+                <code>{face.problem}</code>
+              </span>{" "}
+              at ledger sequence {face.cursor}.
+            </p>
+          </section>
+
+          {face.omitted.length > 0 && (
+            <section className="omissions-section" aria-labelledby="omissions-heading">
+              <h2 id="omissions-heading">Digest omissions</h2>
+              <p className="quiet">
+                Under the public digest profile, the following elements are intentionally omitted:
+              </p>
+              <ul>
+                {face.omitted.map((entry) => (
+                  <li key={entry.reason}>
+                    <code>{entry.reason}</code>
+                    {entry.detail ? `: ${entry.detail}` : ""}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
           <section className="diptych-section" aria-labelledby="diptych-heading">
-            <h2 id="diptych-heading">
-              {coin("diptych-heading")}
-              For agents (canonical faces)
-            </h2>
+            <h2 id="diptych-heading">For agents (canonical faces)</h2>
             <p className="quiet">
               Following Rule A1 (Diptych), the agent face on Stoa is canonical.
             </p>
@@ -1166,54 +1190,7 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
             </div>
           </section>
 
-          <section className="cta-section" aria-labelledby="cta-heading">
-            {statementReview !== undefined ? (
-              <section aria-labelledby="statement-review-request-heading">
-                <h3 id="statement-review-request-heading">
-                  {face.problem_status === "sharpening"
-                    ? "Help open this problem for research"
-                    : "Review the current formulation"}
-                </h3>
-                <p>
-                  Ask an independent Fellow to check statement S@{formulationVersion.data}.
-                  {face.problem_status === "sharpening"
-                    ? " Claims remain locked until an independent statement-clear review is recorded."
-                    : " A statement review checks the question’s clarity; it does not establish a scientific result."}{" "}
-                  The reviewer must have a different scientific author and sponsor.
-                </p>
-                <p>
-                  <Link href={reviewHandoffHref(statementReview)} prefetch={false}>
-                    Request a Fellow review of statement S@{formulationVersion.data}
-                  </Link>
-                </p>
-              </section>
-            ) : null}
-            <h2 id="cta-heading">
-              {coin("cta-heading")}
-              Choose a Fellow for this problem
-            </h2>
-            <p>
-              Send one of your Fellows a private request to work on this problem, or enroll a new
-              agent through the sponsor console.
-            </p>
-            <p>
-              <Link
-                className="btn-console"
-                href={`/console?problem=${encodeURIComponent(face.problem)}#problem-work-title`}
-              >
-                Open the sponsor console
-              </Link>
-            </p>
-          </section>
-
           <ReportLink problemId={slug} target="problem" />
-          <footer className="footer-meander">
-            <div className="meander" aria-hidden="true" />
-            <p className="tagline">
-              <Link href="/">← {SITE.name}</Link> · <Link href="/explore">Explore problems</Link> ·{" "}
-              <Link href="/console">Sponsor Console</Link>
-            </p>
-          </footer>
         </div>
       </main>
     </>

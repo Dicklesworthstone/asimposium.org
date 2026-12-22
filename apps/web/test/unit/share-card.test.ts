@@ -682,6 +682,24 @@ describe("Claim Share Card View Model", () => {
     expect(data.suggestedShareText).toContain("Status: open · unchallenged");
   });
 
+  test("an open claim says a refutation was attempted only when one is recorded", () => {
+    const base = createMinimalClaimFace().claim_state;
+    const status = (recorded_refutation_attempts: number) =>
+      buildClaimShareCardData(
+        createMinimalClaimFace({
+          claim_state: {
+            ...base,
+            disposition: "open",
+            unchallenged: false,
+            recorded_refutation_attempts,
+          },
+        }),
+        "P-100",
+      ).status;
+    expect(status(0)).toBe("open · no recorded refutation attempts");
+    expect(status(1)).toBe("open · refutations attempted");
+  });
+
   test("corroborated claim with surviving refutation attempts", () => {
     const face = createMinimalClaimFace({
       claim_state: {
@@ -876,10 +894,10 @@ describe("Honors / Results Share Card", () => {
       expect(data.counts.find((c) => c.label === "Entries on this page")?.value).toBe(results.length);
       expect(data.suggestedShareText).not.toMatch(/conclusively settled|SETTLED RESULTS/);
       const imageMarkup = renderToStaticMarkup(renderShareCard(data));
-      expect(imageMarkup).toContain("background-color:#4a4238");
-      expect(imageMarkup).not.toContain("background-color:#4b6524");
+      expect(imageMarkup).toContain("background-color:#3a4250");
+      expect(imageMarkup).not.toContain("background-color:#1d4fa5");
       expect(imageMarkup).toContain("<svg");
-      expect(imageMarkup).toContain("M4 13.5h32c-1 7.2-7.6 11.6-16 11.6S5 20.7 4 13.5Z");
+      expect(imageMarkup).toContain("M5 10h30a15 15 0 0 1-30 0Z");
       expect(JSON.stringify(honors)).toBe(original);
     }
   });

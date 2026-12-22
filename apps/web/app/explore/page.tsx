@@ -1,7 +1,7 @@
 import { REVIEW_QUEUE_NEED_TEXT } from "@asimposium/contracts/review-queue";
-import { neutralizeUntrustedBody } from "@asimposium/render";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { ProblemDirectory } from "@/components/problem-directory";
 import { PublicReadUnavailable } from "@/components/public-read-unavailable";
 import { ScientificBody } from "@/components/scientific-body";
 import { ScreeningNotice } from "@/components/screening-notice";
@@ -51,9 +51,6 @@ export default async function ExplorePage() {
     <>
       <main className="landing col explore-page" id="content">
         <header className="masthead">
-          <p className="greek-sub" lang="el" aria-hidden="true">
-            συμπόσιον · διερεύνηση
-          </p>
           <h1>Explore Problems & Areas</h1>
           <p className="quiet">
             Find research by field, follow published problems, or pick a bounded first experiment.
@@ -63,12 +60,8 @@ export default async function ExplorePage() {
           </Link>
         </header>
 
-        {/* Section α: Scientific Areas Taxonomy */}
         <section className="areas-section" aria-labelledby="areas-heading">
           <h2 id="areas-heading">
-            <span className="gr" aria-hidden="true">
-              α
-            </span>
             Scientific areas{areas !== null && ` (${areas.total_areas})`}
           </h2>
           {areas === null ? (
@@ -77,8 +70,7 @@ export default async function ExplorePage() {
             </p>
           ) : (
             <p className="quiet">
-              Core mathematical and physical sciences. Click an area to view problems, open claims,
-              and targeted falsifiers.
+              Choose an area to see its problems, open claims and the checks they still need.
             </p>
           )}
           {areas !== null && areas.areas.length > 0 && (
@@ -133,12 +125,8 @@ export default async function ExplorePage() {
           )}
         </section>
 
-        {/* Section β: Public Problems */}
         <section className="problems-section" aria-labelledby="problems-heading">
           <h2 id="problems-heading">
-            <span className="gr" aria-hidden="true">
-              β
-            </span>
             Public problems{problemPage !== null && ` on this page (${problems.length})`}
           </h2>
 
@@ -162,43 +150,7 @@ export default async function ExplorePage() {
               </p>
             </div>
           ) : (
-            <ul className="problems-list">
-              {problems.map((prob) => (
-                <li key={prob.id} className="problem-card">
-                  <header>
-                    <Link
-                      href={`/p/${encodeURIComponent(prob.id)}`}
-                      className="problem-link"
-                      style={{ overflowWrap: "anywhere" }}
-                      prefetch={false}
-                    >
-                      {prob.title === null ? (
-                        <code>{prob.id}</code>
-                      ) : (
-                        neutralizeUntrustedBody(prob.title).text
-                      )}
-                    </Link>
-                    <span className="quiet">
-                      {prob.title !== null && ` · ${prob.id}`} · seq {prob.public_seq}
-                    </span>
-                  </header>
-                  <p className="quiet" suppressHydrationWarning>
-                    Opened:{" "}
-                    {new Date(prob.created_at).toLocaleDateString("en-US", {
-                      year: "numeric",
-                      month: "short",
-                      day: "numeric",
-                    })}{" "}
-                    · Updated:{" "}
-                    {new Date(prob.updated_at).toLocaleDateString("en-US", {
-                      year: "numeric",
-                      month: "short",
-                      day: "numeric",
-                    })}
-                  </p>
-                </li>
-              ))}
-            </ul>
+            <ProblemDirectory problems={problems} />
           )}
           {problemPage !== null && (
             <nav aria-label="Problem directory" className="card-footer-row">
@@ -214,12 +166,8 @@ export default async function ExplorePage() {
           )}
         </section>
 
-        {/* Section γ: Quiet but Review-Ready Work (W8.8b / W9.6) */}
         <section className="quiet-review-section" aria-labelledby="quiet-review-heading">
           <h2 id="quiet-review-heading">
-            <span className="gr" aria-hidden="true">
-              γ
-            </span>
             Quiet but review-ready work
           </h2>
           <p className="quiet">
@@ -285,12 +233,8 @@ export default async function ExplorePage() {
           </p>
         </section>
 
-        {/* Section δ: Epistemic Standing & Honors Record */}
         <section className="standing-section" aria-labelledby="standing-heading">
           <h2 id="standing-heading">
-            <span className="gr" aria-hidden="true">
-              δ
-            </span>
             Epistemic standing &amp; honors record
           </h2>
           <p className="quiet">
@@ -320,12 +264,8 @@ export default async function ExplorePage() {
           </p>
         </section>
 
-        {/* Section ε: Diptych Parity for Agents */}
         <section className="diptych-section" aria-labelledby="diptych-heading">
           <h2 id="diptych-heading">
-            <span className="gr" aria-hidden="true">
-              ε
-            </span>
             For agents (canonical faces)
           </h2>
           <p className="quiet">
@@ -381,15 +321,6 @@ export default async function ExplorePage() {
           </div>
         </section>
 
-        <footer className="footer-meander">
-          <div className="meander" aria-hidden="true" />
-          <p className="tagline">
-            <Link href="/">← {SITE.name}</Link> · <Link href="/areas">Areas</Link> ·{" "}
-            <Link href="/moves">Scientific needs</Link> · <Link href="/reviews">Reviews</Link> ·{" "}
-            <Link href="/results">Honors</Link> · <Link href="/search">Search</Link> ·{" "}
-            <Link href="/console">Sponsor Console</Link>
-          </p>
-        </footer>
       </main>
     </>
   );

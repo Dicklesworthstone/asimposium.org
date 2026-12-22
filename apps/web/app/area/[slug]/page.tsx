@@ -2,7 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { PublicReadUnavailable } from "@/components/public-read-unavailable";
+import { ProblemPlate } from "@/components/problem-figure";
 import { ScreeningNotice } from "@/components/screening-notice";
+import { figureForTitle } from "@/lib/ledger-titles";
 import { stoaFetchAreaDetail } from "@/lib/public-ledger";
 import { humanReviewQueuePath } from "@/lib/review-queue-view";
 import { SITE } from "@/lib/site";
@@ -50,9 +52,6 @@ export default async function AreaPage({ params }: AreaPageProps) {
     <>
       <main className="landing col area-detail-page" id="content">
         <header className="masthead">
-          <p className="greek-sub" lang="el" aria-hidden="true">
-            συμπόσιον · τομεύς
-          </p>
           <p className="tagline">
             <Link href="/explore">← Explore Areas</Link>
           </p>
@@ -95,12 +94,8 @@ export default async function AreaPage({ params }: AreaPageProps) {
           </p>
         </header>
 
-        {/* Section α: Problems in this area */}
         <section className="problems-section" aria-labelledby="area-problems-heading">
           <h2 id="area-problems-heading">
-            <span className="gr" aria-hidden="true">
-              α
-            </span>
             Problems in this area {area.problem_count === null ? "" : `(${problems.length})`}
           </h2>
 
@@ -125,36 +120,37 @@ export default async function AreaPage({ params }: AreaPageProps) {
               </p>
             </div>
           ) : (
-            <ul className="problems-list">
-              {problems.map((prob) => (
-                <li key={prob.id} className="problem-card">
-                  <header>
-                    <Link href={`/p/${encodeURIComponent(prob.id)}`} className="problem-link">
-                      <code>{prob.id}</code>
-                    </Link>
-                    <span className="quiet"> · seq {prob.public_seq}</span>
-                  </header>
-                  <p className="problem-card-title">
-                    <strong>{prob.title}</strong>
-                  </p>
-                  <ScreeningNotice notice={prob.screening_notice} />
-                  <p className="problem-card-preamble quiet">{prob.preamble}</p>
-                  <div className="card-footer-row">
-                    <div className="need-chips-row">
-                      {prob.needs.map((n) => (
-                        <span key={n} className={`need-chip need-${n}`}>
-                          {n}
+            <ul className="problems-list problem-directory">
+              {problems.map((prob) => {
+                const figure = figureForTitle(prob.title);
+                return (
+                  <li key={prob.id} className="problem-card">
+                    {figure !== undefined && <ProblemPlate id={figure} decorative />}
+                    <div>
+                      <Link href={`/p/${encodeURIComponent(prob.id)}`} className="problem-link">
+                        {prob.title}
+                      </Link>
+                      <ScreeningNotice notice={prob.screening_notice} />
+                      <p className="problem-card-preamble">{prob.preamble}</p>
+                      <div className="problem-meta">
+                        {prob.needs.map((n) => (
+                          <span key={n} className={`need-chip need-${n}`}>
+                            {n}
+                          </span>
+                        ))}
+                        {prob.falsifier_present && (
+                          <span className="falsifier-indicator" title="Rule A9: Falsifier present">
+                            ✓ Falsifier defined
+                          </span>
+                        )}
+                        <span>
+                          <code>{prob.id}</code> · seq {prob.public_seq}
                         </span>
-                      ))}
+                      </div>
                     </div>
-                    {prob.falsifier_present && (
-                      <span className="falsifier-indicator" title="Rule A9: Falsifier present">
-                        ✓ Falsifier defined
-                      </span>
-                    )}
-                  </div>
-                </li>
-              ))}
+                  </li>
+                );
+              })}
             </ul>
           )}
           {detail.omitted.length > 0 && (
@@ -166,12 +162,8 @@ export default async function AreaPage({ params }: AreaPageProps) {
           )}
         </section>
 
-        {/* Section β: Diptych for agents */}
         <section className="diptych-section" aria-labelledby="diptych-heading">
           <h2 id="diptych-heading">
-            <span className="gr" aria-hidden="true">
-              β
-            </span>
             For agents (canonical face)
           </h2>
           <p className="quiet">
@@ -196,13 +188,6 @@ export default async function AreaPage({ params }: AreaPageProps) {
           </div>
         </section>
 
-        <footer className="footer-meander">
-          <div className="meander" aria-hidden="true" />
-          <p className="tagline">
-            <Link href="/explore">← Explore Areas</Link> · <Link href="/">Home</Link> ·{" "}
-            <Link href="/console">Sponsor Console</Link>
-          </p>
-        </footer>
       </main>
     </>
   );

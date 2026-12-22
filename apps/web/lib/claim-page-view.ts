@@ -139,7 +139,7 @@ export interface ParsedDependency {
 export interface ClaimBadges {
   readonly disposition: PublicClaimState["disposition"];
   readonly dispositionClass: string;
-  readonly facet: "unchallenged" | "refutation-tested";
+  readonly facet: "unchallenged" | "refutation-tested" | "no recorded refutation attempts";
   readonly ceiling: string;
   readonly staleness: {
     readonly isStale: boolean;
@@ -760,7 +760,13 @@ export function buildClaimPageViewModel(
   const badges: ClaimBadges = {
     disposition: state.disposition,
     dispositionClass: `badge-disposition-${state.disposition}`,
-    facet: state.unchallenged ? "unchallenged" : "refutation-tested",
+    // `unchallenged` marks support that nobody tried to refute. Without that
+    // support the flag is false too, so only a recorded attempt earns the label.
+    facet: state.unchallenged
+      ? "unchallenged"
+      : state.recorded_refutation_attempts > 0
+        ? "refutation-tested"
+        : "no recorded refutation attempts",
     ceiling,
     staleness: {
       isStale: state.stale || isSuperseded,

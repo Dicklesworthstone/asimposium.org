@@ -50,17 +50,57 @@ function contrastRatio(hex1: string, hex2: string): number {
   return (brightest + 0.05) / (darkest + 0.05);
 }
 
+/** The value globals.css actually ships, so a palette change is measured here. */
+function token(name: string): { light: string; dark: string } {
+  const css = readFileSync(join(PACKAGE_ROOT, "app/globals.css"), "utf8");
+  const [, light, dark] =
+    new RegExp(`${name}: light-dark\\((#[0-9a-f]{6}), (#[0-9a-f]{6})\\);`).exec(css) ?? [];
+  if (light === undefined || dark === undefined) throw new Error(`No token ${name}`);
+  return { light, dark };
+}
+
 describe("W8.1 Agora Shell: Design Tokens & Palette (Fable §8.3)", () => {
   test("light palette satisfies WCAG 2.2 AA (and AAA) contrast ratio (>= 7:1)", () => {
-    // Light: ink #1f1b16 against paper #f7f2e8
-    const ratio = contrastRatio("#1f1b16", "#f7f2e8");
+    const ratio = contrastRatio(token("--color-ink").light, token("--color-paper").light);
     expect(ratio).toBeGreaterThanOrEqual(7.0);
   });
 
   test("dark palette satisfies WCAG 2.2 AA (and AAA) contrast ratio (>= 7:1)", () => {
-    // Dark: ink #e9e1d2 against paper #14110e
-    const ratio = contrastRatio("#e9e1d2", "#14110e");
+    const ratio = contrastRatio(token("--color-ink").dark, token("--color-paper").dark);
     expect(ratio).toBeGreaterThanOrEqual(7.0);
+  });
+
+  test("every text color clears 4.5:1 on each surface it is set on, in both schemes", () => {
+    const pairs: [string, string][] = [
+      ["--color-accent", "--tint-blue"],
+      ["--color-caution", "--tint-yellow"],
+      ["--color-danger", "--tint-red"],
+      ["--on-accent", "--color-accent"],
+      ["--color-ink", "--tint-yellow"],
+      ["--color-muted", "--tint-yellow"],
+      ["--color-ink", "--tint-red"],
+    ];
+    for (const text of ["ink", "ink2", "muted", "accent", "danger", "caution"]) {
+      for (const surface of ["paper", "card", "sunk"]) {
+        pairs.push([`--color-${text}`, `--color-${surface}`]);
+      }
+    }
+    const failures = pairs.flatMap(([text, surface]) =>
+      (["light", "dark"] as const).flatMap((scheme) => {
+        const ratio = contrastRatio(token(text)[scheme], token(surface)[scheme]);
+        return ratio >= 4.5 ? [] : [`${text} on ${surface}, ${scheme}: ${ratio.toFixed(2)}`];
+      }),
+    );
+    expect(failures).toEqual([]);
+  });
+
+  test("form-field borders clear 3:1 against the surfaces fields sit on", () => {
+    for (const surface of ["--color-paper", "--color-sunk"]) {
+      for (const scheme of ["light", "dark"] as const) {
+        const ratio = contrastRatio(token("--color-field")[scheme], token(surface)[scheme]);
+        expect(ratio).toBeGreaterThanOrEqual(3);
+      }
+    }
   });
 
   test("globals.css defines reduced-motion and forced-colors rules", () => {
@@ -416,6 +456,7 @@ describe("W8.1 Agora Shell: Accessible Graph Table & Math Presentation (WCAG 2.2
       "app/global-error.tsx",
       "app/theme-toggle.tsx",
       "components/site-chrome.tsx",
+      "components/site-nav.tsx",
     ]);
     const perPageChrome = /className="skip"|>\s*Skip to (main )?content|<ThemeToggle\b|theme-toggle-row/;
     const root = join(import.meta.dir, "../..");

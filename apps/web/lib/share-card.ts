@@ -507,7 +507,9 @@ export function buildClaimShareCardData(
         statusBadge = face.claim_state.unchallenged ? "OPEN · UNCHALLENGED" : "OPEN";
         statusText = face.claim_state.unchallenged
           ? "open · unchallenged (no refutations attempted)"
-          : "open · refutations attempted";
+          : face.claim_state.recorded_refutation_attempts > 0
+            ? "open · refutations attempted"
+            : "open · no recorded refutation attempts";
         break;
       case "corroborated":
         statusKind = "corroborated";
