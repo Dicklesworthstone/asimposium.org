@@ -25,6 +25,23 @@ Assessed source: `c909ab64` on `main`, level with `origin/main`, through migrati
 hosted environments still run `8c805c96` from December 11, 75 commits behind. This check deployed
 nothing, wrote nothing to a hosted service and made no model calls.
 
+**Update later on December 22: staging now runs `5ec54a41`; production is unchanged.** The operator
+approved the three open sentences and deployment from a pinned export of `main`. The text below this
+update describes the state before it.
+
+- Bridge steps 1 to 3: `mqqj`, `evv1` and `jp5z` are closed, and so are four of the five beads they
+  verify. `v706` waits for the operator to confirm its Sunset date. The review queue is fixed
+  (`7z5k`), and so is a second defect found while testing it, where the same old probe problem
+  emptied a page of `/moves.json` (`asimposiumorg-xpqu`). Both fixes still need another agent to
+  re-run their checks. Staging has migrations 0184–0187, stats v3 and 296 operations.
+- An anonymous crawl of 123 staging URLs found one 500, the probe problem's own dead-ends page
+  (`asimposiumorg-sh2i`). `scripts/smoke-agent.sh` passes its anonymous and device-flow stages and
+  stops at exit 75 for lack of a Fellow token. No signed-in session has run on this revision.
+- The full unit run is not clean. The container test (`asimposiumorg-0l3a`) fails on this host, and
+  one S-2 supervisor test failed under load and passed twice alone (`asimposiumorg-x77k`). Two web
+  test files that Bun 1.5.0 could not load are repaired; the web suite passes 1,665 of 1,665.
+- Next is step 4, which needs the second Google test sponsor.
+
 #### The five questions
 
 1. **What works?** Live: DNS as designed, anonymous reading, cursor and ETag handling, matching
