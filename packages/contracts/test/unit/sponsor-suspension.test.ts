@@ -9,6 +9,7 @@ import {
   AdminSponsorSuspensionRequestSchema,
   AdminSponsorSuspensionStateSchema,
   generateSponsorSuspensionsSchema,
+  SPONSOR_REINSTATEMENT_GROUNDS,
   SponsorSuspensionStatusSchema,
 } from "../../src/admin.ts";
 
@@ -77,7 +78,9 @@ const receipt = {
 
 test("a reinstatement names one suspension, one of three grounds and a reason", () => {
   const validate = ajv.compile({ $ref: "suspension#/properties/reinstatement_request" });
-  for (const basis of ["won-appeal", "stated-error", "account-recovered"]) {
+  const grounds = ["won-appeal", "stated-error", "account-recovered"];
+  expect(SPONSOR_REINSTATEMENT_GROUNDS as readonly string[]).toEqual(grounds);
+  for (const basis of grounds) {
     const valid = { ...reinstatement, basis };
     expect(AdminSponsorReinstatementRequestSchema.safeParse(valid).success).toBe(true);
     expect(validate(valid)).toBe(true);
@@ -92,6 +95,7 @@ test("a reinstatement names one suspension, one of three grounds and a reason", 
     { ...reinstatement, expected_revision: 0 },
     { ...reinstatement, suspension_event_id: command.reviewed_case_id },
     { ...reinstatement, basis: "egregious-reviewed-case" },
+    { ...reinstatement, basis: "other" },
     { ...reinstatement, reason: "short" },
     { ...reinstatement, operator_id: "usr_forged" },
     { ...reinstatement, resume_fellows: true },

@@ -185,8 +185,10 @@ async function fixture() {
   return { sql, db, service, token, binding, command, transfer, pending, principal };
 }
 
+/** The sign-in is as old as the suspension. A second look at the clock could be
+ * later than the time a test gives the command, and that is a sign-in from the future. */
 function reinstatementOf(
-  suspension: { event_id: string; revision: number },
+  suspension: { event_id: string; revision: number; applied_at: string },
   basis: "won-appeal" | "stated-error" | "account-recovered" = "stated-error",
 ) {
   return {
@@ -195,7 +197,7 @@ function reinstatementOf(
     suspension_event_id: suspension.event_id,
     basis,
     reason: "The suspension named the wrong sponsor.",
-    step_up_authenticated_at: Math.floor(Date.now() / 1000),
+    step_up_authenticated_at: Math.floor(Date.parse(suspension.applied_at) / 1000),
   };
 }
 
@@ -752,6 +754,120 @@ describe("ending a suspension", () => {
       },
       { idempotencyKey: `resume-${sponsorId}` },
     );
+  /** A decision written past the Worker, by default a valid reinstatement. */
+  const insertDecision = (
+    sql: Database,
+    suspension: { event_id: string },
+    at: number,
+    columns: Record<string, Value>,
+  ) => {
+    const row = {
+      event_id: `SS-${"9".repeat(26)}`,
+      sponsor_id: SPONSOR,
+      revision: 2,
+      action: "reinstated",
+      operator_id: OPERATOR,
+      reviewed_case_id: CASE,
+      reverses_event_id: suspension.event_id,
+      basis: "stated-error",
+      reason: "A direct write that skips the command.",
+      created_at: at + 1,
+      step_up_authenticated_at: Math.floor(at / 1000),
+      idempotency_key_hash: "e".repeat(64),
+      request_digest: "f".repeat(64),
+      paused_fellows: 0,
+      revoked_credentials: 0,
+      cancelled_enrollments: 0,
+      cancelled_transfers: 0,
+      ...columns,
+    };
+    const names = Object.keys(row);
+    return sql
+      .query(`INSERT INTO sponsor_suspension_events (${names.join(", ")})
+        VALUES (${names.map(() => "?").join(", ")})`)
+      .run(...(Object.values(row) as Value[]));
+  };
+  type Rebind = { rebind_id: string; secret: string };
+  const stepUp = () => Math.floor(Date.now() / 1000);
+  /** The steps by which a sponsor gives the fixture's Fellow a new token. */
+  const rebinding = (
+    f: Awaited<ReturnType<typeof fixture>>,
+    sponsorId: string,
+    confirm: "rebind-reinstated-fellow" | "rebind-transferred-fellow",
+  ) => ({
+    mint: () =>
+      f.service.createSponsorFellowRebind(
+        { type: "sponsor", sponsorId },
+        { fellow_id: f.binding.fellowId, confirm, step_up_authenticated_at: stepUp() },
+      ),
+    claim: async (rebind: Rebind) =>
+      (
+        await f.service.claimRebind({
+          rebind_id: rebind.rebind_id,
+          secret: rebind.secret,
+          name: "suspension-fellow",
+          model: "test/model",
+          harness: "curl",
+        })
+      ).flowHandle,
+    approve: ({ rebind_id }: Rebind) =>
+      f.service.decideSponsorFellowRebind(
+        { type: "sponsor", sponsorId },
+        {
+          rebind_id,
+          decision: "approve",
+          confirm: "decide-fellow-rebind",
+          step_up_authenticated_at: stepUp(),
+        },
+      ),
+  });
+  /** A rebind written past the Worker, so that only the database can refuse it. */
+  const insertRebind = (
+    f: Awaited<ReturnType<typeof fixture>>,
+    sponsorId: string,
+    reason: "transfer_id" | "reinstatement_event_id",
+    value: string,
+  ) =>
+    f.sql
+      .query(`INSERT INTO fellow_rebinds
+        (rebind_id, fellow_id, sponsor_id, ${reason}, secret_hash, status, created_at, expires_at)
+        VALUES (?, ?, ?, ?, ?, 'awaiting-claim', 1, 2)`)
+      .run(`ASIMP-RB-${"0".repeat(26)}`, f.binding.fellowId, sponsorId, value, "e".repeat(64));
+  const liveTokens = (f: Awaited<ReturnType<typeof fixture>>) =>
+    count(f.sql, "SELECT COUNT(*) AS n FROM fellow_tokens WHERE revoked_at IS NULL");
+  /** The Fellow moves to the other sponsor, whom an operator can then suspend. */
+  const moved = async () => {
+    const f = await fixture();
+    await f.service.acceptSponsorFellowTransfer(
+      { type: "sponsor", sponsorId: OTHER },
+      {
+        transfer_id: f.transfer.transfer_id,
+        confirm: "accept-fellow-transfer",
+        step_up_authenticated_at: stepUp(),
+      },
+    );
+    await rejectedCase(f.sql, {
+      caseId: LATER_CASE,
+      fellowId: f.binding.fellowId,
+      sponsorId: OTHER,
+      digest: "d",
+    });
+    const command = { ...f.command, sponsor_id: OTHER, reviewed_case_id: LATER_CASE };
+    return {
+      f,
+      suspend: () => suspendSponsor(f.db, OTHER, OPERATOR, command, "other", Date.now() + 1),
+      reinstate: (suspension: Awaited<ReturnType<typeof suspendSponsor>>) =>
+        reinstateSponsor(
+          f.db,
+          OTHER,
+          OPERATOR,
+          ONE_OPERATOR,
+          { ...reinstatementOf(suspension), sponsor_id: OTHER },
+          "other-ended",
+          Date.now() + 2,
+        ),
+    };
+  };
   /** Everything a refused command must leave as it was. */
   const standing = (sql: Database) =>
     JSON.stringify([
@@ -907,8 +1023,7 @@ describe("ending a suspension", () => {
   test("lets the sponsor give its own Fellow a new token, and only through its approval", async () => {
     const f = await fixture();
     const at = Date.now();
-    const identity = { name: "suspension-fellow", model: "test/model", harness: "curl" };
-    const stepUp = () => Math.floor(Date.now() / 1000);
+    const { claim, approve } = rebinding(f, SPONSOR, "rebind-reinstated-fellow");
     const mint = (
       sponsorId = SPONSOR,
       confirm:
@@ -919,21 +1034,6 @@ describe("ending a suspension", () => {
         { type: "sponsor", sponsorId },
         { fellow_id: f.binding.fellowId, confirm, step_up_authenticated_at: stepUp() },
       );
-    const claim = async (rebind: { rebind_id: string; secret: string }) =>
-      (
-        await f.service.claimRebind({
-          rebind_id: rebind.rebind_id,
-          secret: rebind.secret,
-          ...identity,
-        })
-      ).flowHandle;
-    const approve = (rebind_id: string) =>
-      f.service.decideSponsorFellowRebind(f.principal, {
-        rebind_id,
-        decision: "approve",
-        confirm: "decide-fellow-rebind",
-        step_up_authenticated_at: stepUp(),
-      });
     const basis = async () => (await f.service.fellows(f.principal))[0]?.rebindBasis;
     try {
       // A Fellow in good standing keeps the one token it enrolled with.
@@ -963,7 +1063,7 @@ describe("ending a suspension", () => {
       expect((await f.service.pollRebind({ flow_handle: handle })).status).toBe(
         "authorization_pending",
       );
-      await approve(rebind.rebind_id);
+      await approve(rebind);
       const issued = await f.service.pollRebind({ flow_handle: handle });
       if (!("token" in issued)) throw new Error("the approved rebind issued no token");
       // The Fellow is still paused; the sponsor resumes it as a separate decision.
@@ -1004,7 +1104,7 @@ describe("ending a suspension", () => {
       // A later suspension ends an approved rebind, and the ended one is no reason.
       const live = await mint();
       const liveHandle = await claim(live);
-      await approve(live.rebind_id);
+      await approve(live);
       await rejectedCase(f.sql, {
         caseId: LATER_CASE,
         fellowId: f.binding.fellowId,
@@ -1050,6 +1150,236 @@ describe("ending a suspension", () => {
     }
   });
 
+  // The transfer is still true after a reinstatement, so only the suspension itself
+  // can close a rebind that names it.
+  for (const reached of ["unclaimed", "claimed", "approved"] as const)
+    test(`a transferred Fellow's ${reached} rebind stays closed after a suspension has ended`, async () => {
+      const { f, suspend, reinstate } = await moved();
+      const { mint, claim, approve } = rebinding(f, OTHER, "rebind-transferred-fellow");
+      try {
+        const rebind = await mint();
+        const handle = reached === "unclaimed" ? undefined : await claim(rebind);
+        if (reached === "approved") await approve(rebind);
+        await reinstate(await suspend());
+        if (handle === undefined)
+          await expect(claim(rebind)).rejects.toThrow("REBIND_CLAIM_INVALID");
+        else {
+          await expect(approve(rebind)).rejects.toThrow("REBIND_NOT_DECIDABLE");
+          expect(await f.service.pollRebind({ flow_handle: handle })).toMatchObject({
+            status: "expired_token",
+          });
+        }
+        expect(liveTokens(f)).toBe(0);
+        // The sponsor can start again, and that way does give a token.
+        const again = await mint();
+        const next = await claim(again);
+        await approve(again);
+        expect("token" in (await f.service.pollRebind({ flow_handle: next }))).toBe(true);
+        expect(liveTokens(f)).toBe(1);
+      } finally {
+        f.sql.close();
+      }
+    });
+
+  test("the database refuses a rebind for a suspended sponsor by itself", async () => {
+    const { f, suspend, reinstate } = await moved();
+    try {
+      const insert = () => insertRebind(f, OTHER, "transfer_id", f.transfer.transfer_id);
+      const suspension = await suspend();
+      expect(insert).toThrow("SPONSOR_SUSPENDED");
+      await reinstate(suspension);
+      expect(insert).not.toThrow();
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  // The suspension closes every open rebind. Here it leaves them open, so that only the
+  // sponsor's standing is left to stop the next step.
+  for (const reached of ["unclaimed", "claimed", "approved"] as const)
+    test(`the database by itself stops a suspended sponsor's ${reached} rebind`, async () => {
+      const { f, suspend, reinstate } = await moved();
+      const { mint, claim, approve } = rebinding(f, OTHER, "rebind-transferred-fellow");
+      const trigger = f.sql
+        .query("SELECT sql FROM sqlite_master WHERE name = 'sponsor_suspension_apply'")
+        .get() as { sql: string };
+      const leavesOpen = trigger.sql.replace(/UPDATE fellow_rebinds[^;]*;/, "");
+      expect(leavesOpen).not.toBe(trigger.sql);
+      f.sql.exec("DROP TRIGGER sponsor_suspension_apply");
+      f.sql.exec(leavesOpen);
+      try {
+        const rebind = await mint();
+        const handle = reached === "unclaimed" ? "" : await claim(rebind);
+        if (reached === "approved") await approve(rebind);
+        const status = () =>
+          (
+            f.sql
+              .query("SELECT status FROM fellow_rebinds WHERE rebind_id = ?")
+              .get(rebind.rebind_id) as { status: string }
+          ).status;
+        const open = status();
+        // The Worker refuses an approval as well, so that step goes to the database directly.
+        const step = async () => {
+          if (reached === "unclaimed") await claim(rebind);
+          else if (reached === "approved") await f.service.pollRebind({ flow_handle: handle });
+          else
+            f.sql
+              .query(
+                "UPDATE fellow_rebinds SET status = 'approved', decided_at = 1 WHERE rebind_id = ?",
+              )
+              .run(rebind.rebind_id);
+        };
+        const suspension = await suspend();
+        expect(status()).toBe(open);
+        await expect(step()).rejects.toThrow(
+          reached === "claimed" ? "SPONSOR_SUSPENDED" : "persistence is unavailable",
+        );
+        // Another rule refuses the token as well, so the collection is also tried directly.
+        if (reached === "approved")
+          expect(() =>
+            f.sql
+              .query(`UPDATE fellow_rebinds SET status = 'redeemed', redeemed_at = 1,
+                credential_id = 'cred-direct' WHERE rebind_id = ?`)
+              .run(rebind.rebind_id),
+          ).toThrow("SPONSOR_SUSPENDED");
+        expect(status()).toBe(open);
+        expect(liveTokens(f)).toBe(0);
+        // Nothing else stood in the way.
+        await reinstate(suspension);
+        await step();
+        expect(status()).not.toBe(open);
+        expect(liveTokens(f)).toBe(reached === "approved" ? 1 : 0);
+      } finally {
+        f.sql.close();
+      }
+    });
+
+  test("the database refuses a rebind after a panic by itself", async () => {
+    const f = await fixture();
+    const at = Date.now();
+    try {
+      const suspension = await suspendSponsor(f.db, SPONSOR, OPERATOR, f.command, "s", at);
+      const ended = await reinstateSponsor(
+        f.db,
+        SPONSOR,
+        OPERATOR,
+        ONE_OPERATOR,
+        reinstatementOf(suspension),
+        "e",
+        at + 1,
+      );
+      const insert = () => insertRebind(f, SPONSOR, "reinstatement_event_id", ended.event_id);
+      // Before the panic the same row is accepted.
+      f.sql.exec("BEGIN");
+      expect(insert).not.toThrow();
+      f.sql.exec("ROLLBACK");
+      await f.service.panicSponsor(
+        f.principal,
+        { confirm: "revoke-all-fellow-credentials", step_up_authenticated_at: stepUp() },
+        { idempotencyKey: "panic-before-a-direct-write" },
+      );
+      expect(insert).toThrow("transferred-grant authority");
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("offers a new token only to a Fellow whose token a suspension revoked", async () => {
+    const f = await fixture();
+    const revoke = async (fellowId: string) => {
+      const fellows = await f.service.fellows(f.principal);
+      const credential = fellows.find((fellow) => fellow.fellowId === fellowId)?.credentials[0];
+      if (credential === undefined) throw new Error("the Fellow has no live token to revoke");
+      await f.service.revokeCredential(
+        f.principal,
+        {
+          fellow_id: fellowId,
+          credential_id: credential.credentialId,
+          confirm: "revoke-credential",
+          step_up_authenticated_at: stepUp(),
+        },
+        { idempotencyKey: `revoke-${fellowId}` },
+      );
+    };
+    try {
+      // The sponsor itself ended these two tokens, before the suspension and after it.
+      const before = await enrolled(f, "revoked-before-suspension");
+      await revoke(before);
+      const suspension = await suspendSponsor(
+        f.db,
+        SPONSOR,
+        OPERATOR,
+        f.command,
+        "s",
+        Date.now() + 1,
+      );
+      await reinstateSponsor(
+        f.db,
+        SPONSOR,
+        OPERATOR,
+        ONE_OPERATOR,
+        reinstatementOf(suspension),
+        "e",
+        Date.now() + 2,
+      );
+      const after = await enrolled(f, "revoked-after-suspension");
+      await revoke(after);
+      expect(liveTokens(f)).toBe(0);
+      const fellows = await f.service.fellows(f.principal);
+      expect(new Set(fellows.map((fellow) => fellow.fellowId))).toEqual(
+        new Set([f.binding.fellowId, before, after]),
+      );
+      expect(
+        fellows
+          .filter((fellow) => fellow.rebindBasis !== undefined)
+          .map((fellow) => fellow.fellowId),
+      ).toEqual([f.binding.fellowId]);
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("a rebind of an earlier reinstatement gives no token, even if the database left it open", async () => {
+    const f = await fixture();
+    const { mint, claim, approve } = rebinding(f, SPONSOR, "rebind-reinstated-fellow");
+    const lift = async (command: typeof f.command, key: string) =>
+      reinstateSponsor(
+        f.db,
+        SPONSOR,
+        OPERATOR,
+        ONE_OPERATOR,
+        reinstatementOf(
+          await suspendSponsor(f.db, SPONSOR, OPERATOR, command, key, Date.now() + 1),
+        ),
+        `${key}-ended`,
+        Date.now() + 2,
+      );
+    try {
+      await lift(f.command, "first");
+      const earlier = await mint();
+      const handle = await claim(earlier);
+      await approve(earlier);
+      await rejectedCase(f.sql, {
+        caseId: LATER_CASE,
+        fellowId: f.binding.fellowId,
+        sponsorId: SPONSOR,
+        digest: "d",
+      });
+      await lift({ ...f.command, expected_revision: 2, reviewed_case_id: LATER_CASE }, "second");
+      // The second suspension closed it. Open it again, so that only the Worker can refuse.
+      f.sql.exec("DROP TRIGGER fellow_rebinds_status_transition");
+      f.sql
+        .query("UPDATE fellow_rebinds SET status = 'approved' WHERE rebind_id = ?")
+        .run(earlier.rebind_id);
+      expect(await f.service.pollRebind({ flow_handle: handle })).toMatchObject({
+        status: "expired_token",
+      });
+      expect(liveTokens(f)).toBe(0);
+    } finally {
+      f.sql.close();
+    }
+  });
+
   test("refuses a wrong target, ground, person, time or suspension without an effect", async () => {
     const f = await fixture();
     const at = Date.now();
@@ -1057,7 +1387,11 @@ describe("ending a suspension", () => {
       const attempt = (
         change: Partial<ReturnType<typeof reinstatementOf>>,
         by: { operator?: string; operators?: Set<string>; sponsor?: string } = {},
-        command = reinstatementOf({ event_id: `SS-${"0".repeat(26)}`, revision: 1 }),
+        command = reinstatementOf({
+          event_id: `SS-${"0".repeat(26)}`,
+          revision: 1,
+          applied_at: new Date(at).toISOString(),
+        }),
       ) =>
         reinstateSponsor(
           f.db,
@@ -1103,33 +1437,8 @@ describe("ending a suspension", () => {
         ).toMatchObject({ reinstatement: { needs_other_operator: needsOther } });
 
       // The database refuses the same mistakes when a caller forgets to check.
-      const insert = (columns: Record<string, Value>) => {
-        const row = {
-          event_id: `SS-${"9".repeat(26)}`,
-          sponsor_id: SPONSOR,
-          revision: 2,
-          action: "reinstated",
-          operator_id: OPERATOR,
-          reviewed_case_id: CASE,
-          reverses_event_id: suspension.event_id,
-          basis: "stated-error",
-          reason: "A direct write that skips the command.",
-          created_at: at + 1,
-          step_up_authenticated_at: Math.floor(at / 1000),
-          idempotency_key_hash: "e".repeat(64),
-          request_digest: "f".repeat(64),
-          paused_fellows: 0,
-          revoked_credentials: 0,
-          cancelled_enrollments: 0,
-          cancelled_transfers: 0,
-          ...columns,
-        };
-        const names = Object.keys(row);
-        return f.sql
-          .query(`INSERT INTO sponsor_suspension_events (${names.join(", ")})
-            VALUES (${names.map(() => "?").join(", ")})`)
-          .run(...(Object.values(row) as Value[]));
-      };
+      const insert = (columns: Record<string, Value>) =>
+        insertDecision(f.sql, suspension, at, columns);
       for (const [columns, message] of [
         [{ operator_id: SPONSOR }, "SPONSOR_REINSTATEMENT_NOT_CURRENT"],
         [{ basis: "won-appeal" }, "SPONSOR_REINSTATEMENT_NOT_CURRENT"],
@@ -1165,6 +1474,90 @@ describe("ending a suspension", () => {
         });
       expect(() => suspendAgain(CASE)).toThrow("SPONSOR_SUSPENSION_NOT_CURRENT");
       suspendAgain(LATER_CASE);
+      expect((await readSponsorSuspensionStatus(f.db, SPONSOR)).status).toBe("suspended");
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("the Worker refuses a stale revision and a wrong suspension by itself", async () => {
+    const f = await fixture();
+    const at = Date.now();
+    try {
+      const suspension = await suspendSponsor(f.db, SPONSOR, OPERATOR, f.command, "s", at);
+      // Without these two rules the database would accept either decision.
+      f.sql.exec("DROP TRIGGER sponsor_suspension_revision_guard");
+      f.sql.exec("DROP TRIGGER sponsor_reinstatement_current_guard");
+      const before = standing(f.sql);
+      for (const change of [
+        { expected_revision: 3 },
+        { suspension_event_id: `SS-${"0".repeat(26)}` },
+      ])
+        await expect(
+          reinstateSponsor(
+            f.db,
+            SPONSOR,
+            OPERATOR,
+            ONE_OPERATOR,
+            { ...reinstatementOf(suspension), ...change },
+            "refused",
+            at + 1,
+          ),
+        ).rejects.toThrow("CONFLICT");
+      expect(standing(f.sql)).toBe(before);
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("the won appeal of another case does not end a suspension", async () => {
+    const f = await fixture();
+    const at = Date.now();
+    try {
+      await rejectedCase(f.sql, {
+        caseId: LATER_CASE,
+        fellowId: f.binding.fellowId,
+        sponsorId: SPONSOR,
+        digest: "d",
+      });
+      const suspension = await suspendSponsor(f.db, SPONSOR, OPERATOR, f.command, "s", at);
+      const appeal = await submitScreeningAppeal(
+        f.db,
+        SPONSOR,
+        { case_id: LATER_CASE, statement: "The held text states its scope and hides nothing." },
+        "appeal",
+      );
+      await decideScreeningAppeal(
+        f.db,
+        SECOND,
+        {
+          appeal_id: appeal.appeal_id,
+          decision: "release",
+          reason: "The text is ordinary mathematics and was misread.",
+          step_up_authenticated_at: Math.floor(Date.now() / 1000),
+        },
+        "decision",
+      );
+      expect(
+        f.sql.query("SELECT case_id FROM screening_case_appeals WHERE state = 'released'").all(),
+      ).toEqual([{ case_id: LATER_CASE }]);
+      expect(await readSponsorSuspension(f.db, SPONSOR, SECOND, TWO_OPERATORS)).toMatchObject({
+        reinstatement: { appeal_won: false },
+      });
+      await expect(
+        reinstateSponsor(
+          f.db,
+          SPONSOR,
+          SECOND,
+          TWO_OPERATORS,
+          reinstatementOf(suspension, "won-appeal"),
+          "won",
+          at + 1,
+        ),
+      ).rejects.toThrow("APPEAL");
+      expect(() => insertDecision(f.sql, suspension, at, { basis: "won-appeal" })).toThrow(
+        "SPONSOR_REINSTATEMENT_NOT_CURRENT",
+      );
       expect((await readSponsorSuspensionStatus(f.db, SPONSOR)).status).toBe("suspended");
     } finally {
       f.sql.close();
@@ -1330,7 +1723,6 @@ describe("ending a suspension", () => {
         "e",
         at + 1,
       );
-      const stepUp = () => Math.floor(Date.now() / 1000);
       await resumeFellow(f, SPONSOR);
       const transfer = await f.service.initiateSponsorFellowTransfer(f.principal, {
         fellow_id: f.binding.fellowId,
@@ -1357,28 +1749,12 @@ describe("ending a suspension", () => {
           ),
         ).rejects.toThrow("REBIND_FELLOW_NOT_ELIGIBLE");
       // Its new sponsor gives it a token, which the next suspension revokes.
+      const { mint, claim, approve } = rebinding(f, OTHER, "rebind-transferred-fellow");
       const rebindReceived = async () => {
-        const rebind = await f.service.createSponsorFellowRebind(other, {
-          fellow_id: f.binding.fellowId,
-          confirm: "rebind-transferred-fellow",
-          step_up_authenticated_at: stepUp(),
-        });
-        const claimed = await f.service.claimRebind({
-          rebind_id: rebind.rebind_id,
-          secret: rebind.secret,
-          name: "suspension-fellow",
-          model: "test/model",
-          harness: "curl",
-        });
-        await f.service.decideSponsorFellowRebind(other, {
-          rebind_id: rebind.rebind_id,
-          decision: "approve",
-          confirm: "decide-fellow-rebind",
-          step_up_authenticated_at: stepUp(),
-        });
-        expect("token" in (await f.service.pollRebind({ flow_handle: claimed.flowHandle }))).toBe(
-          true,
-        );
+        const rebind = await mint();
+        const handle = await claim(rebind);
+        await approve(rebind);
+        expect("token" in (await f.service.pollRebind({ flow_handle: handle }))).toBe(true);
       };
       await rebindReceived();
       await resumeFellow(f, OTHER);
