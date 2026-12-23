@@ -226,6 +226,42 @@ describe("e2e suites declare an honest proof level", () => {
     expect(SHIM.test(planted)).toBe(true);
   });
 
+  // On 2026-12-23 two of these were red on main and nobody knew, one for three weeks: they
+  // ran only when somebody started their entry script (ejsx.106). A suite declared real
+  // starts Workerd and stays with its lane.
+  const runSuite = (path: string, timeout: number): string => {
+    const { status, signal, stdout, stderr } = spawnSync(process.execPath, [path], {
+      cwd: resolve(suiteDir, "../.."),
+      encoding: "utf8",
+      maxBuffer: 16 * 1024 * 1024,
+      timeout,
+      killSignal: "SIGKILL",
+    });
+    if (status === 0 && stdout.trim() !== "") return "pass";
+    return `exit ${status ?? signal}: ${(stderr.trim() || stdout.trim()).slice(-1500)}`;
+  };
+
+  for (const name of suites.filter((name) => levels[name] !== "real")) {
+    test(`${name} passes`, () => {
+      expect(runSuite(join(suiteDir, name), 60_000)).toBe("pass");
+    }, 70_000);
+  }
+
+  test("a suite that fails, cannot load, stops midway or prints nothing does not pass", () => {
+    const scratch = mkdtempSync(join(tmpdir(), "asimposium-suite-controls-"));
+    for (const [name, source, result] of [
+      ["works", 'console.log("done");', "pass"],
+      ["fails", 'console.log("start"); throw new Error("planted failure");', "planted failure"],
+      ["cannot-load", 'import "./absent.ts"; console.log("done");', "absent.ts"],
+      ["stops", 'console.log("start"); await new Promise(() => {});', "exit SIGKILL: start"],
+      ["silent", "", "exit 0: "],
+    ] as const) {
+      const path = join(scratch, `${name}.ts`);
+      writeFileSync(path, source);
+      expect(runSuite(path, 3_000), name).toContain(result);
+    }
+  });
+
   test("all 24 in-process or pure suites are mapped, and each entry script runs and obeys its real lane (luqx)", () => {
     const repoRoot = resolve(import.meta.dir, "../..");
     // Stand-ins that come first on the PATH. A real lane is written down and ends as told; any
