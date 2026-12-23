@@ -16,6 +16,7 @@ export async function problemGovernanceJourney({
   origin,
   sponsorCall,
   reviseStatement,
+  prepareStatementRevision,
 }) {
   const sponsorA = "usr_sponsor_alpha";
   const sponsorB = "usr_sponsor_beta";
@@ -1026,6 +1027,154 @@ export async function problemGovernanceJourney({
     200,
   );
   await assertProjectionsRebuild(env.DB, pinned);
+
+  // (c) ejsx.78: every write to a draft against its publication, in both
+  // orders. Both are real requests: the first one waits in the Worker after
+  // its last read until the second one has committed.
+  const inOrder = async (lastRead, first, second) => {
+    await fixtures.holdNextRead(lastRead);
+    const waiting = first();
+    void waiting.catch(() => {});
+    try {
+      const deadline = Date.now() + 10_000;
+      while (!(await fixtures.readBlocked()) && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      assert.equal(await fixtures.readBlocked(), true, `a request waits after: ${lastRead}`);
+      await second();
+      await fixtures.releaseRead();
+      return await waiting;
+    } finally {
+      await fixtures.releaseRead();
+      await waiting.catch(() => {});
+    }
+  };
+  const lifecycle = (id, body, expected) =>
+    sponsorCall(
+      sponsorA,
+      "POST",
+      `/v1/sponsors/problems/${id}/lifecycle`,
+      "problem-lifecycle",
+      body,
+      expected,
+    );
+  const reviewedPublication = async (id) => {
+    const preview = await sponsorCall(
+      sponsorA,
+      "GET",
+      `/v1/sponsors/problems/${id}/publication-preview`,
+      "problem-publication-preview",
+    );
+    return {
+      action: "publish",
+      reviewed_statement_version: preview.problem.current_statement_version,
+      reviewed_digest: preview.review_digest,
+    };
+  };
+  const storedDraft = (id) =>
+    env.DB.prepare(
+      `SELECT status, areas, writer_cap, admission_mode, current_statement_version,
+        (SELECT COUNT(*) FROM events WHERE problem_id = problems.id) AS events
+      FROM problems WHERE id = ?`,
+    )
+      .bind(id)
+      .first();
+  const statusRead = "SELECT * FROM problems WHERE id = ?";
+  const draftWrites = [
+    {
+      column: "areas",
+      lastRead: statusRead,
+      values: [JSON.stringify(["analysis"]), JSON.stringify(["analysis", "number-theory"])],
+      body: (_id, value) => ({ action: "set-areas", areas: JSON.parse(value) }),
+    },
+    {
+      column: "writer_cap",
+      lastRead: statusRead,
+      values: [3, 5],
+      body: (_id, value) => ({ action: "set-writer-cap", writer_cap: value }),
+    },
+    {
+      column: "admission_mode",
+      lastRead: statusRead,
+      values: ["invite-only", "open"],
+      body: (_id, value) => ({ action: "set-admission-mode", mode: value }),
+    },
+    {
+      column: "current_statement_version",
+      lastRead: "p.stewardship_version, p.admission_mode,",
+      values: [2, 3],
+      body: (id, value) =>
+        prepareStatementRevision(
+          id,
+          sponsorA,
+          fellow1Token,
+          {
+            action: "revise-statement",
+            statement: `Every simple graph in this race has at least ${value} vertices.`,
+            falsifier: `A simple graph with fewer than ${value} vertices.`,
+            motivation: "Exercise a governance race.",
+          },
+          `draft-race-${id}-${value}`,
+        ),
+    },
+  ];
+  for (const [index, { column, lastRead, values, body }] of draftWrites.entries()) {
+    if (index % 2 === 0)
+      await env.DB.prepare(
+        "UPDATE problem_creation_admissions SET created_at = ? WHERE sponsor_id = ?",
+      )
+        .bind(Date.now() - 86_400_000, sponsorA)
+        .run();
+    const id = await proposeDraft(`Publication against ${column}`);
+    const report = (order, refused, stored) =>
+      console.log(
+        JSON.stringify({
+          stage: "draft-write-against-publication",
+          column,
+          order,
+          code: refused.code,
+          status: stored.status,
+          value: stored[column],
+          events: stored.events,
+        }),
+      );
+    const [accepted, late] = values;
+    assert.notEqual((await storedDraft(id))[column], accepted, `${column} changes`);
+
+    // The write commits first: the publication was reviewed without it.
+    const publication = await reviewedPublication(id);
+    const earlier = await body(id, accepted);
+    const stalePublication = await inOrder(
+      "SELECT 1 FROM problem_stewards WHERE problem_id = ? AND sponsor_id = ?",
+      () => lifecycle(id, publication, 409),
+      () => lifecycle(id, earlier, 200),
+    );
+    const draft = await storedDraft(id);
+    report("write-first", stalePublication, draft);
+    assert.equal(stalePublication.code, "OBJECT_VERSION_CONFLICT");
+    assert.deepEqual(
+      { status: draft.status, value: draft[column], events: draft.events },
+      { status: "private-draft", value: accepted, events: 0 },
+      `${column}: a publication that did not see the write commits nothing`,
+    );
+
+    // The publication commits first: the write changes nothing any more.
+    const later = await body(id, late);
+    const next = await reviewedPublication(id);
+    const lateWrite = await inOrder(
+      lastRead,
+      () => lifecycle(id, later, 409),
+      () => lifecycle(id, next, 200),
+    );
+    const published = await storedDraft(id);
+    report("publication-first", lateWrite, published);
+    assert.equal(lateWrite.code, "OBJECT_VERSION_CONFLICT");
+    assert.deepEqual(
+      { status: published.status, value: published[column], events: published.events },
+      { status: "sharpening", value: accepted, events: 1 },
+      `${column}: a published problem keeps what it was published with`,
+    );
+    await assertProjectionsRebuild(env.DB, id);
+  }
   console.log(JSON.stringify({ stage: "governance-races-verified" }));
 
   // The next independent pair of creations belongs to a later daily window.
