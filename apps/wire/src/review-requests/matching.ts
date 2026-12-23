@@ -126,7 +126,7 @@ export async function selectReviewMatch(
   now: number,
   dependencies: ReviewMatchDependencies,
 ): Promise<ReviewMatch | null> {
-  if (target.target_kind === "statement") throw new ReviewRequestError("INELIGIBLE");
+  if (target.target_kind === "statement") throw new ReviewRequestError("INELIGIBLE", "target");
   if (
     !exact(/^(?!.*--)P-[A-Z0-9][A-Z0-9-]{1,30}$/, problem) ||
     !Number.isSafeInteger(target.cursor) ||
@@ -141,7 +141,7 @@ export async function selectReviewMatch(
     original.claim_id !== target.claim_id ||
     (target.claim_version > 1 && original.base_version !== target.claim_version - 1)
   ) {
-    throw new ReviewRequestError("INELIGIBLE");
+    throw new ReviewRequestError("INELIGIBLE", "target");
   }
   const author = dependencies.provenance(original.scientific_provenance);
   if (!author?.model_family_self_declared) return null;

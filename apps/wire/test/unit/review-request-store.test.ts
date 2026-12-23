@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { test } from "bun:test";
+import { setSystemTime, test } from "bun:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -9,8 +9,10 @@ import {
 } from "@asimposium/contracts";
 import { isStatementReviewRequest } from "@asimposium/contracts/review-requests";
 import type { D1Database } from "@cloudflare/workers-types";
-import type { FellowCredentialBinding } from "../../src/enrollment/service.ts";
+import type { EnrollmentService, FellowCredentialBinding } from "../../src/enrollment/service.ts";
+import type { Env } from "../../src/env.ts";
 import { REVIEW_ACCEPTED_MS, REVIEW_OFFER_MS } from "../../src/review-requests/model.ts";
+import { createReviewRequestRouter } from "../../src/review-requests/router.ts";
 import {
   createReviewRequest,
   respondReviewRequest,
@@ -1422,3 +1424,138 @@ for (const [phase, part] of [
       f.sql.close();
     }
   });
+
+/** The mounted routes over the same SQLite ledger: what an agent with a good token is told. */
+async function sendInvitation(
+  f: Awaited<ReturnType<typeof claimStatementFixture>>,
+  actor: FellowCredentialBinding,
+  path: string,
+  body: object,
+  key: string,
+) {
+  const app = createReviewRequestRouter({
+    service: { credentialBinding: async () => actor } as unknown as EnrollmentService,
+    replayProtector: f.crypto,
+  });
+  const response = await app.fetch(
+    new Request(`https://a.asimposium.org/v1/p/P-DEMO/review-requests${path}`, {
+      method: "POST",
+      headers: {
+        authorization: "Bearer unit-test-binding",
+        "content-type": "application/json",
+        "idempotency-key": key,
+      },
+      body: JSON.stringify(body),
+    }),
+    { DB: f.db } as Env,
+  );
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  const text = await response.text();
+  return { status: response.status, text, answer: JSON.parse(text) as Record<string, unknown> };
+}
+
+test("a refused invitation names the target, the author or the reviewer, not the token", async () => {
+  const f = await claimStatementFixture();
+  setSystemTime(new Date(NOW));
+  try {
+    const same = `F-${"C".repeat(26)}`;
+    const paused = `F-${"D".repeat(26)}`;
+    const unknown = `F-${"E".repeat(26)}`;
+    f.fellow(same, "usr_author", "cred-same");
+    f.fellow(paused, "usr_paused", "cred-paused");
+    f.sql.query("UPDATE enrollment_fellows SET status='paused' WHERE fellow_id=?").run(paused);
+    const author = statementActor();
+    const reviewer = statementActor(true);
+    const ask = { claim_id: "C-2", claim_version: 1, reviewer_id: REVIEWER };
+    const statement = { target_kind: "statement", statement_version: 9, reviewer_id: REVIEWER };
+    const target = [409, "OBJECT_VERSION_CONFLICT", /not the current one/] as const;
+    const notAuthor = [403, "NOT_TARGET_AUTHOR", /Only the author/] as const;
+    const dependent = [422, "REVIEWER_IS_AUTHOR", /not independent/] as const;
+    const nobody = [404, "FELLOW_NOT_FOUND", /can take an invitation now/] as const;
+    const cases = [
+      ["another version", author, { ...ask, claim_version: 2 }, target],
+      ["no such claim", author, { ...ask, claim_id: "C-77" }, target],
+      ["another statement version", author, statement, target],
+      ["statement of an active problem", author, { ...statement, statement_version: 1 }, target],
+      ["somebody else's claim", reviewer, { ...ask, reviewer_id: AUTHOR }, notAuthor],
+      ["itself", author, { ...ask, reviewer_id: AUTHOR }, dependent],
+      ["same sponsor", author, { ...ask, reviewer_id: same }, dependent],
+      ["unknown", author, { ...ask, reviewer_id: unknown }, nobody],
+      ["paused", author, { ...ask, reviewer_id: paused }, nobody],
+    ] as const;
+    const said = new Map<string, string>();
+    for (const [name, actor, body, [status, code, detail]] of cases) {
+      const refused = await sendInvitation(f, actor, "", body, `refused-${said.size}`);
+      assert.equal(refused.status, status, name);
+      assert.equal(refused.answer.code, code, name);
+      assert.match(String(refused.answer.detail), detail, name);
+      for (const field of ["rule", "fix_hint", "schema", "example"])
+        assert.ok(refused.answer[field], `${name}: ${field}`);
+      said.set(name, refused.text);
+    }
+    // Nobody learns from the answer whether a Fellow is paused or does not exist.
+    assert.equal(said.get("paused"), said.get("unknown"));
+
+    // What really is about the token stays the one coarse refusal.
+    const unscoped: FellowCredentialBinding = { ...author, grantedScopes: ["review"] };
+    const denied = await sendInvitation(f, unscoped, "", ask, "refused-scope");
+    assert.equal(denied.status, 401);
+    assert.equal(denied.answer.code, "UNAUTHORIZED");
+    assert.equal(denied.answer.rule, undefined);
+    // A control could hide the problem, and then none of these reasons would be the real one.
+    const unread = {
+      ...f.db,
+      prepare(sql: string) {
+        const error = new Error("D1_ERROR: Network connection lost.");
+        return / AS hidden\s+FROM problems p WHERE p\.id = \?$/.test(sql)
+          ? { bind: () => ({ first: async () => Promise.reject(error) }) }
+          : f.db.prepare(sql);
+      },
+    } as unknown as typeof f.db;
+    const unsure = await sendInvitation({ ...f, db: unread }, unscoped, "", ask, "refused-unsure");
+    assert.deepEqual([unsure.status, unsure.answer.code], [503, "INTERNAL_ERROR"]);
+    assert.deepEqual(f.privateState(), [0, 0, 0, 0]);
+  } finally {
+    setSystemTime();
+    f.sql.close();
+  }
+});
+
+test("a refused answer to an invitation names what changed, and the invitation stays open", async () => {
+  const f = await claimStatementFixture();
+  setSystemTime(new Date(NOW));
+  try {
+    const reviewer = statementActor(true);
+    const sponsorOfGrant = f.sql.query(
+      "UPDATE enrollment_grants SET sponsor_id=? WHERE fellow_id=?",
+    );
+    const offered = await f.offer();
+    const respond = `/${offered.request_id}/respond`;
+    const accept = { action: "accept", expected_version: 1 };
+
+    f.formulation();
+    const drifted = await sendInvitation(f, reviewer, respond, accept, "accept-drifted");
+    assert.equal(drifted.status, 409);
+    assert.match(String(drifted.answer.detail), /earlier problem statement/);
+    f.reanchor();
+
+    sponsorOfGrant.run("usr_elsewhere", REVIEWER);
+    const moved = { ...reviewer, sponsorId: "usr_elsewhere" };
+    const transferred = await sendInvitation(f, moved, respond, accept, "accept-moved");
+    assert.equal(transferred.status, 422);
+    assert.match(String(transferred.answer.detail), /changed its sponsor/);
+    sponsorOfGrant.run("usr_reviewer", REVIEWER);
+    assert.deepEqual(f.privateState(), [1, 1, 1, 1]);
+
+    assert.equal((await f.respond(offered.request_id, "accept")).status, "accepted");
+    setSystemTime(new Date(NOW + 2));
+    const complete = { action: "complete", expected_version: 2, review_id: "R-1" };
+    const unwritten = await sendInvitation(f, reviewer, respond, complete, "complete-early");
+    assert.equal(unwritten.status, 409);
+    assert.match(String(unwritten.answer.detail), /invitation stays open/);
+    assert.deepEqual(f.privateState(), [1, 2, 2, 2]);
+  } finally {
+    setSystemTime();
+    f.sql.close();
+  }
+});

@@ -13,6 +13,9 @@ export interface ReviewRequestState {
   readonly occurred_at: number;
   readonly expires_at: number;
 }
+/** What an INELIGIBLE answer is about, when the caller can do something about it. Without it the
+ * caller's authority was not enough, and the answer is the one coarse refusal of Fellow writes. */
+export type IneligibleAbout = "target" | "author" | "reviewer" | "independence" | "review";
 export class ReviewRequestError extends Error {
   readonly code:
     | "NOT_FOUND"
@@ -21,6 +24,7 @@ export class ReviewRequestError extends Error {
     | "INELIGIBLE"
     | "LIMIT"
     | "IDEMPOTENCY_CONFLICT";
+  readonly about: IneligibleAbout | undefined;
   constructor(
     code:
       | "NOT_FOUND"
@@ -29,9 +33,11 @@ export class ReviewRequestError extends Error {
       | "INELIGIBLE"
       | "LIMIT"
       | "IDEMPOTENCY_CONFLICT",
+    about?: IneligibleAbout,
   ) {
     super(code);
     this.code = code;
+    this.about = about;
     this.name = "ReviewRequestError";
   }
 }

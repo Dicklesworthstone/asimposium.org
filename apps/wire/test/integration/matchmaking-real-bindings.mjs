@@ -149,6 +149,37 @@ await runLocalWorkerJourney(
         assert.match(response.headers.get("cache-control"), /no-store/);
         assert.equal((await response.json()).code, "SCHEMA_INVALID");
       };
+      // A good token is never blamed for a wrong target or an unsuitable reviewer.
+      const eligibleRow = { claim_id: target, claim_version: 1, reviewer_id: eligibleId };
+      const refusals = [
+        ["version", author, { ...eligibleRow, claim_version: 2 }, 409, "OBJECT_VERSION_CONFLICT"],
+        ["author", eligible, eligibleRow, 403, "NOT_TARGET_AUTHOR"],
+        [
+          "sponsor",
+          author,
+          { ...eligibleRow, reviewer_id: await hello(sameSponsor) },
+          422,
+          "REVIEWER_IS_AUTHOR",
+        ],
+        [
+          "nobody",
+          author,
+          { ...eligibleRow, reviewer_id: `F-${"0".repeat(26)}` },
+          404,
+          "FELLOW_NOT_FOUND",
+        ],
+      ];
+      for (const [name, token, body, status, code] of refusals) {
+        const refused = await call(invitations, body, token, status, `refused-${name}-${problem}`);
+        assert.equal(refused.code, code, name);
+        assert.ok(refused.fix_hint && refused.rule && refused.example, name);
+      }
+      assert.deepEqual(
+        (await call(invitations, undefined, author, 200)).requests,
+        [],
+        "a refused request leaves no invitation",
+      );
+
       const createKey = `invite-create-${problem}`;
       await rejectDuplicate(
         invitations,
@@ -322,13 +353,15 @@ await runLocalWorkerJourney(
         assert.equal(hidden.effective_status, "target-unavailable");
         assert.ok(!hidden.next_actions.some((action) => action.url.includes("/claims/")));
         assert.equal(reviewPackAction(hidden), undefined);
-        await call(
+        const whileHidden = await call(
           `${requestPath}/respond`,
           { action: "accept", expected_version: 1 },
           eligible,
-          401,
+          409,
           "hidden-unlisted-accept",
         );
+        assert.equal(whileHidden.code, "OBJECT_VERSION_CONFLICT");
+        assert.ok(!JSON.stringify(whileHidden).includes(nextTarget));
         assert.deepEqual(
           await call(path, offerBody, author, 201, "unlisted-match-offer"),
           invitation,

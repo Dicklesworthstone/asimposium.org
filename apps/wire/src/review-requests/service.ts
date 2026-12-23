@@ -210,7 +210,7 @@ export async function createReviewRequest(
       : await readReviewRequestTarget(db, problem, input.claim_id, input.claim_version);
     // Never inspect another Fellow's eligible recipients before proving the
     // requester authored this exact target. Matching does not delegate authorship.
-    if (target.author_id !== actor.fellowId) throw new ReviewRequestError("INELIGIBLE");
+    if (target.author_id !== actor.fellowId) throw new ReviewRequestError("INELIGIBLE", "author");
     let match: ReviewMatch | null = null;
     let reviewerId: string;
     let reviewerSponsor: string;
@@ -220,20 +220,21 @@ export async function createReviewRequest(
       reviewerId = match.reviewerId;
       reviewerSponsor = match.reviewerSponsor;
     } else {
-      if (input.reviewer_id === actor.fellowId) throw new ReviewRequestError("INELIGIBLE");
+      if (input.reviewer_id === actor.fellowId)
+        throw new ReviewRequestError("INELIGIBLE", "independence");
       const reviewer = await db
         .prepare(
           "SELECT sponsor_id FROM enrollment_fellows WHERE fellow_id = ? AND status = 'active'",
         )
         .bind(input.reviewer_id)
         .first<{ sponsor_id: string }>();
+      if (!reviewer) throw new ReviewRequestError("INELIGIBLE", "reviewer");
       if (
-        !reviewer ||
         reviewer.sponsor_id === actor.sponsorId ||
         reviewer.sponsor_id === target.author_sponsor_id ||
         wroteTarget(target, { fellowId: input.reviewer_id, sponsorId: reviewer.sponsor_id })
       ) {
-        throw new ReviewRequestError("INELIGIBLE");
+        throw new ReviewRequestError("INELIGIBLE", "independence");
       }
       reviewerId = input.reviewer_id;
       reviewerSponsor = reviewer.sponsor_id;
@@ -337,14 +338,14 @@ export async function respondReviewRequest(
       const target = isStatementReviewRequest(row)
         ? await readStatementReviewRequestTarget(db, problem, row.statement_version)
         : await readReviewRequestTarget(db, problem, row.claim_id, row.claim_version);
+      if (target.pin.event_id !== identity.event_id || target.pin.digest !== identity.digest)
+        throw new ReviewRequestError("INELIGIBLE", "target");
       if (
-        target.pin.event_id !== identity.event_id ||
-        target.pin.digest !== identity.digest ||
         actor.sponsorId !== row.reviewer_sponsor_id ||
         actor.sponsorId === row.author_sponsor_id ||
         wroteTarget(target, actor)
       )
-        throw new ReviewRequestError("INELIGIBLE");
+        throw new ReviewRequestError("INELIGIBLE", "independence");
       cursor = target.cursor;
       pins.push(target.pin, ...(target.statementPins ?? []));
     }
@@ -353,7 +354,7 @@ export async function respondReviewRequest(
       // scientific event budget, but both that review and its exact current target
       // must still be readable. Historical receipts remain replayable separately.
       if (row.target_json === null || (await hashText(row.target_json)) !== identity.digest)
-        throw new ReviewRequestError("INELIGIBLE");
+        throw new ReviewRequestError("INELIGIBLE", "target");
       pins.push(
         isStatementReviewRequest(row)
           ? await readStatementCompletionReview(

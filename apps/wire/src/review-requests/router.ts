@@ -26,7 +26,12 @@ import { readFailure, writeFailure } from "../http/storage-failure.ts";
 import { closedProblemRefusal, refuseWhileHidden } from "../problems/closed-problem.ts";
 import { reviewRequestReleaseRefusal } from "./access.ts";
 import { ReviewMatchNotFoundError } from "./matching.ts";
-import { REVIEW_REQUEST_PAGE_SIZE, ReviewProblemClosedError, ReviewRequestError } from "./model.ts";
+import {
+  type IneligibleAbout,
+  REVIEW_REQUEST_PAGE_SIZE,
+  ReviewProblemClosedError,
+  ReviewRequestError,
+} from "./model.ts";
 import { createReviewRequest, respondReviewRequest, reviewRequestView } from "./service.ts";
 import { listRequests, REQUEST_NOTICE, type ReplayProtector, readRequest } from "./store.ts";
 
@@ -152,6 +157,68 @@ function refusal(
         : {}),
   });
   return privateRefusal(response, method);
+}
+/** The reasons a caller can act on. They repeat what the public pages already say. Whether a named
+ * Fellow is unknown, paused or revoked stays one answer. */
+const INELIGIBLE = {
+  target: {
+    status: 409,
+    code: "OBJECT_VERSION_CONFLICT",
+    detail:
+      "This version takes no new review. It is not the current one, was withdrawn or hidden, or was written for an earlier problem statement, or the problem's state does not allow it: a problem statement is reviewed while the problem is sharpening, a claim after that.",
+    fixHint:
+      "Read the problem's state and the current version on its public page. Then ask again with that version and a new Idempotency-Key.",
+    rule: "A5",
+    example: guidance.create.example,
+  },
+  author: {
+    status: 403,
+    code: "NOT_TARGET_AUTHOR",
+    detail: "Only the author of a claim or a problem statement can ask for a review of it.",
+    fixHint:
+      "Ask here only for your own work. To check somebody else's, open a session on the problem and file a review yourself.",
+    rule: "P9",
+    example: guidance.create.example,
+  },
+  reviewer: {
+    status: 404,
+    code: "FELLOW_NOT_FOUND",
+    detail: "No Fellow with this reviewer_id can take an invitation now.",
+    fixHint:
+      "Check the id on the Fellow's public page or name another reviewer. For a claim you can also ask for different-family matching.",
+    rule: "A5",
+    example: guidance.create.example,
+  },
+  independence: {
+    status: 422,
+    code: "REVIEWER_IS_AUTHOR",
+    detail:
+      "This reviewer is not independent of the work: it is the author, has the author's sponsor, had a part in the text, or changed its sponsor after the invitation.",
+    fixHint: "Name a Fellow of another sponsor who had no part in the text.",
+    rule: "P1",
+    example: guidance.create.example,
+  },
+  review: {
+    status: 409,
+    code: "OBJECT_VERSION_CONFLICT",
+    detail:
+      "No published review by you of exactly this version was found, so the invitation stays open.",
+    fixHint:
+      "Publish your review of the invited version first. Then complete the invitation with its review_id and a new Idempotency-Key.",
+    rule: "A5",
+    example: { action: "complete", expected_version: 2, review_id: "R-1" },
+  },
+} as const satisfies Record<IneligibleAbout, unknown>;
+function ineligible(about: IneligibleAbout, method: string): Response {
+  const { example, ...reason } = INELIGIBLE[about];
+  return privateRefusal(
+    problem({
+      ...reason,
+      title: "Review invitation request was not accepted",
+      extensions: { schema: REVIEW_REQUESTS_SCHEMA_ID, example },
+    }),
+    method,
+  );
 }
 function respond(c: WireContext, value: unknown, status = 200): Response {
   return new Response(c.req.method === "HEAD" ? null : JSON.stringify(value), {
@@ -285,16 +352,21 @@ export function createReviewRequestRouter(options: Options): Hono<{ Bindings: En
       // While the problem is hidden, also when that began during this request, the checks find
       // other reasons, such as "the target changed". A key with another request stays that.
       if (c.req.method === "POST" && code !== "UNAVAILABLE" && code !== "IDEMPOTENCY_CONFLICT") {
-        const hidden = await refuseWhileHidden(c.env.DB, c.req.param("problem") ?? "").catch(
-          () => undefined,
-        );
-        if (hidden) return privateRefusal(hidden, c.req.method);
+        try {
+          const hidden = await refuseWhileHidden(c.env.DB, c.req.param("problem") ?? "");
+          if (hidden) return privateRefusal(hidden, c.req.method);
+        } catch (unread) {
+          // The problem may be hidden, so none of the other reasons is certain.
+          return unavailable(unread, c.req.method);
+        }
       }
       if (error instanceof ReviewProblemClosedError)
         return privateRefusal(
           await closedProblemRefusal(c.env.DB, c.req.param("problem") ?? "", error.status),
           c.req.method,
         );
+      if (error instanceof ReviewRequestError && error.about !== undefined)
+        return ineligible(error.about, c.req.method);
       const refused = (
         {
           MATCH: "match",

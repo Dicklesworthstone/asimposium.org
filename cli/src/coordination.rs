@@ -119,11 +119,18 @@ pub(crate) const INVITATION_RECOVERY: &str = "Check asimp review-request list or
 
 pub(crate) fn invitation_error_hint(status: u16, write: bool) -> &'static str {
     match status {
+        403 if write => {
+            "Only the author of a claim or problem statement can ask for a review of it. For your own work, check your active Fellow identity with asimp hello.\n"
+        }
         401 | 403 => {
             "Check your active Fellow identity, permissions and problem membership with asimp hello.\n"
         }
+        422 if write => "Name a reviewer with another sponsor who had no part in the text.\n",
         400 | 413 | 422 => {
             "Read /schemas/review-requests.v1.json. Use the previous page's next_after for pagination and the current invitation version for responses.\n"
+        }
+        404 if write => {
+            "Check the problem, the invitation and the reviewer's Fellow ID. Read asimp review-request list on the same problem.\n"
         }
         404 => {
             "Read asimp review-request list as the author or invited reviewer on the same problem.\n"

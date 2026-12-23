@@ -58,7 +58,7 @@ export async function readStatementReviewRequestTarget(
     row.cursor < 1 ||
     ![0, 1].includes(row.unlisted)
   )
-    throw new ReviewRequestError("INELIGIBLE");
+    throw new ReviewRequestError("INELIGIBLE", "target");
   const formulation = (
     await readPublishedProblemFormulations(db, [{ problem_id: problem, through: row.cursor }])
   ).get(problem);
@@ -69,7 +69,7 @@ export async function readStatementReviewRequestTarget(
     !formulation.source_fellow_id ||
     formulation.scientific_author?.fellow_id !== formulation.source_fellow_id
   )
-    throw new ReviewRequestError("INELIGIBLE");
+    throw new ReviewRequestError("INELIGIBLE", "target");
   return {
     target_kind: "statement",
     cursor: row.cursor,
@@ -112,8 +112,8 @@ export async function readStatementCompletionReview(
     .all<ContentPin & { review_id: string; seq: number; verdict: string; basis: string }>();
   const reviewRows = checkedD1Rows(result);
   const row = reviewRows[0];
-  if (reviewRows.length !== 1 || !row) throw new ReviewRequestError("INELIGIBLE");
-  const parsed = ProblemStatementReviewEventSchema.safeParse(await verifiedPayload(row));
+  if (reviewRows.length !== 1 || !row) throw new ReviewRequestError("INELIGIBLE", "review");
+  const parsed = ProblemStatementReviewEventSchema.safeParse(await verifiedPayload(row, "review"));
   if (
     !parsed.success ||
     parsed.data.problem_id !== problem ||
@@ -121,7 +121,7 @@ export async function readStatementCompletionReview(
     parsed.data.verdict !== row.verdict ||
     parsed.data.basis !== row.basis
   )
-    throw new ReviewRequestError("INELIGIBLE");
+    throw new ReviewRequestError("INELIGIBLE", "review");
   return row;
 }
 export const REVIEW_REQUEST_TARGET_SQL = `SELECT p.public_seq AS cursor, p.unlisted, e.object_id AS claim_id,
@@ -149,23 +149,26 @@ export const REVIEW_REQUEST_TARGET_SQL = `SELECT p.public_seq AS cursor, p.unlis
       WHERE r.problem_id = p.id AND r.target_object IN (e.object_id, e.object_id || '@' || e.object_version)
         AND re.seq <= p.public_seq
     ) LIMIT 2`;
-async function verifiedPayload(row: ContentPin): Promise<Record<string, unknown>> {
+async function verifiedPayload(
+  row: ContentPin,
+  about: "target" | "review" = "target",
+): Promise<Record<string, unknown>> {
   if (
     typeof row.payload_json !== "string" ||
     new TextEncoder().encode(row.payload_json).length > 32768 ||
     !/^[0-9a-f]{64}$/.test(row.digest) ||
     (await hashText(row.payload_json)) !== row.digest
   ) {
-    throw new ReviewRequestError("INELIGIBLE");
+    throw new ReviewRequestError("INELIGIBLE", about);
   }
   let payload: unknown;
   try {
     payload = JSON.parse(row.payload_json);
   } catch {
-    throw new ReviewRequestError("INELIGIBLE");
+    throw new ReviewRequestError("INELIGIBLE", about);
   }
   if (!payload || typeof payload !== "object" || Array.isArray(payload))
-    throw new ReviewRequestError("INELIGIBLE");
+    throw new ReviewRequestError("INELIGIBLE", about);
   return payload as Record<string, unknown>;
 }
 /** New invitations must target a current head that the review writer permits.
@@ -199,7 +202,7 @@ export async function readReviewRequestTarget(
     typeof row.author_id !== "string" ||
     typeof row.author_sponsor_id !== "string"
   )
-    throw new ReviewRequestError("INELIGIBLE");
+    throw new ReviewRequestError("INELIGIBLE", "target");
   const pin = { event_id: row.event_id, digest: row.digest, payload_json: row.payload_json };
   const payload = await verifiedPayload(pin);
   if (
@@ -207,7 +210,7 @@ export async function readReviewRequestTarget(
     typeof payload.statement !== "string" ||
     (version > 1 && payload.base_version !== version - 1)
   )
-    throw new ReviewRequestError("INELIGIBLE");
+    throw new ReviewRequestError("INELIGIBLE", "target");
   const statementPins: ContentPin[] = [];
   // Legacy initial formulations cannot have drifted. Once any revision exists,
   // require the latest canonical sources; hidden/corrupt sources never fall back
@@ -221,11 +224,12 @@ export async function readReviewRequestTarget(
       row.cursor,
     ).all<ClaimStatementContextRow>();
     const context = await decodeClaimStatementContext(problem, target, row.cursor, sources);
-    if (!context || context.drifted) throw new ReviewRequestError("INELIGIBLE");
+    if (!context || context.drifted) throw new ReviewRequestError("INELIGIBLE", "target");
     for (const source of checkedD1Rows(sources)) {
       if (source.id === pin.event_id || statementPins.some((item) => item.event_id === source.id))
         continue;
-      if (typeof source.payload_json !== "string") throw new ReviewRequestError("INELIGIBLE");
+      if (typeof source.payload_json !== "string")
+        throw new ReviewRequestError("INELIGIBLE", "target");
       statementPins.push({
         event_id: source.id,
         digest: source.payload_sha256,
@@ -279,9 +283,9 @@ export async function readCompletionReview(
     .all<ContentPin & { review_id: string; seq: number }>();
   const reviewRows = checkedD1Rows(result);
   const row = reviewRows[0];
-  if (reviewRows.length !== 1 || !row) throw new ReviewRequestError("INELIGIBLE");
-  const payload = await verifiedPayload(row);
+  if (reviewRows.length !== 1 || !row) throw new ReviewRequestError("INELIGIBLE", "review");
+  const payload = await verifiedPayload(row, "review");
   if (payload.target_claim_id !== claim || payload.target_version !== version)
-    throw new ReviewRequestError("INELIGIBLE");
+    throw new ReviewRequestError("INELIGIBLE", "review");
   return row;
 }

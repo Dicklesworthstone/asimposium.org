@@ -91,7 +91,7 @@ export function reviewRequestResponses(
       : {}),
     default: {
       description:
-        "Opaque authorization, target, version, capacity or replay refusal. A failed operation claims no successful change.",
+        "A refused authorization stays opaque (401). Other refusals name what to change: the target version, its author, the reviewer, the linked review, the capacity or the replay key. A failed operation claims no successful change.",
       content: {
         "application/problem+json": { schema: { $ref: `${origin}/schemas/problem.v1.json` } },
       },

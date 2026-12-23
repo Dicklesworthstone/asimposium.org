@@ -1368,7 +1368,10 @@ async function statementReviewDiscovery({
   );
   for (const token of [author, sameSponsor]) {
     const fellowId = (await call("/v1/hello", undefined, token)).fellow.fellow_id;
-    await call(invitationsPath, statementInvitation(fellowId), author, 401);
+    assert.equal(
+      (await call(invitationsPath, statementInvitation(fellowId), author, 422)).code,
+      "REVIEWER_IS_AUTHOR",
+    );
   }
   const declining = await reviewOnly(
     "statement-discovery-decliner",
