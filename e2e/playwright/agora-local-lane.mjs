@@ -1868,6 +1868,7 @@ async function main() {
     injectPromoteRefusal: false,
     operatorPrincipalIds: ADMIN_OPERATORS,
     publicHistoryDelayMs: 300,
+    privateRooms: true,
   });
   console.log(JSON.stringify({ stage: "public-history-transport-delay", milliseconds: 300 }));
   let agora;
@@ -5499,7 +5500,7 @@ async function main() {
         .encode,
     });
 
-    await liveUpdatesJourney({ browser, agora, target, record });
+    await liveUpdatesJourney({ browser, agora, target, record, signIn: setLocalSponsor });
 
     const merges = await problemMergesJourney({
       browser,

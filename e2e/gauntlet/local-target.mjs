@@ -163,8 +163,22 @@ export function observeGauntletResponse(response, nextOrder, record) {
   response.once("error", () => terminal(false));
 }
 
+/** A new key, so that the Worker can sign and check tickets for private rooms. It
+ * exists only in this run's Worker; nothing prints it or writes it down. */
+async function roomTicketSecrets() {
+  const { privateKey } = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
+  const { d, x } = await crypto.subtle.exportKey("jwk", privateKey);
+  const hex = (part) => Buffer.from(part, "base64url").toString("hex");
+  const kid = "gauntlet-local-rooms";
+  return {
+    CHECKPOINT_SIGNING_KEY: JSON.stringify({ kid, seedHex: hex(d) }),
+    CHECKPOINT_VERIFY_KEYS: JSON.stringify([{ kid, publicKeyHex: hex(x) }]),
+  };
+}
+
 /** Start Workerd + proxy. Returns the agent-facing origin and sponsor/observation handles.
- * With `liveRooms: false` the Worker has no room binding and answers 503 for every room. */
+ * With `liveRooms: false` the Worker has no room binding and answers 503 for every room.
+ * With `privateRooms: true` a sponsor's workshop page can open its private room as well. */
 export async function startLocalTarget({
   sponsorRateLimit = "100",
   productionEntry = false,
@@ -172,6 +186,7 @@ export async function startLocalTarget({
   operatorPrincipalIds = [],
   publicHistoryDelayMs = 0,
   liveRooms = true,
+  privateRooms = false,
 } = {}) {
   if (
     !Number.isSafeInteger(publicHistoryDelayMs) ||
@@ -196,6 +211,7 @@ export async function startLocalTarget({
           EMAIL_ACTION_LINK_SECRET: Buffer.from(
             crypto.getRandomValues(new Uint8Array(32)),
           ).toString("base64url"),
+          ...(privateRooms ? await roomTicketSecrets() : {}),
         },
         config: {
           name: "asimposium-gauntlet-local",
