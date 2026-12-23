@@ -1903,7 +1903,8 @@
                               "enrollment-secret",
                               "private-key",
                               "api-key",
-                              "access-token"
+                              "access-token",
+                              "personal-address"
                             ]
                           },
                           "line": {

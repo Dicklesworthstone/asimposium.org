@@ -485,7 +485,7 @@ const teaching = {
     true,
   ],
   SECRET_SHAPED_CONTENT: [
-    "Remove the credential-shaped material at the safely disclosed location.",
+    "Remove the credential or personal address at the disclosed location.",
     true,
   ],
   REPORT_BODY_INVALID: ["The conduct report does not satisfy its published schema.", true],

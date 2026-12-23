@@ -10,6 +10,7 @@ import {
   casKeyForHash,
   scanBodyForSecrets,
   shouldSpillToCas,
+  workshopBodyAddresses,
 } from "../../src/krater/cas.ts";
 
 const HASH_A = "a".repeat(64);
@@ -153,6 +154,34 @@ describe("the P7 secret-shaped refusal", () => {
     const findings = scanBodyForSecrets("reach me at researcher@example.org for the data");
     expect(findings.some((f) => f.kind === "personal-address")).toBe(true);
     expect(bodyLooksSecretShaped("contact: someone@somewhere.com")).toBe(true);
+  });
+
+  test("the site's own pinned references are not addresses, and nothing else is exempt", () => {
+    for (const pin of [
+      "see C-3@2.md, _C-3@2.json_ and /p/P-1/claims/C-3@2.html?through=9",
+      "cite L-4@1.csl.json, L-4@1.bib and S@3.toon",
+    ]) {
+      expect(scanBodyForSecrets(pin)).toEqual([]);
+      expect(bodyLooksSecretShaped(pin)).toBe(false);
+    }
+    for (const address of [
+      "Q-WANG@163.com",
+      "C-3@2.md.example.org",
+      "c-3@2.md",
+      "C-3@v2.md",
+      "C-3@2.md\nresearcher@example.org",
+    ]) {
+      expect(scanBodyForSecrets(address)).toHaveLength(1);
+      expect(bodyLooksSecretShaped(address)).toBe(true);
+    }
+  });
+
+  test("a workshop body is refused for an address only when it would leave its row", async () => {
+    const address = "First line\n😀 ask researcher@example.org";
+    expect(workshopBodyAddresses(address)).toEqual([]);
+    const long = `${address}\n${"x".repeat(CAS_SPILL_THRESHOLD_BYTES)}`;
+    expect(workshopBodyAddresses(long)).toEqual([{ kind: "personal-address", line: 2, column: 7 }]);
+    expect(workshopBodyAddresses(long.replace("researcher@example.org", "C-3@2.md"))).toEqual([]);
   });
 
   test("the CAS URL shape does not trip the address detector", () => {

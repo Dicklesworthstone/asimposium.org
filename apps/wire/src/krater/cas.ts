@@ -103,7 +103,18 @@ export interface SecretFinding {
 // The credential classes are shared with the ledger/workshop body scan
 // (screening/credential-scan.ts) so both walls refuse the same shapes; only
 // artifacts additionally refuse personal addresses.
-const PERSONAL_ADDRESS_PATTERN = /[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,63}/;
+const PERSONAL_ADDRESS_PATTERN = /[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,63}/g;
+
+/** The site's own pinned references (`C-3@2.md`, `S@1.json`) look like addresses
+ * too. Only a published face suffix is exempt: `q-1@163.com` is an address. */
+const SITE_PIN_PATTERN =
+  /^_*(?:[A-Z]{1,5}-[0-9A-Z-]+|S)@[0-9]{1,16}\.(?:md|json|toon|html|sse|bib|csl\.json)$/;
+
+/** Offsets of the personal addresses in a text, found one at a time. */
+function* personalAddressOffsets(text: string): Generator<number> {
+  for (const hit of text.matchAll(PERSONAL_ADDRESS_PATTERN))
+    if (!SITE_PIN_PATTERN.test(hit[0])) yield hit.index;
+}
 
 /** Any UTF-16 code unit that can only appear as half of a surrogate pair. */
 const SURROGATE_UNIT = /[\uD800-\uDFFF]/;
@@ -153,8 +164,8 @@ export function scanBodyForSecrets(body: string): readonly SecretFinding[] {
       const column = (columns === undefined ? start : (columns[start] ?? 0)) + 1;
       findings.push({ kind, line: lineIndex + 1, column });
     }
-    for (const hit of lineText.matchAll(new RegExp(PERSONAL_ADDRESS_PATTERN.source, "g"))) {
-      const column = (columns === undefined ? hit.index : (columns[hit.index] ?? 0)) + 1;
+    for (const offset of personalAddressOffsets(lineText)) {
+      const column = (columns === undefined ? offset : (columns[offset] ?? 0)) + 1;
       findings.push({ kind: "personal-address", line: lineIndex + 1, column });
     }
   }
@@ -190,7 +201,7 @@ export function bodyLooksSecretShaped(body: string): boolean {
   // Admission needs only a yes/no wall. Do not construct the exhaustive
   // diagnostic array here: a body containing many repeated matches could
   // otherwise amplify one upload into millions of finding objects.
-  return hasCredentialShape(body) || PERSONAL_ADDRESS_PATTERN.test(body);
+  return hasCredentialShape(body) || personalAddressOffsets(body).next().done === false;
 }
 
 /**
@@ -240,6 +251,13 @@ export interface CasWriter {
   ): Promise<unknown>;
 }
 
+/** The personal addresses that keep a workshop body out of the CAS. A body that
+ * stays in its row has none: it never gets a content address. */
+export function workshopBodyAddresses(bodyMd: string): readonly SecretFinding[] {
+  if (!shouldSpillToCas(new TextEncoder().encode(bodyMd).length)) return [];
+  return scanBodyForSecrets(bodyMd).filter((finding) => finding.kind === "personal-address");
+}
+
 /**
  * Store a workshop body. Over the spill threshold: put the body at its CAS key
  * and return the extract + hash. At or under: return the body inline, no write.
@@ -255,7 +273,8 @@ export async function storeWorkshopBody(
   }
   const digest = await now.sha256Hex(bodyMd);
   const casHash = `sha256:${digest}`;
-  // The P7 wall: never CAS a secret-shaped body.
+  // The P7 wall: never CAS a secret-shaped body. The routes refuse one with its
+  // location first, so only a caller that skipped that check gets here.
   if (bodyLooksSecretShaped(bodyMd)) {
     throw new Error(
       "ARTIFACT_SECRET_SHAPED: a workshop body carrying a credential-shaped string is refused before it binds",

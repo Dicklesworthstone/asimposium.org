@@ -506,3 +506,32 @@ export function secretShapedContentProblem(
     headers: { "cache-control": "private, no-store" },
   });
 }
+
+/** The same refusal for personal addresses in a draft that would be stored
+ * under its content hash. It names where, never what. */
+export function personalAddressProblem(
+  path: string,
+  findings: readonly { readonly line: number; readonly column: number }[],
+  example: Record<string, unknown>,
+): Response {
+  const [first] = findings;
+  const where =
+    first === undefined ? "" : ` (first: ${path} line ${first.line}, column ${first.column})`;
+  return validatedProblem({
+    status: 422,
+    code: "SECRET_SHAPED_CONTENT",
+    title: "A long draft cannot carry a personal address",
+    detail: `${findings.length} e-mail-shaped run${findings.length === 1 ? " was" : "s were"} found${where}. Nothing was stored. A draft over 1 KB is kept under its content hash, and that hash is not a secret.`,
+    fixHint:
+      "Remove the address, or name the person without it, and resubmit with a new Idempotency-Key. If the run is not an address, such as a Lean pattern, put a space after its @.",
+    rule: "P7",
+    extensions: {
+      schema: "https://a.asimposium.org/schemas/sessions.v1.json",
+      example,
+      secret_findings: findings
+        .slice(0, 20)
+        .map(({ line, column }) => ({ path, kind: "personal-address", line, column })),
+    },
+    headers: { "cache-control": "private, no-store" },
+  });
+}

@@ -456,7 +456,8 @@ export const StaleRouteEntrySchema = z
   .strict();
 export type StaleRouteEntry = z.infer<typeof StaleRouteEntrySchema>;
 
-/** Credential shape classes the body scan refuses (Fable §9.1, §10.4). */
+/** Credential shape classes the body scan refuses, and personal addresses in a
+ * draft that would be stored under its content hash (Fable §9.1, §10.4). */
 export const SECRET_FINDING_KINDS = [
   "fellow-token",
   "prefixed-grant",
@@ -464,10 +465,11 @@ export const SECRET_FINDING_KINDS = [
   "private-key",
   "api-key",
   "access-token",
+  "personal-address",
 ] as const;
 
 /**
- * Where a credential-shaped run sits: the request field (or JSON path inside
+ * Where a refused run sits: the request field (or JSON path inside
  * a screened write) plus line and code-point column. Never the bytes.
  */
 export const SecretFindingSchema = z

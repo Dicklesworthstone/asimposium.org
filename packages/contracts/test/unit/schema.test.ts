@@ -9,6 +9,7 @@ import {
   ContractProblemSchema,
   OPAQUE_PROBLEM_CODES,
   OpaqueProblemSchema,
+  type ProblemDocument,
   ProblemDocumentSchema,
 } from "../../src/problem.ts";
 import {
@@ -633,6 +634,18 @@ test("every refusal code is covered by a golden fixture or recorded as debt", ()
   expect(gap.filter((slug) => !recorded.has(slug))).toEqual([]);
   assertReasoned(CORPUS_COVERAGE_DEBT, liveCodeSlugs);
   expect(Object.isFrozen(CORPUS_COVERAGE_DEBT)).toBe(true);
+});
+
+test("a personal-address finding names its place and cannot carry the address", () => {
+  const read = (path: string): unknown =>
+    JSON.parse(readFileSync(new URL(`../fixtures/${path}.json`, import.meta.url), "utf8"));
+  const valid = read("valid/secret-finding-personal-address");
+  expect(ProblemDocumentSchema.parse(valid)).toEqual(valid as ProblemDocument);
+  const echoed = ProblemDocumentSchema.safeParse(
+    read("invalid/secret-finding-personal-address-echoed"),
+  );
+  expect(echoed.success).toBe(false);
+  expect(JSON.stringify(echoed.error?.issues)).toContain('"value"');
 });
 
 test("no golden fixture outlives the refusal code it was written for", () => {

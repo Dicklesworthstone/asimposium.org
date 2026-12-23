@@ -184,7 +184,7 @@ import {
 } from "../http/envelope";
 import { IfcViolationError, ifcViolationResponse, stampIfcTag } from "../ifc/lattice.ts";
 import { planBatchCommit } from "../krater/batch";
-import { casKeyForHash, storeWorkshopBody } from "../krater/cas";
+import { casKeyForHash, storeWorkshopBody, workshopBodyAddresses } from "../krater/cas";
 import { mintClaimVersion } from "../krater/claim-version";
 import { assessNoteIntent } from "../krater/intent";
 import {
@@ -300,7 +300,11 @@ import {
 } from "../observability/telemetry.ts";
 import { readMergeDestination } from "../problems/merges-read.ts";
 import { logRosterDiagnostic } from "../problems/roster";
-import { scanFieldsForCredentials, secretShapedContentProblem } from "../screening/credential-scan";
+import {
+  personalAddressProblem,
+  scanFieldsForCredentials,
+  secretShapedContentProblem,
+} from "../screening/credential-scan";
 import {
   isScreeningDecisionChangedError,
   type ScreenedPublication,
@@ -6291,6 +6295,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         type: "scratch",
         title: "<title>",
         body_md: "<the same text with the credential removed>",
+      });
+    }
+    const addresses = workshopBodyAddresses(parsed.data.body_md ?? "");
+    if (addresses.length > 0) {
+      return personalAddressProblem("body_md", addresses, {
+        type: "scratch",
+        title: "<title>",
+        body_md: "<the same text without the address>",
       });
     }
     if (!("workshop_id" in parsed.data)) {

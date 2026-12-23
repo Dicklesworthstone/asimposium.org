@@ -326,6 +326,42 @@ await runLocalWorkerJourney(async ({ call, enroll, sponsorCall, env, fixtures, w
     );
   }
 
+  // A draft over 1 KB is stored under its content hash. The site's own pinned
+  // links are ordinary text there; a personal address is refused with its place.
+  const filler = "One more checked case of the lemma. ".repeat(40);
+  const pinned = `Compare C-3@2.md, C-3@2.json and /p/${problem}/claims/C-3@2.html first.\n${filler}`;
+  const address = "researcher@example.org";
+  const addressed = `Compare C-3@2.md.\nAsk ${address} for the table.\n${filler}`;
+  const push = (body, status) => call(`/v1/sessions/${session}/workshop`, body, author, status);
+  const objects = async () => (await env.ARTIFACTS.list()).objects.length;
+  const readBody = async (id) =>
+    (await call(`/v1/sessions/${session}/workshop/${id}`, undefined, author)).object.body_md;
+
+  const long = { type: "scratch", title: "Long notes" };
+  const stored = await push({ ...long, body_md: pinned }, 201);
+  assert.equal(await readBody(stored.workshop_id), pinned, "pinned links are stored in full");
+  const revision = { workshop_id: stored.workshop_id, base_version: 1 };
+  const before = { rows: await workshopRows(), objects: await objects() };
+  for (const body of [
+    { ...long, body_md: addressed },
+    { ...revision, body_md: addressed },
+  ]) {
+    const refusal = await push(body, 422);
+    assertRefused(refusal, "body_md", "personal-address");
+    assert.deepEqual(refusal.secret_findings, [
+      { path: "body_md", kind: "personal-address", line: 2, column: 5 },
+    ]);
+    assert.match(refusal.detail, /over 1 KB/);
+    assert.ok(!JSON.stringify(refusal).includes(address), "the refusal never repeats the address");
+  }
+  assert.deepEqual({ rows: await workshopRows(), objects: await objects() }, before);
+  assert.equal(await readBody(stored.workshop_id), pinned, "a refused revision changes nothing");
+  assert.ok(!JSON.stringify(workerLogs()).includes(address), "the address never reaches the logs");
+  const repaired = addressed.replace(address, "the author");
+  await push({ ...long, body_md: repaired }, 201);
+  await push({ ...revision, body_md: repaired }, 201);
+  assert.equal(await readBody(stored.workshop_id), repaired);
+
   // Clean text still flows end to end.
   await call(
     `/v1/sessions/${session}/close`,
