@@ -98,6 +98,24 @@ test("least pending invitations is private workload balancing, with deterministi
   }
 });
 
+test("invitations on closed problems take none of a reviewer's places", async () => {
+  const f = reviewMatchingFixture();
+  try {
+    f.publish(f.person(1), "beta");
+    for (const claim of ["C-1", "C-2", "C-3", "C-4"])
+      f.invite(1, claim === "C-1" ? "accept" : "offer", claim, f.now + 10_000, "P-OTHER");
+    assert.equal(await f.match(), null);
+    for (const status of ["resolved", "retired"]) {
+      f.sqlite.query("UPDATE problems SET status = ? WHERE id = 'P-OTHER'").run(status);
+      assert.equal((await f.match())?.reviewerId, matchFellow(1), status);
+    }
+    f.sqlite.exec("UPDATE problems SET status = 'dormant' WHERE id = 'P-OTHER'");
+    assert.equal(await f.match(), null);
+  } finally {
+    f.sqlite.close();
+  }
+});
+
 for (const state of ["decline", "cancel", "complete", "offer", "accept"]) {
   test(`a prior ${state} recipient is never invited again to that statement version`, async () => {
     const f = reviewMatchingFixture();

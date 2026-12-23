@@ -1,6 +1,7 @@
 /** Shared read/commit predicates for author-requested matching. Values are
  * bound through one JSON input; no submitted prose is interpreted as SQL. */
 
+import { CLOSED_PROBLEM_STATUSES } from "@asimposium/contracts/closed-problems";
 import { eventContentHiddenSql } from "../krater/public-content.ts";
 import { REVIEW_REQUEST_CAPACITY } from "./model.ts";
 
@@ -20,6 +21,12 @@ export const REVIEW_MATCH_NO_ACTIVE_SQL = `NOT EXISTS (
 )`;
 export const REVIEW_MATCH_ACTIVE_SQL = `WITH input AS (SELECT ? AS j)
   SELECT CASE WHEN ${REVIEW_MATCH_NO_ACTIVE_SQL} THEN 0 ELSE 1 END AS active FROM input`;
+
+/** A closed problem accepts no review, so nobody can use an invitation there any more. It must
+ * not take one of the reviewer's places until it expires. `r` is the review request. */
+export const REVIEW_INVITATION_USABLE_SQL = `NOT EXISTS (SELECT 1 FROM problems ended
+  WHERE ended.id = r.problem_id
+    AND ended.status IN (${CLOSED_PROBLEM_STATUSES.map((status) => `'${status}'`).join(", ")}))`;
 
 /** A cheap prefilter, not a second policy evaluator. The adapter also runs the
  * selected stored binding through central authorization. Reuse this predicate
@@ -107,7 +114,8 @@ SELECT ${candidateFields},
   (SELECT COUNT(*) FROM review_requests r JOIN review_request_events last ON last.request_id = r.request_id
     AND last.version = (SELECT MAX(version) FROM review_request_events WHERE request_id = r.request_id)
     WHERE r.reviewer_id = f.fellow_id AND last.action IN ('offer','accept')
-      AND last.expires_at > json_extract(j, '$.now')) AS pending
+      AND last.expires_at > json_extract(j, '$.now')
+      AND ${REVIEW_INVITATION_USABLE_SQL}) AS pending
 ${roster} ${latestDeclaration} ${publicDeclaration}
 WHERE ${eligible} AND pending < ${REVIEW_REQUEST_CAPACITY}
   AND NOT EXISTS (SELECT 1 FROM review_requests old WHERE old.problem_id = p.id

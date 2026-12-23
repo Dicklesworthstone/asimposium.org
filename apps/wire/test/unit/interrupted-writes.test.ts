@@ -57,13 +57,19 @@ async function siteWithSteps() {
     ...f,
     grow,
     /** Send one write. Before step `at` of the request its session or its problem closes, or
-     * that step gives no answer. "lose-batch" counts the batches only; after "die-batch" the
-     * Worker is gone, so nothing answers any more. */
+     * that step gives no answer, or both. "-batch" counts the batches only; after "die-batch"
+     * the Worker is gone, so nothing answers any more. */
     async interrupt(
       write: Write,
       key: string,
       at: number,
-      what: "close" | "end-problem" | "lose" | "lose-batch" | "die-batch" = "close",
+      what:
+        | "close"
+        | "end-problem"
+        | "lose"
+        | "lose-batch"
+        | "die-batch"
+        | "end-problem-and-lose-batch" = "close",
     ) {
       const joined = write.by === "peer" ? f.theirs : f.mine;
       const session = (isDirect(write) ? joined : write.path).split("/")[3]!;
@@ -84,6 +90,7 @@ async function siteWithSteps() {
         steps += 1;
         if (steps !== at) return;
         gone = what === "die-batch";
+        if (what === "end-problem-and-lose-batch") await setProblem("resolved");
         if (what !== "close" && what !== "end-problem") throw lost();
         before = await recorded();
         await (what === "close" ? setClosed(session, true) : setProblem("resolved"));
@@ -92,13 +99,18 @@ async function siteWithSteps() {
       step = undefined;
       gone = false;
       const text = await response.text();
+      // A session or a problem that has closed stays closed: no answer may promise otherwise.
+      const finalButTimed =
+        response.status !== 429 && response.status < 500 && response.headers.has("retry-after")
+          ? " with a time to try again"
+          : "";
       const answer = {
         /** Held for a person: the text is kept, nothing is published. */
         waits: response.status === 202,
         refusal:
           response.status < 300
             ? undefined
-            : `${response.status} ${ProblemDocumentSchema.parse(JSON.parse(text)).code}`,
+            : `${response.status} ${ProblemDocumentSchema.parse(JSON.parse(text)).code}${finalButTimed}`,
         steps,
         /** Something was recorded after the session or the problem had closed. */
         late: before !== undefined && (await recorded()) !== before,
@@ -108,7 +120,7 @@ async function siteWithSteps() {
         ),
       };
       await setClosed(session, false);
-      if (what === "end-problem") await setProblem("active");
+      if (what.startsWith("end-problem")) await setProblem("active");
       return answer;
     },
   };
@@ -176,6 +188,22 @@ describe("a write that is interrupted", () => {
     // Each new work was refused at least when its problem was read and when it was committed.
     expect([...refusals].filter(([, steps]) => steps < 3)).toEqual([]);
     expect(refusals.size).toBeGreaterThan(15);
+  }, 300_000);
+
+  test("its problem closes and the database gives no answer: the refusal is final", async () => {
+    // Alone, a step without an answer gives a 503 that says when to try again.
+    const answers = new Map<string, number>();
+    await forEachWrite(async (write, name, { interrupt, stays }) => {
+      if (stays.some(({ path, body }) => path === write.path && body === write.body)) return;
+      for (let at = 1; at <= 20; at += 1) {
+        const { refusal } = await interrupt(write, name, at, "end-problem-and-lose-batch");
+        if (refusal === undefined) return;
+        answers.set(refusal, (answers.get(refusal) ?? 0) + 1);
+      }
+      answers.set(`${name}: never accepted`, 1);
+    });
+    expect([...answers.keys()]).toEqual(["422 CLAIMS_BOARD_LOCKED"]);
+    expect(answers.get("422 CLAIMS_BOARD_LOCKED")).toBeGreaterThan(30);
   }, 300_000);
 
   test("the database gives no answer: the same key works at once", async () => {

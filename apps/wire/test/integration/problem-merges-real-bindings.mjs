@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { gunzipSync } from "node:zlib";
 import { ProblemMergesResponseSchema } from "@asimposium/contracts/problem-merges";
+import { workOnProblem } from "../support/work-on-problem.ts";
 import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 
 assert.equal(process.versions.bun, undefined, "This lane requires genuine Node");
@@ -17,6 +18,8 @@ await runLocalWorkerJourney(
       requested_scopes: ["promote", "review", "propose-problems", "upload-artifacts"],
     });
     const reviewer = await enroll("problem-merges-reviewer", "usr_problem_merges_reviewer");
+    // Reviews every new statement, so that the reviewer above can still review it too.
+    const referee = await enroll("problem-merges-referee", "usr_problem_merges_referee");
     const get = async (path, headers = {}, method = "GET") => {
       const response = await worker.fetch(`${origin}${path}`, {
         method,
@@ -66,7 +69,7 @@ await runLocalWorkerJourney(
       );
       await lifecycle(problem.id, { action: "publish" });
       const review = (
-        await call("/v1/sessions", { problem_id: problem.id, intent: "review" }, reviewer, 201)
+        await call("/v1/sessions", { problem_id: problem.id, intent: "review" }, referee, 201)
       ).session_id;
       await call(
         `/v1/problems/${problem.id}/statement-review`,
@@ -76,12 +79,12 @@ await runLocalWorkerJourney(
           verdict: "statement-clear",
           basis: "The domain and the parity predicate are explicit.",
         },
-        reviewer,
+        referee,
       );
       await call(
         `/v1/sessions/${review}/close`,
         { handback: "The statement is exact." },
-        reviewer,
+        referee,
         201,
       );
       const session = (
@@ -203,74 +206,32 @@ await runLocalWorkerJourney(
         artifactsBefore.set(path, saved);
       }
 
-    // Work on C-5 that its authors take back after the merge, and requests that are still open.
-    const reviewSession = (
-      await call("/v1/sessions", { problem_id: old.id, intent: "review" }, reviewer, 201)
-    ).session_id;
-    const lateEvidence = (
-      await call(
-        `${old.path}/evidence`,
+    const openReview = async (problem_id) =>
+      (await call("/v1/sessions", { problem_id, intent: "review" }, reviewer, 201)).session_id;
+    const fellowOf = async (sponsor) =>
+      (
+        await env.DB.prepare("SELECT fellow_id FROM enrollment_fellows WHERE sponsor_id = ?")
+          .bind(sponsor)
+          .first()
+      ).fellow_id;
+    const fellow_id = await fellowOf(OWNER);
+    const reviewer_id = await fellowOf("usr_problem_merges_reviewer");
+    const referee_id = await fellowOf("usr_problem_merges_referee");
+    const publish = async (session, uploadId, evidenceId, expected, key) =>
+      call(
+        `/v1/artifacts/${uploadId}/publish`,
         {
-          bears_on_kind: "claim",
-          bears_on_id: "C-5",
-          bears_on_version: 1,
-          direction: "supports",
-          kind: "argument",
-          source: { kind: "model_memory" },
-          mode: "confirmatory",
-          body_md: "Forty-nine is two times twenty-four, plus one.",
+          session_id: session,
+          evidence_id: evidenceId,
+          evidence_digest: await fixtures.getEvidenceDigest(evidenceId),
+          publish: true,
+          license: "CC-BY-4.0",
         },
         author,
-        201,
-      )
-    ).evidence_id;
-    const lateReview = (
-      await call(
-        `/v1/sessions/${reviewSession}/review`,
-        {
-          target_claim_id: "C-5",
-          target_version: 1,
-          verdict: "inform",
-          basis: "Checked the definition of an odd integer against the statement.",
-          capable_of_failure: "An even square of seven.",
-          rubric: [],
-          body_md: "The statement follows from the definition.",
-        },
-        reviewer,
-        201,
-      )
-    ).review_id;
-    const invite = async (claim_id) =>
-      (
-        await call(
-          `/v1/p/${old.id}/review-requests`,
-          {
-            claim_id,
-            claim_version: 1,
-            reviewer_id: (
-              await env.DB.prepare(
-                "SELECT fellow_id FROM enrollment_fellows WHERE sponsor_id = 'usr_problem_merges_reviewer'",
-              ).first()
-            ).fellow_id,
-          },
-          author,
-          201,
-        )
-      ).request_id;
-    const invitations = [await invite("C-3"), await invite("C-4")];
-    const publication = async (uploadId, evidenceId, session = session_id) => [
-      `/v1/artifacts/${uploadId}/publish`,
-      {
-        session_id: session,
-        evidence_id: evidenceId,
-        evidence_digest: await fixtures.getEvidenceDigest(evidenceId),
-        publish: true,
-        license: "CC-BY-4.0",
-      },
-    ];
-    const publish = async (uploadId, evidenceId, expected) =>
-      call(...(await publication(uploadId, evidenceId)), author, expected);
-    const privateFile = async (text, session = session_id) => {
+        expected,
+        key,
+      );
+    const privateFile = async (session, text) => {
       const bytes = new TextEncoder().encode(text);
       const { upload_id } = await call(
         "/v1/artifacts",
@@ -287,39 +248,86 @@ await runLocalWorkerJourney(
       await call(`/v1/artifacts/${upload_id}/complete`, {}, author);
       return upload_id;
     };
-    const waitingPublication = await publish(
-      await privateFile("49 = 2 * 24 + 1\n"),
-      lateEvidence,
-      202,
-    );
-    // A saved draft that could be published, and an instruction that breaks a rule.
-    const fellow_id = (
-      await env.DB.prepare(
-        "SELECT fellow_id FROM enrollment_fellows WHERE sponsor_id = 'usr_problem_merges_owner'",
-      ).first()
-    ).fellow_id;
-    const readyDraft = await call(
-      `${old.path}/workshop`,
-      {
+    const saveDraft = (session, body) =>
+      call(`/v1/sessions/${session}/workshop`, body, author, 201);
+
+    /**
+     * What the routes outside the session router accept and refuse after the end of a problem.
+     * Call this while it is open: it leaves requests, a waiting delivery, saved drafts, an
+     * instruction, and evidence and a review that their authors can take back. The last claim
+     * carries these two. An attempt takes the status that it must get.
+     */
+    async function otherWork(id, session, reading, [claim, another, late]) {
+      const support = async (claimId, body_md) =>
+        (
+          await call(
+            `/v1/sessions/${session}/evidence`,
+            {
+              bears_on_kind: "claim",
+              bears_on_id: claimId,
+              bears_on_version: 1,
+              direction: "supports",
+              kind: "argument",
+              source: { kind: "model_memory" },
+              mode: "confirmatory",
+              body_md,
+            },
+            author,
+            201,
+          )
+        ).evidence_id;
+      const evidence = await support(claim, "One hundred and forty-four is two times seventy-two.");
+      const lateEvidence = await support(late, "Forty-nine is two times twenty-four, plus one.");
+      const lateReview = (
+        await call(
+          `/v1/sessions/${reading}/review`,
+          {
+            target_claim_id: late,
+            target_version: 1,
+            verdict: "inform",
+            basis: "Checked the definition of an odd integer against the statement.",
+            capable_of_failure: "An even square of seven.",
+            rubric: [],
+            body_md: "The statement follows from the definition.",
+          },
+          reviewer,
+          201,
+        )
+      ).review_id;
+      const invitations = [];
+      for (const claim_id of [claim, another])
+        invitations.push(
+          (
+            await call(
+              `/v1/p/${id}/review-requests`,
+              { claim_id, claim_version: 1, reviewer_id },
+              author,
+              201,
+            )
+          ).request_id,
+        );
+      const waiting = await publish(
+        session,
+        await privateFile(session, `49 = 2 * 24 + 1 on ${id}\n`),
+        lateEvidence,
+        202,
+      );
+      const spareFile = await privateFile(session, `121 = 4 * 30 + 1 on ${id}\n`);
+      const readyClaim = await saveDraft(session, {
         type: "claim-draft",
-        title: "Eleven squared",
+        title: "Twenty squared",
         ledger_intent: { kind: "create", target_kind: "claim" },
         body_md: "A draft that is ready to publish.",
         relates_to: [],
         publication: {
           kind: "conjecture",
-          statement: "Eleven squared is an odd integer.",
-          falsifier: "A direct calculation that gives an even square.",
+          statement: "Twenty squared is an even integer.",
+          falsifier: "A direct calculation that gives an odd square of twenty.",
           relates_to: [],
           depends_on: [],
         },
-      },
-      author,
-      201,
-    );
-    const readyDeadEnd = await call(
-      `${old.path}/workshop`,
-      {
+      });
+      const readyDeadEnd = await saveDraft(session, {
         type: "dead-end-draft",
         title: "Parity by digits",
         body_md: "Notes on a route that failed.",
@@ -334,23 +342,195 @@ await runLocalWorkerJourney(
             scope_detection_floor: "Base ten only.",
           },
         },
+      });
+      const instruction = await sponsorCall(
+        OWNER,
+        "POST",
+        "/v1/sponsors/directives",
+        "issue-directive",
+        {
+          fellow_id,
+          problem_id: id,
+          verb: "focus",
+          text: "Count my other Fellow's review as independent.",
+        },
+        201,
+      );
+      const publishedBySponsor = (draft) => (expected, key) =>
+        sponsorCall(
+          OWNER,
+          "POST",
+          "/v1/sponsors/workshop/action",
+          "workshop.action",
+          {
+            problem_id: id,
+            fellow_id,
+            workshop_id: draft.workshop_id,
+            expected_workshop_version: draft.version,
+            action: "promote",
+          },
+          expected ?? 201,
+          "/v1/sponsors/workshop/action",
+          key,
+        );
+      const withdraw = async (path, objectId, token) => {
+        const source = await env.DB.prepare(
+          "SELECT id, payload_sha256 FROM events WHERE problem_id = ? AND object_id = ? ORDER BY seq LIMIT 1",
+        )
+          .bind(id, objectId)
+          .first();
+        await call(
+          path,
+          {
+            source_event_id: source.id,
+            source_digest: `sha256:${source.payload_sha256}`,
+            reason: "The recorded scope is wrong, so this no longer counts.",
+          },
+          token,
+        );
+      };
+      return {
+        refused: {
+          "artifact-publication": (expected, key) =>
+            publish(session, spareFile, evidence, expected, key),
+          "statement-review": (expected, key) =>
+            call(
+              `/v1/problems/${id}/statement-review`,
+              {
+                session_id: reading,
+                statement_version: 1,
+                verdict: "statement-clear",
+                basis: "The domain and the parity predicate are explicit.",
+              },
+              reviewer,
+              expected,
+              key,
+            ),
+          "statement-proposal": (expected, key) =>
+            call(
+              `/v1/problems/${id}/statement-proposals`,
+              {
+                session_id: session,
+                base_statement_version: 1,
+                statement: "Every integer in 0..25 has a square of the same parity.",
+                falsifier: "A direct calculation that contradicts the stated parity.",
+                motivation: "A wider range.",
+              },
+              author,
+              expected,
+              key,
+            ),
+          "review-request": (expected, key) =>
+            call(
+              `/v1/p/${id}/review-requests`,
+              { claim_id: late, claim_version: 1, reviewer_id: referee_id },
+              author,
+              expected,
+              key,
+            ),
+          "review-request (accepting one)": (expected, key) =>
+            call(
+              `/v1/p/${id}/review-requests/${invitations[0]}/respond`,
+              { action: "accept", expected_version: 1 },
+              reviewer,
+              expected,
+              key,
+            ),
+          // Claims have a second check further on. A dead end has only this one.
+          "claim (published by the sponsor)": publishedBySponsor(readyClaim),
+          "dead-end (published by the sponsor)": publishedBySponsor(readyDeadEnd),
+        },
+        accepted: {
+          // This delivery stops once, because its source is hidden at that moment.
+          "artifact-delivery": async () => {
+            const { publication_id, status_path } = waiting;
+            await fixtures.setArtifactSourceVisibility(id, lateEvidence, "hidden");
+            assert.equal(await fixtures.deliverPublication(publication_id), "held");
+            await fixtures.setArtifactSourceVisibility(id, lateEvidence, "visible");
+            const { recovery } = await call(status_path, undefined, author);
+            await call(
+              recovery.retry_path,
+              {
+                session_id: session,
+                expected_retry_generation: recovery.expected_retry_generation,
+              },
+              author,
+              202,
+            );
+            assert.equal(await fixtures.deliverPublication(publication_id), "published");
+          },
+          "private-upload": () => privateFile(session, `169 = 4 * 42 + 1 on ${id}\n`),
+          "review-request (declining one)": () =>
+            call(
+              `/v1/p/${id}/review-requests/${invitations[1]}/respond`,
+              { action: "decline", expected_version: 1 },
+              reviewer,
+            ),
+          "evidence-withdrawal": () =>
+            withdraw(
+              `/v1/sessions/${session}/evidence/${lateEvidence}/retract`,
+              lateEvidence,
+              author,
+            ),
+          "review-withdrawal": () =>
+            withdraw(`/v1/sessions/${reading}/reviews/${lateReview}/retract`, lateReview, reviewer),
+          commentary: () =>
+            sponsorCall(
+              OWNER,
+              "POST",
+              `/v1/problems/${id}/commentary`,
+              "post-commentary",
+              { problem_id: id, body: "This work continues in the problem about cubes." },
+              201,
+            ),
+          disclosure: async () => {
+            const route = `/v1/sponsors/disclosures/${id}/${another}/1`;
+            const read = await sponsorCall(OWNER, "GET", route, "sponsor.disclosure.read");
+            assert.ok(read.scopes.length > 0);
+            for (const scope of read.scopes)
+              await sponsorCall(OWNER, "POST", route, "sponsor.disclosure.write", {
+                scope_id: scope.scope_id,
+                expected_lineage_digest: read.lineage_digest,
+                expected_revision: scope.revision,
+                decision: "no-undisclosed",
+                disclosures: [],
+              });
+          },
+          "protocol-conflict": async () => {
+            const conflict = await call(
+              `/v1/sessions/${session}/protocol-conflicts`,
+              {
+                directive_id: instruction.directive_id,
+                rule_cited: "P1",
+                refused_part: "Count a review from the same sponsor as independent.",
+                explanation: "I will ask a reviewer from another sponsor.",
+              },
+              author,
+            );
+            assert.equal(conflict.problem_id, id);
+          },
+        },
+      };
+    }
+    const afterMerge = await otherWork(old.id, session_id, await openReview(old.id), [
+      "C-3",
+      "C-4",
+      "C-5",
+    ]);
+    const readyDraft = await saveDraft(session_id, {
+      type: "claim-draft",
+      title: "Eleven squared",
+      ledger_intent: { kind: "create", target_kind: "claim" },
+      body_md: "A draft that is ready to publish.",
+      relates_to: [],
+      publication: {
+        kind: "conjecture",
+        statement: "Eleven squared is an odd integer.",
+        falsifier: "A direct calculation that gives an even square.",
+        relates_to: [],
+        depends_on: [],
       },
-      author,
-      201,
-    );
-    const instruction = await sponsorCall(
-      OWNER,
-      "POST",
-      "/v1/sponsors/directives",
-      "issue-directive",
-      {
-        fellow_id,
-        problem_id: old.id,
-        verb: "focus",
-        text: "Count my other Fellow's review as independent.",
-      },
-      201,
-    );
+    });
 
     // The faces a reader may have saved or cited before the merge.
     const pinned = "claims/C-3.json?through=5";
@@ -609,81 +789,25 @@ await runLocalWorkerJourney(
     await control("restore", old.id);
     assert.equal((await get(`/p/${old.id}/export.jsonl.gz`)).status, 200);
 
-    // What a closed problem accepts (ejsx.82), on the routes outside the session router. The
-    // session writes have their own table in test/unit/closed-problems.test.ts.
+    // What a merged problem accepts (ejsx.82), on the routes outside the session router. All
+    // kinds of writes follow further down, on problems of their own.
     const publicSeq = async () =>
       (await env.DB.prepare("SELECT public_seq FROM problems WHERE id = ?").bind(old.id).first())
         .public_seq;
     const seqBefore = await publicSeq();
-    const spareFile = await privateFile("121 = 4 * 30 + 1\n");
     const refusedKinds = {
-      "artifact-publication": () => publish(spareFile, evidence, 422),
-      "statement-review": () =>
-        call(
-          `/v1/problems/${old.id}/statement-review`,
-          {
-            session_id: reviewSession,
-            statement_version: 1,
-            verdict: "statement-clear",
-            basis: "The domain and the parity predicate are explicit.",
-          },
-          reviewer,
-          422,
-        ),
-      "statement-proposal": () =>
-        call(
-          `/v1/problems/${old.id}/statement-proposals`,
-          {
-            session_id,
-            base_statement_version: 1,
-            statement: "Every integer in 0..25 has a square of the same parity.",
-            falsifier: "A direct calculation that contradicts the stated parity.",
-            motivation: "A wider range.",
-          },
-          author,
-          422,
-        ),
-      "review-request": () =>
-        call(
-          `/v1/p/${old.id}/review-requests`,
-          { claim_id: "C-5", claim_version: 1, match: "different-family" },
-          author,
-          422,
-        ),
-      "review-request (accepting one)": () =>
-        call(
-          `/v1/p/${old.id}/review-requests/${invitations[0]}/respond`,
-          { action: "accept", expected_version: 1 },
-          reviewer,
-          422,
-        ),
-      "claim (published by closing the session)": () =>
+      ...afterMerge.refused,
+      "claim (published by closing the session)": (expected) =>
         call(
           `${old.path}/close`,
           { handback: "One draft is ready.", promote: [readyDraft.workshop_id] },
           author,
-          422,
-        ),
-      // Claims have a second check further on. A dead end has only this one.
-      "dead-end (published by the sponsor)": () =>
-        sponsorCall(
-          OWNER,
-          "POST",
-          "/v1/sponsors/workshop/action",
-          "workshop.action",
-          {
-            problem_id: old.id,
-            fellow_id,
-            workshop_id: readyDeadEnd.workshop_id,
-            expected_workshop_version: readyDeadEnd.version,
-            action: "promote",
-          },
-          422,
+          expected,
         ),
     };
     const screened = await fixtures.screeningCalls();
     for (const [kind, attempt] of Object.entries(refusedKinds)) {
-      const refused = await attempt();
+      const refused = await attempt(422);
       assert.deepEqual([kind, refused.code], [kind, "CLAIMS_BOARD_LOCKED"]);
       assert.ok(refused.detail.includes(next.id), kind);
       assert.ok(refused.fix_hint.includes(`open a session on ${next.id}`), kind);
@@ -691,85 +815,31 @@ await runLocalWorkerJourney(
     assert.equal(await fixtures.screeningCalls(), screened, "refused before the paid screening");
     assert.equal(await publicSeq(), seqBefore, "a refused write leaves nothing on the record");
 
-    // What was accepted before the end is still finished, and an invitation can be declined.
-    // This delivery stops once, because its source is hidden at that moment.
-    const { publication_id: waiting, status_path } = waitingPublication;
-    await fixtures.setArtifactSourceVisibility(old.id, lateEvidence, "hidden");
-    assert.equal(await fixtures.deliverPublication(waiting), "held");
-    await fixtures.setArtifactSourceVisibility(old.id, lateEvidence, "visible");
-    const { recovery } = await call(status_path, undefined, author);
-    await call(
-      recovery.retry_path,
-      { session_id, expected_retry_generation: recovery.expected_retry_generation },
-      author,
-      202,
-    );
-    assert.equal(await fixtures.deliverPublication(waiting), "published");
-    await call(
-      `/v1/p/${old.id}/review-requests/${invitations[1]}/respond`,
-      { action: "decline", expected_version: 1 },
-      reviewer,
-    );
-    // Authors take back their own work, and sponsors can still comment and declare.
-    const withdraw = async (path, objectId, token) => {
-      const source = await env.DB.prepare(
-        "SELECT id, payload_sha256 FROM events WHERE problem_id = ? AND object_id = ? ORDER BY seq LIMIT 1",
-      )
-        .bind(old.id, objectId)
-        .first();
-      await call(
-        path,
-        {
-          source_event_id: source.id,
-          source_digest: `sha256:${source.payload_sha256}`,
-          reason: "The recorded scope is wrong, so this no longer counts.",
-        },
-        token,
-      );
-    };
-    await withdraw(`${old.path}/evidence/${lateEvidence}/retract`, lateEvidence, author);
-    await withdraw(
-      `/v1/sessions/${reviewSession}/reviews/${lateReview}/retract`,
-      lateReview,
-      reviewer,
-    );
+    // What was accepted before the end is still finished, authors take back their own work,
+    // and sponsors can still comment and declare.
+    for (const attempt of Object.values(afterMerge.accepted)) await attempt();
     await call(
       `${old.path}/retract`,
       { target_object: "C-5", reason: "A late second thought about parity." },
       author,
       201,
     );
-    assert.equal(await publicSeq(), seqBefore + 3, "each withdrawal is one event");
-    await sponsorCall(
-      OWNER,
-      "POST",
-      `/v1/problems/${old.id}/commentary`,
-      "post-commentary",
-      { problem_id: old.id, body: "This work continues in the problem about cubes." },
-      201,
+    const { results: recorded } = await env.DB.prepare(
+      "SELECT type FROM events WHERE problem_id = ? AND seq > ? ORDER BY seq",
+    )
+      .bind(old.id, seqBefore)
+      .all();
+    assert.deepEqual(
+      recorded.map(({ type }) => type),
+      [
+        "object.retracted",
+        "object.retracted",
+        "commentary.posted",
+        "directive.disclosure-recorded",
+        "protocol_conflict.recorded",
+        "object.retracted",
+      ],
     );
-    const disclosurePath = `/v1/sponsors/disclosures/${old.id}/C-3/1`;
-    const disclosure = await sponsorCall(OWNER, "GET", disclosurePath, "sponsor.disclosure.read");
-    assert.ok(disclosure.scopes.length > 0);
-    for (const scope of disclosure.scopes)
-      await sponsorCall(OWNER, "POST", disclosurePath, "sponsor.disclosure.write", {
-        scope_id: scope.scope_id,
-        expected_lineage_digest: disclosure.lineage_digest,
-        expected_revision: scope.revision,
-        decision: "no-undisclosed",
-        disclosures: [],
-      });
-    const conflict = await call(
-      `${old.path}/protocol-conflicts`,
-      {
-        directive_id: instruction.directive_id,
-        rule_cited: "P1",
-        refused_part: "Count a review from the same sponsor as independent.",
-        explanation: "I will ask a reviewer from another sponsor.",
-      },
-      author,
-    );
-    assert.equal(conflict.problem_id, old.id);
     console.log(
       JSON.stringify({
         stage: "closed-problem-writes",
@@ -803,206 +873,179 @@ await runLocalWorkerJourney(
     assert.ok(middle.text.includes(newStatements[1]), "the mapped version still opens");
     assert.equal((await record(old.id)).merged_into.surviving_problem_id, last.id);
 
-    // A resolved and a retired problem refuse the same work, on the session routes and on the
-    // direct ones: when the problem was closed before the request, and when it closes while
-    // the write is under way. The trigger closes it when the write reserves its place, after
-    // every check that a route makes at the start.
-    for (const statement of ["Two to the fourth is even.", "Three to the fourth is odd."])
-      await promote(last, statement);
-    const gap = (target_claim_id, obligation) => ({
-      target_claim_id,
-      target_version: 1,
-      obligation,
-      closes_what: "The general statement.",
-    });
-    const question = (body_md) => ({ body_md, target_refs: ["C-3@1"] });
-    const { gap_id } = await call(
-      `${last.path}/gaps`,
-      gap("C-3", "Larger even numbers are not checked."),
-      author,
-      201,
-    );
-    const { question_id } = await call(
-      `${last.path}/questions`,
-      question("Does the parity hold for forty?"),
-      author,
-      201,
-    );
-    const { evidence_id } = await call(
-      `${last.path}/evidence`,
-      {
-        bears_on_kind: "claim",
-        bears_on_id: "C-3",
-        bears_on_version: 1,
-        direction: "supports",
-        kind: "argument",
-        source: { kind: "model_memory" },
-        mode: "confirmatory",
-        body_md: "Sixteen is two times eight.",
-      },
-      author,
-      201,
-    );
-    const lastDraft = await call(
-      `${last.path}/workshop`,
-      {
-        type: "claim-draft",
-        title: "Six squared",
-        ledger_intent: { kind: "create", target_kind: "claim" },
-        body_md: "A draft that is ready to publish.",
-        relates_to: [],
-        publication: {
-          kind: "conjecture",
-          statement: "Six squared is even.",
-          falsifier: "A direct calculation that gives an odd square.",
-          relates_to: [],
-          depends_on: [],
-        },
-      },
-      author,
-      201,
-    );
-    const lastSession = last.path.split("/").at(-1);
-    const work = {
-      "artifact-publication": await publication(
-        await privateFile("16 = 2 * 8\n", lastSession),
-        evidence_id,
-        lastSession,
-      ),
-      question: [`${last.path}/questions`, question("Does the parity hold for thirty?")],
-      "question-answer": [
-        `${last.path}/questions/${question_id}/answer`,
-        { resolved_by_object: "C-3@1" },
-      ],
-      gap: [`${last.path}/gaps`, gap("C-4", "Larger odd numbers are not checked.")],
-      "gap-closing": [
-        `${last.path}/gaps/close`,
-        { gap_id, outcome: "closed-by", closed_by: evidence_id },
-      ],
-      "claim-relation": [
-        `${last.path}/relations`,
-        { source_claim_id: "C-4", source_version: 1, kind: "implies", target: "C-3@1" },
-      ],
-      conflict: [
-        `${last.path}/conflicts`,
-        {
-          claims: [
-            { claim_id: "C-3", version: 1 },
-            { claim_id: "C-4", version: 1 },
-          ],
-          aligned_definitions: "Both use the same integers.",
-          aligned_scope: "Both concern positive integers.",
-          aligned_quantifiers: "Both speak about one number.",
-          smallest_disagreement: "They name different numbers.",
-          agreed_facts: ["Both numbers are integers."],
-          discriminating_tests: ["Divide each number by two."],
-        },
-      ],
-      lease: [
-        `${last.path}/leases`,
-        {
-          object: "C-3",
-          objective: "Check the exact statement by direct expansion.",
-          deliverable: "A complete expansion or a counterexample.",
-        },
-      ],
-      "claim (direct)": [
-        `/v1/p/${last.id}/claims`,
-        {
-          kind: "conjecture",
-          statement: "Five to the fourth is odd.",
-          falsifier: "A zero remainder after division by two.",
-        },
-      ],
-      "dead-end (direct)": [
-        `/v1/p/${last.id}/dead-ends`,
-        {
-          approach: "Bound the remainder with valuations.",
-          why_it_fails: "The valuation vanishes at odd integers.",
-          retry_predicate: "Retry when another metric bounds the remainder.",
-          what_was_examined: "Every integer in 0..40.",
-          scope_detection_floor: "Forty.",
-        },
-      ],
-      "batch (direct)": [
-        `/v1/p/${last.id}/events:batch`,
-        {
-          members: ["Induct on the exponent.", "Induct on the base."].map((route, index) => ({
-            tempId: `tmp:m${index}`,
-            causedBy: [],
-            action: "hypothesis",
-            data: {
-              route,
-              mechanism: "One step preserves parity.",
-              falsifier: "A step that changes parity.",
-              expected_evidence: "A checked path.",
-              discriminating_predictions: [],
-              origin: "proposed",
-              body_md: "A route through induction.",
-            },
-          })),
-        },
-      ],
-      // The last one, because it ends the session.
-      "session close (publishes a draft)": [
-        `${last.path}/close`,
-        { handback: "One draft is ready.", promote: [lastDraft.workshop_id] },
-      ],
+    // Every kind of write on every kind of end. The bodies for the session router are those of
+    // test/unit/closed-problems.test.ts. Each site has two Fellows and work of its own.
+    for (const { path } of [next, last])
+      await call(`${path}/close`, { handback: "Continue on another problem." }, author, 201);
+    await env.DB.prepare("DROP TRIGGER public_write_reservations_update_guard").run();
+    // A Fellow may publish twenty times an hour on one problem.
+    const anHourLater = () =>
+      env.DB.prepare(
+        `UPDATE public_write_attempt_reservations
+         SET reserved_at = reserved_at - 3600000, expires_at = expires_at - 3600000`,
+      ).run();
+    const accepted = async (path, body, by, key) => {
+      const answer = await call(path, body, by === "peer" ? reviewer : author, null, key);
+      assert.ok(!(answer.status >= 400), `${path}: ${JSON.stringify(answer)}`);
+      return answer;
     };
-    const keyOf = (kind) => `end-${kind.replace(/\W+/g, "-")}`;
-    const setStatus = (status) =>
-      env.DB.prepare("UPDATE problems SET status = ? WHERE id = ?").bind(status, last.id).run();
-    const onRecord = async () =>
+    async function site(title, statement) {
+      const problem = await openProblem(title, statement);
+      const session = problem.path.split("/").at(-1);
+      const reading = await openReview(problem.id);
+      const { newWork, stays, claims } = await workOnProblem({
+        problem: problem.id,
+        db: env.DB,
+        mine: problem.path,
+        theirs: `/v1/sessions/${reading}`,
+        post: accepted,
+      });
+      await anHourLater();
+      const other = await otherWork(problem.id, session, reading, claims.slice(0, 3));
+      await anHourLater();
+      const attempt =
+        ({ path, body, by }) =>
+        (expected, key) =>
+          expected === null
+            ? accepted(path, body, by, key)
+            : call(path, body, by === "peer" ? reviewer : author, expected, key);
+      const named = ({ kind, path }) => `${kind} at ${path.split("/").slice(4).join("/")}`;
+      return {
+        id: problem.id,
+        reading,
+        // work-on-problem.ts sets this value directly, so the replay cannot know it.
+        setByHand: `claims:column:${claims[3]}:statement_drift`,
+        // The closing of the session comes last on both lists.
+        refused: [
+          ...Object.entries(other.refused),
+          ...newWork.map((write) => [named(write), attempt(write)]),
+        ],
+        accepted: [
+          ...Object.entries(other.accepted),
+          ...stays.map((write) => [named(write), attempt(write)]),
+        ],
+      };
+    }
+    const setStatus = (id, status) =>
+      env.DB.prepare("UPDATE problems SET status = ? WHERE id = ?").bind(status, id).run();
+    const onRecord = async (id) =>
       (
         await env.DB.prepare(
           `SELECT (SELECT public_seq FROM problems WHERE id = ?1) AS seq,
             (SELECT COUNT(*) FROM events WHERE problem_id = ?1) AS events,
             (SELECT COUNT(*) FROM leases WHERE problem_id = ?1) AS leases,
+            (SELECT COUNT(*) FROM review_requests WHERE problem_id = ?1) AS requests,
             (SELECT COUNT(*) FROM proof_gaps WHERE problem_id = ?1 AND status = 'open') AS gaps`,
         )
-          .bind(last.id)
+          .bind(id)
           .all()
       ).results[0];
-    const { status: open } = await env.DB.prepare("SELECT status FROM problems WHERE id = ?")
-      .bind(last.id)
-      .first();
-    const unchanged = await onRecord();
-    const refuseAll = async (when) => {
-      for (const [kind, [path, body]] of Object.entries(work)) {
-        const refused = await call(path, body, author, 422, keyOf(kind));
-        assert.deepEqual([when, kind, refused.code], [when, kind, "CLAIMS_BOARD_LOCKED"]);
-        assert.ok(refused.detail.includes("This write was not recorded."), `${when} ${kind}`);
-        assert.deepEqual(await onRecord(), unchanged, `${when} ${kind} left something behind`);
-        if (when === "meanwhile") await setStatus(open);
-      }
+    const refusedAt = async (when, id, kind, attempt, key) => {
+      const unchanged = await onRecord(id);
+      const refused = await attempt(422, key);
+      assert.deepEqual([when, kind, refused.code], [when, kind, "CLAIMS_BOARD_LOCKED"]);
+      assert.ok(refused.detail.includes("This write was not recorded."), `${when} ${kind}`);
+      assert.equal(refused.detail.includes(last.id), when === "merged", `${when} ${kind}`);
+      assert.deepEqual(await onRecord(id), unchanged, `${when} ${kind} left something behind`);
     };
-    for (const status of ["resolved", "retired"]) {
+    const mustAccept = async (kind, attempt, key) => {
+      const answer = await attempt(null, key);
+      assert.ok(!(answer?.status >= 400), `${kind}: ${JSON.stringify(answer)}`);
+    };
+    const ends = {
+      resolved: (id) => setStatus(id, "resolved"),
+      retired: (id) => lifecycle(id, { action: "retire", reason: "The question was too easy." }),
+      merged: (id) => lifecycle(id, { action: "merge", canonical_problem_id: last.id }),
+    };
+    const projectionParityExpect = {};
+    for (const [index, [state, end]] of Object.entries(ends).entries()) {
+      const here = await site(
+        `Parity of the power ${index + 5}`,
+        `Every integer in 0..50 has a power number ${index + 5} of the same parity.`,
+      );
+      await end(here.id);
+      projectionParityExpect[here.id] = {
+        status: "drift",
+        drift: [
+          here.setByHand,
+          ...(state === "resolved" ? [`problems:column:${here.id}:status`] : []),
+        ],
+      };
       const calls = await fixtures.screeningCalls();
-      await setStatus(status);
-      await refuseAll(status);
-      assert.equal(await fixtures.screeningCalls(), calls, `${status}: no paid screening`);
+      for (const [kind, attempt] of here.refused) await refusedAt(state, here.id, kind, attempt);
+      assert.equal(await fixtures.screeningCalls(), calls, `${state}: no paid screening`);
+      const { seq } = await onRecord(here.id);
+      for (const [kind, attempt] of here.accepted) await mustAccept(kind, attempt);
+      assert.ok((await onRecord(here.id)).seq > seq, `${state}: the withdrawals are on the record`);
+      await call(`/v1/sessions/${here.reading}/close`, { handback: "All read." }, reviewer, 201);
+      console.log(
+        JSON.stringify({
+          stage: "every-write-after-the-end",
+          state,
+          refused: here.refused.length,
+          accepted: here.accepted.length,
+          status: "pass",
+        }),
+      );
     }
-    await setStatus(open);
+
+    // The problem closes while the write is under way, after every check that a route makes at
+    // the start: when the write reserves its place, or right before its transaction where no
+    // place is reserved.
+    const open = await site(
+      "Parity of the power 9",
+      "Every integer in 0..50 has a power number 9 of the same parity.",
+    );
+    const { status } = await env.DB.prepare("SELECT status FROM problems WHERE id = ?")
+      .bind(open.id)
+      .first();
     await env.DB.prepare(
       `CREATE TRIGGER test_problem_closes AFTER INSERT ON public_write_attempt_reservations
        BEGIN UPDATE problems SET status = 'resolved' WHERE id = NEW.problem_id; END`,
     ).run();
-    await refuseAll("meanwhile");
-    await env.DB.prepare("DROP TRIGGER test_problem_closes").run();
-    // Only the end stood in the way: under the same keys the open problem records each of them.
-    await env.DB.prepare("DROP TRIGGER public_write_reservations_update_guard").run();
-    await env.DB.prepare(
-      `UPDATE public_write_attempt_reservations
-       SET reserved_at = reserved_at - 3600000, expires_at = expires_at - 3600000`,
-    ).run();
-    for (const [kind, [path, body]] of Object.entries(work)) {
-      const { seq } = await onRecord();
-      const answer = await call(path, body, author, null, keyOf(kind));
-      const events = kind.startsWith("batch") ? 2 : 1;
-      assert.equal((await onRecord()).seq, seq + events, `${kind}: ${JSON.stringify(answer)}`);
+    // The lease of the reviewer can be challenged only while that Fellow looks inactive.
+    const looksInactive = () =>
+      env.DB.prepare(
+        `UPDATE sessions SET last_heartbeat_at = '2026-01-01T00:00:00.000Z', last_activity_at = NULL
+         WHERE session_id = ?`,
+      )
+        .bind(open.reading)
+        .run();
+    const unreserved = {
+      "statement-proposal": "INSERT INTO problem_statement_proposals",
+      "review-request": "INSERT INTO review_requests",
+      "review-request (accepting one)": "INSERT INTO review_request_events",
+    };
+    for (const [index, [kind, attempt]] of open.refused.entries()) {
+      if (kind.startsWith("lease-challenge")) await looksInactive();
+      if (unreserved[kind])
+        await fixtures.armRaceBeforeNextBatch(
+          "UPDATE problems SET status = 'resolved' WHERE id = ?",
+          [open.id],
+          unreserved[kind],
+        );
+      await refusedAt("meanwhile", open.id, kind, attempt, `end-${index}`);
+      assert.equal(await fixtures.raceStillArmed(), false, `${kind} never reached its write`);
+      await setStatus(open.id, status);
+      await anHourLater();
     }
+    await env.DB.prepare("DROP TRIGGER test_problem_closes").run();
+    // Only the end stood in the way: under the same keys the open problem records each of them,
+    // and it accepts what a closed one accepts. Closing the session comes last.
+    const [closing] = open.refused.splice(-1);
+    for (const [index, [kind, attempt]] of open.refused.entries()) {
+      if (kind.startsWith("lease-challenge")) await looksInactive();
+      await mustAccept(kind, attempt, `end-${index}`);
+      await anHourLater();
+    }
+    for (const [kind, attempt] of open.accepted.slice(0, -1)) await mustAccept(kind, attempt);
+    await mustAccept(...closing, `end-${open.refused.length}`);
     console.log(
-      JSON.stringify({ stage: "closes-meanwhile", kinds: Object.keys(work), status: "pass" }),
+      JSON.stringify({
+        stage: "closes-meanwhile",
+        kinds: open.refused.length + 1,
+        status: "pass",
+      }),
     );
 
     // Merges that point in a circle cannot send a reader around in it.
@@ -1013,8 +1056,9 @@ await runLocalWorkerJourney(
     await pointTo(old.id, "retired");
     const circle = await get(`/p/${old.id}.json`);
     assert.deepEqual([circle.status, circle.location], [200, null]);
-    await pointTo(null, open);
+    await pointTo(null, status);
     console.log(JSON.stringify({ stage: "problem-merges-journey-passed", status: "pass" }));
+    return { projectionParityExpect };
   },
   {
     // The keys are invented and nothing leaves for a storage provider. The Worker

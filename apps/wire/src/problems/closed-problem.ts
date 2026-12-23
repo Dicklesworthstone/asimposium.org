@@ -73,7 +73,8 @@ export async function closedProblemMeanwhile(
   input: {
     readonly problemId: string;
     readonly kind: ProblemWriteKind;
-    readonly fellowId: string;
+    /** Under which the route stores a receipt: the Fellow, or a sponsor acting for one. */
+    readonly principal: string;
     readonly idempotencyKey: string | null;
   },
 ): Promise<Response | undefined> {
@@ -86,7 +87,7 @@ export async function closedProblemMeanwhile(
       .prepare(
         `${COMMITTED_RECEIPT_SQL} AND NOT (scope = 'session_close' AND claim_token IS NOT NULL)`,
       )
-      .bind(input.fellowId, input.idempotencyKey)
+      .bind(input.principal, input.idempotencyKey)
       .first();
     return receipt ? undefined : refusal;
   } catch {

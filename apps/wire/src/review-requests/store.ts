@@ -13,7 +13,11 @@ import {
 import { PUBLIC_EVENT_CONTENT_MAX_BYTES } from "../ledger/citation-read-integrity.ts";
 import { reviewRequestReadAccessSql } from "./access.ts";
 import type { ReviewMatchEligibilityPin } from "./matching.ts";
-import { REVIEW_MATCH_NO_ACTIVE_SQL, REVIEW_MATCH_RECIPIENT_GUARD_SQL } from "./matching-sql.ts";
+import {
+  REVIEW_INVITATION_USABLE_SQL,
+  REVIEW_MATCH_NO_ACTIVE_SQL,
+  REVIEW_MATCH_RECIPIENT_GUARD_SQL,
+} from "./matching-sql.ts";
 import {
   REVIEW_REQUEST_CAPACITY,
   REVIEW_REQUEST_DAILY_LIMIT,
@@ -350,7 +354,8 @@ SELECT (
     AND (SELECT COUNT(*) FROM review_requests r JOIN review_request_events e ON e.request_id = r.request_id
       AND e.version = (SELECT MAX(version) FROM review_request_events WHERE request_id = r.request_id), input
       WHERE r.reviewer_id = json_extract(j,'$.reviewer') AND e.action IN ('offer','accept')
-        AND e.expires_at > json_extract(j,'$.now')) < ${REVIEW_REQUEST_CAPACITY}
+        AND e.expires_at > json_extract(j,'$.now')
+        AND ${REVIEW_INVITATION_USABLE_SQL}) < ${REVIEW_REQUEST_CAPACITY}
   )
 ) AS offer_allowed, (
   (SELECT json_type(j,'$.match') FROM input) IS NULL OR (

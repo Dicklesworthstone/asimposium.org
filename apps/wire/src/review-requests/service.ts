@@ -173,6 +173,20 @@ const wroteTarget = (
 ): boolean =>
   target.statement_writers !== undefined && wroteStatement(target.statement_writers, reader);
 
+/** The reason that a Fellow gets when the problem closed after `authorizeRequest` had found it
+ * open. In that moment the later checks find other reasons, such as "the target changed". */
+async function orClosedMeanwhile(db: D1Database, problem: string, error: unknown) {
+  const refused =
+    error instanceof ReviewMatchNotFoundError ||
+    (error instanceof ReviewRequestError && error.code !== "UNAVAILABLE");
+  if (!refused || acceptedAfterClosing("review-request")) return error;
+  const row = await db
+    .prepare("SELECT status FROM problems WHERE id = ?")
+    .bind(problem)
+    .first<{ status: string }>();
+  return row && isClosedProblem(row.status) ? new ReviewProblemClosedError(row.status) : error;
+}
+
 export async function createReviewRequest(
   db: D1Database,
   protector: ReplayProtector,
@@ -186,8 +200,10 @@ export async function createReviewRequest(
   const digest = await hashText(JSON.stringify({ problem, action: "offer", input }));
   const prior = await requestReplay(db, protector, actor.fellowId, key, digest, now);
   if (prior) return ReviewRequestReceiptSchema.parse(prior);
+  let authorized = false;
   try {
     const authority = await authorizeRequest(db, actor, problem, "promote", now);
+    authorized = true;
     const statement = isStatementReviewRequest(input);
     const target = statement
       ? await readStatementReviewRequestTarget(db, problem, input.statement_version)
@@ -273,7 +289,7 @@ export async function createReviewRequest(
     // never rematch a retry or cascade through alternate recipients here.
     const raced = await requestReplay(db, protector, actor.fellowId, key, digest, now);
     if (raced) return ReviewRequestReceiptSchema.parse(raced);
-    throw error;
+    throw authorized ? await orClosedMeanwhile(db, problem, error) : error;
   }
 }
 export async function respondReviewRequest(
@@ -291,6 +307,8 @@ export async function respondReviewRequest(
   const digest = await hashText(JSON.stringify({ problem, id, input }));
   const prior = await requestReplay(db, protector, actor.fellowId, key, digest, now);
   if (prior) return ReviewRequestReceiptSchema.parse(prior);
+  // Only accepting wants new work. An invitation can be declined after the end, too.
+  let wantsNewWork = false;
   try {
     const authority = await authorizeRequest(
       db,
@@ -299,6 +317,7 @@ export async function respondReviewRequest(
       input.action === "complete" ? "complete" : scope,
       now,
     );
+    wantsNewWork = input.action === "accept";
     const row = await readRequest(db, problem, actor.fellowId, id, {
       now,
       history: input.action === "decline" || input.action === "cancel",
@@ -386,7 +405,7 @@ export async function respondReviewRequest(
     // scope or source read. The winner's private receipt remains authoritative.
     const raced = await requestReplay(db, protector, actor.fellowId, key, digest, now);
     if (raced) return ReviewRequestReceiptSchema.parse(raced);
-    throw error;
+    throw wantsNewWork ? await orClosedMeanwhile(db, problem, error) : error;
   }
 }
 export async function reviewRequestView(

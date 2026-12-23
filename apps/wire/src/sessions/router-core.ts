@@ -1308,6 +1308,16 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
   const writers = new WeakMap<Request, Writer>();
   const openedFor = new WeakMap<Writer, { problemId: string; kind: ProblemWriteKind }>();
   const admittedPushes = new WeakMap<Request, () => Promise<void>>();
+  const publishing = new WeakMap<
+    Request,
+    { problemId: string; kind: ProblemWriteKind; principal: string }
+  >();
+  /** Another answer in place of the first one. Hono would otherwise keep the first one's
+   * headers, and a refusal that is final would say when to try again. */
+  const answerInstead = (c: Context<{ Bindings: Env }>, response: Response): void => {
+    c.res = undefined;
+    c.res = response;
+  };
   app.use("/v1/sessions/:id/*", async (c, next) => {
     const sessionId = c.req.param("id");
     await next();
@@ -1319,11 +1329,22 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const idempotencyKey = c.req.header("idempotency-key") ?? null;
     const work = openedFor.get(writer);
     const ended =
-      work && (await closedProblemMeanwhile(c.env.DB, { ...work, fellowId, idempotencyKey }));
-    if (ended) c.res = ended;
+      work &&
+      (await closedProblemMeanwhile(c.env.DB, { ...work, principal: fellowId, idempotencyKey }));
+    if (ended) answerInstead(c, ended);
     if (ended || c.error === undefined || c.res.status !== 500) return;
     const closed = await closedSessionRefusal(c.env.DB, { sessionId, fellowId, idempotencyKey });
-    if (closed) c.res = closed;
+    if (closed) answerInstead(c, closed);
+  });
+  // A sponsor publishes for a Fellow. When the problem closes meanwhile, the route finds that
+  // the credential may no longer write there, and that would send the sponsor the wrong way.
+  app.use("/v1/sponsors/workshop/action", async (c, next) => {
+    await next();
+    const work = publishing.get(c.req.raw);
+    if (c.res.status < 400 || work === undefined) return;
+    const idempotencyKey = c.req.header("idempotency-key") ?? null;
+    const ended = await closedProblemMeanwhile(c.env.DB, { ...work, idempotencyKey });
+    if (ended) answerInstead(c, privateNoStore(ended));
   });
   // Outermost: a contract refusal links the refused route's own request
   // shape, never the whole 200 KB sessions document (refusal-schema.ts).
@@ -2632,7 +2653,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       const ended = await closedProblemMeanwhile(db, {
         problemId: sessionResult.session.problem_id,
         kind: "claim", // Every direct append is new work.
-        fellowId,
+        principal: fellowId,
         idempotencyKey,
       });
       return ended ?? response;
@@ -11289,6 +11310,9 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         const currentSession = await openSessionOf(db, session.session_id, auth.binding.fellowId);
         if (currentSession instanceof Response) return currentSession;
         if (await duplicate()) return duplicateRefusal();
+        // The problem may have closed during the write. "Submit a new review" would be wrong then.
+        const ended = await refuseAfterClosing(db, problemId, "statement-review");
+        if (ended) return ended;
         const currentProblem = await db
           .prepare(`SELECT status, current_statement_version, sponsor_id,
           created_by_fellow_id FROM problems WHERE id = ?`)
@@ -20630,6 +20654,12 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         ? await refuseAfterClosing(db, data.problem_id, publicationKind)
         : undefined;
       if (closed) return privateNoStore(closed);
+      if (promoting)
+        publishing.set(c.req.raw, {
+          problemId: data.problem_id,
+          kind: publicationKind,
+          principal,
+        });
       const authorityValues = sponsorWorkshopAuthorityValues(
         data.fellow_id,
         verified.sponsorId,

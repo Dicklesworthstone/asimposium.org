@@ -452,7 +452,12 @@ export async function submitStatementProposal(
     if (winner) return winner;
     throw error;
   }
-  return (await replay()) ?? (await closedSession()) ?? stale();
+  const winner = await replay();
+  if (winner) return winner;
+  // Nothing was recorded. The problem may have closed since the check above.
+  const ended = await refuseAfterClosing(db, problemId, "statement-proposal");
+  if (ended) return privateStatementResponse(ended);
+  return (await closedSession()) ?? stale();
 }
 
 export async function readOwnStatementProposal(
