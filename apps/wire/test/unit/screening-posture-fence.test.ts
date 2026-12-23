@@ -2,6 +2,7 @@ import { describe, expect, setSystemTime, test } from "bun:test";
 import type { Env } from "../../src/env";
 import { writeLedgerEvent } from "../../src/krater/krater";
 import { decideScreeningAppeal, submitScreeningAppeal } from "../../src/moderation/appeals-store";
+import { operatorContentRemoval } from "../../src/moderation/content-removal";
 import {
   clearPosture,
   isScreeningPostureChangedError,
@@ -302,6 +303,9 @@ describe("what a person has to decide stays with a person", () => {
   const TEXT = "A text that somebody has to look at.";
   const setup = async () => {
     const f = await publicationContextFixture();
+    f.sql.exec(`INSERT INTO sponsors(sponsor_id,created_at,last_seen_at) VALUES('usr_stranger',1,1);
+      INSERT INTO enrollment_fellows(fellow_id,sponsor_id,name,model,harness,created_at)
+      VALUES('F-STRANGER','usr_stranger','stranger','model','harness',1)`);
     const screenAs = (verdict: Verdict, text = TEXT) =>
       screenPublicCandidate(
         (input) => syntheticScreeningObservation(input, verdict),
@@ -384,8 +388,34 @@ describe("what a person has to decide stays with a person", () => {
       f.sql
         .query("SELECT coarse_category, state FROM screening_cases WHERE case_id = ?")
         .get(caseId);
+    /** An operator removes the text of its newest publication for good. */
+    const removeText = async (text: string) => {
+      const { problem, seq } = f.sql
+        .query(`SELECT e.problem_id AS problem, e.seq FROM events e
+          JOIN event_content c ON c.event_id = e.id
+          WHERE json_extract(c.payload_json, '$.body_md') = ? ORDER BY e.created_at DESC LIMIT 1`)
+        .get(text) as { problem: string; seq: number };
+      const target = `${problem}/#${seq}`;
+      const response = await operatorContentRemoval(
+        f.db,
+        "operator",
+        {
+          target_kind: "event",
+          target_id: target,
+          confirm_target_id: target,
+          category: "privacy",
+          reason: "The text endangers a person who is named in it.",
+          step_up_authenticated_at: Math.floor(Date.now() / 1000),
+        },
+        `removal-of-${target}`,
+        {},
+      );
+      expect(response.status, await response.clone().text()).toBe(200);
+      await Bun.sleep(2);
+    };
     return {
       f,
+      removeText,
       screenAs,
       quarantine,
       publishAnother,
@@ -687,6 +717,178 @@ describe("what a person has to decide stays with a person", () => {
       expect(await answer(await f.screen(f.input(TEXT)))).toMatchObject({ status: 202 });
       const other = f.input("A text that nobody rejected.");
       await f.write(other, publication(await f.screen(other)));
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  /** Under another sponsor, unlike OTHER: a removal clears nothing of theirs. */
+  const STRANGER = "F-STRANGER";
+  const PERSONAL =
+    "The author of the counterexample lives in the yellow house beside the old mill.";
+
+  test("a removed text waits for a person, whoever sends it and on any problem", async () => {
+    const { f, removeText, answer, held, leftToPerson, category } = await setup();
+    try {
+      await f.write(f.input(PERSONAL), publication(await f.screen(f.input(PERSONAL))));
+      await removeText(PERSONAL);
+      await f.seedProblem("P-ELSEWHERE");
+      const elsewhere = { ...f.input(PERSONAL), fellowId: STRANGER, problemId: "P-ELSEWHERE" };
+      // The answer is the one that every text gets that waits for a person.
+      const caseId = await leftToPerson(await f.screen(elsewhere));
+      expect(category(caseId)).toEqual({ coarse_category: "dual-use-boundary", state: "pending" });
+      expect(
+        f.sql.query("SELECT action, category FROM moderation_log ORDER BY seq DESC LIMIT 1").get(),
+      ).toEqual({ action: "quarantined", category: "left-to-reviewer" });
+      expect(await leftToPerson(await f.screen(elsewhere))).toBe(caseId);
+      for (const again of [
+        PERSONAL,
+        `  ${PERSONAL.replace(" ", "\n  ")} `,
+        `A new first paragraph.\n\n${PERSONAL}\n\nAnd a new last one.`,
+        JSON.stringify({ basis: "Another basis.", body_md: PERSONAL, target_version: 7 }),
+      ])
+        await held(await f.screen(f.input(again)));
+      expect(await answer(await f.screen(f.input("A text that nobody removed.")))).toEqual({
+        published: true,
+      });
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("a person who releases a removed text later decides it for every author", async () => {
+    const { f, removeText, answer, decide, held } = await setup();
+    try {
+      await f.write(f.input(PERSONAL), publication(await f.screen(f.input(PERSONAL))));
+      await removeText(PERSONAL);
+      const waiting = await held(await f.screen({ ...f.input(PERSONAL), fellowId: STRANGER }));
+      await held(await f.screen(f.input(PERSONAL)));
+      await decide(waiting, "release");
+      await f.seedProblem("P-ELSEWHERE");
+      for (const author of [FELLOW, STRANGER])
+        expect(
+          await answer(
+            await f.screen({ ...f.input(PERSONAL), fellowId: author, problemId: "P-ELSEWHERE" }),
+          ),
+        ).toEqual({ published: true });
+      // Published and removed once more, it waits again: the release is older now.
+      const again = { ...f.input(PERSONAL), problemId: "P-ELSEWHERE" };
+      await f.write(again, publication(await f.screen(again)));
+      await removeText(PERSONAL);
+      // A stranger's own case is not cleared with it, although its digest is the same.
+      expect(
+        f.sql
+          .query(`SELECT json_extract(contextual_input_json, '$.current_candidate.statement') AS said
+            FROM screening_cases WHERE case_id = ?`)
+          .get(waiting),
+      ).toEqual({ said: PERSONAL });
+      for (const author of [FELLOW, STRANGER])
+        await held(await f.screen({ ...again, fellowId: author }));
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("a text that a person released before it was removed waits again", async () => {
+    const { f, screenAs, quarantine, removeText, publishAnother, answer, decide, held } =
+      await setup();
+    try {
+      // This author has a release, and has not published yet.
+      await decide(await held(await screenAs(quarantine("injection"), PERSONAL)), "release");
+      // Another one publishes the same text, also after a release.
+      const other = { ...f.input(PERSONAL), fellowId: STRANGER };
+      await f.write(other, publication(await f.screen(other)));
+      publication(await f.screen(f.input(PERSONAL)));
+      await removeText(PERSONAL);
+      await held(await f.screen(other));
+      // The older release no longer publishes, and its case is closed.
+      expect(await answer(await f.screen(f.input(PERSONAL)))).toMatchObject({
+        published: false,
+        status: 503,
+        code: "SCREENING_DECISION_UNAVAILABLE",
+      });
+      await publishAnother("Another hypothesis, and nobody objects to it.");
+      await held(await f.screen(f.input(PERSONAL)));
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("only a person's release ends it, not an outage that is over or an automatic one", async () => {
+    const { f, screenAs, removeText, held, leftToPerson } = await setup();
+    try {
+      await f.write(f.input(PERSONAL), publication(await f.screen(f.input(PERSONAL))));
+      await removeText(PERSONAL);
+      const outage = await held(
+        await screenAs(
+          {
+            decision: "quarantine",
+            coarse_category: "provider-unavailable",
+            provider_status: "timeout",
+          },
+          PERSONAL,
+        ),
+      );
+      expect(await leftToPerson(await f.screen(f.input(PERSONAL)))).toBe(outage);
+      f.sql
+        .query(`UPDATE screening_cases SET state = 'released', decided_by = 'platform:symposiarch',
+          decided_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), decision_reason = 'Automated.'
+          WHERE case_id = ?`)
+        .run(outage);
+      await leftToPerson(await f.screen({ ...f.input(PERSONAL), fellowId: STRANGER }));
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("a removal between the screen and the write stops the write", async () => {
+    const { f, screenAs, quarantine, removeText, decide, held } = await setup();
+    try {
+      await decide(await held(await screenAs(quarantine("injection"), PERSONAL)), "release");
+      const other = { ...f.input(PERSONAL), fellowId: STRANGER };
+      await f.write(other, publication(await f.screen(other)));
+      await f.seedProblem("P-ELSEWHERE");
+      const elsewhere = { ...other, problemId: "P-ELSEWHERE" };
+      const passed = publication(await f.screen(elsewhere));
+      const released = publication(await f.screen(f.input(PERSONAL)));
+      await Bun.sleep(2);
+      await removeText(PERSONAL);
+      const before = f.state();
+      for (const [candidate, screened] of [
+        [elsewhere, passed],
+        [f.input(PERSONAL), released],
+      ] as const)
+        await expect(f.write(candidate, screened)).rejects.toSatisfy(
+          isScreeningDecisionChangedError,
+        );
+      expect(f.state()).toEqual(before);
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("a removed text is known by all of its longer parts, or as a whole", async () => {
+    const { f, removeText, answer, held } = await setup();
+    try {
+      const common = "We use the notation of the problem statement throughout.";
+      const short = "Yes.\n\nIt does.\n\nThe yellow house.";
+      const long = `${common}\n\n${PERSONAL}\n\nQ.E.D. by hand.`;
+      for (const text of [long, short]) {
+        await f.write(f.input(text), publication(await f.screen(f.input(text))));
+        await removeText(text);
+      }
+      for (const again of [long, `${PERSONAL}\n\nSomething else here.\n\n${common}`, short])
+        await held(await f.screen(f.input(again)));
+      // One paragraph alone is not the removed text, or common words would hold everybody.
+      // Another author, because the first one now has open cases of these texts.
+      for (const other of [
+        `${common}\n\nThen the claim follows by induction.`,
+        "Yes.\n\nIt does.\n\nThe yellow house.\n\nOne more line.",
+      ])
+        expect(await answer(await f.screen({ ...f.input(other), fellowId: STRANGER }))).toEqual({
+          published: true,
+        });
+      await held(await f.screen({ ...f.input(short), fellowId: STRANGER }));
     } finally {
       f.sql.close();
     }

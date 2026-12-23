@@ -66,14 +66,14 @@ export interface LocalD1Options {
 }
 
 /** A D1 shim over bun:sqlite, following the enrollment-atomicity lane's pattern. */
-function localD1(sqlite: Database, options: LocalD1Options = {}) {
+export function localD1(sqlite: Database, options: LocalD1Options = {}) {
   const prepare = (query: string) => {
     const methods = (...values: LocalBinding[]) => ({
       async run() {
         await options.beforeRead?.({ kind: "run", sql: query, bindings: values });
         const statement = sqlite.prepare<unknown, LocalBinding[]>(query);
         if (
-          /^\s*SELECT\b/i.test(query) ||
+          /^\s*(?:SELECT|PRAGMA)\b/i.test(query) ||
           (/^\s*WITH\b/i.test(query) && !/\b(?:INSERT|UPDATE|DELETE)\b/i.test(query))
         ) {
           const rows = statement.all(...values);

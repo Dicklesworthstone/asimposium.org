@@ -212,6 +212,7 @@ export {
   type ResolveConflictResponse,
   ResolveConflictResponseSchema,
 } from "./conflicts.ts";
+export * from "./content-removals.ts";
 export {
   DEAD_ENDS_SCHEMA_ID,
   type DeadEndId,
@@ -851,6 +852,12 @@ export {
   sponsorReportsMatchRequest,
 } from "./moderation.ts";
 export {
+  CONTENT_REMOVAL_CATEGORIES,
+  CONTENT_REMOVAL_KINDS,
+  CONTENT_REMOVAL_TARGETS,
+  type ContentRemovalCategory,
+  type ContentRemovalTarget,
+  type ContentRemovalTargetKind,
   MODERATION_CONTROL_KINDS,
   MODERATION_CONTROL_TARGETS,
   MODERATION_LEDGER_TARGETS,
@@ -859,7 +866,9 @@ export {
   type ModerationLedgerTargetKind,
   moderationLedgerTarget,
   moderationObjectIdIsValid,
+  parseContentRemovalTarget,
   parseModerationControlTarget,
+  VERSIONED_REMOVAL_KINDS,
 } from "./moderation-targets.ts";
 export {
   generateMoveTemplatesDocument,

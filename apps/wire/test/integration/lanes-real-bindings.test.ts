@@ -26,6 +26,7 @@ const LANES = [
   "conflict-moves",
   "conflicts",
   "content-hide-sweep",
+  "content-removal",
   "dead-end-workshop",
   "dead-ends",
   "direct-append-race",

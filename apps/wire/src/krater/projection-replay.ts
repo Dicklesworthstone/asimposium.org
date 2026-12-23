@@ -11,6 +11,7 @@ import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types"
 import { isObjectLevelEvent } from "../mega-commands/materiality.ts";
 import { normHash } from "../split/policy.ts";
 import { claimContentDigest } from "./claim-version.ts";
+import type { RetainedContent } from "./content-removal.ts";
 import { eventChainMatches, type KraterEvent } from "./krater.ts";
 import { checkedD1Batch, checkedD1Rows } from "./public-content.ts";
 
@@ -47,6 +48,9 @@ export interface LogEvent {
   readonly payload: Record<string, unknown> | null;
   /** Exact stored bytes, retained for digest-bound historical source pins. */
   readonly payloadJson?: string | null;
+  /** The text was removed for good (content-removal.ts). `payload` then holds what was
+   * kept, and the digests only the removed text could give stand here. */
+  readonly removed?: { readonly norm_hash?: string; readonly content_digest?: string };
 }
 
 type Row = Record<string, unknown>;
@@ -208,6 +212,9 @@ async function concessionRow(
   )
     return null;
   for (const source of [claim, evidence, event]) {
+    // A removed text cannot be hashed again. Its pin was checked when it was
+    // published, and the envelope that carries the digest is still in the chain.
+    if (source.removed !== undefined) continue;
     // Old publications may have valid noncanonical JSON serialization. The
     // digest binds their stored bytes; reserializing must not invalidate them.
     const bytes =
@@ -247,13 +254,14 @@ async function statementVersionRow(
   stewardAcceptedBy: unknown,
   createdAt: unknown,
   scientificAuthor?: unknown,
+  removed?: LogEvent["removed"],
 ): Promise<void> {
   const statement = String(problem.statement);
   state.problem_statement_versions.set(String(version), {
     problem_id: problemId,
     version,
     statement,
-    norm_hash: `sha256:${await normHash(statement)}`,
+    norm_hash: `sha256:${removed?.norm_hash ?? (await normHash(statement))}`,
     falsifier: problem.falsifier,
     motivation: problem.motivation,
     scope: nullable(problem.scope),
@@ -395,7 +403,9 @@ async function claimVersionRow(
     kind,
     statement,
     falsifier,
-    content_digest: await claimContentDigest({ kind, statement, falsifier }, sha256Hex),
+    content_digest:
+      event.removed?.content_digest ??
+      (await claimContentDigest({ kind, statement, falsifier }, sha256Hex)),
     editor_fellow_id: event.actorFellowId,
     created_at: event.createdAt,
   });
@@ -471,7 +481,7 @@ const REPLAYERS: Readonly<Record<string, Replayer>> = {
       problem_id: problemId,
       statement,
       payload_sha256: event.payloadSha256,
-      norm_hash: kinded ? await normHash(statement) : null,
+      norm_hash: kinded ? (event.removed?.norm_hash ?? (await normHash(statement))) : null,
       source_seq: event.seq,
       statement_version: context.statementVersion,
       statement_drift: 0,
@@ -498,7 +508,7 @@ const REPLAYERS: Readonly<Record<string, Replayer>> = {
       ...row,
       statement,
       payload_sha256: event.payloadSha256,
-      norm_hash: await normHash(statement),
+      norm_hash: event.removed?.norm_hash ?? (await normHash(statement)),
       source_seq: event.seq,
       statement_version: context.statementVersion,
       statement_drift: 0,
@@ -851,6 +861,7 @@ const REPLAYERS: Readonly<Record<string, Replayer>> = {
         admitted.steward_accepted_by,
         admitted.created_at,
         p.scientific_author,
+        event.removed,
       );
       context.statementVersionsFrom = version;
     } else {
@@ -920,6 +931,7 @@ const REPLAYERS: Readonly<Record<string, Replayer>> = {
       principal.id,
       event.createdAt,
       p.scientific_author,
+      event.removed,
     );
   },
   // A statement review of one statement version, by the event's actor.
@@ -1100,15 +1112,17 @@ const HEAD_COLUMNS = [
   "resolution_no_claim_boundary",
 ] as const satisfies readonly (keyof ReplayedProblemHead)[];
 
-/** A problem's event log with payloads (null where content is redacted). */
+/** A problem's event log with payloads. A redacted event has none, unless an operator
+ * removed its text: then the log keeps what is not text, and rows are rebuilt from it. */
 const LOG_SELECT = `SELECT e.id, e.seq, e.type, e.object_kind, e.object_id, e.object_version,
         e.payload_sha256, e.created_at, e.actor_fellow_id,
         e.actor_sponsor_id, e.actor_session_id, e.model_string_self_declared, e.harness,
         e.writer_credential_id, ch.row_digest, ch.chain_digest, ch.chain_version,
-        c.payload_sha256 AS content_sha256, c.payload_json, c.redacted_at
+        c.payload_sha256 AS content_sha256, c.payload_json, c.redacted_at, kept.retained_json
    FROM events e
    LEFT JOIN event_chain_v2 ch ON ch.event_id = e.id
    LEFT JOIN event_content c ON c.event_id = e.id
+   LEFT JOIN content_redactions kept ON kept.event_id = e.id
   WHERE e.problem_id = ?
   ORDER BY e.seq`;
 
@@ -1133,11 +1147,17 @@ interface LogRow {
   content_sha256: string | null;
   payload_json: string | null;
   redacted_at: string | null;
+  retained_json: string | null;
 }
 
 function toLogEvent(row: LogRow): LogEvent {
   let payload: Record<string, unknown> | null = null;
-  if (row.payload_json !== null && row.redacted_at === null) {
+  let removed: LogEvent["removed"];
+  if (row.redacted_at !== null && row.retained_json !== null) {
+    const { payload: kept, ...digests } = JSON.parse(row.retained_json) as RetainedContent;
+    payload = kept;
+    removed = digests;
+  } else if (row.payload_json !== null && row.redacted_at === null) {
     try {
       const parsed: unknown = JSON.parse(row.payload_json);
       if (parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)) {
@@ -1162,7 +1182,8 @@ function toLogEvent(row: LogRow): LogEvent {
     actorModel: row.model_string_self_declared,
     actorHarness: row.harness,
     payload,
-    payloadJson: payload === null ? null : row.payload_json,
+    payloadJson: payload === null || removed !== undefined ? null : row.payload_json,
+    ...(removed === undefined ? {} : { removed }),
   };
 }
 

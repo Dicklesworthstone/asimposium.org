@@ -10,6 +10,7 @@ import type {
 } from "../../src/ledger/scientific-withdrawals.ts";
 import { promotionScreeningBinding } from "../../src/screening/workers-ai.ts";
 import { installEmptyDirectiveDisclosureTables } from "../support/directive-disclosure-read.ts";
+import { installContentRemovalTables } from "../support/migrated-sqlite.ts";
 
 export const NOW = Date.parse("2026-09-17T12:00:00.000Z");
 export const SESSION = `S-${"A".repeat(26)}`;
@@ -97,6 +98,7 @@ export function withdrawalFixture({
     sql.exec(
       readFileSync(new URL(`../../../../db/migrations/${migration}`, import.meta.url), "utf8"),
     );
+  installContentRemovalTables(sql);
   // The table upgrade must preserve both real dependent readers. Start with
   // the original artifact view, then apply its withdrawal-aware replacement.
   const artifactView = readFileSync(

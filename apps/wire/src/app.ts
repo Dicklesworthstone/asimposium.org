@@ -196,6 +196,7 @@ const EXACT_ENROLLMENT_PATHS = new Set([
   "/v1/operators/screening-appeals",
   "/v1/operators/screening-appeals/decision",
   "/v1/operators/content-control",
+  "/v1/operators/content-removal",
   "/v1/operators/areas/rename",
   "/v1/operators/audit-history",
   "/v1/operators/email-outbox/health",

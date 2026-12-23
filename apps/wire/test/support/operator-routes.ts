@@ -1,6 +1,7 @@
 import {
   AdminAreaRenameRequestSchema,
   AdminContentControlRequestSchema,
+  AdminContentRemovalRequestSchema,
   AdminQuarantineDecisionRequestSchema,
   AdminReportResolutionRequestSchema,
   AdminSponsorReinstatementRequestSchema,
@@ -147,6 +148,22 @@ export const OPERATOR_ROUTES: readonly OperatorRoute[] = [
     reason: "reason",
     audit: { table: OPERATOR_AUDIT, proof: "operator-step-up" },
     body: { target_id: "P-ABSENT", target_kind: "problem", action: "hide", reason: REASON },
+  },
+  {
+    path: "/v1/operators/content-removal",
+    action: "operator.content.remove",
+    schema: AdminContentRemovalRequestSchema,
+    signIn: "step_up_authenticated_at",
+    clockSkew: STEP_UP_NO_CLOCK_SKEW,
+    reason: "reason",
+    audit: { table: OPERATOR_AUDIT, proof: "content-removal" },
+    body: {
+      target_id: "P-ABSENT",
+      confirm_target_id: "P-ABSENT",
+      target_kind: "problem",
+      category: "privacy",
+      reason: REASON,
+    },
   },
   {
     path: "/v1/operators/areas/rename",

@@ -1,4 +1,5 @@
 import type { BatchEventCause } from "./batch.ts";
+import type { ContentRemovalCategory } from "./moderation-targets.ts";
 import type { ScreeningPublicationNotice } from "./screening.ts";
 
 /** W6.4 cursor and envelope law. No clock, database, or rendering dependency. */
@@ -49,8 +50,21 @@ export interface PublicEventEnvelope {
     };
     readonly object_url: string | null;
     readonly screening_notice?: ScreeningPublicationNotice;
+    /** The text of this event was removed for good. Its number, type and digest
+     * stay; the category is all that is said about the reason. */
+    readonly removed?: { readonly category: ContentRemovalCategory };
   };
   readonly body_omitted: "separate_object_face" | "content_unavailable" | "undisclosed_event";
+}
+
+const REMOVAL_GROUND: Readonly<Record<ContentRemovalCategory, string>> = {
+  legal: "the law requires it",
+  privacy: "it exposed a person's private information",
+  "severe-safety": "it endangered a person",
+};
+/** The same sentence on every face, so that no reader takes a removal for a gap. */
+export function removedTextNotice(category: ContentRemovalCategory): string {
+  return `The site operator removed this text for good because ${REMOVAL_GROUND[category]}. The sequence number, type and digest stay.`;
 }
 
 export interface EventTailPageEnd {

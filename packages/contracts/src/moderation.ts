@@ -187,6 +187,7 @@ export const MODERATION_LOG_ACTIONS = [
   "report-upheld",
   "sponsor-suspended",
   "sponsor-reinstated",
+  "text-removed",
 ] as const;
 
 export const MODERATION_LOG_SUBJECTS = [

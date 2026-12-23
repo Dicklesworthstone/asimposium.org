@@ -3,13 +3,15 @@ import type {
   AdminAreaRenameResponse,
   AdminContentControlRequest,
   AdminContentControlResponse,
+  AdminContentRemovalRequest,
+  AdminContentRemovalResponse,
   AdminQuarantineDecisionRequest,
   AdminQuarantineDecisionResponse,
   AdminReportResolutionRequest,
   AdminReportResolutionResponse,
 } from "@asimposium/contracts";
 
-export type AdminModerationKind = "quarantine" | "report" | "content" | "area";
+export type AdminModerationKind = "quarantine" | "report" | "content" | "area" | "removal";
 
 /** An attempt stays in the browser for a retry, so it never holds the sign-in
  * time. The server adds that to each request it sends. */
@@ -35,13 +37,19 @@ export type AdminModerationAttempt =
       readonly kind: "content";
       readonly key: string;
       readonly request: Intent<AdminContentControlRequest>;
+    }
+  | {
+      readonly kind: "removal";
+      readonly key: string;
+      readonly request: Intent<AdminContentRemovalRequest>;
     };
 
 export type AdminModerationReceipt =
   | { readonly kind: "area"; readonly result: AdminAreaRenameResponse }
   | { readonly kind: "quarantine"; readonly result: AdminQuarantineDecisionResponse }
   | { readonly kind: "report"; readonly result: AdminReportResolutionResponse }
-  | { readonly kind: "content"; readonly result: AdminContentControlResponse };
+  | { readonly kind: "content"; readonly result: AdminContentControlResponse }
+  | { readonly kind: "removal"; readonly result: AdminContentRemovalResponse };
 
 /** Private action state: no held candidate, detector detail or browser storage. */
 export type AdminModerationState =
@@ -101,6 +109,13 @@ export function moderationReceiptSummary(receipt: AdminModerationReceipt): {
       return {
         target: receipt.result.target_id,
         decision: receipt.result.action,
+        auditEventId: receipt.result.audit_event_id,
+        at: receipt.result.applied_at,
+      };
+    case "removal":
+      return {
+        target: receipt.result.target_id,
+        decision: `text removed (${receipt.result.category})`,
         auditEventId: receipt.result.audit_event_id,
         at: receipt.result.applied_at,
       };

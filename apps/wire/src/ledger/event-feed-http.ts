@@ -5,6 +5,7 @@ import {
   type EventTailPage,
   eventFeedPath,
   publicEventPath,
+  removedTextNotice,
 } from "../../../../packages/contracts/src/event-tail-model.ts";
 import type { DiscoveryOrigins } from "../discovery/discovery.ts";
 import { ifNoneMatchMatches } from "../http/representation.ts";
@@ -32,7 +33,12 @@ function feedItems(origins: FeedOrigins, page: EventTailPage) {
     const description = `Event ${event.id} (seq ${seq}) of type ${event.type} for object ${event.object_id}`;
     const withdrawn = body_omitted === "content_unavailable";
     const notice = withdrawn ? undefined : event.screening_notice;
-    const status = withdrawn ? "Content unavailable" : notice && screeningNoticeText(notice);
+    const status =
+      event.removed !== undefined
+        ? removedTextNotice(event.removed.category)
+        : withdrawn
+          ? "Content unavailable"
+          : notice && screeningNoticeText(notice);
     items.push({
       id: `urn:asimposium:${problemId}:event:${event.id}`,
       url: `${origins.agora}${publicEventPath(problemId, seq)}`,

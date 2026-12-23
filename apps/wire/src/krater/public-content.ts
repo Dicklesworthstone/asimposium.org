@@ -1,3 +1,6 @@
+/** What stands in event_content once a payload is gone. */
+export const REDACTED_PAYLOAD_JSON = '{"control":"redacted"}';
+
 /** Fail closed when D1 reports `{ success: false }` or omits `results[]`. */
 export function checkedD1Rows<T>(
   result: { readonly success?: boolean; readonly results?: T[] } | null | undefined,

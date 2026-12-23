@@ -607,8 +607,9 @@
       "classification": "reconciled-workerd-real-bindings",
       "authoritative_commands": [
         {
-          "cmd": "node apps/wire/test/integration/moderation-real-bindings.mjs && node apps/wire/test/integration/content-hide-sweep-real-bindings.mjs && node apps/wire/test/integration/deletion-journal-real-bindings.mjs && node apps/wire/test/integration/security-retention-real-bindings.mjs",
+          "cmd": "node apps/wire/test/integration/content-removal-real-bindings.mjs && node apps/wire/test/integration/moderation-real-bindings.mjs && node apps/wire/test/integration/content-hide-sweep-real-bindings.mjs && node apps/wire/test/integration/deletion-journal-real-bindings.mjs && node apps/wire/test/integration/security-retention-real-bindings.mjs",
           "referenced_files": [
+            "apps/wire/test/integration/content-removal-real-bindings.mjs",
             "apps/wire/test/integration/moderation-real-bindings.mjs",
             "apps/wire/test/integration/content-hide-sweep-real-bindings.mjs",
             "apps/wire/test/integration/deletion-journal-real-bindings.mjs",
@@ -618,8 +619,8 @@
         }
       ],
       "prerequisites": ["Genuine Node >=22 for Workerd/D1/R2 execution"],
-      "negative_control": "Hidden/tombstoned content disappearing from public faces/search/packs while immutable event envelopes remain verified fails closed on any leak.",
-      "remaining_gaps_or_blockers": "Hosted R2/edge purge timing after lawful redaction requires staging deploy (asimposiumorg-rs5n)."
+      "negative_control": "A sentence written into every kind of public object must stand in the database before its removal and in no column of any table and no stored file after it, nor in a restore from an older backup; a protected row that no removal names, or any other words than the marker, are refused.",
+      "remaining_gaps_or_blockers": "Hosted R2/edge purge timing after lawful redaction requires staging deploy (asimposiumorg-rs5n). Copies that readers or outside caches already took are outside the erasure claim, and the command's answer says so."
     },
     {
       "missing_path": "scripts/e2e-herald-integration.sh",

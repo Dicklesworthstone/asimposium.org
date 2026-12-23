@@ -5,6 +5,8 @@ import {
   AdminAreaRenameResponseSchema,
   AdminContentControlRequestSchema,
   AdminContentControlResponseSchema,
+  AdminContentRemovalIntentSchema,
+  AdminContentRemovalResponseSchema,
   AdminQuarantineDecisionRequestSchema,
   AdminQuarantineDecisionResponseSchema,
   AdminReportResolutionRequestSchema,
@@ -24,6 +26,7 @@ import type {
 import {
   type StoaCall,
   stoaAdminContentControl,
+  stoaAdminContentRemoval,
   stoaAdminRenameArea,
   stoaAdminResolveQuarantine,
   stoaAdminResolveReport,
@@ -37,6 +40,7 @@ const INTENTS = {
   quarantine: AdminQuarantineDecisionRequestSchema.omit(SIGN_IN),
   report: AdminReportResolutionRequestSchema.omit(SIGN_IN),
   content: AdminContentControlRequestSchema.omit(SIGN_IN),
+  removal: AdminContentRemovalIntentSchema,
 } as const;
 
 const FIELDS = {
@@ -44,6 +48,7 @@ const FIELDS = {
   report: ["report_id", "resolution", "reason"],
   content: ["target_id", "target_kind", "action", "reason"],
   area: ["area_id", "new_title", "reason"],
+  removal: ["target_id", "target_kind", "confirm_target_id", "category", "reason"],
 } as const;
 
 function validKey(value: unknown): value is string {
@@ -96,6 +101,10 @@ function parseAttempt(
     const command = INTENTS.report.safeParse(raw);
     return command.success ? { kind, key, request: command.data } : undefined;
   }
+  if (kind === "removal") {
+    const command = INTENTS.removal.safeParse(raw);
+    return command.success ? { kind, key, request: command.data } : undefined;
+  }
   const command = INTENTS.content.safeParse(raw);
   if (!command.success || command.data.action === "ban_sponsor") return undefined;
   // Share exact selectors with Worker admission. Publication authority is
@@ -129,6 +138,15 @@ function matchedReceipt(
     return parsed.success &&
       parsed.data.report_id === attempt.request.report_id &&
       parsed.data.resolution === attempt.request.resolution
+      ? { kind: attempt.kind, result: parsed.data }
+      : undefined;
+  }
+  if (attempt.kind === "removal") {
+    const parsed = AdminContentRemovalResponseSchema.safeParse(value);
+    return parsed.success &&
+      parsed.data.target_id === attempt.request.target_id &&
+      parsed.data.target_kind === attempt.request.target_kind &&
+      parsed.data.category === attempt.request.category
       ? { kind: attempt.kind, result: parsed.data }
       : undefined;
   }
@@ -167,7 +185,9 @@ async function applyModeration(
     return {
       status: "invalid",
       message:
-        "Review the selected target and decision, confirm the review, and enter an audit reason of 10 to 1,000 characters. Content controls require a whole published object matching the selected kind, without an @version suffix; scientific state cannot be overridden.",
+        kind === "removal"
+          ? "Nothing was sent. Name one published object of the selected kind, type the same identifier a second time, choose a ground, confirm, and enter an audit reason of 10 to 1,000 characters."
+          : "Review the selected target and decision, confirm the review, and enter an audit reason of 10 to 1,000 characters. Content controls require a whole published object matching the selected kind, without an @version suffix; scientific state cannot be overridden.",
       draft: readDraft(kind, form),
     };
   if (
@@ -199,7 +219,9 @@ async function applyModeration(
           ? await stoaAdminResolveQuarantine(operatorId, { ...attempt.request, ...signIn }, attempt.key)
           : attempt.kind === "report"
             ? await stoaAdminResolveReport(operatorId, { ...attempt.request, ...signIn }, attempt.key)
-            : await stoaAdminContentControl(operatorId, { ...attempt.request, ...signIn }, attempt.key);
+            : attempt.kind === "removal"
+              ? await stoaAdminContentRemoval(operatorId, { ...attempt.request, ...signIn }, attempt.key)
+              : await stoaAdminContentControl(operatorId, { ...attempt.request, ...signIn }, attempt.key);
     if (!result.ok) {
       if (result.reason === "unconfigured")
         return {
@@ -214,7 +236,9 @@ async function applyModeration(
           attempt,
           ...(result.problemCode ? { code: result.problemCode } : {}),
           message:
-            result.status === 401 || result.status === 403
+            result.problemCode === "ROUTE_NOT_FOUND"
+              ? "This Worker does not offer this command yet. Nothing was changed. Until it is updated, hide the object instead."
+              : result.status === 401 || result.status === 403
               ? "The Worker refused this operator's authority. Re-authenticate and reload before deciding again. No success was confirmed."
               : result.status === 409
                 ? "The Worker refused a conflicting decision. Inspect the current queue and audit log before starting a new decision; do not assume this action was applied."
@@ -251,13 +275,21 @@ async function applyModeration(
               : "Rejection recorded. The held submission remains unpublished; the author can use the appeal process."
             : receipt.kind === "report"
               ? `Report ${receipt.result.resolution === "dismiss" ? "dismissal" : "upholding"} recorded. Refresh the queue and public target to inspect the current moderation outcome.`
-              : `Content ${receipt.result.action === "hide" ? "hide" : "restore"} recorded. The receipt records this decision; later decisions or other holds may change current visibility.`,
+              : receipt.kind === "removal"
+                ? "The text is removed for good. Its number, author, time, type and digest stay in the public record with a notice."
+                : `Content ${receipt.result.action === "hide" ? "hide" : "restore"} recorded. The receipt records this decision; later decisions or other holds may change current visibility.`,
     };
   } catch {
     return unconfirmed();
   }
 }
 
+export async function removeContentAction(
+  previous: AdminModerationState,
+  form: FormData,
+): Promise<AdminModerationState> {
+  return applyModeration("removal", previous, form);
+}
 /** Progressive forms share a reviewed draft/key, but never share authority. */
 export async function resolveQuarantineAction(
   previous: AdminModerationState,

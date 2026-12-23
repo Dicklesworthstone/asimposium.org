@@ -441,6 +441,8 @@ describe("capabilities disclosure census over every mounted router (asimposiumor
       "operator-plane report resolution write behind the signed service envelope; operator tooling is deliberately undisclosed",
     "POST /v1/operators/content-control":
       "operator-plane content control write behind the signed service envelope; operator tooling is deliberately undisclosed",
+    "POST /v1/operators/content-removal":
+      "operator-plane removal of an object's text behind the signed service envelope; operator tooling is deliberately undisclosed",
     "POST /v1/operators/areas/rename":
       "operator-plane area rename write behind the signed service envelope; operator tooling is deliberately undisclosed",
     "GET /v1/operators/audit-history":

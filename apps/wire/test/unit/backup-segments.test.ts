@@ -26,6 +26,7 @@ import {
   type KraterCheckpoint,
   sha256Hex,
 } from "../../src/krater/krater.ts";
+import { installContentRemovalTables } from "../support/migrated-sqlite.ts";
 
 const problemId = "P-SEGMENTED";
 const signer = await checkpointSigningKey(
@@ -139,6 +140,7 @@ function snapshotDb() {
     CREATE TABLE integrity_checkpoints (problem_id TEXT, checkpoint_seq INTEGER, checkpoint_version INTEGER, checkpoint_mode TEXT);
     CREATE TABLE checkpoint_chain_v2 (problem_id TEXT, checkpoint_seq INTEGER, root_chain_digest TEXT, checkpoint_digest TEXT, chain_version INTEGER);
     CREATE TABLE checkpoint_signatures (problem_id TEXT, checkpoint_seq INTEGER, key_id TEXT, algorithm TEXT, signature TEXT, signed_at TEXT);`);
+  installContentRemovalTables(sqlite);
   sqlite.query("INSERT INTO problems VALUES (?,5,?,2)").run(problemId, previous);
   for (const event of events) {
     sqlite

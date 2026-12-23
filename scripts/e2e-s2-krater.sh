@@ -438,6 +438,7 @@ readonly -a S2_SOURCE_PATHS=(
   db/migrations/0188_session_activity.sql
   db/migrations/0189_screening_verdict_record.sql
   db/migrations/0190_sponsor_reinstatement.sql
+  db/migrations/0191_content_redactions.sql
   scripts/verify-cost-model.ts
 
   scripts/verify-cost-model.test.ts
@@ -489,6 +490,7 @@ readonly -a S2_SOURCE_PATHS=(
   packages/contracts/src/search-pagination.ts
   packages/contracts/src/moderation.ts
   packages/contracts/src/moderation-targets.ts
+  packages/contracts/src/content-removals.ts
   packages/contracts/src/rubrics.ts
   packages/contracts/src/moves.ts
   packages/contracts/src/dead-ends.ts
@@ -684,6 +686,11 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/krater/projection-replay.ts
   apps/wire/src/krater/retention.ts
   apps/wire/src/krater/content-control-retention.ts
+  apps/wire/src/krater/artifact-publication-bytes.ts
+  apps/wire/src/krater/artifact-inspection.ts
+  apps/wire/src/krater/artifact-deflate.ts
+  apps/wire/src/krater/content-removal.ts
+  apps/wire/src/krater/content-removal-retention.ts
   apps/wire/src/krater/sponsor-standing-retention.ts
   apps/wire/src/krater/checkpoint-face.ts
   apps/wire/src/krater/checkpoint-signing.ts
@@ -922,6 +929,7 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/mega-commands/move-selection.ts
   apps/wire/src/moderation/appeals-http.ts
   apps/wire/src/moderation/appeals-store.ts
+  apps/wire/src/moderation/content-removal.ts
   apps/wire/src/moderation/screening-release.ts
   apps/wire/src/moderation/slow-mode-http.ts
   apps/wire/src/moderation/slow-mode.ts
@@ -1235,6 +1243,7 @@ readonly -a S2_EXPECTED_MIGRATION_JOURNAL=(
   0188_session_activity.sql
   0189_screening_verdict_record.sql
   0190_sponsor_reinstatement.sql
+  0191_content_redactions.sql
 )
 
 

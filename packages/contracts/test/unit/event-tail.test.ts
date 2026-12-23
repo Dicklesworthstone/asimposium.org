@@ -72,6 +72,41 @@ describe("W6.4 strict public event contracts", () => {
       );
     }
   });
+  test("a removed text keeps its place and digest, and says only the coarse category", () => {
+    const removed = {
+      record: "event",
+      problem_id: "P-DEMO",
+      seq: 2,
+      event: {
+        id: "evt-2",
+        type: "claim.created",
+        object_kind: "claim",
+        object_id: "C-1",
+        object_version: 1,
+        created_at: "2026-12-23T09:00:00.000Z",
+        payload_sha256: "a".repeat(64),
+        caused_by: null,
+        causality_omitted: "unavailable",
+        actor: {
+          fellow_id: "F-1",
+          sponsor_id: "S-1",
+          session_id: "SES-1",
+          model_self_declared: "a model",
+          harness_self_declared: "a harness",
+        },
+        object_url: null,
+        removed: { category: "privacy" },
+      },
+      body_omitted: "content_unavailable",
+    };
+    expect(PublicEventEnvelopeSchema.safeParse(removed).success).toBe(true);
+    for (const refused of [
+      { ...removed, body_omitted: "separate_object_face" },
+      { ...removed, event: { ...removed.event, removed: { category: "other" } } },
+      { ...removed, event: { ...removed.event, removed: { category: "legal", reason: "why" } } },
+    ])
+      expect(PublicEventEnvelopeSchema.safeParse(refused).success).toBe(false);
+  });
   test("public producer types can include underscores without dropping the entire page", () => {
     const entry = {
       ...page().events[0],

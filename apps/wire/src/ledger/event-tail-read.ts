@@ -1,4 +1,8 @@
-import { BatchEventCauseSchema, MAX_CAUSED_BY_PER_MEMBER } from "@asimposium/contracts";
+import {
+  BatchEventCauseSchema,
+  CONTENT_REMOVAL_CATEGORIES,
+  MAX_CAUSED_BY_PER_MEMBER,
+} from "@asimposium/contracts";
 import { eventRevisionSourcePath, eventSnapshotSourcePath } from "@asimposium/contracts/event-tail";
 import {
   EVENT_TAIL_ID_PATTERN,
@@ -65,6 +69,7 @@ interface TailRow {
   model_string_self_declared: string | null;
   harness: string | null;
   content_available: number;
+  removed_category: string | null;
   causal_json: string | null;
   causal_state: "recorded" | "not_recorded" | "unavailable";
 }
@@ -183,6 +188,7 @@ const EVENT_ENVELOPE_COLUMNS = `SELECT p.id AS problem_id, p.public_seq, p.throu
   CASE WHEN length(CAST(e.model_string_self_declared AS BLOB)) <= 256 THEN e.model_string_self_declared END AS model_string_self_declared,
   CASE WHEN length(CAST(e.harness AS BLOB)) <= 256 THEN e.harness END AS harness,
   CASE WHEN ${availableContentSql("e", "c")} THEN 1 ELSE 0 END AS content_available,
+  CASE WHEN c.redacted_at IS NOT NULL THEN c.redaction_reason END AS removed_category,
   ${CAUSAL_STATE_SQL} AS causal_state,
   CASE WHEN (${CAUSAL_STATE_SQL}) = 'recorded'
     THEN json_extract(c.payload_json, '$.caused_by') END AS causal_json`;
@@ -299,6 +305,7 @@ function publicEnvelope(row: TailRow, through: number): PublicEventEnvelope {
   }
   const screeningNotice =
     row.content_available === 1 ? publicationScreeningNotice(row.screening_provenance) : undefined;
+  const category = CONTENT_REMOVAL_CATEGORIES.find((known) => known === row.removed_category);
   const envelope: PublicEventEnvelope = {
     ...base,
     event: {
@@ -319,6 +326,7 @@ function publicEnvelope(row: TailRow, through: number): PublicEventEnvelope {
         harness_self_declared: row.harness,
       },
       object_url: publicObjectUrl(row.problem_id, row, through),
+      ...(category === undefined ? {} : { removed: { category } }),
     },
     body_omitted: row.content_available === 1 ? "separate_object_face" : "content_unavailable",
   };

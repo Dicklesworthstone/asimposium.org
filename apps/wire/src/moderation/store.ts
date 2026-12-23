@@ -30,6 +30,7 @@ import {
   sponsorNotificationStatements,
 } from "../email/transactional-email.ts";
 import { inboxNoticeStatement } from "../inbox/notice-write.ts";
+import { removedTextNeedsPerson } from "../krater/content-removal.ts";
 import { checkedD1Batch, checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
 import { contentControlJournalStatements } from "../krater/retention.ts";
 import { reindexRestoredClaimsStatement } from "../search/index-health.ts";
@@ -72,7 +73,7 @@ export class ReportRateLimitedError extends Error {
 const ID_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 export function mintModerationId(
-  prefix: "QC" | "RP" | "CC" | "ML" | "OA" | "SR" | "PC" | "SM" | "SS" | "AP",
+  prefix: "QC" | "RP" | "CC" | "CR" | "ML" | "OA" | "SR" | "PC" | "SM" | "SS" | "AP",
 ): string {
   const bytes = new Uint8Array(26);
   crypto.getRandomValues(bytes);
@@ -94,6 +95,7 @@ export type ModerationAction =
   | "rejected"
   | "hidden"
   | "restored"
+  | "text-removed"
   | "report-dismissed"
   | "report-upheld"
   | "sponsor-suspended"
@@ -106,7 +108,7 @@ function publicProblemIdSql(): string {
   return `(SELECT p.id FROM problems p WHERE p.id = ? AND p.status <> 'private-draft' AND p.unlisted = 0 AND p.public_seq > 0)`;
 }
 
-function moderationLogStatement(
+export function moderationLogStatement(
   db: D1Database,
   input: {
     readonly action: ModerationAction;
@@ -371,7 +373,10 @@ export async function screeningCaseFor(
  * Surroundings, ids and added parts may differ. A newer release of all those
  * parts, and of nothing that is missing here, ends it: the screen decides again.
  * It counts under any sponsor, unlike the authority to publish that exact case.
- * With `exceptCaseId`, only what the other cases say counts. */
+ * With `exceptCaseId`, only what the other cases say counts.
+ *
+ * A text that an operator removed for good comes first, whoever sends it: its own
+ * case has no words left to compare. Only a person decides a boundary case. */
 export async function categoryLeftToReviewer(
   db: D1Database,
   fellowId: string,
@@ -379,6 +384,8 @@ export async function categoryLeftToReviewer(
   statement: string,
   exceptCaseId?: string,
 ): Promise<ScreeningCoarseCategory | undefined> {
+  if (await removedTextNeedsPerson(db, statement, AUTOMATED_REJECTION_DECIDED_BY))
+    return "dual-use-boundary";
   const sponsorActorId = sponsorIdFromCaseActor(fellowId);
   const [cases, author, actor] =
     sponsorActorId === null

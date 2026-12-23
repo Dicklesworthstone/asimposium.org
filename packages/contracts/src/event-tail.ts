@@ -15,6 +15,7 @@ import {
   parseEventTailQuery,
 } from "./event-tail-model.ts";
 import { PublicHypothesisIdSchema } from "./hypotheses.ts";
+import { CONTENT_REMOVAL_CATEGORIES } from "./moderation-targets.ts";
 import { ProofGapIdSchema } from "./proof-gaps.ts";
 import { QuestionIdSchema, questionsListPath } from "./questions.ts";
 import { RetractionIdSchema, retractionsListPath } from "./retractions.ts";
@@ -200,6 +201,10 @@ export const PublicEventEnvelopeSchema = z
           .strict(),
         object_url: PathSchema.nullable(),
         screening_notice: ScreeningPublicationNoticeSchema.optional(),
+        removed: z
+          .object({ category: z.enum(CONTENT_REMOVAL_CATEGORIES) })
+          .strict()
+          .optional(),
       })
       .strict()
       .nullable(),
@@ -214,6 +219,11 @@ export const PublicEventEnvelopeSchema = z
       });
     const event = entry.event;
     if (event === null) return;
+    if (event.removed !== undefined && entry.body_omitted !== "content_unavailable")
+      context.addIssue({
+        code: "custom",
+        message: "an event whose text was removed has no body to read",
+      });
     if (
       (event.caused_by === null) !== (event.causality_omitted !== null) ||
       (entry.body_omitted === "content_unavailable" && event.causality_omitted !== "unavailable")

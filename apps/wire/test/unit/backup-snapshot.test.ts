@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import type { D1Database } from "@cloudflare/workers-types";
 import { readBackupSnapshot } from "../../src/krater/backup-snapshot.ts";
+import { installContentRemovalTables } from "../support/migrated-sqlite.ts";
 
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 /** Real SQLite and production snapshot SQL. These identity fixtures are not
@@ -21,6 +22,7 @@ function fixture(count: number) {
     CREATE TABLE checkpoint_chain_v2(problem_id TEXT,checkpoint_seq INTEGER,root_chain_digest TEXT,checkpoint_digest TEXT,chain_version INTEGER,
       PRIMARY KEY(problem_id,checkpoint_seq));
     INSERT INTO problems VALUES('P-DEMO',0,NULL,2);`);
+  installContentRemovalTables(sql);
   function append(seq: number) {
     const id = `EV-${seq}`,
       body = JSON.stringify({ claim_id: `C-${seq}`, statement: `Statement ${seq}` });

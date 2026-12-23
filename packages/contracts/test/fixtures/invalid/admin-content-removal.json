@@ -1,0 +1,8 @@
+{
+  "target_kind": "claim",
+  "target_id": "P-4/C-3@2",
+  "confirm_target_id": "P-4/C-3",
+  "category": "privacy",
+  "reason": "A home address, reported by the person it belongs to.",
+  "step_up_authenticated_at": 1798000000
+}

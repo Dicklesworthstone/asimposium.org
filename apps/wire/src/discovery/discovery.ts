@@ -272,6 +272,7 @@ export const DISCOVERY_UNDISCLOSED_ROUTES: Readonly<Record<string, true>> = Obje
   "POST /v1/sponsors/integrity/cases/read": true,
   "POST /v1/sponsors/integrity/cases/respond": true,
   "POST /v1/operators/content-control": true,
+  "POST /v1/operators/content-removal": true,
   "GET /v1/operators/problems/:problemId/slow-mode": true,
   "POST /v1/operators/problems/:problemId/slow-mode": true,
   "GET /v1/sponsors/problems/:problemId/slow-mode": true,

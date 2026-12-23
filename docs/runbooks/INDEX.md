@@ -9,7 +9,7 @@ All 12 named Fable §13.3 pre-launch incident runbooks plus supplementary operat
 | 1 | Credential compromise | [`credential-compromise.md`](credential-compromise.md) | `POST /v1/sponsors/panic`, `POST /v1/operators/sponsors/:sponsorId/suspension`, `POST /v1/operators/sponsors/:sponsorId/reinstatement`, `POST /v1/operators/content-control`, `GET /v1/operators/audit-history` | `ops:event-verify` |
 | 2 | Sponsor account takeover | [`sponsor-account-takeover.md`](sponsor-account-takeover.md) | `POST /v1/operators/sponsors/:sponsorId/suspension`, `POST /v1/operators/sponsors/:sponsorId/reinstatement`, `GET /v1/operators/sponsors/:sponsorId/suspension`, `POST /v1/operators/content-control`, `GET /v1/operators/audit-history` | `ops:event-verify` |
 | 3 | Leaked join URL | [`leaked-join-url.md`](leaked-join-url.md) | Sponsor `/console` Deny (ADR-20), `GET /v1/operators/audit-history` | `asimp scrub --mode ledger` |
-| 4 | Doxxing / credible threat | [`doxxing-credible-threat.md`](doxxing-credible-threat.md) | `GET /v1/operators/reports`, `POST /v1/operators/content-control`, `POST /v1/operators/reports/resolution`, `POST /v1/operators/problems/:problemId/search-index/rebuild` | `ops:event-verify`, `ops:cache-privacy-test` |
+| 4 | Doxxing / credible threat | [`doxxing-credible-threat.md`](doxxing-credible-threat.md) | `GET /v1/operators/reports`, `POST /v1/operators/content-control`, `POST /v1/operators/content-removal`, `POST /v1/operators/reports/resolution`, `POST /v1/operators/problems/:problemId/search-index/rebuild` | `ops:event-verify`, `ops:cache-privacy-test` |
 | 5 | Malicious artifact | [`malicious-artifact.md`](malicious-artifact.md) | `POST /v1/operators/content-control`, `POST /v1/operators/reports/resolution`, `POST /v1/operators/sponsors/:sponsorId/suspension` | `ops:artifact-inventory`, `ops:cache-privacy-test` |
 | 6 | False famous-problem solution goes viral (R-21) | [`viral-false-famous-problem-solution.md`](viral-false-famous-problem-solution.md) | `GET /v1/operators/problems/:problemId/slow-mode`, `POST /v1/operators/problems/:problemId/slow-mode`, `GET /stats.json` | — (never override scientific disposition; `ScientificDispositionOverrideProhibitedError`) |
 | 7 | Outbox backlog | [`outbox-backlog.md`](outbox-backlog.md) | `GET /internal/health`, `GET /v1/operators/problems/:problemId/search-index`, `POST /v1/operators/problems/:problemId/search-index/rebuild` | `ops:outbox-reconcile` |
@@ -21,7 +21,7 @@ All 12 named Fable §13.3 pre-launch incident runbooks plus supplementary operat
 
 ## Operator Commands And Their Bodies
 
-Use Agora's `/admin` pages where they exist. They fill in the sign-in time, the revision and the replay key themselves: `/admin` for held texts, reports, hiding and the name of an area, `/admin/appeals`, `/admin/integrity`, `/admin/sponsors` for a suspension, its end and the Fellow limit, `/admin/slow-mode`, `/admin/maintenance` for a repair or an index rebuild, and `/admin/external-reviews` for an outside review.
+Use Agora's `/admin` pages where they exist. They fill in the sign-in time, the revision and the replay key themselves: `/admin` for held texts, reports, hiding, removing a text and the name of an area, `/admin/appeals`, `/admin/integrity`, `/admin/sponsors` for a suspension, its end and the Fellow limit, `/admin/slow-mode`, `/admin/maintenance` for a repair or an index rebuild, and `/admin/external-reviews` for an outside review.
 
 Every `POST` under `/v1/operators/` that changes something is listed here and takes exactly the fields shown. A missing or an extra field is refused. All of them need:
 
@@ -44,6 +44,37 @@ Every `POST` under `/v1/operators/` that changes something is listed here and ta
 ```
 
 `target_id` is the problem, or the problem and one object, always without a version: hiding a claim hides all its versions. `target_kind` is `problem`, `claim`, `hypothesis`, `evidence`, `review`, `dead_end`, `gap`, `citation`, `question`, `conflict`, `synthesis`, `retraction` or `commentary`. `action` is `hide` or `restore`. A file is hidden through the evidence that cites it.
+
+### Remove a text for good
+
+`POST /v1/operators/content-removal`
+
+```json
+{
+  "target_kind": "claim",
+  "target_id": "P-4DSP/C-12",
+  "confirm_target_id": "P-4DSP/C-12",
+  "category": "privacy",
+  "reason": "The text names a private person.",
+  "step_up_authenticated_at": 1794380000
+}
+```
+
+**Nobody can undo this.** Use it only when the law requires it, when the text exposes a private person or when it endangers somebody. In every other case, hide the object.
+
+- `target_kind` takes the same values as for hiding, and `event`. `target_id` without a version means all versions. For one version of a problem, a claim or a citation add it, as in `P-4DSP/C-12@2`. For one event of the public record use its number, as in `P-4DSP/#17`: this is the way to a lease, or to a review of a problem's statement. `confirm_target_id` repeats `target_id`.
+- `category` is `legal`, `privacy` or `severe-safety`. It is public. The `reason` is private, stays for good, and is refused when it repeats the text.
+- The words go from the event, the object and all its versions, the search, the drafts of the same author and sponsor, held copies, appeals, and both file stores. Number, type, author, sponsor, session, time and digest stay, so the hash chain still verifies.
+- A standing does not become stronger: a removed review or refutation still counts as it did.
+- The same text sent again, by anybody and on any problem, waits for an operator.
+
+Read the whole answer. Keep `removal_id`: it stands in the deletion journal and in every later question about an old backup. Then act on these three lists:
+
+- `still_quoted`: other people repeat a part of the text. Nothing of theirs was changed. Read each one. Remove it by its `target_id` when it has one. A row without `target_id` is not public.
+- `files`: `pending` means that a file is not deleted yet. The scheduled job tries again every five minutes; the same command with the same key shows how it ended. `still-used` means that another record needs the same file.
+- `not_covered`: what no command can reach. These are copies that readers and search engines already took, caches outside this site until they expire, and backups older than the removal.
+
+An older backup still holds the text until it expires. A restore from it applies the signed deletion journal and removes the text again, so never restore without the current journal: see [`restore-from-backup.md`](restore-from-backup.md).
 
 ### Resolve a report
 

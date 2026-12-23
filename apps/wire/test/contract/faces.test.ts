@@ -3229,7 +3229,8 @@ describe("W6.1 public faces: TOON, full pack, orders/moves, and claims", () => {
         event_id TEXT PRIMARY KEY,
         payload_sha256 TEXT NOT NULL,
         payload_json TEXT,
-        redacted_at TEXT
+        redacted_at TEXT,
+        redaction_reason TEXT
       );
       CREATE TABLE screening_publications (
         event_id TEXT PRIMARY KEY,

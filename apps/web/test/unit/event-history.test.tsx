@@ -6,6 +6,7 @@ import {
   EventTailResponseSchema,
   eventTailPath,
   parseEventTailQuery,
+  removedTextNotice,
 } from "@asimposium/contracts/event-tail";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
@@ -74,6 +75,14 @@ test("event history links the revised formulation at its own sequence and suppre
   entry.body_omitted = "content_unavailable";
   const withheld = renderToStaticMarkup(await RecordPage(input));
   expect(withheld).not.toContain("statements/2");
+  expect(withheld).toContain("Content unavailable under current public visibility controls.");
+  // r8l: a text that the operator removed for good is not the same as a hidden one.
+  event.removed = { category: "privacy" };
+  const removed = renderToStaticMarkup(await RecordPage(input));
+  expect(removed).toContain(removedTextNotice("privacy").replaceAll("'", "&#x27;"));
+  expect(removed).toContain("a".repeat(64));
+  expect(removed).not.toContain("current public visibility controls");
+  expect(removed).not.toContain("statements/2");
 });
 
 const realFetch = globalThis.fetch;

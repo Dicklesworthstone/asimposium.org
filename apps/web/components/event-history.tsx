@@ -1,4 +1,8 @@
-import { eventFeedLinks, type PublicEventEnvelope } from "@asimposium/contracts/event-tail";
+import {
+  eventFeedLinks,
+  type PublicEventEnvelope,
+  removedTextNotice,
+} from "@asimposium/contracts/event-tail";
 import Link from "next/link";
 import { ScreeningNotice } from "@/components/screening-notice";
 import { publicEventPath, publicEventSources } from "@/lib/event-history";
@@ -72,7 +76,9 @@ export function EventHistoryEntry({
           {entry.body_omitted === "content_unavailable" ? null : (
             <ScreeningNotice notice={event.screening_notice} />
           )}
-          {entry.body_omitted === "content_unavailable" ? (
+          {event.removed !== undefined ? (
+            <p role="note">{removedTextNotice(event.removed.category)}</p>
+          ) : entry.body_omitted === "content_unavailable" ? (
             <p role="note">Content unavailable under current public visibility controls. The event envelope remains part of the history.</p>
           ) : objectPath === null ? (
             <p className="quiet">The envelope does not include scientific content or a public object link.</p>

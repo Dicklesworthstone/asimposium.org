@@ -9,6 +9,10 @@ import {
   type AdminAuditHistoryResponse,
   AdminAuditHistoryResponseSchema,
   type AdminContentControlRequest,
+  type AdminContentRemovalRequest,
+  AdminContentRemovalRequestSchema,
+  type AdminContentRemovalResponse,
+  AdminContentRemovalResponseSchema,
   AdminContentControlRequestSchema,
   type AdminContentControlResponse,
   AdminContentControlResponseSchema,
@@ -283,6 +287,7 @@ const ROUTE_OPERATOR_REPORTS = "/v1/operators/reports";
 const ROUTE_OPERATOR_REPORT_DETAIL = "/v1/operators/reports/:reportId";
 const ROUTE_OPERATOR_REPORTS_RESOLUTION = "/v1/operators/reports/resolution";
 const ROUTE_OPERATOR_CONTENT_CONTROL = "/v1/operators/content-control";
+const ROUTE_OPERATOR_CONTENT_REMOVAL = "/v1/operators/content-removal";
 const ROUTE_OPERATOR_AREA_RENAME = "/v1/operators/areas/rename";
 const ROUTE_OPERATOR_AUDIT_HISTORY = "/v1/operators/audit-history";
 const ROUTE_SPONSOR_EMAIL_PREFERENCES = "/v1/sponsors/email-preferences";
@@ -317,6 +322,7 @@ const ACTION_OPERATOR_REPORTS_LIST = "operator.reports.list";
 const ACTION_OPERATOR_REPORT_READ = "operator.reports.read";
 const ACTION_OPERATOR_REPORTS_RESOLVE = "operator.reports.resolve";
 const ACTION_OPERATOR_CONTENT_CONTROL = "operator.content.control";
+const ACTION_OPERATOR_CONTENT_REMOVE = "operator.content.remove";
 const ACTION_OPERATOR_AREA_RENAME = "operator.area.rename";
 const ACTION_OPERATOR_AUDIT_HISTORY = "operator.audit.history";
 const ACTION_EMAIL_PREFERENCES_READ = "email-preferences.read";
@@ -2079,6 +2085,26 @@ export function stoaAdminContentControl(
     body: JSON.stringify(command),
     idempotencyKey,
     parse: (value) => AdminContentControlResponseSchema.parse(value),
+  });
+}
+
+/** Operator-only: remove the text of one public object for good. */
+export function stoaAdminContentRemoval(
+  operatorId: string,
+  request: AdminContentRemovalRequest,
+  idempotencyKey: string,
+): Promise<StoaCall<AdminContentRemovalResponse>> {
+  const command = AdminContentRemovalRequestSchema.parse(request);
+  return callStoa({
+    method: "POST",
+    route: ROUTE_OPERATOR_CONTENT_REMOVAL,
+    path: ROUTE_OPERATOR_CONTENT_REMOVAL,
+    action: ACTION_OPERATOR_CONTENT_REMOVE,
+    principalId: operatorId,
+    principalType: "operator",
+    body: JSON.stringify(command),
+    idempotencyKey,
+    parse: (value) => AdminContentRemovalResponseSchema.parse(value),
   });
 }
 

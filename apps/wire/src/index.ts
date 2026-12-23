@@ -28,6 +28,7 @@ import { signPendingCheckpoints } from "./krater/checkpoint-signing.ts";
 import { runDatabaseBackup } from "./krater/database-backup.ts";
 import { KraterOutboxDrainer, requestKraterOutbox } from "./krater/outbox-do";
 import { expireSecurityRecords, publishDeletionJournal } from "./krater/retention.ts";
+import { settleRemovedFiles } from "./moderation/content-removal.ts";
 import type { BackupObservation } from "./observability/telemetry.ts";
 import { markDormantProblems } from "./problems/dormancy";
 import { expireIdleSessions } from "./sessions/idle";
@@ -131,6 +132,7 @@ export default {
       workshopHerald,
       problemNeeds,
       queueObservation,
+      removedFiles,
     ] = await Promise.allSettled([
       Promise.resolve().then(() => expireIdleSessions(env.DB)),
       Promise.resolve().then(() => requestKraterOutbox(env, "/nudge")),
@@ -172,6 +174,10 @@ export default {
       Promise.resolve().then(() => deliverWorkshopRooms(env.DB, env.HERALD_ROOMS)),
       Promise.resolve().then(() => refreshDirectoryNeeds(env, { maxPages: 64 })),
       Promise.resolve().then(() => requestKraterOutbox(env, "/observe", 5_000)),
+      // Files of a removed text that R2 did not let go of when the operator asked.
+      Promise.resolve().then(() =>
+        settleRemovedFiles(env.DB, { private: env.ARTIFACTS, public: env.PUBLIC_ARTIFACTS }),
+      ),
     ]);
     if (queueObservation.status === "rejected" || !queueObservation.value.ok) {
       console.warn("KRATER_QUEUE_OBSERVATION_UNAVAILABLE");
@@ -313,6 +319,9 @@ export default {
       artifactStaging.value.pending > 0
     ) {
       throw new Error("ARTIFACT_STAGING_RETENTION_INCOMPLETE");
+    }
+    if (removedFiles.status === "rejected" || removedFiles.value.pending > 0) {
+      throw new Error("CONTENT_REMOVAL_FILES_PENDING");
     }
     if (herald.status === "rejected" || herald.value.retry > 0) {
       throw new Error("HERALD_ROOM_DELIVERY_INCOMPLETE");

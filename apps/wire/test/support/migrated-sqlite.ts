@@ -17,6 +17,16 @@ export function installLeaseTable(db: Database): void {
   db.exec(leases.slice(start));
 }
 
+/** Screening asks these tables before it lets a text pass, so a fixture without
+ * them holds every text. Only the part of 0191 that creates them: the rest
+ * changes ledger tables that a hand-built schema may not have. */
+export function installContentRemovalTables(db: Database): void {
+  const migration = readFileSync(join(MIGRATIONS, "0191_content_redactions.sql"), "utf8");
+  const end = migration.indexOf("-- Exceptions on the ledger's own tables.");
+  if (end < 0) throw new Error("The shipped content removal tables are required");
+  db.exec(migration.slice(0, end));
+}
+
 /**
  * Fresh SQLite UNIT fixture, not D1 or migration-execution proof. Every call
  * reads the ordered migration names and bytes before reusing an empty migrated

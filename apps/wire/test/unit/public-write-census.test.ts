@@ -633,6 +633,7 @@ const CENSUS: Readonly<Record<string, Class>> = {
   "POST /v1/protocol/ack": { kind: "identity-admin", why: "protocol acknowledgement" },
   "POST /v1/operators/areas/rename": { kind: "identity-admin", why: "operator" },
   "POST /v1/operators/content-control": { kind: "identity-admin", why: "operator" },
+  "POST /v1/operators/content-removal": { kind: "identity-admin", why: "operator" },
   "POST /v1/operators/fellow-cap": { kind: "identity-admin", why: "operator" },
   "POST /v1/operators/sponsors/:sponsorId/reinstatement": {
     kind: "identity-admin",

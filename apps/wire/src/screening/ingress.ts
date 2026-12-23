@@ -201,6 +201,10 @@ function rejectedSinceScreenSql(cases: string, author: string): string {
             AND COALESCE(q.decided_at, p.decided_at) >= ?9)`;
 }
 
+/** Any text was removed for good after this decision. It is rare, and SQL cannot
+ * compare the words, so whoever publishes at that moment reads the rule again. */
+const REMOVED_SINCE_DECISION_SQL = "EXISTS (SELECT 1 FROM content_removals WHERE created_at >= ?9)";
+
 /**
  * A reviewer may reject a held candidate while a later model evaluation is
  * running. Its exact durable decision must still authorize publication inside
@@ -221,7 +225,7 @@ export function screeningDecisionGuardStatement(
     return db
       .prepare(
         `SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM events WHERE id = ?1)
-          OR (CASE WHEN ?7 = 1 THEN EXISTS (
+          OR (NOT ${REMOVED_SINCE_DECISION_SQL} AND CASE WHEN ?7 = 1 THEN EXISTS (
             SELECT 1 FROM sponsor_screening_cases c
             WHERE c.case_id = ?6 AND ${sponsorScreeningCaseReleasedSql("c")}
               AND c.sponsor_id = ?2 AND c.problem_id = ?3
@@ -254,7 +258,7 @@ export function screeningDecisionGuardStatement(
   return db
     .prepare(
       `SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM events WHERE id = ?1)
-        OR (CASE WHEN ?7 = 1 THEN EXISTS (
+        OR (NOT ${REMOVED_SINCE_DECISION_SQL} AND CASE WHEN ?7 = 1 THEN EXISTS (
           SELECT 1 FROM screening_cases c
           WHERE c.case_id = ?6 AND ${screeningCaseReleasedSql("c")}
             AND c.fellow_id = ?2 AND c.problem_id = ?3

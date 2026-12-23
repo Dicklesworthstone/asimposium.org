@@ -98,6 +98,23 @@ export interface RestoreResult {
   readonly projections: { readonly inserted: number } | { readonly refused: string };
 }
 
+/** The restored problem row is a bare chain head: give it the head the governance log
+ * determines (48js), then rebuild the tables. */
+export async function rebuildRestoredProjections(
+  db: D1Database,
+  problemId: string,
+  unchanged: () => Promise<boolean> = async () => true,
+): Promise<RestoreResult["projections"]> {
+  try {
+    await applyReplayedProblemHead(db, problemId);
+    const inserted = await repairProjections(db, problemId);
+    if (!(await unchanged())) throw new Error("RESTORE_TARGET_CHANGED");
+    return { inserted };
+  } catch (error) {
+    return { refused: error instanceof Error ? error.message : "PROJECTION_REBUILD_FAILED" };
+  }
+}
+
 function refused(detail: string): never {
   throw new KraterRestoreRefusedError(`restore refused: ${detail}`);
 }
@@ -191,9 +208,15 @@ export async function restoreProblemExport(
     statements.push(
       db
         .prepare(
-          "INSERT INTO event_content (event_id, payload_sha256, payload_json) VALUES (?, ?, ?)",
+          "INSERT INTO event_content (event_id, payload_sha256, payload_json, redacted_at, redaction_reason) VALUES (?, ?, ?, ?, ?)",
         )
-        .bind(event.eventId, event.payloadSha256, event.payloadJson),
+        .bind(
+          event.eventId,
+          event.payloadSha256,
+          event.payloadJson,
+          event.removed?.at ?? null,
+          event.removed?.category ?? null,
+        ),
     );
 
     const checkpoint = checkpoints[nextCheckpoint];
@@ -214,7 +237,7 @@ export async function restoreProblemExport(
       nextCheckpoint += 1;
     }
 
-    if (event.objectKind === "claim") {
+    if (event.objectKind === "claim" && event.removed === undefined) {
       let statement: unknown;
       try {
         const payload: unknown = JSON.parse(event.payloadJson);
@@ -253,19 +276,7 @@ export async function restoreProblemExport(
 
   // W2.6: rebuild the replayed projections from the restored log, so a
   // restored problem has its boards back, not only its events.
-  let projections: RestoreResult["projections"];
-  try {
-    // The restored problem row is a bare chain head: give it the head the
-    // governance log determines before rebuilding the tables (48js).
-    await applyReplayedProblemHead(fence.database, problemId);
-    projections = { inserted: await repairProjections(fence.database, problemId) };
-    if (!(await fence.matches())) throw new Error("RESTORE_TARGET_CHANGED");
-  } catch (error) {
-    projections = {
-      refused: error instanceof Error ? error.message : "PROJECTION_REBUILD_FAILED",
-    };
-  }
-
+  const projections = await rebuildRestoredProjections(fence.database, problemId, fence.matches);
   return {
     restored: problemId,
     eventCount: events.length,

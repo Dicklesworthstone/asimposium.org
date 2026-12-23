@@ -70,7 +70,7 @@ function success(body: Receipt): Response {
   });
 }
 
-function replayConflict(): Response {
+export function operatorReplayConflict(): Response {
   return validatedProblem({
     status: 409,
     code: "IDEMPOTENCY_CONFLICT",
@@ -155,7 +155,7 @@ export async function runOperatorCommand(
       }>();
     if (saved === null) return null;
     if (saved.operation !== command.operation || saved.request_digest !== command.requestDigest)
-      return replayConflict();
+      return operatorReplayConflict();
     const receipt = input.parseReceipt(JSON.parse(saved.receipt_json));
     if (receipt.audit_event_id !== saved.audit_event_id)
       throw new Error("OPERATOR_COMMAND_RECEIPT_INVALID");

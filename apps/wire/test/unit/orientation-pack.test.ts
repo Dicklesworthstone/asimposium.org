@@ -66,7 +66,8 @@ async function fixture(boundaries?: ProblemStatementBoundaries) {
       UNIQUE(problem_id, seq)
     );
     CREATE TABLE event_content (
-      event_id TEXT PRIMARY KEY, payload_sha256 TEXT, payload_json TEXT, redacted_at TEXT
+      event_id TEXT PRIMARY KEY, payload_sha256 TEXT, payload_json TEXT, redacted_at TEXT,
+      redaction_reason TEXT
     );
     CREATE TABLE screening_publications (event_id TEXT PRIMARY KEY, provenance_json TEXT NOT NULL);
     CREATE TABLE content_controls (
@@ -133,7 +134,7 @@ async function fixture(boundaries?: ProblemStatementBoundaries) {
         AT,
         hash,
       );
-    sql.prepare("INSERT INTO event_content VALUES (?, ?, ?, NULL)").run(id, hash, body);
+    sql.prepare("INSERT INTO event_content VALUES (?, ?, ?, NULL, NULL)").run(id, hash, body);
     sql.prepare("UPDATE problems SET public_seq = ? WHERE id = 'P-DEMO'").run(cursor);
     if (type === "problem.statement-revised") {
       sql

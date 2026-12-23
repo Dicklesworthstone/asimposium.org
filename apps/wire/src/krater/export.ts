@@ -14,6 +14,8 @@
  */
 
 import {
+  CONTENT_REMOVAL_CATEGORIES,
+  type ContentRemovalCategory,
   type ExportCheckpointBundle,
   ExportCheckpointBundleSchema,
   ExportPayloadOmissionAuthoritySchema,
@@ -38,6 +40,7 @@ import {
   type KraterEvent,
   sha256Hex,
 } from "./krater.ts";
+import { REDACTED_PAYLOAD_JSON } from "./public-content.ts";
 
 /** The license line every public export carries (CC BY 4.0, Fable §10). */
 export const EXPORT_LICENSE = "CC BY 4.0";
@@ -106,6 +109,10 @@ const EXPORT_EVENT_KEYS = [
   "writer_credential_id",
 ] as const;
 
+/** An event whose text an operator removed for good keeps its whole envelope. Only the
+ * private archive carries such a line; an older reader refuses it. */
+const EXPORT_REMOVED_EVENT_KEYS = [...EXPORT_EVENT_KEYS, "removed"].sort();
+
 const EXPORT_TRAILER_KEYS = ["control", "event_count", "final_cursor", "problem"] as const;
 const PROBLEM_ID = /^P-[A-Z0-9][A-Z0-9-]{1,30}$/;
 const SHA256_HEX = /^[a-f0-9]{64}$/;
@@ -131,6 +138,12 @@ interface ParsedHeader {
   readonly checkpoints: readonly ParsedCheckpoint[];
 }
 
+/** Why and when the text of an event was removed. The text itself is nowhere. */
+export interface ExportRemovedText {
+  readonly category: ContentRemovalCategory;
+  readonly at: string;
+}
+
 interface ParsedEvent {
   readonly eventId: string;
   readonly seq: number;
@@ -141,6 +154,8 @@ interface ParsedEvent {
   readonly payloadSha256: string;
   /** The exact canonical payload text carried by the v3 event line. */
   readonly payloadJson: string;
+  /** Set when the text was removed; payloadJson is then the fixed redaction value. */
+  readonly removed?: ExportRemovedText;
   readonly rowDigest: string;
   readonly chainDigest: string;
   readonly createdAt: string;
@@ -247,7 +262,10 @@ function parseJsonRecord(line: string, label: string): ParseResult<Record<string
  * text that its `payloadSha256` binds (v3). A caller that cannot produce the
  * payload text must not produce a v3 export.
  */
-export type ProblemExportEvent = KraterEvent & { readonly payloadJson: string };
+export type ProblemExportEvent = KraterEvent & {
+  readonly payloadJson: string;
+  readonly removed?: ExportRemovedText;
+};
 
 export type PublicExportWithheldEvent = Pick<
   KraterEvent,
@@ -377,7 +395,9 @@ function serializeExportRecords(
       model_string_self_declared: event.modelStringSelfDeclared,
       harness: event.harness,
       writer_credential_id: event.writerCredentialId,
-      payload_json: event.payloadJson,
+      ...("removed" in event && event.removed !== undefined
+        ? { payload_json: null, removed: event.removed }
+        : { payload_json: event.payloadJson }),
     });
   });
   const trailer = {
@@ -533,8 +553,24 @@ export function parseExportTrailer(line: string):
 function parseEventRecord(line: string): ParseResult<ParsedEvent> {
   const parsed = parseJsonRecord(line, "event line");
   if (!parsed.ok) return parsed;
-  const event = parsed.value;
-  if (!hasExactKeys(event, EXPORT_EVENT_KEYS)) {
+  let event = parsed.value;
+  let removed: ExportRemovedText | undefined;
+  if (hasExactKeys(event, EXPORT_REMOVED_EVENT_KEYS)) {
+    const notice = event.removed;
+    const category = CONTENT_REMOVAL_CATEGORIES.find(
+      (known) => isRecord(notice) && known === notice.category,
+    );
+    if (
+      event.payload_json !== null ||
+      !isRecord(notice) ||
+      !hasExactKeys(notice, ["at", "category"]) ||
+      category === undefined ||
+      !isUtcTimestamp(notice.at)
+    )
+      return { ok: false, reason: "event line carries an invalid removal notice" };
+    removed = { category, at: notice.at };
+    event = { ...event, payload_json: REDACTED_PAYLOAD_JSON };
+  } else if (!hasExactKeys(event, EXPORT_EVENT_KEYS)) {
     return { ok: false, reason: "event line does not have the exact export shape" };
   }
   if (
@@ -574,6 +610,7 @@ function parseEventRecord(line: string): ParseResult<ParsedEvent> {
       objectVersion: event.object_version,
       payloadSha256: event.payload_sha256,
       payloadJson: event.payload_json,
+      ...(removed === undefined ? {} : { removed }),
       rowDigest: event.row_digest,
       chainDigest: event.chain_digest,
       createdAt: event.created_at,
@@ -687,6 +724,8 @@ export function parsePublicProblemExport(ndjson: string): PublicProblemExportPar
   const chainNdjson = `${[JSON.stringify(baseHeader), ...framed.value.slice(2)].join("\n")}\n`;
   const base = isV6 ? parseExportRange(chainNdjson, false, true) : parseProblemExport(chainNdjson);
   if (!base.ok) return base;
+  if (base.events.some((event) => "removed" in event))
+    return { ok: false, brokenAtSeq: null, detail: "a public export states no private removal" };
   if (isV6 && !base.events.some((event) => event.payloadJson === null))
     return { ok: false, brokenAtSeq: null, detail: "v6 requires an explicit controlled payload" };
   if (
@@ -981,7 +1020,10 @@ async function verifyParsedExportRange(
     // only hash linkage can be checked for those records. The public verifier
     // reports this coverage independently from signature validity.
     if (event.payloadJson !== null) {
-      const recomputedPayloadSha256 = await sha256Hex(event.payloadJson);
+      // A removed text cannot be hashed again. Its digest is still part of the
+      // envelope and of the chain, and both are recomputed below.
+      const recomputedPayloadSha256 =
+        event.removed === undefined ? await sha256Hex(event.payloadJson) : event.payloadSha256;
       if (recomputedPayloadSha256 !== event.payloadSha256) {
         return {
           intact: false,

@@ -33,8 +33,10 @@ import {
   IfcViolationError,
   ifcViolationResponse,
 } from "../ifc/lattice.ts";
+import { removedTextNeedsPerson } from "../krater/content-removal.ts";
 import { postureOf, postureSince, recordRefusalStatements } from "../moderation/posture";
 import {
+  AUTOMATED_REJECTION_DECIDED_BY,
   categoryLeftToReviewer,
   openScreeningCase,
   type ScreeningCaseRow,
@@ -486,6 +488,9 @@ export async function screenPublicCandidate(
   if (decided === null) return holdWithCase(env, input, holdContext, PROVIDER_FAULT);
   if (decided?.state === "released") {
     try {
+      // An operator may have removed this text since, from somebody else's work.
+      if (await removedTextNeedsPerson(env.DB, input.statement, AUTOMATED_REJECTION_DECIDED_BY))
+        return screeningDecisionUnavailableProblem();
       return await releasedPublicationProvenance(input, {
         caseId: decided.case_id,
         inputDigest: decided.input_digest,

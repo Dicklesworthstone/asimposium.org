@@ -9,6 +9,7 @@ import {
   getReportsQueue,
   requireOperatorSession,
 } from "@/lib/admin";
+import { ContentRemovalControl } from "./content-removal";
 import { AdminModerationControl, AdminReload } from "./moderation-control";
 
 export const dynamic = "force-dynamic";
@@ -307,6 +308,16 @@ async function AuthorizedAdminView({ operatorId }: { operatorId: string }) {
           operatorId={operatorId}
           kind="content"
           initialKey={`admin-content-${crypto.randomUUID()}`}
+        />
+      </section>
+
+      <section className="card" aria-labelledby="content-removal-title">
+        <h2 className="card-title" id="content-removal-title">
+          Remove a Text for Good
+        </h2>
+        <ContentRemovalControl
+          operatorId={operatorId}
+          initialKey={`admin-removal-${crypto.randomUUID()}`}
         />
       </section>
 

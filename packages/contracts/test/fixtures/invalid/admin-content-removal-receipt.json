@@ -1,0 +1,23 @@
+{
+  "ok": true,
+  "removal_id": "CR-01KD5B0000000000000000000A",
+  "audit_event_id": "OA-01KD5B0000000000000000000B",
+  "target_kind": "claim",
+  "target_id": "P-4/C-3@2",
+  "category": "privacy",
+  "applied_at": "2026-12-23T09:00:00.000Z",
+  "events": [
+    {
+      "event_id": "evt-9",
+      "seq": 9,
+      "type": "claim.revised",
+      "payload_sha256": "0000000000000000000000000000000000000000000000000000000000000009"
+    }
+  ],
+  "cleared": [
+    { "table": "claim_versions", "key": "C-3@2", "statement": "The removed sentence itself." }
+  ],
+  "still_quoted": [],
+  "files": [],
+  "not_covered": ["copies-already-taken", "outside-caches", "earlier-backups"]
+}

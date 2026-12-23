@@ -2,10 +2,12 @@ import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "b
 import type {
   AdminAreaRenameRequest,
   AdminContentControlRequest,
+  AdminContentRemovalRequest,
   AdminQuarantineDecisionRequest,
   AdminQuarantineItem,
   AdminReportResolutionRequest,
 } from "@asimposium/contracts";
+import { AdminContentRemovalResponseSchema } from "@asimposium/contracts";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { AdminModerationKind, AdminModerationState } from "../../lib/admin-moderation";
 import type { StoaCall } from "../../lib/stoa";
@@ -24,6 +26,13 @@ const commands = {
   quarantine: { case_id: CASE, decision: "release", reason: REASON },
   report: { report_id: REPORT, resolution: "dismiss", reason: REASON },
   content: { target_id: "P-4DSP/C-12", target_kind: "claim", action: "hide", reason: REASON },
+  removal: {
+    target_id: "P-4DSP/C-12@2",
+    target_kind: "claim",
+    confirm_target_id: "P-4DSP/C-12@2",
+    category: "privacy",
+    reason: REASON,
+  },
 } as const;
 const receipts = {
   area: {
@@ -54,6 +63,28 @@ const receipts = {
     audit_event_id: "OA-content",
     applied_at: AT,
   },
+  removal: AdminContentRemovalResponseSchema.parse({
+    ok: true,
+    removal_id: "CR-01KD5B0000000000000000000A",
+    audit_event_id: "OA-01KD5B0000000000000000000B",
+    target_kind: "claim",
+    target_id: "P-4DSP/C-12@2",
+    category: "privacy",
+    applied_at: AT,
+    events: [
+      { event_id: "evt-9", seq: 9, type: "claim.revised", payload_sha256: "0".repeat(64) },
+    ],
+    cleared: [
+      { table: "event_content", key: "evt-9" },
+      { table: "claim_versions", key: "P-4DSP/C-12/2" },
+    ],
+    still_quoted: [
+      { table: "event_content", key: "evt-12", target_id: "P-4DSP/#12" },
+      { table: "reports", key: "RP-quoting" },
+    ],
+    files: [{ store: "private", sha256: "1".repeat(64), outcome: "pending" }],
+    not_covered: ["copies-already-taken", "outside-caches", "earlier-backups"],
+  }),
 } as const;
 
 function form(kind: AdminModerationKind): FormData {
@@ -70,6 +101,7 @@ describe("operator moderation commands and honest readback", () => {
   let realAuth: typeof import("../../auth");
   let actions: typeof import("../../app/admin/actions");
   let controls: typeof import("../../app/admin/moderation-control");
+  let removal: typeof import("../../app/admin/content-removal");
   let AdminPage: typeof import("../../app/admin/page").default;
   let authId: string | null;
   let authTime: number;
@@ -114,6 +146,11 @@ describe("operator moderation commands and honest readback", () => {
         request: AdminContentControlRequest,
         key: string,
       ) => run("content", operator, request, key),
+      stoaAdminContentRemoval: async (
+        operator: string,
+        request: AdminContentRemovalRequest,
+        key: string,
+      ) => run("removal", operator, request, key),
       stoaAdminQuarantineQueue: async () =>
         queueState === "ok"
           ? { ok: true, data: { items: queueItems, total_pending: queueItems.length } }
@@ -131,6 +168,7 @@ describe("operator moderation commands and honest readback", () => {
     const actionModule: string = "../../app/admin/actions.ts?hermetic-moderation-actions";
     actions = await import(actionModule);
     controls = await import("../../app/admin/moderation-control");
+    removal = await import("../../app/admin/content-removal");
     AdminPage = (await import("../../app/admin/page")).default;
   });
   beforeEach(() => {
@@ -157,12 +195,14 @@ describe("operator moderation commands and honest readback", () => {
           ? actions.resolveQuarantineAction
           : kind === "report"
             ? actions.resolveReportAction
-            : actions.contentControlAction;
+            : kind === "removal"
+              ? actions.removeContentAction
+              : actions.contentControlAction;
     return apply(previous, input);
   }
 
   test("each command rechecks the same currently authorized operator and recent authentication", async () => {
-    for (const kind of ["quarantine", "report", "content", "area"] as const) {
+    for (const kind of ["quarantine", "report", "content", "area", "removal"] as const) {
       for (const id of [null, "usr_regular_sponsor", "operator@example.com"]) {
         authId = id;
         expect((await run(kind)).status).toBe("refused");
@@ -189,7 +229,7 @@ describe("operator moderation commands and honest readback", () => {
   });
 
   test("confirmed decisions return the matching typed durable audit receipt for every route", async () => {
-    for (const kind of ["quarantine", "report", "content", "area"] as const) {
+    for (const kind of ["quarantine", "report", "content", "area", "removal"] as const) {
       result = { ok: true, data: receipts[kind] };
       const state = await run(kind);
       expect(state.status).toBe("committed");
@@ -375,6 +415,10 @@ describe("operator moderation commands and honest readback", () => {
       ["content", { ...receipts.content, audit_event_id: "" }],
       ["area", { ...receipts.area, area_id: "number-theory" }],
       ["area", { ...receipts.area, new_title: "Other intent" }],
+      ["removal", { ...receipts.removal, target_id: "P-4DSP/C-12" }],
+      ["removal", { ...receipts.removal, target_kind: "problem" }],
+      ["removal", { ...receipts.removal, category: "legal" }],
+      ["removal", { ...receipts.removal, removal_id: "" }],
     ] as const) {
       result = { ok: true, data: body };
       const state = await run(kind);
@@ -480,6 +524,83 @@ describe("operator moderation commands and honest readback", () => {
       expect(html).toContain(`<p id="${described}" class="quiet">${effect}`);
     }
     expect(report(true)).not.toContain('value="uphold"');
+  });
+
+  test("a removal is sent only for one exact object that was typed twice (r8l)", async () => {
+    for (const [field, value] of [
+      ["confirm_target_id", "P-4DSP/C-12"],
+      ["confirm_target_id", ""],
+      ["target_id", "P-4DSP/C-12"],
+      ["target_kind", "problem"],
+      ["target_kind", "relation"],
+      ["category", "spam"],
+      ["category", ""],
+      ["reason", "too short"],
+      ["reason", " ".repeat(30)],
+      ["confirmed_review", "no"],
+    ] as const) {
+      const input = form("removal");
+      input.set(field, value);
+      const state = await run("removal", IDLE, input);
+      expect(state.status, `${field}=${value}`).toBe("invalid");
+      expect("message" in state && state.message).toStartWith("Nothing was sent.");
+    }
+    expect(calls).toEqual([]);
+  });
+
+  test("a lost answer asks again for the same removal and never for another (r8l)", async () => {
+    result = { ok: false, reason: "unreachable" };
+    const lost = await run("removal");
+    expect(lost.status).toBe("unconfirmed");
+    const other = form("removal");
+    other.set("target_id", "P-4DSP/C-13");
+    other.set("confirm_target_id", "P-4DSP/C-13");
+    expect((await run("removal", lost, other)).status).toBe("unconfirmed");
+    expect(calls).toHaveLength(1);
+    result = { ok: true, data: receipts.removal };
+    expect((await run("removal", lost)).status).toBe("committed");
+    expect(calls[1]).toEqual(calls[0]);
+  });
+
+  test("a Worker without this command changes nothing, and Agora says so (r8l)", async () => {
+    result = { ok: false, reason: "refused", status: 404, problemCode: "ROUTE_NOT_FOUND" };
+    const state = await run("removal");
+    expect(state.status).toBe("refused");
+    expect("message" in state && state.message).toBe(
+      "This Worker does not offer this command yet. Nothing was changed. Until it is updated, hide the object instead.",
+    );
+  });
+
+  test("the removal form says what goes, what stays and that nobody can undo it (r8l)", () => {
+    const html = renderToStaticMarkup(
+      <removal.ContentRemovalControl operatorId={OPERATOR} initialKey={KEY} />,
+    );
+    expect(html).toContain("This cannot be undone.");
+    expect(html).toContain("the author’s drafts, held copies and stored files");
+    expect(html).toContain("If you are not sure, hide the object instead.");
+    for (const name of ["target_id", "confirm_target_id", "reason", "confirmed_review"])
+      expect(
+        html.match(/<(?:input|textarea)[^>]*>/g)?.find((tag) => tag.includes(`name="${name}"`)),
+      ).toContain('required=""');
+    // Nothing is chosen for the operator.
+    for (const name of ["target_kind", "category"])
+      expect(html).toMatch(
+        new RegExp(`<select[^>]*name="${name}"[^>]*>\\s*<option value="" disabled="" selected="">`),
+      );
+    for (const kind of ["problem", "claim", "event", "relation"])
+      expect(html.includes(`value="${kind}"`), kind).toBe(kind !== "relation");
+    expect(html).toContain(`name="idempotency_key" value="${KEY}"`);
+  });
+
+  test("the answer names other people's quotes and what a removal cannot reach (r8l)", () => {
+    const html = renderToStaticMarkup(<removal.RemovalReport result={receipts.removal} />);
+    expect(html).toContain("1 event and 2 stored rows lost their text.");
+    expect(html).toContain("<code>CR-01KD5B0000000000000000000A</code>");
+    expect(html).toContain("Other people repeat a part of this text.");
+    expect(html).toContain("<code>P-4DSP/#12</code>");
+    expect(html).toContain("<code>reports: RP-quoting</code>");
+    expect(html).toContain("1 stored file is not deleted yet.");
+    expect(html).toContain("backups that are older than this removal");
   });
 
   test("server-rendered controls retain native forms, confirmation, supported choices and a stable retry key", () => {

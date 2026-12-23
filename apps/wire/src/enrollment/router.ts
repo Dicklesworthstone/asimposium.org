@@ -1,6 +1,7 @@
 import {
   AdminAreaRenameRequestSchema,
   AdminContentControlRequestSchema,
+  AdminContentRemovalRequestSchema,
   AdminQuarantineDecisionRequestSchema,
   AdminReportResolutionRequestSchema,
   assertNoScientificDispositionOverride,
@@ -118,6 +119,7 @@ import {
 import { checkedD1Rows, hiddenByContentControlSql } from "../krater/public-content";
 import { logMegaCommand } from "../mega-commands/ops-log.ts";
 import { areaRenameProblem, operatorRenameArea } from "../moderation/area-renames.ts";
+import { CONTENT_REMOVAL_EXAMPLE, operatorContentRemoval } from "../moderation/content-removal.ts";
 import { operatorBodyRefusal } from "../moderation/operator-command.ts";
 import {
   operatorAuditHistory,
@@ -3506,6 +3508,49 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
           "Admin tools cannot alter scientific dispositions or rewrite events.",
         );
       }
+      return enrollmentUnavailableResponse();
+    }
+  });
+
+  // Unlike content-control this has no way back: the text of one public object goes.
+  app.post("/v1/operators/content-removal", async (c) => {
+    const route = "/v1/operators/content-removal";
+    if (hasQuery(c.req.raw)) {
+      cancelUnconsumedRequestBody(c.req.raw);
+      return sponsorPathOnlyResponse(c.req.raw, route);
+    }
+    if (!hasJsonContentType(c.req.raw)) {
+      cancelUnconsumedRequestBody(c.req.raw);
+      return jsonContentTypeRequiredResponse(route, CONTENT_REMOVAL_EXAMPLE, true);
+    }
+    const authenticated = await requireOperator(
+      options,
+      c.req.raw,
+      route,
+      "operator.content.remove",
+    );
+    if (authenticated instanceof Response) return authenticated;
+    let body: unknown;
+    try {
+      body = verifiedJson(authenticated.rawBody);
+    } catch {
+      return operatorBodyRefusal(CONTENT_REMOVAL_EXAMPLE);
+    }
+    const parsed = AdminContentRemovalRequestSchema.safeParse(body);
+    if (!parsed.success) return operatorBodyRefusal(CONTENT_REMOVAL_EXAMPLE);
+    if (options.db === undefined) return operatorControlUnavailableResponse();
+    const replay = idempotencyOptions(c.req.raw);
+    if (replay instanceof Response) return replay;
+    try {
+      return await operatorContentRemoval(
+        options.db,
+        authenticated.principal.operatorId,
+        parsed.data,
+        replay.idempotencyKey,
+        { private: c.env?.ARTIFACTS, public: c.env?.PUBLIC_ARTIFACTS },
+      );
+    } catch {
+      // Never the cause: an error text could repeat what is being removed.
       return enrollmentUnavailableResponse();
     }
   });

@@ -27,6 +27,11 @@ import {
   contentControlResurrections,
   prepareContentControlReplay,
 } from "./content-control-retention.ts";
+import {
+  contentRemovalResurrected,
+  contentRemovalSnapshot,
+  replayContentRemoval,
+} from "./content-removal-retention.ts";
 import { parseProblemExport } from "./export.ts";
 import { canonicalJson, sha256Hex } from "./krater.ts";
 import { checkedD1Batch, checkedD1Rows } from "./public-content.ts";
@@ -35,6 +40,7 @@ import {
   FORBIDDEN_RESTORE_TARGET_PATTERNS,
   KraterRestoreRefusedError,
   type RestoreResult,
+  rebuildRestoredProjections,
   restoreProblemExport,
   validateScratchTarget,
 } from "./restore.ts";
@@ -65,7 +71,8 @@ export type RetentionControlAction =
   | "cancel-enrollment"
   | "cancel-transfer"
   | "delete-account-private-data"
-  | "unbind-private-cas";
+  | "unbind-private-cas"
+  | "remove-content";
 
 export type RetentionTargetType =
   | "content_control"
@@ -75,7 +82,8 @@ export type RetentionTargetType =
   | "enrollment"
   | "transfer"
   | "user_private_data"
-  | "cas_artifact";
+  | "cas_artifact"
+  | "content_removal";
 
 export interface RetentionControlRecord {
   readonly controlId: string;
@@ -249,6 +257,7 @@ export async function verifyRetentionControlRecord(
       "cancel-transfer",
       "delete-account-private-data",
       "unbind-private-cas",
+      "remove-content",
     ].includes(r.action)
   ) {
     return { valid: false, reason: "invalid action" };
@@ -267,6 +276,7 @@ export async function verifyRetentionControlRecord(
       "transfer",
       "user_private_data",
       "cas_artifact",
+      "content_removal",
     ].includes(r.targetType)
   ) {
     return { valid: false, reason: "invalid targetType" };
@@ -1062,6 +1072,7 @@ const RETENTION_CONTROL_REPLAY_SUPPORTED = {
   "cancel-transfer": true,
   "delete-account-private-data": true,
   "unbind-private-cas": false,
+  "remove-content": true,
 } as const satisfies Record<RetentionControlAction, boolean>;
 
 const RETENTION_CONTROL_REPLAY_TARGET = {
@@ -1074,6 +1085,7 @@ const RETENTION_CONTROL_REPLAY_TARGET = {
   "cancel-transfer": "transfer",
   "delete-account-private-data": "user_private_data",
   "unbind-private-cas": "cas_artifact",
+  "remove-content": "content_removal",
 } as const satisfies Record<RetentionControlAction, RetentionTargetType>;
 
 function assertReplayableControls(records: readonly RetentionControlRecord[]): void {
@@ -1100,6 +1112,15 @@ function assertReplayableControls(records: readonly RetentionControlRecord[]): v
       } catch {
         throw new KraterRestoreRefusedError(
           "DELETION_CONTROL_INVALID: a sponsor reinstatement requires its complete decision",
+        );
+      }
+    }
+    if (control.action === "remove-content") {
+      try {
+        contentRemovalSnapshot(control);
+      } catch {
+        throw new KraterRestoreRefusedError(
+          "DELETION_CONTROL_INVALID: a content removal requires its complete decision",
         );
       }
     }
@@ -1143,6 +1164,9 @@ export async function findResurrectedTargets(
         (await sponsorReinstatementStored(db, sponsorReinstatementSnapshot(control))) !== "stored"
       )
         resurrected.push(`reinstated-sponsor:${control.targetId}`);
+    } else if (control.action === "remove-content") {
+      if (await contentRemovalResurrected(db, contentRemovalSnapshot(control)))
+        resurrected.push(`removed-content:${control.targetId}`);
     } else if (control.action === "delete-private-draft") {
       const row = await db
         .prepare(`SELECT id FROM problems p WHERE id = ? AND NOT EXISTS (
@@ -1334,6 +1358,15 @@ async function replayControls(
         );
       }
       applied += 1;
+    } else if (control.action === "remove-content") {
+      try {
+        await replayContentRemoval(db, contentRemovalSnapshot(control));
+      } catch {
+        throw new KraterRestoreRefusedError(
+          "CONTENT_REMOVAL_RESTORE_REQUIRED: the signed journal names a removal that could not be applied to this snapshot",
+        );
+      }
+      applied += 1;
     } else if (control.action === "delete-private-draft") {
       const exists = await db
         .prepare("SELECT status, public_seq FROM problems WHERE id = ?")
@@ -1445,8 +1478,24 @@ export async function deletionSafeRestore(options: {
       `DELETION_CONTROL_CONFLICT: cannot restore deleted private draft '${snapshotProblem}'`,
     );
   }
+  // An archive may leave a text out only because the operator removed it. The signed
+  // journal has to name every such event, or the archive has been cut.
+  const withoutText = parsedSnapshot.ok
+    ? parsedSnapshot.events.filter(({ removed }) => removed !== undefined)
+    : [];
+  const journaled = new Set(
+    records.flatMap((control) =>
+      control.action === "remove-content"
+        ? contentRemovalSnapshot(control).events.map(({ event_id }) => event_id)
+        : [],
+    ),
+  );
+  if (withoutText.some(({ eventId }) => !journaled.has(eventId)))
+    throw new KraterRestoreRefusedError(
+      "DELETION_JOURNAL_INCOMPLETE: the snapshot leaves out a text that no journaled removal names",
+    );
 
-  const restoreResult = await restoreProblemExport(options.db, options.snapshotNdjson, {
+  let restoreResult = await restoreProblemExport(options.db, options.snapshotNdjson, {
     targetIdentifier: options.targetIdentifier,
   });
   const appliedControlsCount = await replayControls(
@@ -1455,6 +1504,13 @@ export async function deletionSafeRestore(options: {
     options.revokeCredential,
     contentControls,
   );
+  // The boards need what the journal kept of a removed text, so they can only be
+  // rebuilt now.
+  if (withoutText.length > 0 && "refused" in restoreResult.projections)
+    restoreResult = {
+      ...restoreResult,
+      projections: await rebuildRestoredProjections(options.db, snapshotProblem),
+    };
   const resurrected = await findResurrectedTargets(options.db, records);
   if (resurrected.length > 0) {
     throw new KraterRestoreRefusedError(

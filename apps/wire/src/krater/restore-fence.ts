@@ -82,7 +82,7 @@ export function createRestoreFence(
           AND ch.chain_digest IS json_extract(j.value, '$.chainDigest')
           AND c.payload_sha256 IS e.payload_sha256
           AND c.payload_json IS json_extract(j.value, '$.payloadJson')
-          AND c.redacted_at IS NULL) = ?`,
+          AND c.redacted_at IS json_extract(j.value, '$.removed.at')) = ?`,
       values: [JSON.stringify(page), problem, page.length],
     });
   }

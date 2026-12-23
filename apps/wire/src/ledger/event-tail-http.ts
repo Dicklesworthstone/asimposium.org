@@ -11,6 +11,7 @@ import {
   EVENT_TAIL_MAX_BYTES,
   type EventTailPage,
   eventFeedLinks,
+  removedTextNotice,
   renderEventTail,
 } from "../../../../packages/contracts/src/event-tail-model.ts";
 import { validatedProblem as problemDocument } from "../http/envelope.ts";
@@ -65,7 +66,7 @@ export function renderEventTailMarkdown(
     ].filter((part) => part !== null);
     const source =
       envelope.body_omitted === "content_unavailable"
-        ? "; Content unavailable"
+        ? `; ${event.removed === undefined ? "Content unavailable" : removedTextNotice(event.removed.category)}`
         : event.object_url === null
           ? ""
           : `; face ${event.object_url}`;

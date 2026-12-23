@@ -821,8 +821,8 @@ export const PLANTS = [
     id: "restore-skips-projection-rebuild",
     bead: "79n",
     file: "apps/wire/src/krater/restore.ts",
-    find: "    projections = { inserted: await repairProjections(fence.database, problemId) };",
-    replace: "    projections = { inserted: 0 };",
+    find: "    const inserted = await repairProjections(db, problemId);",
+    replace: "    const inserted = 0;",
     command: LANE("export-restore"),
   },
   {

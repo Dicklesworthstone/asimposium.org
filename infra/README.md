@@ -110,6 +110,19 @@ that a restore replays.
   journal again. The entries stay in D1, and the next scheduled run of a newer
   Worker publishes all of them.
 
+**After the first removal of a text, do not go back to a Worker built before
+migration `0191`.** Such a Worker refuses the journal entry `remove-content` with
+the same error, and three more things go wrong while it runs:
+
+- It publishes a removed text again without asking a person.
+- It cannot read a private archive that holds a removed text, because it does not
+  know the mark for one. It refuses the archive as a whole; it never guesses.
+- It stops deleting stored files that were still waiting for deletion.
+
+Before a rollback, count the removals: `SELECT COUNT(*) FROM content_removals`.
+Zero means that this case does not apply. The removed text itself does not come
+back: it is gone from D1.
+
 ## Generated per-environment Wrangler configuration
 
 `infra/environments/<env>.wrangler.toml` is generated from the topology and is

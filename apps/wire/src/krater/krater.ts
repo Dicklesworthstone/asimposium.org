@@ -11,7 +11,12 @@ import {
 import type { D1Database, D1PreparedStatement, D1Result } from "@cloudflare/workers-types";
 import { claimContentDigest } from "./claim-version.ts";
 import type { OutboxJobKind } from "./outbox-consumers.ts";
-import { checkedD1Batch, checkedD1Rows } from "./public-content.ts";
+import {
+  checkedD1Batch,
+  checkedD1Rows,
+  PUBLIC_CLAIM_CONTENT_AVAILABLE_SQL,
+  REDACTED_PAYLOAD_JSON,
+} from "./public-content.ts";
 
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const MAX_STATEMENT_BYTES = 8_192;
@@ -4724,7 +4729,8 @@ export async function rebuildPublicClaimFts(db: D1Database, problemId: string): 
       statement(
         db,
         `INSERT INTO public_claim_fts (claim_id, problem_id, statement)
-         SELECT id, problem_id, statement FROM claims WHERE problem_id = ? ORDER BY source_seq ASC`,
+         SELECT id, problem_id, statement FROM claims WHERE problem_id = ?
+           AND ${PUBLIC_CLAIM_CONTENT_AVAILABLE_SQL} ORDER BY source_seq ASC`,
         problemId,
       ),
     ]),
@@ -4740,7 +4746,9 @@ export async function redactEventContent(
 ): Promise<void> {
   requireIdentifier("eventId", eventId);
   if (!REDACTION_REASONS.has(reason)) inputError("redaction reason is not recognized.");
-  if (Number.isNaN(Date.parse(redactedAt))) inputError("redactedAt must be an ISO-8601 timestamp.");
+  const at = Date.parse(redactedAt);
+  if (!Number.isFinite(at) || new Date(at).toISOString() !== redactedAt || at > Date.now())
+    inputError("redactedAt must be a canonical UTC timestamp that is not in the future.");
   const existing = await statement(
     db,
     "SELECT event_id FROM event_content WHERE event_id = ?",
@@ -4752,7 +4760,7 @@ export async function redactEventContent(
   await statement(
     db,
     `UPDATE event_content
-     SET payload_json = '{"control":"redacted"}', redacted_at = ?, redaction_reason = ?
+     SET payload_json = '${REDACTED_PAYLOAD_JSON}', redacted_at = ?, redaction_reason = ?
      WHERE event_id = ?`,
     redactedAt,
     reason,

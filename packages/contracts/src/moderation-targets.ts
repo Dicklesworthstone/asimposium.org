@@ -111,3 +111,71 @@ export function parseModerationControlTarget(
     return undefined;
   return { problemId, targetKind: descriptor.kind, targetRef: objectId };
 }
+
+/** Why an operator removes a text for good. The public notice shows this coarse
+ * category and nothing else about the reason. */
+export const CONTENT_REMOVAL_CATEGORIES = ["legal", "privacy", "severe-safety"] as const;
+export type ContentRemovalCategory = (typeof CONTENT_REMOVAL_CATEGORIES)[number];
+
+/** Objects whose text exists in numbered versions that can be removed one by one. */
+export const VERSIONED_REMOVAL_KINDS: ReadonlySet<string> = new Set([
+  "problem",
+  "claim",
+  "citation",
+]);
+
+/** Everything that can be hidden can also have its text removed. `event` names one
+ * entry of the public record by its number, for records without an id of their own,
+ * such as a statement review or a disclosure. */
+export const CONTENT_REMOVAL_TARGETS = [
+  ...MODERATION_CONTROL_TARGETS,
+  { kind: "event", label: "One event of the record" },
+] as const;
+export type ContentRemovalTargetKind = (typeof CONTENT_REMOVAL_TARGETS)[number]["kind"];
+export const CONTENT_REMOVAL_KINDS: ReadonlySet<string> = new Set(
+  CONTENT_REMOVAL_TARGETS.map(({ kind }) => kind),
+);
+
+export interface ContentRemovalTarget {
+  readonly problemId: string;
+  readonly targetKind: ContentRemovalTargetKind;
+  /** The object id, or null for the problem itself and for a numbered event. */
+  readonly objectId: string | null;
+  /** One version of the text. Undefined means every version. */
+  readonly version?: number;
+  /** Only for the kind `event`. */
+  readonly seq?: number;
+}
+
+const REMOVAL_NUMBER = /^[1-9][0-9]{0,15}(?![\s\S])/;
+const removalNumber = (value: string): number | undefined => {
+  const parsed = REMOVAL_NUMBER.test(value) ? Number(value) : Number.NaN;
+  return Number.isSafeInteger(parsed) ? parsed : undefined;
+};
+
+/** The hide command's names, plus `@version` where a text has versions and
+ * `#number` for one event: `P-1`, `P-1@2`, `P-1/C-3`, `P-1/C-3@2`, `P-1/#17`. */
+export function parseContentRemovalTarget(
+  kind: string,
+  targetId: string,
+): ContentRemovalTarget | undefined {
+  if (kind === "event") {
+    const [problemId, reference, extra] = targetId.split("/");
+    const seq = reference?.startsWith("#") ? removalNumber(reference.slice(1)) : undefined;
+    if (seq === undefined || extra !== undefined || !problemId) return undefined;
+    const problem = parseModerationControlTarget("problem", problemId);
+    return problem && { problemId: problem.problemId, targetKind: "event", objectId: null, seq };
+  }
+  const at = targetId.lastIndexOf("@");
+  const version = at === -1 ? undefined : removalNumber(targetId.slice(at + 1));
+  if (at !== -1 && (version === undefined || !VERSIONED_REMOVAL_KINDS.has(kind))) return undefined;
+  const whole = parseModerationControlTarget(kind, at === -1 ? targetId : targetId.slice(0, at));
+  return (
+    whole && {
+      problemId: whole.problemId,
+      targetKind: whole.targetKind,
+      objectId: whole.targetKind === "problem" ? null : whole.targetRef,
+      ...(version === undefined ? {} : { version }),
+    }
+  );
+}

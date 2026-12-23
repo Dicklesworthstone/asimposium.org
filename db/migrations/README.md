@@ -1,10 +1,21 @@
 # D1 migration boundary
 
-This directory is the sole home for numbered D1 SQL migrations (`0001`–`0190`, strictly monotonic
+This directory is the sole home for numbered D1 SQL migrations (`0001`–`0191`, strictly monotonic
 lexicographic order — check `ls db/migrations/*.sql` for the complete list, as the narrative notes
 below highlight selected migrations rather than enumerating every historical file). The sequence now
 carries the enrollment, Krater, session/ledger, outbox, and chain-integrity schema
-through `0190_sponsor_reinstatement.sql`.
+through `0191_content_redactions.sql`.
+
+Migration `0191_content_redactions.sql` lets an operator remove the text of one public object for
+good (`asimposiumorg-r8l`). `content_removals` is the decision, `content_redactions` names each event
+and keeps what is not text, `content_redaction_rows` names each cleared row and each place that still
+quotes the text, `content_removed_texts` keeps digests that recognise a removed text when it is sent
+again, and `content_redaction_files` tracks stored files until they are deleted. No row of the five
+can be deleted, and the last statement of the command seals them. Of the older tables, 21 triggers are
+recreated with one exception each: a row that is named there may change its text to one fixed marker,
+and nothing else. `moderation_log` is copied under its own name to allow the action `text-removed`.
+Apply it before the matching Worker, which reads these tables at every publication. The previous
+Worker also runs on this schema, but see `infra/README.md` before going back to it.
 
 Migration `0190_sponsor_reinstatement.sql` turns `sponsor_suspension_events` into an append-only
 history. Odd revisions suspend and even revisions reinstate. A reinstatement names the suspension it

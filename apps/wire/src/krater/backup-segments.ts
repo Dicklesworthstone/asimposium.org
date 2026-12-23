@@ -154,7 +154,8 @@ export async function backupProblemSegment(input: {
     FROM events e JOIN event_chain_v2 ch ON ch.event_id = e.id
       AND ch.problem_id = e.problem_id AND ch.seq = e.seq
     LEFT JOIN event_content c ON c.event_id = e.id
-      AND c.payload_sha256 = e.payload_sha256 AND c.redacted_at IS NULL
+      AND c.payload_sha256 = e.payload_sha256 AND (c.redacted_at IS NULL
+        OR EXISTS (SELECT 1 FROM content_redactions kept WHERE kept.event_id = e.id))
     WHERE e.problem_id = ? AND e.seq > ? AND e.seq <= ? ORDER BY e.seq LIMIT ?`)
     .bind(problemId, progress.after, cursor, limits.maxEvents)
     .all<{ seq: number; chainDigest: string; bytes: number | null }>();

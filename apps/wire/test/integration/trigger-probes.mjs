@@ -14,6 +14,9 @@ import { PUBLIC_CLAIM_CONTENT_AVAILABLE_SQL } from "../../src/krater/public-cont
  * reads NEW is a transition rule, not immutability, and is not probed here;
  * Exceptions exercise a forbidden event seq change and a forbidden directive
  * body change, preserving their obligations after lawful-erasure support.
+ * A guard that gives way to an operator's removal alone (migration 0191) is
+ * probed on a row that no removal names: there it must refuse as before. That
+ * it gives way only to the marker is proven in the content-removal lane.
  *
  * Probe ids: a DELETE or plain UPDATE trigger is probed as `name`; an
  * `UPDATE OF a, b` trigger once per guarded column, as `name:a`, `name:b`, so
@@ -30,6 +33,10 @@ import { PUBLIC_CLAIM_CONTENT_AVAILABLE_SQL } from "../../src/krater/public-cont
 
 const PURE_RAISE_BODY =
   /\bBEGIN\s+SELECT\s+RAISE\s*\(\s*ABORT\s*,\s*'([^']+)'\s*\)\s*;\s*END\s*;?\s*$/i;
+
+/** `WHEN NOT (EXISTS (a removal names this row) AND …)`: refuses every other row. */
+const REMOVAL_EXCEPTION =
+  /^\s*NOT\s*\(\s*(EXISTS\s*\(\s*SELECT 1 FROM content_redaction_rows WHERE [^()]*\))\s*AND\b/;
 
 /** How a trigger is probed, or why it is not ({ kind: "skip", reason }). */
 export function classifyGuardTrigger(name, table, sql) {
@@ -48,11 +55,17 @@ export function classifyGuardTrigger(name, table, sql) {
   if (name === "problem_statement_proposal_immutable" && table === "problem_statement_proposals") {
     return { kind: "statement-proposal-update", name, table, message, filter: "1", ids: [name] };
   }
-  const readsRow = clause !== undefined && /\b(OLD|NEW)\./.test(clause);
+  const removal = REMOVAL_EXCEPTION.exec(clause ?? "")?.[1]?.replace(/\bOLD\./g, "probe_row.");
+  const readsRow = clause !== undefined && removal === undefined && /\b(OLD|NEW)\./.test(clause);
   if (readsRow && /\bNEW\./.test(clause) && table !== "events") {
     return { kind: "skip", reason: "transition-rule" };
   }
-  const filter = readsRow && table !== "events" ? clause.replace(/\bOLD\./g, "probe_row.") : "1";
+  const filter =
+    removal !== undefined
+      ? `NOT ${removal}`
+      : readsRow && table !== "events"
+        ? clause.replace(/\bOLD\./g, "probe_row.")
+        : "1";
   if (operation === "DELETE") return { kind: "delete", name, table, message, filter, ids: [name] };
   if (table === "events") {
     return { kind: "events-update", name, table, message, filter, ids: [name] };

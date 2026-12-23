@@ -14,7 +14,8 @@ function fixture(count = 0) {
       object_kind TEXT, object_id TEXT, object_version INTEGER, created_at TEXT,
       payload_sha256 TEXT, actor_fellow_id TEXT, actor_sponsor_id TEXT, actor_session_id TEXT,
       model_string_self_declared TEXT, harness TEXT, UNIQUE(problem_id, seq));
-    CREATE TABLE event_content (event_id TEXT PRIMARY KEY, payload_sha256 TEXT, payload_json TEXT, redacted_at TEXT);
+    CREATE TABLE event_content (event_id TEXT PRIMARY KEY, payload_sha256 TEXT, payload_json TEXT, redacted_at TEXT,
+      redaction_reason TEXT);
     CREATE TABLE screening_publications (event_id TEXT PRIMARY KEY, provenance_json TEXT NOT NULL);
     CREATE TABLE content_controls (problem_id TEXT, target_ref TEXT, visibility TEXT, version INTEGER);
     INSERT INTO problems VALUES ('P-DEMO', 0, 'open', 0, NULL);`);
@@ -26,7 +27,7 @@ function fixture(count = 0) {
       )
       .run(`event-${seq}`, seq, `C-${seq}`, "2026-09-15T00:00:00.000Z", digest);
     sql
-      .prepare("INSERT INTO event_content VALUES (?, ?, ?, NULL)")
+      .prepare("INSERT INTO event_content VALUES (?, ?, ?, NULL, NULL)")
       .run(`event-${seq}`, digest, '{"private":"PRIVATE-BODY-CANARY"}');
     sql.prepare("UPDATE problems SET public_seq=? WHERE id='P-DEMO'").run(seq);
   };

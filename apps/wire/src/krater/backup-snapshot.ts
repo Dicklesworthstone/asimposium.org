@@ -1,7 +1,7 @@
 import type { D1Database } from "@cloudflare/workers-types";
-import type { ProblemExportEvent } from "./export.ts";
+import type { ExportRemovedText, ProblemExportEvent } from "./export.ts";
 import type { KraterCheckpoint } from "./krater.ts";
-import { checkedD1Rows } from "./public-content.ts";
+import { checkedD1Rows, REDACTED_PAYLOAD_JSON } from "./public-content.ts";
 
 const PAGE = 200;
 export interface BackupSnapshotCut {
@@ -17,10 +17,12 @@ interface Head {
   chainDigest: string;
   chainVersion: number;
 }
-type EventRow = Omit<ProblemExportEvent, "payloadJson"> & {
+type EventRow = Omit<ProblemExportEvent, "payloadJson" | "removed"> & {
   payloadJson: string | null;
   contentSha256: string | null;
   redactedAt: string | null;
+  /** Set only for a text that an operator removed for good. */
+  removedCategory: ExportRemovedText["category"] | null;
   sidecarProblem: string | null;
   sidecarSeq: number | null;
 };
@@ -135,16 +137,27 @@ export async function readBackupSnapshot(
         e.writer_credential_id AS writerCredentialId,
         ch.row_digest AS rowDigest, ch.chain_digest AS chainDigest, ch.chain_version AS chainVersion,
         ch.problem_id AS sidecarProblem, ch.seq AS sidecarSeq,
-        c.payload_json AS payloadJson, c.payload_sha256 AS contentSha256, c.redacted_at AS redactedAt
+        c.payload_json AS payloadJson, c.payload_sha256 AS contentSha256, c.redacted_at AS redactedAt,
+        removal.category AS removedCategory
       FROM events e LEFT JOIN event_chain_v2 ch ON ch.event_id = e.id
       LEFT JOIN event_content c ON c.event_id = e.id
+      LEFT JOIN content_redactions kept ON kept.event_id = e.id
+      LEFT JOIN content_removals removal ON removal.removal_id = kept.removal_id
       WHERE e.problem_id = ? AND e.seq > ? AND e.seq <= ? ORDER BY e.seq LIMIT ?`)
       .bind(problemId, after, cut.cursor, limit)
       .all<EventRow>();
     const eventRows = checkedD1Rows(page, "BACKUP_EVENT_PREFIX_INCOMPLETE");
     if (eventRows.length !== limit) throw new Error("BACKUP_EVENT_PREFIX_INCOMPLETE");
     for (const row of eventRows) {
-      const { payloadJson, contentSha256, redactedAt, sidecarProblem, sidecarSeq, ...event } = row;
+      const {
+        payloadJson,
+        contentSha256,
+        redactedAt,
+        removedCategory,
+        sidecarProblem,
+        sidecarSeq,
+        ...event
+      } = row;
       if (
         row.seq !== after + 1 ||
         row.problemId !== problemId ||
@@ -153,9 +166,13 @@ export async function readBackupSnapshot(
         sidecarSeq !== row.seq
       )
         throw new Error("BACKUP_EVENT_IDENTITY_INVALID");
+      const removed =
+        redactedAt !== null && removedCategory !== null && payloadJson === REDACTED_PAYLOAD_JSON
+          ? { category: removedCategory, at: redactedAt }
+          : undefined;
       if (
         typeof payloadJson !== "string" ||
-        redactedAt !== null ||
+        (redactedAt !== null && removed === undefined) ||
         contentSha256 !== row.payloadSha256
       )
         throw new Error(
@@ -163,7 +180,7 @@ export async function readBackupSnapshot(
         );
       payloadBytes += new TextEncoder().encode(payloadJson).byteLength;
       if (limits && payloadBytes > limits.maxPayloadBytes) throw new Error("BACKUP_LIMIT_EXCEEDED");
-      events.push({ ...event, payloadJson });
+      events.push({ ...event, payloadJson, ...(removed === undefined ? {} : { removed }) });
       after = row.seq;
     }
   }

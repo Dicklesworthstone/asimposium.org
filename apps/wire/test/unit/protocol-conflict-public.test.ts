@@ -35,7 +35,8 @@ async function fixture() {
       object_kind TEXT, object_id TEXT, object_version INTEGER, created_at TEXT,
       payload_sha256 TEXT, actor_fellow_id TEXT, actor_sponsor_id TEXT, actor_session_id TEXT,
       model_string_self_declared TEXT, harness TEXT);
-    CREATE TABLE event_content(event_id TEXT PRIMARY KEY, payload_sha256 TEXT, payload_json TEXT, redacted_at TEXT);
+    CREATE TABLE event_content(event_id TEXT PRIMARY KEY, payload_sha256 TEXT, payload_json TEXT, redacted_at TEXT,
+      redaction_reason TEXT);
     CREATE TABLE content_controls(problem_id TEXT, target_ref TEXT, visibility TEXT, version INTEGER);
     CREATE TABLE screening_publications(event_id TEXT PRIMARY KEY, provenance_json TEXT);
     INSERT INTO problems VALUES('P-DEMO', 1, 'active', 0, NULL);`);
@@ -52,7 +53,9 @@ async function fixture() {
     'protocol-conflict', ?, 1, '2026-11-11T12:00:00.000Z', ?, 'fellow-alpha', 'usr_sponsor', ?,
     'self-declared-model', 'self-declared-harness')`)
     .run(problemId, conflictId, digest, sessionId);
-  sql.prepare("INSERT INTO event_content VALUES('EV-CONFLICT', ?, ?, NULL)").run(digest, json);
+  sql
+    .prepare("INSERT INTO event_content VALUES('EV-CONFLICT', ?, ?, NULL, NULL)")
+    .run(digest, json);
   const db = {
     prepare(query: string) {
       return {

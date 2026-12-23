@@ -252,9 +252,19 @@ export async function captureDatabaseSql(db: D1Database) {
       queries.push(
         `SELECT CASE WHEN typeof(cas_hash) = 'text' THEN cas_hash ELSE '[invalid-reference]' END AS reference FROM ${identifier(table.name)} WHERE cas_hash IS NOT NULL`,
       );
+    // An operator's removal deletes a file and keeps the record of its upload. The same
+    // bytes sent again later are a file of their own.
     if (table.name === "artifact_uploads" && names.has("sha256") && names.has("state"))
       queries.push(
-        `SELECT 'sha256:' || sha256 AS reference FROM ${identifier(table.name)} WHERE state = 'verified'`,
+        `SELECT 'sha256:' || sha256 AS reference FROM ${identifier(table.name)} WHERE state = 'verified'${
+          tables.some(({ name }) => name === "content_redaction_files")
+            ? ` AND NOT EXISTS (SELECT 1 FROM content_redaction_files gone
+                JOIN content_removals removal ON removal.removal_id = gone.removal_id
+                WHERE gone.store = 'private' AND gone.state = 'deleted'
+                  AND gone.sha256 = artifact_uploads.sha256
+                  AND removal.created_at >= strftime('%Y-%m-%dT%H:%M:%fZ', artifact_uploads.created_at / 1000.0, 'unixepoch'))`
+            : ""
+        }`,
       );
     return queries;
   });
