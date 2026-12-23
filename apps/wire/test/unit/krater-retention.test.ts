@@ -39,6 +39,7 @@ import {
   DEVICE_START_SWEEP_WINDOW_MS,
   deletionJournalObjectKey,
   deletionSafeRestore,
+  EMAIL_NOT_SENT_IN_TIME,
   EMAIL_SWEEP_LIMIT,
   EMAIL_TEXT_SWEEP_WINDOW_MS,
   EXPIRED_EMAIL_TEXT,
@@ -57,6 +58,7 @@ import {
   UNDELIVERED_EMAIL_TEXT_SWEEP_SQL,
   validateScratchTarget,
   verifyRetentionControlRecord,
+  WAITING_EMAIL_END_SQL,
 } from "../../src/krater/retention.ts";
 import { hideSponsorProblem } from "../../src/moderation/problem-hide.ts";
 import { applyOperatorControl, fileReport, resolveReport } from "../../src/moderation/store.ts";
@@ -831,7 +833,8 @@ describe("W2.8 Retention enforcement and deletion-safe restore", () => {
       expect(result.expiredDeliveredEmails).toBe(1);
 
       // Strictly before cutoff: stale delivered row and its subject/body bytes are gone;
-      // exact boundary row, fresh delivered row, and all non-delivered states remain intact.
+      // exact boundary row, fresh delivered row, and every row that was not delivered remain.
+      // The two that waited for 60 days have ended (ejsx.105).
       const remaining = sqlite
         .prepare(
           "SELECT idempotency_key, state FROM transactional_email_outbox ORDER BY idempotency_key",
@@ -841,8 +844,8 @@ describe("W2.8 Retention enforcement and deletion-safe restore", () => {
         { idempotency_key: "email-boundary-delivered", state: "delivered" },
         { idempotency_key: "email-fresh-delivered", state: "delivered" },
         { idempotency_key: "email-old-dead-letter", state: "dead_letter" },
-        { idempotency_key: "email-old-deferred", state: "deferred_spend_cap" },
-        { idempotency_key: "email-old-pending", state: "pending" },
+        { idempotency_key: "email-old-deferred", state: "dead_letter" },
+        { idempotency_key: "email-old-pending", state: "dead_letter" },
       ]);
       const allRemainingText = JSON.stringify(
         sqlite
@@ -898,17 +901,14 @@ describe("W2.8 Retention enforcement and deletion-safe restore", () => {
           { key: "due", state, at: cutoff - 1 },
           { key: "last-moment", state, at: cutoff },
           { key: "new", state, at: nowMs - 1_000 },
-          { key: "waits", state: "pending", at: nowMs - 400 * 24 * 60 * 60 * 1_000 },
-          {
-            key: "waits-for-budget",
-            state: "deferred_spend_cap",
-            at: nowMs - 400 * 24 * 60 * 60 * 1_000,
-          },
+          { key: "waits", state: "pending", at: cutoff },
+          { key: "waits-for-budget", state: "deferred_spend_cap", at: cutoff },
         ]);
         const before = mail(sqlite);
         const first = await expireSecurityRecords(db, { nowMs });
         expect(first.expiredUndeliveredEmailTexts).toBe(1);
         expect(first.expiredDeliveredEmails).toBe(0);
+        expect(first.expiredWaitingEmails).toBe(0);
         const swept = before.map((row) =>
           row.idempotency_key === "due"
             ? {
@@ -955,7 +955,76 @@ describe("W2.8 Retention enforcement and deletion-safe restore", () => {
       expect(mail(sqlite)).toHaveLength(EMAIL_SWEEP_LIMIT + 2);
     });
 
-    test("the sweep finds due mail through its indexes, not by reading every row (ejsx.102)", () => {
+    for (const state of ["pending", "deferred_spend_cap"])
+      test(`a ${state} message ends without its text after 30 days (ejsx.105)`, async () => {
+        const { sqlite, db } = freshDb();
+        const nowMs = Date.parse("2026-11-28T18:00:00.000Z");
+        const cutoff = nowMs - EMAIL_TEXT_SWEEP_WINDOW_MS;
+        queueMail(sqlite, [
+          { key: "due", state, at: cutoff - 1 },
+          { key: "last-moment", state, at: cutoff },
+          { key: "new", state, at: nowMs - 1_000 },
+          { key: "next-try", state, at: cutoff - 1 },
+        ]);
+        // Written long ago, but its next try is still to come.
+        sqlite.run(
+          "UPDATE transactional_email_outbox SET next_retry_at = ? WHERE idempotency_key = 'next-try'",
+          [new Date(nowMs + 60_000).toISOString()],
+        );
+        const before = mail(sqlite);
+        const first = await expireSecurityRecords(db, { nowMs });
+        expect(first.expiredWaitingEmails).toBe(1);
+        expect(first.expiredUndeliveredEmailTexts).toBe(0);
+        const now = new Date(nowMs).toISOString();
+        const swept = before.map((row) =>
+          row.idempotency_key === "due"
+            ? {
+                ...row,
+                state: "dead_letter",
+                last_error_code: EMAIL_NOT_SENT_IN_TIME,
+                dead_lettered_at: now,
+                updated_at: now,
+                subject: EXPIRED_EMAIL_TEXT,
+                text_body: EXPIRED_EMAIL_TEXT,
+                html_body: EXPIRED_EMAIL_TEXT,
+                action_url: EXPIRED_EMAIL_TEXT,
+                list_unsubscribe_url: null,
+              }
+            : row,
+        );
+        expect(mail(sqlite)).toEqual(swept);
+        const second = await expireSecurityRecords(db, { nowMs });
+        expect([second.expiredWaitingEmails, second.expiredUndeliveredEmailTexts]).toEqual([0, 0]);
+        expect(mail(sqlite)).toEqual(swept);
+      });
+
+    test("one run ends a bounded number of waiting messages, the oldest first (ejsx.105)", async () => {
+      const { sqlite, db } = freshDb();
+      const nowMs = Date.parse("2026-11-28T18:00:00.000Z");
+      const day = 24 * 60 * 60 * 1_000;
+      queueMail(
+        sqlite,
+        Array.from({ length: EMAIL_SWEEP_LIMIT + 2 }, (_, i) => ({
+          key: `mail-${i}`,
+          state: i % 2 === 0 ? "pending" : "deferred_spend_cap",
+          at: nowMs - (i >= EMAIL_SWEEP_LIMIT ? 50 : 40) * day,
+        })),
+      );
+      const left = () =>
+        sqlite
+          .query(
+            "SELECT COUNT(*) AS rows, SUM(next_retry_at < ?) AS oldest FROM transactional_email_outbox WHERE state <> 'dead_letter'",
+          )
+          .get(new Date(nowMs - 45 * day).toISOString());
+      const ended = async () => (await expireSecurityRecords(db, { nowMs })).expiredWaitingEmails;
+      expect(await ended()).toBe(EMAIL_SWEEP_LIMIT);
+      expect(left()).toEqual({ rows: 2, oldest: 0 });
+      expect(await ended()).toBe(2);
+      expect(await ended()).toBe(0);
+      expect(mail(sqlite)).toHaveLength(EMAIL_SWEEP_LIMIT + 2);
+    });
+
+    test("the sweep finds due mail through its indexes, not by reading every row (ejsx.102, ejsx.105)", () => {
       const { sqlite } = freshDb();
       for (const [sql, index] of [
         [
@@ -966,9 +1035,13 @@ describe("W2.8 Retention enforcement and deletion-safe restore", () => {
           UNDELIVERED_EMAIL_TEXT_SWEEP_SQL,
           "idx_transactional_email_undelivered_text (state=? AND updated_at<?)",
         ],
+        [WAITING_EMAIL_END_SQL, "idx_transactional_email_pending (state=? AND next_retry_at<?)"],
       ] as const) {
+        const cutoff = "2026-10-29T18:00:00.000Z";
         const plan = (
-          sqlite.query(`EXPLAIN QUERY PLAN ${sql}`).all("2026-10-29T18:00:00.000Z", 1) as {
+          sqlite
+            .query(`EXPLAIN QUERY PLAN ${sql}`)
+            .all(...(sql === WAITING_EMAIL_END_SQL ? [cutoff, cutoff, 1] : [cutoff, 1])) as {
             detail: string;
           }[]
         ).map((step) => step.detail);

@@ -912,18 +912,20 @@ export async function drainTransactionalEmailOutbox(
 
   // Previously capped rows become eligible again when the UTC month rolls
   // over or the operator raises the cap. Resume only one bounded batch and
-  // pass it through the normal opt-in, recipient, and delivery checks.
+  // pass it through the normal opt-in, recipient, and delivery checks. A
+  // parked row is due already. Its next_retry_at stays, because the sweep
+  // counts from it how long the message has waited (krater/retention.ts).
   if (sentCount < monthlyCap) {
     await db
       .prepare(
         `UPDATE transactional_email_outbox
-         SET state = 'pending', last_error_code = NULL, next_retry_at = ?, updated_at = ?
+         SET state = 'pending', last_error_code = NULL, updated_at = ?
          WHERE id IN (
            SELECT id FROM transactional_email_outbox WHERE state = 'deferred_spend_cap'
            ORDER BY id ASC LIMIT ?
          )`,
       )
-      .bind(nowIso, nowIso, Math.min(limit, monthlyCap - sentCount))
+      .bind(nowIso, Math.min(limit, monthlyCap - sentCount))
       .run();
   }
 

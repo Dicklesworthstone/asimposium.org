@@ -73,7 +73,9 @@ your account. Notification email is sent only if the operator has enabled the Re
 copies of delivered notifications (including subject and rendered body) are purged automatically
 30 days after delivery, or sooner if you delete your account. If a notification could not be
 delivered, or you unsubscribed before it was sent, its subject, text and links are removed 30 days
-after that. The time, the reason and a hash of the address stay until you delete your account.
+after that. If a notification has waited 30 days without being sent, it is cancelled and loses the
+same parts at once. The time, the reason and a hash of the address stay until you delete your
+account.
 Without notification email, the sponsor console is the only channel.
 
 ## IP addresses and request data

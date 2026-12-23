@@ -275,6 +275,21 @@ describe("W12.4c & W12.4d Legal Claims-vs-Behavior & Data-Processor Audit", () =
         ) {
           issues.push("retention.ts missing scheduled removal of undelivered email text");
         }
+        if (
+          !/SET state = 'dead_letter'[\s\S]*state IN \('pending', 'deferred_spend_cap'\)/.test(
+            retentionTs,
+          )
+        ) {
+          issues.push("retention.ts missing the scheduled end of waiting email");
+        }
+        if (!/waited\s+30\s+days\s+without\s+being\s+sent/i.test(resendPosture)) {
+          issues.push("resend posture omits the 30-day limit for waiting email");
+        }
+        if (
+          !/waited\s+30\s+days\s+without\s+being\s+sent,\s+it\s+is\s+cancelled/i.test(privacyText)
+        ) {
+          issues.push("privacy.md omits the 30-day limit for waiting email");
+        }
         if (!/undelivered[\s\S]*?30\s*days?/i.test(resendPosture)) {
           issues.push("resend posture omits the 30-day limit for undelivered email text");
         }
@@ -390,6 +405,12 @@ describe("W12.4c & W12.4d Legal Claims-vs-Behavior & Data-Processor Audit", () =
     expect(plantedDeliveredOnly).not.toBe(privacyMd);
     expect(auditRegistryHonesty(registry, plantedDeliveredOnly)).toEqual([
       "privacy.md omits the 30-day limit for undelivered email text",
+    ]);
+
+    const plantedWaitingKept = privacyMd.replace("it is cancelled and loses the", "it keeps the");
+    expect(plantedWaitingKept).not.toBe(privacyMd);
+    expect(auditRegistryHonesty(registry, plantedWaitingKept)).toEqual([
+      "privacy.md omits the 30-day limit for waiting email",
     ]);
   });
 

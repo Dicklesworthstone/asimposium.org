@@ -26,7 +26,11 @@ import {
   EnrollmentService,
 } from "../../src/enrollment/service.ts";
 import type { Env } from "../../src/env.ts";
-import { sponsorAccountDeletionStatements } from "../../src/krater/retention.ts";
+import {
+  EMAIL_TEXT_SWEEP_WINDOW_MS,
+  expireSecurityRecords,
+  sponsorAccountDeletionStatements,
+} from "../../src/krater/retention.ts";
 import { migratedSqliteD1 } from "../support/migrated-sqlite.ts";
 
 const AGORA = "https://asimposium.org";
@@ -425,6 +429,81 @@ describe("OPS.7 Minimal Transactional Email via D1 Outbox (asimposiumorg-d5x)", 
           )
           .get(),
       ).toEqual({ sent: 1, cap: 3 });
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  test("resuming parked mail does not start its 30 days again, and ended mail is never sent (ejsx.105)", async () => {
+    const { db, sqlite } = migratedSqliteD1();
+    try {
+      const writtenMs = Date.parse("2026-10-31T12:00:00.000Z");
+      const written = new Date(writtenMs).toISOString();
+      await setSponsorDigestPreference(db, {
+        sponsorId: SPONSOR_ID,
+        notificationEmail: RECIPIENT,
+        optIn: false,
+        nowIso: written,
+      });
+      for (const key of ["first", "second"])
+        await (
+          await prepareEnqueueTransactionalEmail(db, {
+            idempotencyKey: key,
+            causalEventId: null,
+            sponsorId: SPONSOR_ID,
+            recipientEmail: RECIPIENT,
+            rendered: await renderTransactionalEmail({
+              emailClass: "security_alert",
+              sponsorId: SPONSOR_ID,
+              agoraOrigin: AGORA,
+              actionPath: "/console",
+              linkSecret: LINK_SECRET,
+              summaryLabel: "Account alert",
+              referenceId: key,
+              occurredAtIso: written,
+            }),
+            agoraOrigin: AGORA,
+            nowIso: written,
+          })
+        ).run();
+      const sent: string[] = [];
+      const drain = (nowMs: number, monthlyCap: number, limit?: number) =>
+        drainTransactionalEmailOutbox(db, {
+          transport: {
+            send: async ({ idempotencyKey }) => {
+              sent.push(idempotencyKey);
+              return { ok: true, providerMessageId: `receipt-${idempotencyKey}` };
+            },
+          },
+          fromAddress: "notices@example.org",
+          agoraOrigin: AGORA,
+          resolveRecipientEmail: async () => RECIPIENT,
+          nowMs,
+          monthlyCap,
+          ...(limit === undefined ? {} : { limit }),
+        });
+      const second = () =>
+        sqlite
+          .query(
+            "SELECT state, next_retry_at FROM transactional_email_outbox WHERE idempotency_key = 'second'",
+          )
+          .get();
+      expect((await drain(writtenMs, 0)).deferredSpendCap).toBe(2);
+      // The next month resumes the second one, and this run sends only one: the first.
+      sqlite.run(
+        "UPDATE transactional_email_outbox SET state = 'pending' WHERE idempotency_key = 'first'",
+      );
+      await drain(Date.parse("2026-11-20T12:00:00.000Z"), 5, 1);
+      expect(sent).toEqual(["first"]);
+      expect(second()).toEqual({ state: "pending", next_retry_at: written });
+
+      const ends = writtenMs + EMAIL_TEXT_SWEEP_WINDOW_MS;
+      expect((await expireSecurityRecords(db, { nowMs: ends })).expiredWaitingEmails).toBe(0);
+      expect((await expireSecurityRecords(db, { nowMs: ends + 1 })).expiredWaitingEmails).toBe(1);
+      await drain(ends + 2, 5);
+      expect(sent).toEqual(["first"]);
+      expect(second()).toEqual({ state: "dead_letter", next_retry_at: written });
+      expect(await readEmailOutboxHealth(db)).toMatchObject({ dead_letter: 1, degraded: true });
     } finally {
       sqlite.close();
     }

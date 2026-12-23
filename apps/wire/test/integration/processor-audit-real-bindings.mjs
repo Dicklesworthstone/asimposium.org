@@ -11,8 +11,10 @@ import {
 } from "../../src/email/transactional-email.ts";
 import {
   DELIVERED_EMAIL_SWEEP_SQL,
+  EMAIL_NOT_SENT_IN_TIME,
   EXPIRED_EMAIL_TEXT,
   UNDELIVERED_EMAIL_TEXT_SWEEP_SQL,
+  WAITING_EMAIL_END_SQL,
 } from "../../src/krater/retention.ts";
 import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 
@@ -643,7 +645,7 @@ try {
       );
 
       // A message that nobody received loses its text after the same thirty days. The row stays
-      // with its reason. One that still waits keeps its text, however old it is.
+      // with its reason. One that was due all that time without being sent ends the same way.
       const stored = (id) =>
         env.DB.prepare("SELECT * FROM transactional_email_outbox WHERE causal_event_id = ?")
           .bind(id)
@@ -662,7 +664,17 @@ try {
           .run();
       const almost = 30 - 1 / 24;
       await copyDigest("digest-almost", "suppressed_unsubscribed", daysAgo(almost), daysAgo(40));
+      // Its next try is still to come, so it waits on.
       await copyDigest("digest-waiting", "pending", daysAgo(400), daysAgo(-1));
+      const ended = ["digest-due", "digest-parked"];
+      const younger = ["digest-due-younger", "digest-parked-younger"];
+      for (const [ids, days] of [
+        [ended, 31],
+        [younger, almost],
+      ]) {
+        await copyDigest(ids[0], "pending", daysAgo(days), daysAgo(days));
+        await copyDigest(ids[1], "deferred_spend_cap", daysAgo(days), daysAgo(days));
+      }
       for (const [id, days] of [
         [stale, 31],
         [ref, 31],
@@ -673,15 +685,26 @@ try {
         )
           .bind(daysAgo(days), id)
           .run();
-      const kept = [poisoned, "digest-almost", "digest-waiting", accepted];
+      const kept = [poisoned, "digest-almost", "digest-waiting", accepted, ...younger];
       const before = new Map();
-      for (const id of [stale, ref, ...kept]) before.set(id, await stored(id));
+      for (const id of [stale, ref, ...ended, ...kept]) before.set(id, await stored(id));
       assert.equal(before.get(stale).state, "dead_letter");
       assert.equal(before.get(ref).state, "suppressed_unsubscribed");
+      const sweptFrom = new Date().toISOString();
       assert.equal((await worker.scheduled({ cron: "*/5 * * * *" })).outcome, "ok");
-      for (const id of [stale, ref]) {
+      for (const id of [stale, ref, ...ended]) {
+        const at = (await stored(id)).updated_at;
+        assert.ok(!ended.includes(id) || at >= sweptFrom, `${id}: not ended by this run`);
         const cleared = {
           ...before.get(id),
+          ...(ended.includes(id)
+            ? {
+                state: "dead_letter",
+                last_error_code: EMAIL_NOT_SENT_IN_TIME,
+                dead_lettered_at: at,
+                updated_at: at,
+              }
+            : {}),
           subject: EXPIRED_EMAIL_TEXT,
           text_body: EXPIRED_EMAIL_TEXT,
           html_body: EXPIRED_EMAIL_TEXT,
@@ -699,12 +722,27 @@ try {
           `the sweep changed kept message ${index}`,
         );
       assert.equal(receipts.length, 7, "the sweep sent a message");
+      // Sending works again: the two younger ones are tried, the ended ones never.
+      const over = new Map();
+      for (const id of ended) over.set(id, await stored(id));
+      await send();
+      assert.equal(receipts.length, 9, "not exactly the two younger messages were tried");
+      for (const id of younger) assert.equal((await row(id)).attempts, 1);
+      for (const id of ended)
+        assert.ok(
+          JSON.stringify(await stored(id)) === JSON.stringify(over.get(id)),
+          `${id}: an ended message changed`,
+        );
       for (const [sql, index] of [
         [DELIVERED_EMAIL_SWEEP_SQL, "idx_transactional_email_delivered"],
         [UNDELIVERED_EMAIL_TEXT_SWEEP_SQL, "idx_transactional_email_undelivered_text"],
+        [WAITING_EMAIL_END_SQL, "idx_transactional_email_pending"],
       ]) {
+        const times = sql === WAITING_EMAIL_END_SQL ? [daysAgo(0), daysAgo(30)] : [daysAgo(30)];
         const plan = (
-          await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(daysAgo(30), 1000).all()
+          await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`)
+            .bind(...times, 1000)
+            .all()
         ).results.map((step) => step.detail);
         assert.ok(
           plan.some((step) => step.includes(index)),
@@ -713,6 +751,7 @@ try {
         assert.ok(!plan.some((step) => step.includes("SCAN")), plan.join("; "));
       }
       deliveries.undelivered_texts_cleared = 2;
+      deliveries.waiting_messages_ended = ended.length;
       const observedLogs = workerLogs();
       assert.ok(observedLogs.length > 0, "Worker log observation missing");
       const logs = JSON.stringify(observedLogs);

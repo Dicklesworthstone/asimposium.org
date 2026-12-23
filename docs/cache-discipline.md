@@ -50,7 +50,7 @@ Every public write advances the problem's monotonic `public_seq` in the same D1 
 - `outbox` — Krater Durable Object–drained transactional ledger side effects (`search.index`, `embedding.compute`, `og.invalidate`, `screening.enrich`; `synthesis.staleness` is superseded on live reads by `readSynthesisPage`, `notification.fanout` is superseded by direct coalesced draining via `scheduled()`, and `webhook.deliver` is Tier-2 deferred).
 - `herald_room_outbox` — Public generation-coalesced Herald live-room wake-ups.
 - `herald_workshop_outbox` — Private generation-coalesced Fellow/sponsor workshop wake-ups (isolated from public tables).
-- `transactional_email_outbox` — Resend 4-class transactional email queue (delivered rows are deleted after 30 days; failed and cancelled ones lose subject, text and links after 30 days).
+- `transactional_email_outbox` — Resend 4-class transactional email queue (delivered rows are deleted after 30 days; failed and cancelled ones lose subject, text and links after 30 days; one that waited 30 days is cancelled and loses them at once).
 
 | Causal Write / Event | Advances `public_seq`? | Planned purge keys (not sent) | Affected Public Faces (ETag MUST change) | Outbox Consumers Triggered |
 |---|---|---|---|---|

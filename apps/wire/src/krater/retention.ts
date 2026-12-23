@@ -153,6 +153,7 @@ export interface ExpireSecurityRecordsResult {
   readonly expiredFellowClaimAttempts: number;
   readonly expiredSessionWriteReplays: number;
   readonly expiredUndeliveredEmailTexts: number;
+  readonly expiredWaitingEmails: number;
 }
 
 /**
@@ -173,7 +174,7 @@ export const DEVICE_START_SWEEP_WINDOW_MS = 15 * 60 * 1_000;
  */
 export const FELLOW_CLAIM_SWEEP_WINDOW_MS = 60 * 60 * 1_000;
 
-/** The most email rows of each kind, delivered and not delivered, that one run of the sweep takes. */
+/** The most email rows of each kind (delivered, not delivered, waiting) that one run of the sweep takes. */
 export const EMAIL_SWEEP_LIMIT = 1_000;
 
 /**
@@ -209,6 +210,25 @@ export const UNDELIVERED_EMAIL_TEXT_SWEEP_SQL = `UPDATE transactional_email_outb
        AND subject <> '${EXPIRED_EMAIL_TEXT}'
        AND updated_at < ?
      ORDER BY updated_at LIMIT ?)`;
+
+/** The reason of a message that was due for the whole time and that nobody sent. */
+export const EMAIL_NOT_SENT_IN_TIME = "NOT_SENT_IN_TIME";
+
+/** Binds: now, the cutoff, the limit. Mail waits without an end while sending is switched off or
+ * the monthly limit is used up. After the same time it ends here and loses its text at once, so
+ * it is not sent long after it meant something. `next_retry_at` is the time of writing until
+ * somebody tries to send the message; afterwards it is the time of the next try. */
+export const WAITING_EMAIL_END_SQL = `UPDATE transactional_email_outbox
+  SET state = 'dead_letter', last_error_code = '${EMAIL_NOT_SENT_IN_TIME}',
+      dead_lettered_at = ?1, updated_at = ?1,
+      subject = '${EXPIRED_EMAIL_TEXT}', text_body = '${EXPIRED_EMAIL_TEXT}',
+      html_body = '${EXPIRED_EMAIL_TEXT}', action_url = '${EXPIRED_EMAIL_TEXT}',
+      list_unsubscribe_url = NULL
+  WHERE rowid IN (
+    SELECT rowid FROM transactional_email_outbox
+     WHERE state IN ('pending', 'deferred_spend_cap')
+       AND next_retry_at < ?2
+     ORDER BY next_retry_at LIMIT ?3)`;
 
 /**
  * Computes the canonical SHA-256 digest of a retention-control record.
@@ -1043,8 +1063,7 @@ export async function expireSecurityRecords(
       .bind(nowMs - DEVICE_START_SWEEP_WINDOW_MS),
     // Delivered transactional email outbox rows carry subject and rendered
     // bodies; sweep rows strictly older than the 30-day retention window
-    // without touching pending or deferred rows or spend counters
-    // (asimposiumorg-ohui). The oldest go first, and what one run leaves the
+    // without touching spend counters (asimposiumorg-ohui). The oldest go first, and what one run leaves the
     // next one takes, five minutes later.
     db.prepare(DELIVERED_EMAIL_SWEEP_SQL).bind(emailCutoffIso, EMAIL_SWEEP_LIMIT),
     // Same predicate as the inline prune in enrollment/d1-store.ts (strictly
@@ -1064,6 +1083,10 @@ export async function expireSecurityRecords(
       .bind(nowSeconds - 24 * 60 * 60),
     // A message that failed or was cancelled keeps its text for the same 30 days. Its row stays.
     db.prepare(UNDELIVERED_EMAIL_TEXT_SWEEP_SQL).bind(emailCutoffIso, EMAIL_SWEEP_LIMIT),
+    // A message that was due all that time without being sent ends, and its text goes with it.
+    db
+      .prepare(WAITING_EMAIL_END_SQL)
+      .bind(new Date(nowMs).toISOString(), emailCutoffIso, EMAIL_SWEEP_LIMIT),
     // enrollment_proposals is append-only (0011 enrollment_proposals_no_delete):
     // a DELETE here aborts the whole batch on real D1, so no nonce is ever
     // swept. Dead proposals stay as the sponsor's decision history.
@@ -1082,6 +1105,7 @@ export async function expireSecurityRecords(
     expiredFellowClaimAttempts: (results[9]?.meta?.changes as number) ?? 0,
     expiredSessionWriteReplays: (results[10]?.meta?.changes as number) ?? 0,
     expiredUndeliveredEmailTexts: (results[11]?.meta?.changes as number) ?? 0,
+    expiredWaitingEmails: (results[12]?.meta?.changes as number) ?? 0,
   };
 }
 

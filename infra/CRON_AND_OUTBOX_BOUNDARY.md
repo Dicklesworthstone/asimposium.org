@@ -23,7 +23,7 @@ by polling cron triggers:
 | `outbox` | Public ledger side effects (dot-named `kind`) | `KraterOutboxDrainer` Durable Object (`apps/wire/src/krater/outbox-do.ts`) |
 | `herald_room_outbox` | Public generation-coalesced live-room wake-ups | `deliverHeraldRooms` (`apps/wire/src/herald/outbox.ts`) |
 | `herald_workshop_outbox` | Private generation-coalesced workshop wake-ups | `deliverWorkshopRooms` (`apps/wire/src/herald/outbox.ts`) |
-| `transactional_email_outbox` | Resend 4-class transactional email (30 days: delivered rows deleted, text of failed and cancelled ones cleared) | Scheduled transactional email dispatcher (`apps/wire/src/email/`) |
+| `transactional_email_outbox` | Resend 4-class transactional email (30 days: delivered rows deleted, text of failed and cancelled ones cleared, waiting ones cancelled without their text) | Scheduled transactional email dispatcher (`apps/wire/src/email/`) |
 
 Polling D1 on a cron for event-driven derivations wastes D1 row reads, introduces race windows,
 and violates Fable Rule A6/A7 ("the log is the truth; cheap by construction").
