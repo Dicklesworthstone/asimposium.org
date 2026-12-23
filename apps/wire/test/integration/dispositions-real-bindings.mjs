@@ -10,6 +10,7 @@ import {
   SynthesisDraftPublishResponseSchema,
   SynthesizeResponseSchema,
 } from "@asimposium/contracts";
+import { CLOSED_PROBLEM_NOTICE, CLOSED_PROBLEM_RULE } from "@asimposium/contracts/closed-problems";
 import { ReviewQueueResponseSchema } from "@asimposium/contracts/review-queue";
 import { runCliScientificCorrection } from "./cli-scientific-corrections.mjs";
 import { opsRecords, runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
@@ -2620,7 +2621,10 @@ await runLocalWorkerJourney(async (context) => {
     headers: { "User-Agent": userAgent },
   });
   assert.equal(markdown.status, 200);
-  assert.ok((await markdown.text()).includes("Problem lifecycle: **resolved**"));
+  const resolvedFace = await markdown.text();
+  assert.ok(resolvedFace.includes("Problem lifecycle: **resolved**"));
+  // What a reader is told here is what the refusal of new work says below.
+  assert.ok(resolvedFace.includes(CLOSED_PROBLEM_NOTICE), "a resolved problem says it is closed");
   const closedWrite = await call(
     `${authorSessionPath}/synthesize`,
     closingBody,
@@ -2629,6 +2633,7 @@ await runLocalWorkerJourney(async (context) => {
     "ordinary-resolution-closed-write",
   );
   assert.equal(closedWrite.code, "CLAIMS_BOARD_LOCKED");
+  assert.ok(closedWrite.detail.endsWith(CLOSED_PROBLEM_RULE));
   assert.deepEqual(await resolutionState(), afterResolution);
   const resolutionRebuild = await assertProjectionsRebuild(env.DB, problemId);
   console.log(

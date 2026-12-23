@@ -1,3 +1,4 @@
+import { CLOSED_PROBLEM_RULE } from "@asimposium/contracts/closed-problems";
 import {
   type MergedHere,
   type MergedInto,
@@ -66,14 +67,14 @@ export function mergeNoticeSentences(notice: MergeNotice): MergeSentences {
     next === null
       ? [
           {
-            text: `Problem ${old} was merged into another problem, which cannot be named here. You are reading the original record of ${old}. It accepts no new claims or reviews.`,
+            text: `Problem ${old} was merged into another problem, which cannot be named here. You are reading the original record of ${old}. ${CLOSED_PROBLEM_RULE}`,
           },
         ]
       : [
           { text: `Problem ${old} was merged into ` },
           problemPart(next),
           {
-            text: `. You are reading the original record of ${old}. It accepts no new claims or reviews: they belong in ${next} while that problem is open.`,
+            text: `. You are reading the original record of ${old}. ${CLOSED_PROBLEM_RULE} New work belongs in ${next} while that problem is open.`,
           },
         ],
   ];

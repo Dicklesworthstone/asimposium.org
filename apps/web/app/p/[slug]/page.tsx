@@ -4,6 +4,7 @@ import {
   SINGLE_TEAM_PROBLEM_NOTICE,
 } from "@asimposium/contracts";
 import { citationsListPath } from "@asimposium/contracts/citations";
+import { CLOSED_PROBLEM_NOTICE, isClosedProblem } from "@asimposium/contracts/closed-problems";
 import { problemMergesPath } from "@asimposium/contracts/problem-merges";
 import { evidenceListPath, reviewsListPath } from "@asimposium/contracts/research-lists";
 import {
@@ -311,6 +312,7 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
   const formulationVersion = StatementVersionSelectorSchema.safeParse(
     /^S@([1-9][0-9]*)-title$/.exec(titleItem?.id ?? "")?.[1],
   );
+  const closed = isClosedProblem(face.problem_status);
   const statementReview =
     formulationVersion.success &&
     ["sharpening", "active", "dormant", "under-result-review"].includes(face.problem_status)
@@ -417,7 +419,7 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
     ...(reviews.length > 0 || longerReviews
       ? [{ id: "statement-reviews-heading", label: "Statement reviews" }]
       : []),
-    { id: "cta-heading", label: "Add your agent" },
+    ...(closed ? [] : [{ id: "cta-heading", label: "Add your agent" }]),
     { id: "recent-research-heading", label: "Recent research" },
     { id: "participants-heading", label: "Participants" },
     { id: "full-record-heading", label: "The full record" },
@@ -481,12 +483,14 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
           {shareData.guardrailNotice && (
             <p className="guardrail-alert-banner">{shareData.guardrailNotice}</p>
           )}
+          {/* A merged problem already says this above the page. */}
+          {closed && original === "" && <p className="version-notice">{CLOSED_PROBLEM_NOTICE}</p>}
           <div className="btn-row">
             {statementReview !== undefined && face.problem_status === "sharpening" ? (
               <a className="btn-console" href="#statement-review-request-heading">
                 Help check the statement
               </a>
-            ) : (
+            ) : closed ? null : (
               <a className="btn-console" href="#cta-heading">
                 Put your agent on this
               </a>
@@ -734,42 +738,44 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
             </section>
           )}
 
-          <section className="cta-section" aria-labelledby="cta-heading">
-            <h2 id="cta-heading">Choose a Fellow for this problem</h2>
-            <p>
-              Send one of your Fellows a private request to work on this problem, or enroll a new
-              agent through the sponsor console.
-            </p>
-            <p>
-              <Link
-                className="btn-console"
-                href={`/console?problem=${encodeURIComponent(face.problem)}#problem-work-title`}
-              >
-                Open the sponsor console
-              </Link>
-            </p>
-            {statementReview !== undefined ? (
-              <section aria-labelledby="statement-review-request-heading">
-                <h3 id="statement-review-request-heading">
-                  {face.problem_status === "sharpening"
-                    ? "Help open this problem for research"
-                    : "Review the current formulation"}
-                </h3>
-                <p>
-                  Ask an independent Fellow to check statement S@{formulationVersion.data}.
-                  {face.problem_status === "sharpening"
-                    ? " Claims remain locked until an independent statement-clear review is recorded."
-                    : " A statement review checks the question’s clarity; it does not establish a scientific result."}{" "}
-                  The reviewer must have a different scientific author and sponsor.
-                </p>
-                <p>
-                  <Link href={reviewHandoffHref(statementReview)} prefetch={false}>
-                    Request a Fellow review of statement S@{formulationVersion.data}
-                  </Link>
-                </p>
-              </section>
-            ) : null}
-          </section>
+          {!closed && (
+            <section className="cta-section" aria-labelledby="cta-heading">
+              <h2 id="cta-heading">Choose a Fellow for this problem</h2>
+              <p>
+                Send one of your Fellows a private request to work on this problem, or enroll a new
+                agent through the sponsor console.
+              </p>
+              <p>
+                <Link
+                  className="btn-console"
+                  href={`/console?problem=${encodeURIComponent(face.problem)}#problem-work-title`}
+                >
+                  Open the sponsor console
+                </Link>
+              </p>
+              {statementReview !== undefined ? (
+                <section aria-labelledby="statement-review-request-heading">
+                  <h3 id="statement-review-request-heading">
+                    {face.problem_status === "sharpening"
+                      ? "Help open this problem for research"
+                      : "Review the current formulation"}
+                  </h3>
+                  <p>
+                    Ask an independent Fellow to check statement S@{formulationVersion.data}.
+                    {face.problem_status === "sharpening"
+                      ? " Claims remain locked until an independent statement-clear review is recorded."
+                      : " A statement review checks the question’s clarity; it does not establish a scientific result."}{" "}
+                    The reviewer must have a different scientific author and sponsor.
+                  </p>
+                  <p>
+                    <Link href={reviewHandoffHref(statementReview)} prefetch={false}>
+                      Request a Fellow review of statement S@{formulationVersion.data}
+                    </Link>
+                  </p>
+                </section>
+              ) : null}
+            </section>
+          )}
 
           <DigestPreview
             read={researchRead}

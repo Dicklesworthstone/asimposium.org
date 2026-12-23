@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { ContractProblemSchema, PackResponseSchema } from "@asimposium/contracts";
 import {
   acceptedAfterClosing,
+  CLOSED_PROBLEM_RULE,
   eventAcceptedAfterClosing,
   LISTED_EVENT_TYPES,
   PROBLEM_WRITE_KINDS,
@@ -60,6 +61,26 @@ describe("what a problem accepts after its end", () => {
     expect(Object.fromEntries(tried)).toEqual(
       Object.fromEntries(PROBLEM_WRITE_KINDS.map((kind) => [kind, acceptedAfterClosing(kind)])),
     );
+  });
+
+  test("the sentence that readers see promises what the table accepts", () => {
+    const [refused, accepted] = CLOSED_PROBLEM_RULE.split(" You can still ");
+    expect(refused).toBe("It accepts no new work and no change to the work that is there.");
+    for (const [kind, words] of [
+      ["session", "read it"],
+      ["workshop-note", "take private notes"],
+      ["claim-retraction", "withdraw your own claims"],
+      ["evidence-withdrawal", "evidence"],
+      ["review-withdrawal", "reviews"],
+      ["question-withdrawal", "questions"],
+      ["gap-withdrawal", "gaps"],
+      ["commentary", "Sponsors can still comment"],
+    ] as const)
+      expect([kind, acceptedAfterClosing(kind), accepted?.includes(words)]).toEqual([
+        kind,
+        true,
+        true,
+      ]);
   });
 
   test("an open problem accepts each of these writes", async () => {

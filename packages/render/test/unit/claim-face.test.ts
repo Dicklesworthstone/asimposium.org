@@ -6,6 +6,7 @@ import {
   ProblemFullResponseSchema,
   type PublicClaimState,
 } from "@asimposium/contracts";
+import { CLOSED_PROBLEM_NOTICE } from "@asimposium/contracts/closed-problems";
 import { RenderContractError } from "../../src/errors.ts";
 import { renderAllFaces, renderProjection } from "../../src/render.ts";
 import type { Projection } from "../../src/types.ts";
@@ -46,6 +47,10 @@ test("problem lifecycle is canonical across faces and changes their fingerprint 
     expect(faces.md.body.indexOf("Problem lifecycle:")).toBeLessThan(
       faces.md.body.indexOf("## Items"),
     );
+    // Only an ended problem says that it takes no new work.
+    const ended = problem_status === "resolved" || problem_status === "retired";
+    expect(faces.md.body.split("## Items")[0]?.includes(CLOSED_PROBLEM_NOTICE)).toBe(ended);
+    expect(faces["html-fragment"].body.includes(CLOSED_PROBLEM_NOTICE)).toBe(ended);
     expect(json.items).toEqual(source.items);
     expect(json.fingerprint).not.toBe(previous);
     for (const face of Object.values(faces)) expect(face.fingerprint).toBe(json.fingerprint);

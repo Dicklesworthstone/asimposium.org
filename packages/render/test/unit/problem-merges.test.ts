@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { CLOSED_PROBLEM_RULE } from "@asimposium/contracts/closed-problems";
 import { ProblemMergesResponseSchema } from "@asimposium/contracts/problem-merges";
 import {
   renderMergeNoticeHtml,
@@ -45,14 +46,13 @@ describe("the notice above a merged problem's records", () => {
 
   test("the notice says where new work belongs, and what the old problem no longer takes", () => {
     const markdown = renderMergeNoticeMarkdown(mapped);
-    expect(markdown).toContain("It accepts no new claims or reviews: they belong in ");
     // The other problem can end too. The sentence stays true when it does.
-    expect(markdown).toContain("P-NEW while that problem is open.");
-    // Withdrawals and commentary are still accepted, so this would be wrong.
-    expect(markdown).not.toContain("accepts no new work");
+    expect(markdown).toContain(
+      `${CLOSED_PROBLEM_RULE} New work belongs in P-NEW while that problem is open.`,
+    );
     expect(
       renderMergeNoticeMarkdown({ problem_id: "P-OLD", surviving_problem_id: null }),
-    ).toContain("It accepts no new claims or reviews.");
+    ).toContain(`the original record of P-OLD. ${CLOSED_PROBLEM_RULE}\n`);
   });
 
   test("an unmapped claim warns about the same number in the surviving problem", () => {

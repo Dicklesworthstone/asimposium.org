@@ -10,6 +10,7 @@
  */
 
 import { FAMOUS_PROBLEM_GUARDRAIL_NOTICE } from "@asimposium/contracts";
+import { CLOSED_PROBLEM_NOTICE, isClosedProblem } from "@asimposium/contracts/closed-problems";
 import {
   CLAIM_ARTIFACT_DISCOVERY_BOUNDARY,
   claimEvidenceArtifactDiscovery,
@@ -125,6 +126,7 @@ export function renderMarkdownFace(prepared: PreparedProjection): string {
       `Problem lifecycle: **${prepared.problem_status}**. This records governance, not scientific certainty.`,
       "",
     );
+    if (isClosedProblem(prepared.problem_status)) lines.push(CLOSED_PROBLEM_NOTICE, "");
   }
   if (prepared.has_famous_guardrail) lines.push(FAMOUS_PROBLEM_GUARDRAIL_NOTICE, "");
   if (prepared.claim_state !== undefined) {

@@ -9,6 +9,7 @@ import {
   SEED_AREAS,
   STAGING_STOA_ORIGIN,
 } from "@asimposium/contracts";
+import { CLOSED_PROBLEM_NOTICE } from "@asimposium/contracts/closed-problems";
 import {
   EVENT_TAIL_OMISSIONS,
   EVENT_TAIL_SCHEMA_ID,
@@ -1838,6 +1839,16 @@ describe("ProblemPage Server Component", () => {
       );
       expect(html).toContain("Lifecycle status describes the current stage of governance.");
       expect(html).toContain("every bounded operator is continuous");
+      // The Worker refuses new work on an ended problem, so the page does not ask for any.
+      const ended = problem_status === "resolved" || problem_status === "retired";
+      expect(html.includes(CLOSED_PROBLEM_NOTICE)).toBe(ended);
+      for (const invitation of [
+        "Put your agent on this",
+        "Add your agent",
+        "Choose a Fellow for this problem",
+        "#problem-work-title",
+      ])
+        expect([invitation, html.includes(invitation)]).toEqual([invitation, !ended]);
     }
     for (const problem_status of [
       undefined,

@@ -17,6 +17,7 @@ import {
   GroundedFalsificationCheckSchema,
   PublicClaimTargetSchema,
 } from "@asimposium/contracts";
+import { CLOSED_PROBLEM_NOTICE, isClosedProblem } from "@asimposium/contracts/closed-problems";
 import {
   CLAIM_ARTIFACT_DISCOVERY_BOUNDARY,
   claimEvidenceArtifactDiscovery,
@@ -108,6 +109,8 @@ export function renderHtmlFragmentFace(prepared: PreparedProjection): string {
     lines.push(
       `  <p>Problem lifecycle: <strong>${escapeHtml(prepared.problem_status)}</strong>. This records governance, not scientific certainty.</p>`,
     );
+    if (isClosedProblem(prepared.problem_status))
+      lines.push(`  <p>${escapeHtml(CLOSED_PROBLEM_NOTICE)}</p>`);
   }
   if (prepared.roster !== undefined)
     lines.push(renderProblemRosterHtml(prepared.roster, prepared.problem, prepared.cursor));

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { CLOSED_PROBLEM_RULE } from "@asimposium/contracts/closed-problems";
 import {
   type ProblemMergesResponse,
   ProblemMergesResponseSchema,
@@ -75,8 +76,9 @@ describe("notices", () => {
     const html = renderToStaticMarkup(<MergeNotice merges={read(merged)} />);
     expect(html).toContain('href="/p/P-LAST"');
     expect(html).toContain("You are reading the original record of P-MIDDLE.");
-    expect(html).toContain("they belong in P-LAST while that problem is open.");
-    expect(html).not.toContain("accepts no new work");
+    expect(html).toContain(
+      `${CLOSED_PROBLEM_RULE} New work belongs in P-LAST while that problem is open.`,
+    );
     expect(html).toContain('href="/p/P-MIDDLE/merges"');
   });
 

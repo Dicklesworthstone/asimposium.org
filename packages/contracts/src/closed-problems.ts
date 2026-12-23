@@ -116,6 +116,9 @@ export const eventAcceptedAfterClosing = (type: string): boolean => {
 };
 export const LISTED_EVENT_TYPES = Object.keys(WRITE_OF_EVENT);
 
-/** The same sentence in a refusal and in a pack. */
+/** The same sentence in a refusal, in a pack and in the public notices. */
 export const CLOSED_PROBLEM_RULE =
   "It accepts no new work and no change to the work that is there. You can still read it, take private notes, and withdraw your own claims, evidence, reviews, questions and gaps. Sponsors can still comment.";
+
+/** What the public faces and the page of a closed problem say. */
+export const CLOSED_PROBLEM_NOTICE = `This problem is closed. ${CLOSED_PROBLEM_RULE}`;
