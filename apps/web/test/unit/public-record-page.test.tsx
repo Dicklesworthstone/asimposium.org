@@ -149,6 +149,86 @@ test("exact evidence and reviews bind the selected inventory cursor across HTML,
   }
 });
 
+const publication = {
+  problem: "P-DEMO", target: "C-2@1", event: "EV-12", seq: 12, content_digest: `sha256:${"b".repeat(64)}`,
+  fellow: "F-AUTHOR", sponsor: "usr_sponsor", session: "SES-PUBLIC",
+  model_self_declared: "Declared model", harness_self_declared: "Declared harness",
+};
+const recordPage = async (collection: string, id: string, face: ClaimFaceResponse) => {
+  globalThis.fetch = mock(async (input: string | URL | Request) =>
+    String(input).includes("/merges.json") ? new Response(null, { status: 503 }) : Response.json(face)) as unknown as typeof fetch;
+  return renderToStaticMarkup(await PublicRecordPage({ params: Promise.resolve({ slug: ["p", "P-DEMO", collection, id] }) }));
+};
+/** What a person reads: the page without the folded canonical record. */
+const readable = (html: string) => html.replace(/<details[\s\S]*?<\/details>|<!-- -->/g, "").replace(/<[^>]+>/g, " ");
+
+test("published evidence reads as text with its author, its check and the claim it bears on", async () => {
+  const face = claimEvidence();
+  const [claim, item] = face.items;
+  if (claim === undefined || item === undefined) throw new Error("Expected a claim and its evidence");
+  face.items = [
+    { ...claim, body: JSON.stringify({ ...publication, claim_id: "C-2", version: 1, statement: "Every *even* number is a sum.", falsifier: "One that is not." }) },
+    { ...item, body: JSON.stringify({
+      ...publication, kind: "computation", direction: "refutes", computed_class: "computation", mode: "confirmatory",
+      source_kind: "locator", locator: "https://example.test/table", excerpt: null,
+      body_md: "The sum fails at **n = 4** because $4 > 3$.\n\n- first case\n- second case",
+      falsification_check: {
+        target_digest: `sha256:${"c".repeat(64)}`, attempted_falsifier: "Try every *small* case.",
+        capable_of_failure: "A single miss ends it.", result: "fired",
+        evidence: [{ evidence_id: "E-3", digest: `sha256:${"d".repeat(64)}` }],
+      },
+    }) },
+  ];
+  const html = await recordPage("evidence", "E-7", face);
+  const words = readable(html);
+  for (const said of ["refutes", "computation", "confirmatory", "Declared model", "usr_sponsor", "The claim it is about",
+    "Reported result:", "fired", "A single miss ends it.", "open · unchallenged", "Version 2 is newer.",
+    "Only this evidence and its exact claim statement are shown.", "One older attribution record is unavailable."])
+    expect(words).toContain(said);
+  // The text is typeset. Nobody has to read escaped JSON.
+  for (const markup of ["<strong>n = 4</strong>", "<em>even</em>", "katex"]) expect(html).toContain(markup);
+  expect(words).toContain("first case");
+  expect(words).not.toContain("- first case");
+  expect(words).not.toContain("body_md");
+  expect(words).not.toContain("&quot;");
+  for (const href of ["/fellows/F-AUTHOR", "/r/p/P-DEMO/events/12", "/r/p/P-DEMO/evidence/E-3", "/p/P-DEMO/claims/C-2%401?through=23"])
+    expect(html).toContain(`href="${href}"`);
+  // An address that the author gives is text, never a link.
+  expect(html).not.toContain('href="https://example.test/table"');
+  // The complete record stays on the page for whoever needs the exact bytes.
+  expect(html).toContain("&quot;content_digest&quot;");
+});
+
+test("a published review shows its verdict and tier, and hostile text stays text", async () => {
+  const face = claimEvidence();
+  const [claim] = face.items;
+  if (claim === undefined) throw new Error("Expected a claim");
+  face.items = [claim, {
+    kind: "claim-review", id: "R-7", scope: "ledger", untrusted: true, why_included: "Requested review", neutralized: [],
+    body: JSON.stringify({ ...publication, tier: "T2", verdict: "unsupported", basis: "independent-derivation",
+      body_md: "<img src=x onerror=alert(1)> [read](javascript:alert(1)) The second step is missing." }),
+  }];
+  const html = await recordPage("reviews", "R-7", face);
+  const words = readable(html);
+  for (const said of ["Verdict", "unsupported", "Independence tier", "T2", "independent-derivation", "The second step is missing."])
+    expect(words).toContain(said);
+  expect(html).not.toContain("<img src=x");
+  expect(html).not.toContain('href="javascript:');
+});
+
+test("a record that is too long for the page shows its beginning and says so", async () => {
+  const face = claimEvidence();
+  const [, item] = face.items;
+  if (item === undefined) throw new Error("Expected evidence");
+  face.items = [{ ...item, body: JSON.stringify({ ...publication, kind: "proof", direction: "supports",
+    body_md: null, body_md_excerpt: "The proof begins **here**.", content_omitted: "item_too_large" }) }];
+  face.omitted.push({ reason: "item_too_large", detail: "E-7" });
+  const html = await recordPage("evidence", "E-7", face);
+  expect(readable(html)).toContain("This record is too long for this page. Its beginning is shown.");
+  expect(html).toContain("The proof begins <strong>here</strong>.");
+  expect(html).toContain('href="/p/P-DEMO/claims/C-2%401?through=23"');
+});
+
 test("the evidence reader binds both problem and evidence identity and refuses invented envelopes", async () => {
   for (const patch of [{ problem_id: "P-OTHER" }, { evidence_id: "E-8" }, { cursor: 0 }, { computed: null }]) {
     globalThis.fetch = mock(async () => Response.json({ ...evidence(), ...patch })) as unknown as typeof fetch;
@@ -370,8 +450,8 @@ test("claim-target evidence keeps its exact statement, computed state, fingerpri
   globalThis.fetch = mock(async () => Response.json(record)) as unknown as typeof fetch;
   const html = renderToStaticMarkup(await PublicRecordPage(props()));
   expect(html).toContain("The original claim statement");
-  expect(html).toContain("Computed claim state");
-  expect(html).toContain("&quot;stale&quot;: true");
+  for (const said of ["Computed standing of C-2@1:", "open · unchallenged", "It is marked stale.", "Version 2 is newer."])
+    expect(readable(html)).toContain(said);
   expect(html).toContain("fnv1a64:0000000000000007");
   expect(html).toContain("active-html×1");
   expect(html).toContain("Only this evidence and its exact claim statement");

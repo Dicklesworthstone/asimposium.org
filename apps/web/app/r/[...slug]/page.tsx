@@ -8,6 +8,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
+import { ClaimRecordView } from "@/components/claim-record-view";
 import { EventHistoryEntry, EventHistoryOmissions } from "@/components/event-history";
 import { MergeNotice } from "@/components/problem-merges";
 import { PublicLedgerLive } from "@/components/public-ledger-live";
@@ -210,6 +211,12 @@ export default async function GenericDiptychFallbackPage(props: GenericDiptychPa
             <p><Link href={target.humanPath} prefetch={false}>Refresh with current visibility</Link></p>
             <EventHistoryOmissions omitted={record.face.omitted} />
           </>
+        ) : record.kind === "projection" && target.recordId !== undefined && (target.kind === "evidence" || target.kind === "review") ? (
+          <ClaimRecordView
+            face={record.face}
+            recordId={target.recordId}
+            kind={target.kind === "evidence" ? "claim-evidence" : "claim-review"}
+          />
         ) : (
           <section className="claim-card" aria-label="Published record">
             {/* biome-ignore lint/security/noDangerouslySetInnerHtml: Both shared renderers escape authored values; author text never becomes markup. */}

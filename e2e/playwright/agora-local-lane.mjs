@@ -2427,7 +2427,7 @@ async function main() {
         const itemKind = kind === "evidence" ? "claim-evidence" : "claim-review";
         assert.ok(snapshot.items.some((item) => item.id === id && item.kind === itemKind));
         const publicationBody = page.locator(
-          `.asimp-item[data-id="${id}"][data-kind="${itemKind}"] .asimp-item__body`,
+          `article[data-record-id="${id}"][data-record-kind="${itemKind}"]`,
         );
         const timeline = page.locator(`.timeline-list a[href="${href}"]`);
         const card = page.getByRole("link", {
@@ -3473,7 +3473,7 @@ async function main() {
         })
         .click();
       await page.waitForURL(`${agora.origin}${checkHref}`, { waitUntil: "load" });
-      const checkPanel = page.locator(".asimp-falsification-check");
+      const checkPanel = page.locator(".recorded-check");
       const groundLink = checkPanel.getByRole("link", { name: concessionEvidenceId, exact: true });
       const groundingHref = `/r/p/${problemId}/evidence/${concessionEvidenceId}`;
       const linked =
@@ -3493,8 +3493,8 @@ async function main() {
         await groundLink.click();
         await page.waitForURL(`${agora.origin}${groundingHref}`, { waitUntil: "load" });
         const body = await page
-          .locator(`.asimp-item[data-id="${concessionEvidenceId}"] > .asimp-item__body`)
-          .innerText();
+          .locator(`article[data-record-id="${concessionEvidenceId}"] .asimp-canonical-record pre`)
+          .textContent();
         matchedPublishedDigest = JSON.parse(body).content_digest === groundedCheck.evidenceDigest;
       }
       record(
