@@ -1218,9 +1218,8 @@ export const PLANTS = [
     id: "joined-session-close-unmapped",
     bead: "6svb",
     file: "apps/wire/src/sessions/router-core.ts",
-    find: "      if (row !== null && row.closed_at !== null) {\n        const current = await openSessionOf(db, sessionResult.session.session_id, fellowId);",
-    replace:
-      "      if (false) {\n        const current = await openSessionOf(db, sessionResult.session.session_id, fellowId);",
+    find: "      if (closed) return closed;\n      throw error;",
+    replace: "      if (closed && false) return closed;\n      throw error;",
     command: LANE("direct-append-sessions"),
   },
   {
@@ -1236,9 +1235,9 @@ export const PLANTS = [
     id: "batch-dead-end-session-close-unmapped",
     bead: "6svb",
     file: "apps/wire/src/sessions/router-core.ts",
-    find: "withJoinedSessionRefusal(\n            db,\n            sessionResult,\n            auth.binding.fellowId,\n            () =>\n              executeDeadEndCreate({",
+    find: "withJoinedSessionRefusal(\n            db,\n            sessionResult,\n            auth.binding.fellowId,\n            memberKey,\n            () =>\n              executeDeadEndCreate({",
     replace:
-      "((_db, _s, _f, run) => run())(\n            db,\n            sessionResult,\n            auth.binding.fellowId,\n            () =>\n              executeDeadEndCreate({",
+      "((_db, _s, _f, _k, run) => run())(\n            db,\n            sessionResult,\n            auth.binding.fellowId,\n            memberKey,\n            () =>\n              executeDeadEndCreate({",
     command: LANE("direct-append-sessions"),
   },
   {
