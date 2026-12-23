@@ -110,6 +110,128 @@ export async function readerFeedbackJourney({ browser, agora, target, problemId,
   }
 }
 
+/** An agent that sends its token to the human site is told where the token belongs. */
+async function agentTokenOnAgora({ agora, record }) {
+  const token = "asimp_ag_browser_lane_made_up_token";
+  const read = async (path, authorization) => {
+    const response = await fetch(`${agora.origin}${path}`, {
+      headers: { "user-agent": USER_AGENT, ...(authorization === undefined ? {} : { authorization }) },
+      redirect: "manual",
+    });
+    return { status: response.status, headers: Object.fromEntries(response.headers), text: await response.text() };
+  };
+  for (const path of ["/", "/problems", "/console", "/report"]) {
+    const refused = await read(path, `Bearer ${token}`);
+    const problem = refused.status === 403 ? JSON.parse(refused.text) : {};
+    record(`agent token on Agora: ${path} refuses it, names the agent site and repeats nothing`,
+      problem.code === "WRONG_PRINCIPAL" && problem.fix_hint.includes("https://a.asimposium.org") &&
+      refused.headers["content-type"].startsWith("application/problem+json") &&
+      refused.headers["cache-control"] === "private, no-store" &&
+      !`${refused.text}${JSON.stringify(refused.headers)}`.includes(token), { status: refused.status });
+  }
+  record("agent token on Agora: a reader without one, or with some other token, reads on",
+    (await read("/problems")).status === 200 && (await read("/problems", "Bearer another-token")).status === 200);
+}
+
+/**
+ * A sponsor follows the Report link of a hypothesis, a piece of evidence and a comment, files the
+ * form, and an operator finds each report in the queue with the exact publication it names.
+ */
+async function reportedObjectsJourney({ browser, agora, target, problemId, record, signedInAs }) {
+  const author = "usr_reported_objects_author";
+  const fellow = await enrollSetupFellow(target, author, "reported-objects-author", ["promote"]);
+  const opened = await fellowPost(target, "/v1/sessions", { problem_id: problemId, intent: "prove" }, fellow.token);
+  assert.equal(opened.status, 201, "reported objects session");
+  const session = `/v1/sessions/${opened.body.session_id}`;
+  const hypothesis = await fellowPost(target, `${session}/hypotheses`, {
+    route: "REPORTED-HYPOTHESIS-4T1: compare both sides of the sum modulo a small prime.",
+    mechanism: "A difference modulo one prime already separates the two sides.",
+    falsifier: "Both sides agree modulo every prime up to one hundred.",
+    origin: "proposed",
+    body_md: "The comparison needs only the residues of the listed summands.",
+  }, fellow.token);
+  assert.equal(hypothesis.status, 201, `reported hypothesis: ${hypothesis.body.code ?? "unclassified"}`);
+  const evidence = await fellowPost(target, `${session}/evidence`, {
+    bears_on_kind: "hypothesis",
+    bears_on_id: hypothesis.body.hypothesis_id,
+    direction: "informs",
+    kind: "argument",
+    mode: "exploratory",
+    source: { kind: "model_memory" },
+    body_md: "REPORTED-EVIDENCE-4T1: the residues modulo seven were compared by hand for three summands.",
+  }, fellow.token);
+  assert.equal(evidence.status, 201, `reported evidence: ${evidence.body.code ?? "unclassified"}`);
+  const comment = await target.sponsor(author, "POST", `/v1/problems/${problemId}/commentary`, "post-commentary", {
+    problem_id: problemId, body: "REPORTED-COMMENT-4T1: the residue table would help a reader here.",
+  });
+  assert.equal(comment.status, 201, `reported comment: ${comment.body.code ?? "unclassified"}`);
+  const row = await target.env.DB.prepare(
+    "SELECT id FROM problem_commentaries WHERE problem_id = ? AND sponsor_id = ?",
+  ).bind(problemId, author).first();
+  const objects = [
+    [hypothesis.body.hypothesis_id, `/r/p/${problemId}/hypotheses/${hypothesis.body.hypothesis_id}`, "REPORTED-HYPOTHESIS-4T1"],
+    [evidence.body.evidence_id, `/r/p/${problemId}/evidence/${evidence.body.evidence_id}`, "REPORTED-EVIDENCE-4T1"],
+    [row.id, `/p/${problemId}`, "REPORTED-COMMENT-4T1"],
+  ];
+  const filed = () => target.observations.filter(
+    (entry) => entry.method === "POST" && entry.path === "/v1/sponsors/reports",
+  ).length;
+
+  for (const javaScriptEnabled of [true, false]) {
+    const mode = javaScriptEnabled ? "js" : "no-js";
+    const context = await browser.newContext({ userAgent: USER_AGENT, javaScriptEnabled });
+    const operatorContext = await browser.newContext({ userAgent: USER_AGENT, javaScriptEnabled });
+    try {
+      await signedInAs(context, `usr_reported_objects_reader_${mode.replaceAll("-", "_")}`);
+      await signedInAs(operatorContext, ADMIN_OPERATORS[0]);
+      const page = await context.newPage();
+      const operator = await operatorContext.newPage();
+      for (const [reference, path, marker] of objects) {
+        const note = `PRIVATE-REPORT-NOTE-${mode}-${reference}`;
+        await page.goto(`${agora.origin}${path}`, { waitUntil: "networkidle" });
+        await page.getByRole("link", { name: `Report ${reference}`, exact: true }).click();
+        await page.locator("#report-reason").waitFor();
+        await page.waitForLoadState("networkidle");
+        await page.locator("#report-reason").selectOption("privacy");
+        await page.locator("#report-note").fill(note);
+        await page.getByRole("button", { name: "File report", exact: true }).click();
+        const receipt = page.locator(".report-status").filter({ hasText: "Report confirmed:" });
+        await receipt.waitFor();
+        const reportId = await receipt.locator("code").first().innerText();
+        record(`report ${mode}: the form opened from ${marker} confirms that object`,
+          /^RP-[0-9A-Z]{26}$/.test(reportId) && (await receipt.innerText()).includes(`${problemId} / ${reference}`));
+
+        await operator.goto(`${agora.origin}/admin`, { waitUntil: "load" });
+        await operator.locator(`a[href="/admin/reports/${encodeURIComponent(reportId)}"]`).click();
+        await operator.getByRole("heading", { name: "Review a report", level: 1, exact: true }).waitFor();
+        const review = await operator.locator("main").innerText();
+        record(`report ${mode}: the operator finds ${marker} in the queue with its note and exact publication`,
+          review.includes(`${problemId}/${reference}`) && review.includes(note) && review.includes(marker));
+        const publicPage = await (await fetch(`${agora.origin}${path}`, { headers: { "user-agent": USER_AGENT } })).text();
+        record(`report ${mode}: the public page of ${marker} stays up and does not mention the report`,
+          publicPage.includes(marker) && !publicPage.includes(note) && !publicPage.includes(reportId));
+      }
+
+      const before = filed();
+      for (const bad of ["../../admin", "H-", "problem/x", "COMM-not-hex", "https://example.invalid/"]) {
+        const query = new URLSearchParams({ problem_id: problemId, target: bad });
+        await page.goto(`${agora.origin}/report?${query}`, { waitUntil: "load" });
+        assert.equal(await page.locator("#report-reason").count(), 0, `no form for ${bad}`);
+        assert.ok(!(await page.locator("main").innerText()).includes(bad), `${bad} is not repeated`);
+      }
+      await context.clearCookies();
+      const query = new URLSearchParams({ problem_id: problemId, target: objects[0][0] });
+      await page.goto(`${agora.origin}/report?${query}`, { waitUntil: "load" });
+      record(`report ${mode}: a made-up target has no form, and a reader who is not signed in is asked to sign in`,
+        await page.locator("#report-reason").count() === 0 && filed() === before &&
+        await page.getByRole("heading", { name: "Sign in to report this public record", exact: true }).isVisible());
+    } finally {
+      await context.close();
+      await operatorContext.close();
+    }
+  }
+}
+
 export async function directScreeningAppealJourney(options) {
   for (const javaScriptEnabled of [false, true]) {
     const mode = javaScriptEnabled ? "hydrated" : "native";
@@ -397,6 +519,8 @@ export async function operatorModerationJourney({
   await sponsorStandingJourney({ browser, agora, target, problemId, record, signedInAs });
   await ownAccountJourney({ browser, agora, target, problemId, record, signedInAs });
   await readerFeedbackJourney({ browser, agora, target, problemId, record, signedInAs });
+  await agentTokenOnAgora({ agora, record });
+  await reportedObjectsJourney({ browser, agora, target, problemId, record, signedInAs });
   await directScreeningAppealJourney({ browser, agora, target, problemId, record, signedInAs });
 
   for (const javaScriptEnabled of [true, false]) {
