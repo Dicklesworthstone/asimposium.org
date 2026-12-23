@@ -631,6 +631,30 @@ await runLocalWorkerJourney(async (lane) => {
   );
   assert.equal((await inventory(waiting.fellowId)).credentials.length, 1);
 
+  // The sponsor revokes the Fellow after the poll has read that a token is due, and before the
+  // write that issues it. The write asks again, so no token comes into being.
+  const raced = await uncollected("rebind-raced");
+  const racedRebind = await ask(raced.fellowId);
+  const { flow_handle: racedFlow } = await claim(racedRebind, await declaredBy(raced.fellowId));
+  await decide(C, racedRebind.rebind_id, "approve");
+  await fixtures.armFellowRevocationAfterNextRead(
+    C,
+    raced.fellowId,
+    "FROM fellow_rebinds WHERE flow_handle_hash",
+  );
+  assert.equal((await poll(racedFlow, undefined, 400)).code, "FLOW_INVALID");
+  assert.equal(await fixtures.raceStillArmed(), false, "the revocation came in between");
+  assert.equal(
+    (
+      await env.DB.prepare("SELECT status FROM enrollment_fellows WHERE fellow_id = ?")
+        .bind(raced.fellowId)
+        .first()
+    ).status,
+    "revoked",
+  );
+  assert.equal((await poll(racedFlow)).status, "expired_token");
+  assert.deepEqual((await inventory(raced.fellowId)).credentials, []);
+
   // A revoked Fellow stays out, and so does everyone approved before a panic.
   const ended = await uncollected("rebind-revoked");
   await sponsorCall(C, "POST", "/v1/fellows/lifecycle", "fellow.lifecycle.change", {

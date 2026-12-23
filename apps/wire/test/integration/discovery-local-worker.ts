@@ -694,6 +694,26 @@ export default class DiscoveryLocalWorker extends WorkerEntrypoint<Env> {
     };
   }
 
+  /** The same for a whole Fellow, between a read of its request and the write after it. */
+  armFellowRevocationAfterNextRead(sponsorId: string, fellowId: string, matchSql: string): void {
+    if (matchSql.length === 0) throw new Error("Read scheduling requires an exact SQL marker");
+    raceAfterNextRead = {
+      matchSql,
+      commit: async (db) => {
+        await this.service(db).transitionFellow(
+          { type: "sponsor", sponsorId },
+          {
+            fellow_id: fellowId,
+            status: "revoked",
+            confirm: "change-fellow-lifecycle",
+            step_up_authenticated_at: Math.floor(Date.now() / 1000),
+          },
+          { idempotencyKey: `read-race-${fellowId}` },
+        );
+      },
+    };
+  }
+
   raceStillArmed(): boolean {
     return raceBeforeNextBatch !== null || raceAfterNextRead !== null;
   }
