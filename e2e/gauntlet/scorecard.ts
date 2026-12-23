@@ -50,6 +50,23 @@ export const GAUNTLET_MIN_HARNESS_COUNT = 3;
 export const GAUNTLET_POLICY = `gc-v1/${GAUNTLET_REQUIRED_ATTEMPTS}/${GAUNTLET_PASS_FRACTION}/${GAUNTLET_MIN_HARNESS_COUNT}/${GAUNTLET_MAX_MEDIAN_TOKENS}`;
 export const GAUNTLET_TOKEN_BOUNDARY = "first_promotion";
 
+/** What every row of one staging run carries. A loopback run is a rehearsal, never staging. */
+export function gauntletRunBinding(run: {
+  readonly runId: string;
+  readonly recordedAt: string;
+  readonly revision: string;
+  readonly loopback: boolean;
+}) {
+  return {
+    run_id: run.runId,
+    recorded_at: run.recordedAt,
+    evaluator_revision: run.revision,
+    policy: GAUNTLET_POLICY,
+    token_boundary: GAUNTLET_TOKEN_BOUNDARY,
+    environment: run.loopback ? "rehearsal" : "staging",
+  };
+}
+
 const KNOWN_HARNESSES = new Set(HARNESS_ADAPTERS.map((adapter) => adapter.harness));
 
 /** The median of a set of token counts (the per-attempt budget measure). */

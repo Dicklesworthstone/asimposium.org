@@ -163,7 +163,8 @@ export function runStagingCohort(options: {
     },
   ) => Promise<{
     readonly unavailable?: Awaited<ReturnType<typeof runHarnessAgent>>["unavailable"];
-    readonly tokens?: number | null;
+    /** Claude Code reports an object with the single counts, the others a number. */
+    readonly tokens?: unknown;
     readonly tokenUsage?: Readonly<Record<string, number | boolean | string>> | null;
     readonly firstPromotionTokenUsage?: { readonly totalTokens: number } | null;
   }>;

@@ -4,35 +4,10 @@ import { resolve } from "node:path";
 // @ts-expect-error untyped .mjs module in e2e/gauntlet
 import { computePayloadWaterfall } from "../../e2e/gauntlet/local-product-flow.mjs";
 import { planCohortRoster } from "../../e2e/gauntlet/staging-product-flow.mjs";
-import { evaluateCeremonyTrend, readCeremonyStream } from "../ceremony-trend-check.ts";
+import { evaluateCeremonyTrend } from "../ceremony-trend-check.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "../..");
 const TREND_CLI = resolve(REPO_ROOT, "scripts/ceremony-trend-check.ts");
-
-function makeGeminiAttempt(overrides: Record<string, unknown> = {}) {
-  return {
-    kind: "gauntlet-attempt",
-    attempt_index: 0,
-    harness: "gemini",
-    completed: true,
-    tokens_used: 12_000,
-    whole_session_tokens: 15_000,
-    whole_session_token_usage: { scope: "whole_session", totalTokens: 15_000 },
-    first_promotion_token_usage: {
-      scope: "through_first_promotion",
-      source: "gemini_request_spans",
-      requests: 4,
-      inputTokens: 9_000,
-      outputTokens: 2_000,
-      thoughtsTokenCount: 1_000,
-      cachedContentTokenCount: 4_000,
-      uncachedTokens: 8_000,
-      totalTokens: 12_000,
-    },
-    missing_stages: [],
-    ...overrides,
-  };
-}
 
 describe("G-09: ceremony-trend CLI, Gemini telemetry, waterfall, and bipartite roster planner", () => {
   test("SHOULD-FAIL CONTROL: ceremony-trend-check.ts rejects unknown flags with exit 2 and prints .jsonl usage", () => {
@@ -66,35 +41,7 @@ describe("G-09: ceremony-trend CLI, Gemini telemetry, waterfall, and bipartite r
     expect(over.drift_eprocess?.successes).toBe(1);
   });
 
-  test("readCeremonyStream rejects tampered/unreconciled Gemini telemetry while reconciling valid spans", () => {
-    const valid = makeGeminiAttempt();
-    const tampered = makeGeminiAttempt({
-      first_promotion_token_usage: {
-        ...valid.first_promotion_token_usage,
-        uncachedTokens: 999, // does not reconcile with total - cached
-      },
-    });
-    const wrongSource = makeGeminiAttempt({
-      first_promotion_token_usage: {
-        ...valid.first_promotion_token_usage,
-        source: "unverified_transcript_guess",
-      },
-    });
-    // Single-attempt stream fails cohort completeness on valid (not unaccounted_usage),
-    // while tampered/wrongSource fail specifically with unaccounted_usage.
-    const validRes = readCeremonyStream(JSON.stringify(valid));
-    expect(validRes.status).not.toBe("unaccounted_usage");
-
-    const summary = JSON.stringify({
-      kind: "gauntlet-summary",
-      run_id: "r-gem",
-      recorded_at: "2026-12-17T00:00:00Z",
-    });
-    const tamperedRes = readCeremonyStream(`${JSON.stringify(tampered)}\n${summary}`);
-    expect(tamperedRes.point).toBeNull();
-    const wrongSourceRes = readCeremonyStream(`${JSON.stringify(wrongSource)}\n${summary}`);
-    expect(wrongSourceRes.point).toBeNull();
-  });
+  // Gemini usage that does not add up: e2e/gauntlet/staging-product-flow.test.ts, on a whole cohort.
 
   test("planCohortRoster finds augmenting-path matching where greedy ordering fails and preserves fixed slots", () => {
     // Attempt 0 can take A or B; attempt 1 is fixed to A.

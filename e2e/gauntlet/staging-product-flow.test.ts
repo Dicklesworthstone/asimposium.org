@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { createServer, request as httpRequest } from "node:http";
+import { resolve } from "node:path";
 import { firstClaimMove } from "../../apps/wire/src/mega-commands/ledger-moves.ts";
 import { MOVE_TEMPLATES } from "../../packages/contracts/src/moves.ts";
 import {
@@ -13,6 +14,8 @@ import {
   statementVersionPath,
 } from "../../packages/contracts/src/statements.ts";
 import claimFaceFixture from "../../packages/contracts/test/fixtures/valid/ledger-claim-face.json";
+import { readCeremonyStream } from "../../scripts/ceremony-trend-check.ts";
+import { gauntletRunBinding } from "./scorecard.ts";
 import {
   assessClaimOpportunities,
   fetchAnonymousPublicClaims,
@@ -23,6 +26,8 @@ import {
   startStagingRecordingProxy,
   validateStagingAgentOrigin,
 } from "./staging-product-flow.mjs";
+import type { ClaudePromotionTokenUsage } from "./token-accounting.ts";
+import type { CodexPromotionTokenUsage } from "./token-accounting-codex.ts";
 
 const PROBLEM_ID = "P-STAGING-REHEARSAL";
 const SPONSOR_ID = "usr_staging_rehearsal_sponsor";
@@ -1576,6 +1581,192 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
       }
     }
   });
+
+  // The numbers are made up, for the reader only: no model ran, and nothing here is a cost.
+  const madeUpUsage = (harness: string, tokens: number, geminiMetered: boolean) => {
+    const parts = { scope: "first_promotion", requests: 3, totalTokens: tokens } as const;
+    if (harness === "claude-code")
+      return {
+        ...parts,
+        source: "claude_request_spans",
+        inputTokens: 1_000,
+        cacheCreationInputTokens: 2_000,
+        cacheReadInputTokens: tokens - 3_500,
+        outputTokens: 500,
+        uncachedTokens: 3_500,
+      } satisfies ClaudePromotionTokenUsage;
+    if (harness === "codex")
+      return {
+        ...parts,
+        source: "codex_websocket_intervals",
+        inputTokens: tokens - 500,
+        cachedInputTokens: 4_000,
+        cacheWriteInputTokens: 100,
+        outputTokens: 500,
+        reasoningOutputTokens: 200,
+        uncachedTokens: tokens - 4_000,
+      } satisfies CodexPromotionTokenUsage;
+    return geminiMetered
+      ? {
+          ...parts,
+          source: "gemini_request_spans",
+          inputTokens: tokens - 900,
+          outputTokens: 500,
+          thoughtsTokenCount: 400,
+          cachedContentTokenCount: 4_000,
+          uncachedTokens: tokens - 4_000,
+        }
+      : null;
+  };
+
+  /** The rows of a ten-attempt cohort, written by the producer and bound like a real run. */
+  async function producedRows(options: {
+    promotionTokens: (harness: string, attempt: number) => number | null;
+    geminiMetered?: boolean;
+  }) {
+    const server = await startLoopbackStagingServer();
+    const rows: object[] = [];
+    try {
+      const entries = parseJoinUrlsFile(
+        Array.from({ length: 10 }, (_, i) => server.mint(i).joinUrl).join("\n"),
+        { problemId: PROBLEM_ID, sponsorId: SPONSOR_ID },
+      );
+      // One problem per attempt, as a real cohort needs, each with its first claim open.
+      const apart = entries.map((entry, i) => ({ ...entry, problemId: `${PROBLEM_ID}-${i}` }));
+      rows.push({
+        code: "GAUNTLET_STAGING_CLAIM_OPPORTUNITIES",
+        ...assessClaimOpportunities(
+          apart,
+          new Map(apart.map(({ problemId }) => [problemId, { state: "first", version: 1 }])),
+        ),
+      });
+      let attempt = 0;
+      await runStagingCohort({
+        targetOrigin: server.origin,
+        allowLoopback: true,
+        entries,
+        approveEnrollment: ({ enrollmentId }) => server.approve(enrollmentId),
+        emit: (row) => rows.push(row),
+        harnessAgent: async (harness, joinUrl, options_) => {
+          const tokens = options.promotionTokens(harness, attempt++);
+          await scriptedAgentLoop(joinUrl, PROBLEM_ID);
+          options_.firstPromotionAt();
+          return {
+            tokens: harness === "claude-code" ? { total: 40_000 } : 40_000,
+            tokenUsage: { scope: "whole_session", totalTokens: 40_000 },
+            firstPromotionTokenUsage:
+              tokens === null ? null : madeUpUsage(harness, tokens, options.geminiMetered === true),
+          };
+        },
+      });
+    } finally {
+      await server.close();
+    }
+    return (environment: "staging" | "rehearsal" = "staging", day = 1) =>
+      rows
+        .map((row) =>
+          JSON.stringify({
+            ...row,
+            binding: gauntletRunBinding({
+              runId: `made-up-${day}`,
+              recordedAt: `2026-12-0${day}T00:00:00.000Z`,
+              revision: "a".repeat(40),
+              loopback: environment === "rehearsal",
+            }),
+          }),
+        )
+        .join("\n");
+  }
+
+  const trend = (stream: string) => {
+    const run = Bun.spawnSync(["bun", "scripts/ceremony-trend-check.ts", "--receipts", "-"], {
+      cwd: resolve(import.meta.dir, "../.."),
+      stdin: Buffer.from(stream),
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const report = JSON.parse(run.stdout.toString()) as {
+      status: string;
+      latest_tokens: number | null;
+      observations: { status: string }[];
+    };
+    return [run.exitCode, report.status, report.latest_tokens, report.observations.at(-1)?.status];
+  };
+
+  test("the trend command reads the rows this producer writes, and no altered ones (nh7j)", async () => {
+    const at = (tokens: number, step = 0) =>
+      producedRows({ promotionTokens: (harness) => tokens + (harness === "codex" ? step : 0) });
+    const complete = (await at(22_000))();
+    expect(trend(complete)).toEqual([0, "within-budget", 22_000, "comparable"]);
+    expect(readCeremonyStream(complete)).toMatchObject({
+      observed_attempts: 10,
+      observed_session_tokens: 400_000,
+      failed_attempt_session_tokens: 80_000,
+      missing_session_costs: 0,
+      point: { completed_sessions: 8, total_sessions: 10 },
+    });
+    // Exactly at the limit, and half a token above it: the middle pair is not rounded.
+    expect(trend((await at(25_000))())).toEqual([0, "within-budget", 25_000, "comparable"]);
+    expect(trend((await at(25_000, 1))())).toEqual([1, "over-budget", 25_000.5, "over-budget"]);
+
+    // Two of ten: no completion trend, and the cost of the failed attempts stays visible.
+    const twoOfTen = await producedRows({
+      promotionTokens: (_harness, i) => (i < 2 ? 9_000 : null),
+    });
+    expect(trend(twoOfTen())).toEqual([78, "blocked", null, "insufficient_completions"]);
+    expect(readCeremonyStream(twoOfTen())).toMatchObject({
+      observed_attempts: 10,
+      observed_session_tokens: 400_000,
+      failed_attempt_session_tokens: 320_000,
+      point: null,
+    });
+
+    const lines = complete.split("\n");
+    const swapped = [...lines];
+    swapped.splice(1, 2, ...lines.slice(1, 3).reverse());
+    const rehearsal = await at(22_000);
+    for (const [change, stream, status] of [
+      ["cut off", lines.slice(0, -1).join("\n"), "incomplete"],
+      [
+        "one attempt twice",
+        complete.replace('"attempt_index":1', '"attempt_index":0'),
+        "mismatched_attempt",
+      ],
+      ["another order", swapped.join("\n"), "mismatched_attempt"],
+      [
+        "another median",
+        complete.replace('"median_tokens":22000', '"median_tokens":21000'),
+        "scorecard_mismatch",
+      ],
+      ["two revisions", complete.replace("a".repeat(40), "b".repeat(40)), "mismatched_run"],
+      [
+        "usage of the whole session only",
+        complete.replaceAll('"scope":"first_promotion"', '"scope":"whole_session"'),
+        "unaccounted_usage",
+      ],
+      ["no time", complete.replaceAll('"recorded_at"', '"unknown"'), "unverified_run"],
+      ["a run on this machine", rehearsal("rehearsal"), "unverified_run"],
+    ] as const)
+      expect(trend(stream), change).toEqual([78, "blocked", null, status]);
+  }, 60_000);
+
+  test("a Gemini attempt counts only with usage that adds up (u2oz)", async () => {
+    const metered = await producedRows({ promotionTokens: () => 22_000, geminiMetered: true });
+    expect(readCeremonyStream(metered())).toMatchObject({
+      status: "comparable",
+      point: { completed_sessions: 10 },
+    });
+    for (const [part, changed] of [
+      ['"thoughtsTokenCount":400', '"thoughtsTokenCount":401'],
+      ['"cachedContentTokenCount":4000', '"cachedContentTokenCount":4001'],
+      ['"source":"gemini_request_spans"', '"source":"a guess"'],
+      ['"cachedContentTokenCount":4000,', ""],
+    ] as const) {
+      const altered = metered().replace(part, changed);
+      expect(altered).not.toBe(metered());
+      expect(readCeremonyStream(altered).status, changed).toBe("unaccounted_usage");
+    }
+  }, 60_000);
 
   test("should-fail control 1: canonical production origins are refused fail-closed", () => {
     for (const forbidden of [

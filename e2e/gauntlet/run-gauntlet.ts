@@ -10,7 +10,7 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync, writeSync } from "node:fs";
 import { validateStagingOrigin } from "../playwright/target-surfaces.helpers.ts";
-import { GAUNTLET_POLICY, GAUNTLET_TOKEN_BOUNDARY } from "./scorecard.ts";
+import { gauntletRunBinding } from "./scorecard.ts";
 import { parseSponsorApprovalRoster, StagingApprovalUnavailable } from "./sponsor-approval.ts";
 import {
   parseJoinUrlsFile,
@@ -113,14 +113,12 @@ async function main(): Promise<void> {
           }).stdout?.trim();
           if (!revision || !/^[0-9a-f]{40}$/.test(revision))
             throw new StagingApprovalUnavailable("GAUNTLET_EVALUATOR_REVISION_UNAVAILABLE");
-          binding = {
-            run_id: runId,
-            recorded_at: new Date().toISOString(),
-            evaluator_revision: revision,
-            policy: GAUNTLET_POLICY,
-            token_boundary: GAUNTLET_TOKEN_BOUNDARY,
-            environment: allowLoopback ? "rehearsal" : "staging",
-          };
+          binding = gauntletRunBinding({
+            runId,
+            recordedAt: new Date().toISOString(),
+            revision,
+            loopback: allowLoopback,
+          });
         }
         process.stdout.write(`${JSON.stringify(binding ? { ...record, binding } : record)}\n`);
       },
