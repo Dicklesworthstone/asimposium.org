@@ -823,7 +823,11 @@ test("combined input budget refuses before the model or case store and never tru
       0,
     );
     assert.equal(f.state().events.length, 0);
-    assert.equal(screeningContextUnavailableProblem().status, 503);
+    // Without an error the read did succeed, so no waiting time ends this state.
+    const absent = screeningContextUnavailableProblem();
+    assert.deepEqual([absent.status, absent.headers.get("retry-after")], [503, null]);
+    const failed = screeningContextUnavailableProblem(new Error("Network connection lost."));
+    assert.deepEqual([failed.status, failed.headers.get("retry-after")], [503, "5"]);
   } finally {
     f.sql.close();
   }

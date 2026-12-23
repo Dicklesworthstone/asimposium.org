@@ -2,13 +2,16 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { validatedProblem } from "../http/envelope.ts";
 
 /** The one answer for work on a closed session. */
-export function sessionClosedProblem(problemId: string): Response {
+export function sessionClosedProblem(
+  problemId: string,
+  fixHint = "Open a new session on the same problem; your previous handback is included.",
+): Response {
   return validatedProblem({
     status: 409,
     code: "SESSION_CLOSED",
     title: "The session is closed",
     detail: "A closed session accepts no packs or writes. Its status remains readable.",
-    fixHint: "Open a new session on the same problem; your previous handback is included.",
+    fixHint,
     rule: "A5",
     extensions: {
       schema: "https://a.asimposium.org/schemas/sessions.v1.json",
@@ -34,7 +37,8 @@ export const COMMITTED_RECEIPT_SQL = `SELECT 1 FROM session_write_replays
  * can only abort, and an abort alone reads as a fault of the Worker.
  *
  * Asked only after a failure. It gives nothing when the session is still open, belongs to
- * somebody else, or cannot be read: then the original answer stands. It also gives nothing when
+ * somebody else, or cannot be read: then the original answer stands. A session whose idle time is
+ * over counts as closed, although the next sweep has yet to mark it. It also gives nothing when
  * this key has a stored receipt, because then the write did commit and only its answer was
  * lost: a retry gets the receipt, and "open a new session" would make the agent write twice.
  */
@@ -45,6 +49,9 @@ export async function closedSessionRefusal(
     readonly fellowId: string;
     /** Absent for a write whose own store has already shown that it did not commit. */
     readonly idempotencyKey?: string | null;
+    /** The next step, where opening a session is not enough. */
+    readonly fixHint?: string;
+    readonly now?: number;
   },
 ): Promise<Response | undefined> {
   try {
@@ -52,13 +59,19 @@ export async function closedSessionRefusal(
       .prepare(
         `SELECT problem_id, EXISTS (${COMMITTED_RECEIPT_SQL}) AS committed
            FROM sessions
-          WHERE session_id = ? AND fellow_id = ? AND closed_at IS NOT NULL`,
+          WHERE session_id = ? AND fellow_id = ? AND (closed_at IS NOT NULL OR idle_close_at <= ?)`,
       )
-      .bind(input.fellowId, input.idempotencyKey ?? null, input.sessionId, input.fellowId)
+      .bind(
+        input.fellowId,
+        input.idempotencyKey ?? null,
+        input.sessionId,
+        input.fellowId,
+        new Date(input.now ?? Date.now()).toISOString(),
+      )
       .first<{ problem_id: string; committed: number }>();
     return row === null || row === undefined || row.committed !== 0
       ? undefined
-      : sessionClosedProblem(row.problem_id);
+      : sessionClosedProblem(row.problem_id, input.fixHint);
   } catch {
     return undefined;
   }

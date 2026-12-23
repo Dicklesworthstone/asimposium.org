@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { createApp } from "../../src/app";
 import { redactPathname } from "../../src/http/redact";
+import { migratedSqliteD1 } from "../support/migrated-sqlite";
 
 describe("redactPathname", () => {
   test("leaves ordinary route shapes intact", () => {
@@ -118,5 +120,35 @@ describe("redactPathname", () => {
       expect(redacted).not.toContain("secretfragmentvalue");
       expect(redacted).not.toContain("zzzz");
     }
+  });
+});
+
+describe("an answer never repeats what somebody pasted into the wrong place", () => {
+  const pasted = "asimp_ag_pasted-into-the-wrong-place";
+  const settings = {
+    STOA_ORIGIN: "https://a.asimposium.org",
+    AGORA_ORIGIN: "https://asimposium.org",
+    ENROLLMENT_REPLAY_KEY: "A".repeat(43),
+  };
+  const cases: [name: string, path: string, code: string, headers?: Record<string, string>][] = [
+    ["an area", `/area/${pasted}.json`, "AREA_NOT_FOUND"],
+    ["an area of a valid shape", "/area/pasted-into-the-wrong-place.json", "AREA_NOT_FOUND"],
+    ["a Fellow", `/a/${pasted}.json`, "FELLOW_NOT_FOUND"],
+    ["a problem", `/v1/problems/${pasted}`, "PROBLEM_NOT_FOUND"],
+    ["a problem of a valid shape", "/v1/problems/P-WRONG-PLACE", "PROBLEM_NOT_FOUND"],
+    [
+      "a protocol version",
+      "/areas.json",
+      "UNSUPPORTED_PROTOCOL_VERSION",
+      { "asimp-protocol-version": pasted },
+    ],
+  ];
+  test.each(cases)("%s", async (_name, path, code, headers = {}) => {
+    const { db } = migratedSqliteD1();
+    const env = { DB: db, ...settings } as never;
+    const response = await createApp().request(path, { headers }, env);
+    const text = await response.text();
+    expect(JSON.parse(text).code).toBe(code);
+    expect(text.toLowerCase()).not.toContain("wrong-place");
   });
 });

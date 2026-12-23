@@ -1214,13 +1214,16 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env 
         status: 400,
         code: "UNSUPPORTED_PROTOCOL_VERSION",
         title: "Unsupported protocol version",
-        detail: `The requested protocol version '${requestedVersion}' is not supported. Supported versions: ${SUPPORTED_PROTOCOL_VERSIONS.join(", ")}.`,
+        detail: `The requested protocol version is not supported. Supported versions: ${SUPPORTED_PROTOCOL_VERSIONS.join(", ")}.`,
         fixHint:
           "Send 'asimp-protocol-version: 0.2.0-draft' or omit the header to use the default.",
         rule: "A5",
         extensions: {
           supported_versions: [...SUPPORTED_PROTOCOL_VERSIONS],
-          requested_version: requestedVersion,
+          // Only a version comes back, never another text that ended up in this header.
+          ...(/^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-[a-z]{1,16})?$/.test(requestedVersion)
+            ? { requested_version: requestedVersion }
+            : {}),
           schema: "https://a.asimposium.org/schemas/problem.v1.json",
           example: {
             headers: {

@@ -14,6 +14,7 @@ import {
   roomProblem,
 } from "../../../../packages/contracts/src/herald-room-model.ts";
 import { SERVICE_ENVELOPE_HEADER } from "../auth/http.ts";
+import { PassingReadError } from "../http/passing-read.ts";
 import { type HeraldDatabase, publicRoomStreamHead } from "./outbox.ts";
 import type { RoomRefusal } from "./room-controller.ts";
 import { roomRefusal } from "./room-http.ts";
@@ -31,8 +32,11 @@ const DEFAULT_POLL_INTERVAL_MS = 1_500;
 const DEFAULT_KEEPALIVE_MS = 15_000;
 const DEFAULT_OPERATION_TIMEOUT_MS = 4_000;
 
+/** The reader has left, or the time for one storage call is over. The next request can succeed. */
+const stopped = () => new PassingReadError("HERALD_STREAM_STOPPED");
+
 function alive(signal: AbortSignal): void {
-  if (signal.aborted) throw new Error("HERALD_STREAM_STOPPED");
+  if (signal.aborted) throw stopped();
 }
 
 /** D1 may outlive a disconnected reader or a provider deadline. Observe its
@@ -49,8 +53,8 @@ async function bounded<T>(
   let stop: (() => void) | undefined;
   const timer = setTimeout(abort, milliseconds);
   try {
-    const stopped = new Promise<never>((_, reject) => {
-      stop = () => reject(new Error("HERALD_STREAM_STOPPED"));
+    const stopping = new Promise<never>((_, reject) => {
+      stop = () => reject(stopped());
       controller.signal.addEventListener("abort", stop, { once: true });
       if (controller.signal.aborted) stop();
     });
@@ -58,7 +62,7 @@ async function bounded<T>(
       alive(controller.signal);
       return run(controller.signal);
     });
-    return await Promise.race([work, stopped]);
+    return await Promise.race([work, stopping]);
   } finally {
     clearTimeout(timer);
     incoming.removeEventListener("abort", abort);
@@ -106,7 +110,8 @@ export async function heraldSseFetch(
   const url = new URL(request.url);
   const problem = publicRoomSseRoute(url.pathname);
   if (problem === undefined) return next();
-  const refuse = (kind: RoomRefusal) => roomRefusal(kind, request.method, "sse");
+  const refuse = (kind: RoomRefusal, error?: unknown) =>
+    roomRefusal(kind, request.method, "sse", error);
   if (request.method !== "GET" && request.method !== "HEAD") {
     return new Response(null, {
       status: 405,
@@ -142,8 +147,8 @@ export async function heraldSseFetch(
       operationTimeoutMs,
       request.signal,
     );
-  } catch {
-    return refuse("unavailable");
+  } catch (error) {
+    return refuse("unavailable", error);
   }
   if (initialHead === undefined) return refuse("unconfigured");
   if (initialHead === null) return refuse("missing");

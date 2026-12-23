@@ -39,7 +39,7 @@ import {
   type ServiceEnvelopeClaims,
 } from "./canonical";
 import type { KeyLookupFailure, VerificationKeyring } from "./keyring";
-import { type NonceStore, NonceStoreFullError } from "./nonce";
+import type { NonceStore } from "./nonce";
 
 /** The wire shape: signed claims plus a detached signature. */
 export interface ServiceEnvelope {
@@ -80,7 +80,13 @@ export type ServiceEnvelopePrincipalType = "sponsor" | "operator";
 
 export type EnvelopeVerification =
   | { ok: true; principal: AttributedPrincipal; claims: ServiceEnvelopeClaims }
-  | { ok: false; code: "UNAUTHORIZED"; reason: EnvelopeRefusalReason };
+  | {
+      ok: false;
+      code: "UNAUTHORIZED";
+      reason: EnvelopeRefusalReason;
+      /** Why the replay record could not answer. Decides whether waiting helps; never shown. */
+      cause?: unknown;
+    };
 
 export interface VerifyOptions {
   keyring: VerificationKeyring;
@@ -288,8 +294,7 @@ export async function verifyServiceEnvelope(
     claimed = await options.nonces.claim(claims.nonce, nonceExpiresAt, options.now);
   } catch (error) {
     // Fail closed. A replay window that cannot answer is not a reason to write.
-    if (error instanceof NonceStoreFullError) return refuse("store_unavailable");
-    return refuse("store_unavailable");
+    return { ok: false, code: "UNAUTHORIZED", reason: "store_unavailable", cause: error };
   }
   if (!claimed) return refuse("replayed");
 

@@ -86,7 +86,8 @@ export async function heraldRoomFetch(
 ): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname === "/v1/workshop-room") {
-    const refuse = (kind: RoomRefusal) => roomRefusal(kind, request.method, "workshop");
+    const refuse = (kind: RoomRefusal, error?: unknown) =>
+      roomRefusal(kind, request.method, "workshop", error);
     if (!["GET", "POST", "OPTIONS"].includes(request.method)) return refuse("upgrade");
     const cors =
       request.method === "GET" ? undefined : workshopStreamCors(request, env.AGORA_ORIGIN);
@@ -129,8 +130,8 @@ export async function heraldRoomFetch(
         env.HERALD_ROOMS.idFromName(workshopRoomName(workshop.fellowId, workshop.problemId)),
       ).fetch(request);
       return reply(response);
-    } catch {
-      return reply(refuse("unavailable"));
+    } catch (error) {
+      return reply(refuse("unavailable", error));
     }
   }
   const problem = publicRoomRoute(url.pathname);
@@ -145,8 +146,8 @@ export async function heraldRoomFetch(
     return await env.HERALD_ROOMS.get(env.HERALD_ROOMS.idFromName(roomName(problem))).fetch(
       request,
     );
-  } catch {
-    return roomRefusal("unavailable", request.method);
+  } catch (error) {
+    return roomRefusal("unavailable", request.method, "public", error);
   }
 }
 

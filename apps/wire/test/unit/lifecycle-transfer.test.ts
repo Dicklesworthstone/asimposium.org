@@ -613,6 +613,19 @@ describe("W3.8 Sponsor/Fellow Lifecycle: Transfer, Export, Deletion", () => {
         step_up_authenticated_at: Math.floor(clock.now() / 1_000),
       });
 
+      // An offer whose time is over reads as expired, without a write that could fail.
+      const late = init.expires_at + 1;
+      for (const seen of [
+        (await store.listTransfers(SPONSOR_A, late)).outgoing[0],
+        (await store.listTransfers(SPONSOR_B, late)).incoming[0],
+        await store.getTransfer(init.transfer_id, SPONSOR_B, late),
+      ])
+        expect(seen).toMatchObject({ status: "expired", resolved_at: init.expires_at });
+      expect(await store.getTransfer(init.transfer_id, SPONSOR_B, clock.now())).toMatchObject({
+        status: "pending",
+        resolved_at: null,
+      });
+
       // Accept transfer on D1
       const accept = await service.acceptSponsorFellowTransfer(sponsorBPrincipal, {
         transfer_id: init.transfer_id,

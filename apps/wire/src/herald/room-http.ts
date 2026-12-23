@@ -3,6 +3,7 @@ import {
   HERALD_WORKSHOP_ROOM_SCHEMA_ID,
 } from "../../../../packages/contracts/src/herald-room-model.ts";
 import { validatedProblem } from "../http/envelope.ts";
+import { storageRetryAfter } from "../http/storage-failure.ts";
 import type { RoomRefusal } from "./room-controller.ts";
 
 /** Teaching refusals never reflect a bearer, request URI, origin, or driver error. */
@@ -10,12 +11,16 @@ export function roomRefusal(
   kind: RoomRefusal,
   method: string,
   room: "public" | "sse" | "workshop" = "public",
+  /** Why the room is "unavailable". Decides whether waiting helps; never shown. */
+  error?: unknown,
 ): Response {
   // Only the contract refusals (missing problem, bad query) teach with a rule,
   // schema and example. Credential, upgrade, capacity and availability refusals
   // use opaque codes, which ADR-18 keeps to the base fields.
   const teaches = kind === "missing" || kind === "query";
   const workshop = room === "workshop";
+  const wait = kind === "unavailable" ? storageRetryAfter(error) : undefined;
+  const lasting = kind === "unavailable" && wait === undefined;
   const example = workshop
     ? "/v1/workshop-room?fellow=F-DEMO&problem=P-DEMO"
     : room === "sse"
@@ -28,7 +33,7 @@ export function roomRefusal(
         query: "Supply one fellow and one problem parameter. No other query fields are accepted.",
         upgrade: "Use a WebSocket upgrade on GET or a streaming POST from Agora.",
         capacity: "The workshop room connection allowance is full.",
-        unavailable: "Workshop notifications are temporarily unavailable.",
+        unavailable: "Workshop notifications are unavailable.",
         unconfigured: "Workshop notifications are not set up on this deployment.",
       }
     : {
@@ -38,8 +43,7 @@ export function roomRefusal(
           "Use at most one nonnegative decimal since cursor. No other query fields are accepted.",
         upgrade: "This route accepts a WebSocket upgrade on GET only.",
         capacity: "The room connection allowance is full.",
-        unavailable:
-          "Room delivery is temporarily unavailable. Event-tail recovery remains available.",
+        unavailable: "Room delivery is unavailable. Event-tail recovery remains available.",
         unconfigured:
           "Room delivery is not set up on this deployment. Event-tail recovery remains available.",
       };
@@ -55,7 +59,9 @@ export function roomRefusal(
               ? 426
               : kind === "capacity"
                 ? 429
-                : 503,
+                : lasting
+                  ? 500
+                  : 503,
     code:
       kind === "missing"
         ? "PROBLEM_NOT_FOUND"
@@ -89,7 +95,7 @@ export function roomRefusal(
     waitsForPerson: kind === "unconfigured",
     headers: {
       "cache-control": "private, no-store",
-      ...(kind === "unconfigured" ? {} : { "retry-after": "5" }),
+      ...(kind === "unconfigured" || lasting ? {} : { "retry-after": String(wait ?? 5) }),
       "referrer-policy": "no-referrer",
       ...(kind === "upgrade" ? { upgrade: "websocket" } : {}),
     },

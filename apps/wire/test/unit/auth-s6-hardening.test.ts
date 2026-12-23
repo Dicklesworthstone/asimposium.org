@@ -400,13 +400,25 @@ describe("safe RFC 7807 auth refusal faces", () => {
   });
 
   test("replay-store outage and credential-class confusion map to precise safe RFC 7807 classes", async () => {
-    const unavailable = envelopeRefusalProblem("store_unavailable");
+    // Waiting helps only when the record can answer again by itself.
+    for (const [message, status, wait] of [
+      ["D1_ERROR: Network connection lost.", 503, "5"],
+      ["D1_ERROR: D1 DB is overloaded. Requests queued for too long.", 503, "30"],
+      ["D1_ERROR: no such table: service_envelope_nonces: SQLITE_ERROR", 500, null],
+    ] as const) {
+      const unavailable = envelopeRefusalProblem("store_unavailable", new Error(message));
+      expect(unavailable.headers.get("content-type")).toBe(
+        "application/problem+json; charset=utf-8",
+      );
+      expect([message, unavailable.status]).toEqual([message, status]);
+      expect(unavailable.headers.get("retry-after")).toBe(wait);
+      const text = await unavailable.text();
+      expect(ProblemDocumentSchema.parse(JSON.parse(text)).code).toBe(
+        "AUTH_REPLAY_STORE_UNAVAILABLE",
+      );
+      expect(text).not.toContain("D1");
+    }
     const wrongPrincipal = wrongPrincipalProblem();
-    expect(unavailable.headers.get("content-type")).toBe("application/problem+json; charset=utf-8");
-    expect(unavailable.status).toBe(503);
-    expect(ProblemDocumentSchema.parse(await unavailable.json())).toMatchObject({
-      code: "AUTH_REPLAY_STORE_UNAVAILABLE",
-    });
     expect(wrongPrincipal.status).toBe(403);
     expect(ProblemDocumentSchema.parse(await wrongPrincipal.json())).toMatchObject({
       code: "WRONG_PRINCIPAL",

@@ -168,7 +168,8 @@ describe("private workshop streamed-fetch fallback", () => {
       headers: { "content-type": "application/json" },
       body: unread,
     });
-    expect((await f.streams.fetch(slow, scope)).status).toBe(503);
+    const late = await f.streams.fetch(slow, scope);
+    expect([late.status, late.headers.get("retry-after")]).toEqual([503, "5"]);
     expect(cancelled).toBe(true);
     expect(f.streams.count()).toBe(0);
   }, 1_500); // The 2 s stream lifetime must not mask a missing operation timeout.

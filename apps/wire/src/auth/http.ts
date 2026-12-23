@@ -301,7 +301,10 @@ export async function authenticateServiceEnvelopeRequest(
     expectedPrincipalType: options.expectedPrincipalType,
   });
   if (!verification.ok) {
-    return { ok: false, response: envelopeRefusalProblem(verification.reason) };
+    return {
+      ok: false,
+      response: envelopeRefusalProblem(verification.reason, verification.cause),
+    };
   }
 
   return { ok: true, verification, rawBody };

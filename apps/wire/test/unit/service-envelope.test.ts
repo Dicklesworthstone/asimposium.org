@@ -561,6 +561,14 @@ describe("verification — replay", () => {
     const full = new MemoryNonceStore(0);
     const result = await h.verify(await signedEnvelope(h), { nonces: full });
     expect(result).toMatchObject({ ok: false, reason: "store_unavailable" });
+    // The answer needs the reason: some causes pass by themselves and others do not.
+    const lost = new Error("D1_ERROR: Network connection lost.");
+    const broken = { claim: () => Promise.reject(lost) };
+    expect(await h.verify(await signedEnvelope(h), { nonces: broken })).toMatchObject({
+      ok: false,
+      reason: "store_unavailable",
+      cause: lost,
+    });
   });
 
   test("expired entries are evicted rather than accumulated", async () => {

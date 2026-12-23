@@ -935,5 +935,17 @@ describe("W6.3 Inbox, follows, notices, and impact echoes", () => {
     expect(notFoundRes.status).toBe(404);
     const notFoundErr = (await notFoundRes.json()) as { code: string };
     expect(notFoundErr.code).toBe("PROBLEM_NOT_FOUND");
+
+    // An address that is no problem id is refused without repeating it.
+    const misplaced = await app.fetch(
+      new Request("https://a.asimposium.org/v1/p/asimp_ag_wrong-place/follow", {
+        headers: { authorization: `Bearer ${fellow.token}` },
+      }),
+      env,
+    );
+    expect(misplaced.status).toBe(404);
+    const misplacedText = await misplaced.text();
+    expect(JSON.parse(misplacedText).code).toBe("PROBLEM_NOT_FOUND");
+    expect(misplacedText).not.toContain("wrong-place");
   });
 });

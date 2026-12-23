@@ -473,6 +473,31 @@ export async function handleArtifactHttp(
     : response;
 }
 
+/**
+ * Why work on an upload was refused, when the session that the upload belongs to has closed. The
+ * request names only the upload. Its owner is checked again first, so a token that has just lost
+ * its access keeps the plain refusal.
+ */
+async function uploadSessionClosed(
+  db: D1Database,
+  credential: FellowCredentialBinding,
+  uploadId: string,
+  now: number,
+): Promise<Response | undefined> {
+  try {
+    const upload = await readArtifactManifest(db, credential, uploadId, now);
+    if (upload.state !== "presigned" || now >= upload.expires_at) return undefined;
+    return await closedSessionRefusal(db, {
+      sessionId: upload.authorization_session_id,
+      fellowId: credential.fellowId,
+      now,
+      fixHint: `Open a new session on the same problem. Then send its session_id, with expected_generation from GET /v1/artifacts/${uploadId}, to POST /v1/artifacts/${uploadId}/resume and repeat this request. Stored parts and the deadline stay as they are.`,
+    });
+  } catch {
+    return undefined;
+  }
+}
+
 async function handleArtifactHttpRequest(
   request: Request,
   options: ArtifactHttpOptions,
@@ -482,6 +507,8 @@ async function handleArtifactHttpRequest(
   if (!route) return undefined;
   /** The session that the request itself names, once it is known. */
   let named: { readonly sessionId: string; readonly fellowId: string } | undefined;
+  /** The Fellow at work on an upload that the request names instead of a session. */
+  let worker: FellowCredentialBinding | undefined;
   try {
     if (url.search !== "" && route.operation !== "inventory")
       return contract(
@@ -498,6 +525,7 @@ async function handleArtifactHttpRequest(
     const credential = await options.authenticate(match[1]);
     if (!credential || credential.credentialProfile !== "bearer") return denied();
     const clock = options.clock ?? Date.now;
+    if (["part", "complete", "renew", "resumable"].includes(route.operation)) worker = credential;
     if (route.operation === "inventory") {
       const fields = Object.fromEntries(url.searchParams);
       const query = ArtifactInventoryQuerySchema.safeParse(fields);
@@ -755,11 +783,13 @@ async function handleArtifactHttpRequest(
   } catch (error) {
     if (error instanceof CredentialLookupError) return credentialLookupProblem(error, request);
     if (
-      named !== undefined &&
       error instanceof ArtifactUploadError &&
       (error.code === "NOT_ALLOWED" || error.code === "NOT_FOUND")
     ) {
-      const closed = await closedSessionRefusal(options.db, named);
+      const now = (options.clock ?? Date.now)();
+      const closed = named
+        ? await closedSessionRefusal(options.db, { ...named, now })
+        : worker && (await uploadSessionClosed(options.db, worker, route.id!, now));
       if (closed) return closed;
     }
     return failure(error, request.method);

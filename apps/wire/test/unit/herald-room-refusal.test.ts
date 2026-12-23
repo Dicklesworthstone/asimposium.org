@@ -3,11 +3,16 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { ProblemDocumentSchema } from "@asimposium/contracts";
 import {
+  HERALD_ROOM_PROTOCOL,
   HERALD_ROOM_SCHEMA_ID,
   HERALD_WORKSHOP_ROOM_SCHEMA_ID,
 } from "../../../../packages/contracts/src/herald-room-model.ts";
 import { createApp } from "../../src/app.ts";
-import type { RoomRefusal } from "../../src/herald/room-controller.ts";
+import {
+  HeraldRoomController,
+  type HeraldRoomDependencies,
+  type RoomRefusal,
+} from "../../src/herald/room-controller.ts";
 import { roomRefusal } from "../../src/herald/room-http.ts";
 import { HERALD_ROOM_SCHEMA_OBJECTS } from "../../src/herald/runtime.ts";
 
@@ -50,14 +55,77 @@ describe("Herald room refusals are valid canonical problem documents", () => {
   });
   test("a room that is not set up is 503 without a waiting time, unlike one that failed", async () => {
     for (const room of ["public", "sse", "workshop"] as const) {
-      const failed = roomRefusal("unavailable", "GET", room);
+      for (const [error, status, wait] of [
+        [new Error("D1_ERROR: Network connection lost."), 503, "5"],
+        [Object.assign(new Error("The room moved."), { retryable: true }), 503, "5"],
+        [Object.assign(new Error("Too many requests."), { overloaded: true }), 503, "30"],
+        [new Error("D1_ERROR: no such column: public_seq: SQLITE_ERROR"), 500, null],
+      ] as const) {
+        const failed = roomRefusal("unavailable", "GET", room, error);
+        expect([room, failed.status, failed.headers.get("retry-after")]).toEqual([
+          room,
+          status,
+          wait,
+        ]);
+        expect(await failed.text()).not.toContain(error.message);
+      }
       const absent = roomRefusal("unconfigured", "GET", room);
-      expect([failed.status, failed.headers.get("retry-after")]).toEqual([503, "5"]);
       expect([absent.status, absent.headers.get("retry-after")]).toEqual([503, null]);
       expect(ProblemDocumentSchema.parse(await absent.json())).toMatchObject({
         code: "ROOM_UNAVAILABLE",
         detail: expect.stringContaining("not set up on this deployment"),
       });
+    }
+  });
+  test("a room whose read fails says whether waiting helps", async () => {
+    const lost = async () => Promise.reject(new Error("D1_ERROR: Network connection lost."));
+    const crowded = async () =>
+      Promise.reject(Object.assign(new Error("Too many requests."), { overloaded: true }));
+    const broken = async () => Promise.reject(new Error("D1_ERROR: no such table: problems"));
+    const silent = () => new Promise<never>(() => {});
+    for (const [read, status, wait] of [
+      [lost, 503, "5"],
+      [crowded, 503, "30"],
+      [silent, 503, "5"],
+      [broken, 500, null],
+    ] as const) {
+      const room = new HeraldRoomController({
+        db: { prepare: () => ({ bind: () => ({ all: read }) }) },
+        port: {
+          owns: () => true,
+          ownsWorkshop: () => true,
+          sockets: () => [],
+          consumeTicketNonce: async () => true,
+        },
+        authenticate: async () => undefined,
+        validToken: () => false,
+        verifyWorkshopTicket: async () => ({
+          sponsorId: "usr_a",
+          fellowId: "F-DEMO",
+          problemId: "P-DEMO",
+          nonce: "n",
+          expMs: Date.now() + 1_000,
+        }),
+        workshopHead: read,
+        refuse: roomRefusal,
+        operationTimeoutMs: 200,
+      } as unknown as HeraldRoomDependencies);
+      const viewer = await room.fetch(
+        new Request("https://a.asimposium.org/p/P-DEMO/room?since=0", {
+          headers: { upgrade: "websocket", "sec-websocket-protocol": HERALD_ROOM_PROTOCOL },
+        }),
+      );
+      const stream = await room.fetch(
+        new Request("https://a.asimposium.org/v1/workshop-room?fellow=F-DEMO&problem=P-DEMO", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ auth: `${"t".repeat(32)}.${"s".repeat(86)}` }),
+        }),
+      );
+      for (const answer of [viewer, stream]) {
+        expect([answer.status, answer.headers.get("retry-after")]).toEqual([status, wait]);
+        expect(await answer.json()).toMatchObject({ code: "ROOM_UNAVAILABLE" });
+      }
     }
   });
   test("the upgrade refusal advertises websocket", () => {

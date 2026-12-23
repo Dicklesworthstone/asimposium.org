@@ -332,7 +332,7 @@ export const EXPECTED_REFUSAL = {
   /** The wrong credential class for the host/route pair. */
   wrongPrincipal: { status: 403, code: "WRONG_PRINCIPAL" },
   /** A valid envelope reached a real D1 binding before its nonce migration exists. */
-  replayStoreUnavailable: { status: 503, code: "AUTH_REPLAY_STORE_UNAVAILABLE" },
+  replayStoreUnavailable: { status: 500, code: "AUTH_REPLAY_STORE_UNAVAILABLE" },
 } as const;
 
 /**

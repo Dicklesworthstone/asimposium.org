@@ -7,16 +7,19 @@
  * classes: unauthorized, wrong credential class, and replay-store outage.
  */
 import { validatedProblem as problem } from "../http/envelope";
+import { readFailure } from "../http/storage-failure";
 import type { EnvelopeRefusalReason } from "./envelope";
 
-export function envelopeRefusalProblem(reason: EnvelopeRefusalReason): Response {
+export function envelopeRefusalProblem(reason: EnvelopeRefusalReason, cause?: unknown): Response {
   if (reason === "store_unavailable") {
     return problem({
-      status: 503,
       code: "AUTH_REPLAY_STORE_UNAVAILABLE",
       title: "Authorization replay defense is unavailable",
       detail: "The request was not accepted because authorization replay defense is unavailable.",
-      fixHint: "Retry the request. If the condition persists, contact the sponsor.",
+      ...readFailure(
+        cause,
+        "Wait, then sign and send the request again. If the condition persists, contact the sponsor.",
+      ),
     });
   }
 

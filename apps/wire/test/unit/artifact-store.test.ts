@@ -3087,6 +3087,129 @@ test("resumption preserves an interrupted part intent while recording its replac
   });
 });
 
+/** Every write that names only its upload. The first two need one that is not yet sent in parts,
+ * and in this order; the other two need one that is. */
+const UPLOAD_WRITES = ["renew", "resumable", "part", "complete"] as const;
+
+async function uploadAtWork(f: Awaited<ReturnType<typeof fixture>>) {
+  // The refusal asks this table whether the write has a stored answer. Uploads keep none there.
+  f.sql.exec(`CREATE TABLE session_write_replays
+    (principal_scope TEXT, scope TEXT, idempotency_key TEXT, claim_token TEXT)`);
+  const fresh = await f.create("fresh");
+  const created = await f.create();
+  await startArtifactResumable(f.db, f.bucket, actor, created.upload_id, f.clock);
+  const pathOf = (write: (typeof UPLOAD_WRITES)[number]) =>
+    `/v1/artifacts/${(write === "renew" || write === "resumable" ? fresh : created).upload_id}`;
+  const send = async (
+    write: (typeof UPLOAD_WRITES)[number],
+    h = http(f),
+    path = pathOf(write),
+  ): Promise<{ status: number; body: Record<string, unknown> }> => {
+    const part = write === "part";
+    const response = await h.raw(
+      new Request(`https://a.asimposium.org${path}/${part ? "parts/1" : write}`, {
+        method: part ? "PUT" : "POST",
+        headers: {
+          authorization: "Bearer valid-test-token",
+          "content-type": part ? "application/octet-stream" : "application/json",
+          "idempotency-key": `at-work-${write}`,
+        },
+        body: part ? bytes.slice() : "{}",
+      }),
+    );
+    return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+  };
+  const close = () =>
+    f.sql
+      .query("UPDATE sessions SET closed_at = ? WHERE session_id = ?")
+      .run(iso(), f.declaration.sessionId);
+  return { pathOf, created, send, close };
+}
+
+test("work on an upload says that its session is over, and the stated step continues it", async () => {
+  await withArtifactFixture(async (f) => {
+    const { pathOf, send, close } = await uploadAtWork(f);
+    const over = async () => {
+      for (const write of UPLOAD_WRITES) {
+        const { status, body } = await send(write);
+        assert.deepEqual([write, status, body.code], [write, 409, "SESSION_CLOSED"]);
+        assert.ok(String(body.fix_hint).includes(`${pathOf(write)}/resume`), write);
+      }
+      assert.equal(f.writes.length, 0);
+    };
+    // The next sweep has yet to mark a session whose idle time is over.
+    f.sql.exec(`UPDATE sessions SET idle_close_at = '${iso()}' WHERE fellow_id = 'fellow-a'`);
+    await over();
+    f.sql.exec(`UPDATE sessions SET idle_close_at = '${iso(43200000)}'`);
+    close();
+    await over();
+
+    const { who, session } = replacementUploadActor(f);
+    const h = http(f, "valid-test-token", who);
+    for (const at of [pathOf("resumable"), pathOf("part")]) {
+      const status = (await (await h.call(at)).json()) as Record<string, any>;
+      const { expected_generation } = status.recovery;
+      const resume = { session_id: session, expected_generation };
+      const key = { "idempotency-key": `resume-${at.slice(-8)}` };
+      assert.equal((await h.call(`${at}/resume`, "POST", resume, key)).status, 200);
+    }
+    for (const write of UPLOAD_WRITES) assert.equal((await send(write, h)).status, 200, write);
+  });
+});
+
+test("a closed session is no answer for a lost token, a foreign upload or one whose time is over", async () => {
+  await withArtifactFixture(async (f) => {
+    const { created, send } = await uploadAtWork(f);
+    const foreign = await f.create(
+      "other",
+      { ...f.declaration, sessionId: `S-${"B".repeat(26)}` },
+      other,
+    );
+    f.sql.exec(`UPDATE sessions SET closed_at = '${iso()}'`);
+    const refused = async (path?: string) => {
+      const answers = [];
+      for (const write of UPLOAD_WRITES) answers.push(await send(write, http(f), path));
+      return answers;
+    };
+    const absent = await refused(`/v1/artifacts/AU-${"e".repeat(32)}`);
+    assert.deepEqual([...new Set(absent.map(({ status }) => status))], [401]);
+    assert.deepEqual(await refused(`/v1/artifacts/${foreign.upload_id}`), absent);
+
+    f.sql.exec(`UPDATE fellow_tokens SET revoked_at = ${NOW} WHERE credential_id = 'token-a'`);
+    assert.deepEqual(await refused(), absent);
+    f.sql.exec("UPDATE fellow_tokens SET revoked_at = NULL");
+
+    f.now(created.expires_at);
+    for (const { body } of await refused()) assert.notEqual(body.code, "SESSION_CLOSED");
+  });
+});
+
+test("a session that closes during work on its upload never makes the token look invalid", async () => {
+  for (const write of UPLOAD_WRITES) {
+    const seen = new Set<string>();
+    for (let step = 1, reached = true; reached; step += 1)
+      await withArtifactFixture(async (f) => {
+        const { created, send, close } = await uploadAtWork(f);
+        if (write === "complete")
+          await putArtifactPart(f.db, f.bucket, actor, created.upload_id, 1, bytes, f.clock);
+        let calls = 0;
+        const h = http(f);
+        const once = () => {
+          calls += 1;
+          if (calls === step) close();
+        };
+        f.before(() => f.batching() || once());
+        f.beforeBatch(once);
+        const { status, body } = await send(write, h);
+        f.before(undefined);
+        f.beforeBatch(undefined);
+        reached = calls >= step;
+        seen.add(`${status} ${body.code ?? "done"}`);
+      });
+    assert.deepEqual([write, ...[...seen].sort()], [write, "200 done", "409 SESSION_CLOSED"]);
+  }
+});
+
 test("resumption refuses an active lease and stale work cannot acquire a lease after generation changes", async () => {
   await withArtifactFixture(async (f) => {
     const created = await f.create();

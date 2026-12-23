@@ -733,6 +733,20 @@ function lifecycleLeaseRetryDelay(eventId: string, attempt: number): number {
  * key therefore succeeds with a positive count, not necessarily one. SQL
  * changes() guards stay exact: SQLite excludes trigger writes from that value.
  */
+/** An offer whose time is over has expired, whether or not a later write has marked it. */
+function transferStateAt(
+  row: {
+    readonly status: TransferStatus;
+    readonly expires_at: number;
+    readonly resolved_at: number | null;
+  },
+  now: number,
+): Pick<SponsorFellowTransferSummary, "status" | "resolved_at"> {
+  return row.status === "pending" && row.expires_at <= now
+    ? { status: "expired", resolved_at: row.expires_at }
+    : { status: row.status, resolved_at: row.resolved_at };
+}
+
 export class D1EnrollmentStore implements EnrollmentStore {
   readonly #db: D1Database;
   readonly #notifications: NotificationConfig | undefined;
@@ -3922,35 +3936,26 @@ export class D1EnrollmentStore implements EnrollmentStore {
       }
       await sql(
         this.#db,
-        `UPDATE sponsor_fellow_transfers SET status = 'expired', resolved_at = ? WHERE transfer_id = ?`,
-        attempt.now,
+        `UPDATE sponsor_fellow_transfers SET status = 'expired', resolved_at = expires_at WHERE transfer_id = ?`,
         existingPending.transfer_id,
       ).run();
     }
 
-    let openProblemMemberships: string[] = [];
-    try {
-      const memberships = await sql(
-        this.#db,
-        `SELECT problem_id FROM problem_memberships WHERE fellow_id = ? ORDER BY problem_id ASC`,
-        attempt.fellowId,
-      ).all<{ problem_id: string }>();
-      openProblemMemberships = checkedEnrollmentRows(memberships).map((r) => r.problem_id);
-    } catch {
-      openProblemMemberships = [];
-    }
-
-    let directiveCount = 0;
-    try {
-      const dirRow = await sql(
+    // The manifest is kept and both sponsors decide by it. A failed read must stop the offer.
+    const memberships = await sql(
+      this.#db,
+      `SELECT problem_id FROM problem_memberships WHERE fellow_id = ? ORDER BY problem_id ASC`,
+      attempt.fellowId,
+    ).all<{ problem_id: string }>();
+    const openProblemMemberships = checkedEnrollmentRows(memberships).map((r) => r.problem_id);
+    const directiveCount = (
+      await sql(
         this.#db,
         `SELECT COUNT(*) as count FROM sponsor_directives WHERE fellow_id = ?`,
         attempt.fellowId,
-      ).first<{ count: number }>();
-      directiveCount = dirRow?.count ?? 0;
-    } catch {
-      directiveCount = 0;
-    }
+      ).first<{ count: number }>()
+    )?.count;
+    if (directiveCount === undefined) throw new EnrollmentPersistenceError();
 
     const directiveAttestation: DirectiveAttestation =
       attempt.directiveAttestation ?? (directiveCount === 0 ? "no_directives" : "unresolved");
@@ -4027,21 +4032,6 @@ export class D1EnrollmentStore implements EnrollmentStore {
   }
 
   async listTransfers(sponsorId: string, now: number): Promise<SponsorFellowTransferListResponse> {
-    try {
-      await sql(
-        this.#db,
-        `UPDATE sponsor_fellow_transfers
-            SET status = 'expired', resolved_at = ?
-          WHERE status = 'pending' AND expires_at <= ? AND (source_sponsor_id = ? OR target_sponsor_id = ?)`,
-        now,
-        now,
-        sponsorId,
-        sponsorId,
-      ).run();
-    } catch {
-      // Non-fatal
-    }
-
     const incomingRows = await sql(
       this.#db,
       `SELECT transfer_id, fellow_id, source_sponsor_id, target_sponsor_id, status,
@@ -4092,10 +4082,9 @@ export class D1EnrollmentStore implements EnrollmentStore {
       fellow_id: r.fellow_id,
       source_sponsor_id: r.source_sponsor_id,
       target_sponsor_id: r.target_sponsor_id,
-      status: r.status,
       created_at: r.created_at,
       expires_at: r.expires_at,
-      resolved_at: r.resolved_at,
+      ...transferStateAt(r, now),
       manifest: JSON.parse(r.transfer_manifest_json),
     });
 
@@ -4135,28 +4124,14 @@ export class D1EnrollmentStore implements EnrollmentStore {
       throw new EnrollmentError("TRANSFER_UNAUTHORIZED");
     }
 
-    let status = row.status;
-    let resolvedAt = row.resolved_at;
-    if (status === "pending" && row.expires_at <= now) {
-      status = "expired";
-      resolvedAt = now;
-      await sql(
-        this.#db,
-        `UPDATE sponsor_fellow_transfers SET status = 'expired', resolved_at = ? WHERE transfer_id = ?`,
-        now,
-        transferId,
-      ).run();
-    }
-
     return {
       transfer_id: row.transfer_id,
       fellow_id: row.fellow_id,
       source_sponsor_id: row.source_sponsor_id,
       target_sponsor_id: row.target_sponsor_id,
-      status,
       created_at: row.created_at,
       expires_at: row.expires_at,
-      resolved_at: resolvedAt,
+      ...transferStateAt(row, now),
       manifest: JSON.parse(row.transfer_manifest_json),
     };
   }
@@ -4189,8 +4164,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
     if (row.status === "pending" && row.expires_at <= attempt.now) {
       await sql(
         this.#db,
-        `UPDATE sponsor_fellow_transfers SET status = 'expired', resolved_at = ? WHERE transfer_id = ?`,
-        attempt.now,
+        `UPDATE sponsor_fellow_transfers SET status = 'expired', resolved_at = expires_at WHERE transfer_id = ?`,
         attempt.transferId,
       ).run();
       throw new EnrollmentError("TRANSFER_EXPIRED");
@@ -4399,8 +4373,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
     if (row.status === "pending" && row.expires_at <= attempt.now) {
       await sql(
         this.#db,
-        `UPDATE sponsor_fellow_transfers SET status = 'expired', resolved_at = ? WHERE transfer_id = ?`,
-        attempt.now,
+        `UPDATE sponsor_fellow_transfers SET status = 'expired', resolved_at = expires_at WHERE transfer_id = ?`,
         attempt.transferId,
       ).run();
       throw new EnrollmentError("TRANSFER_EXPIRED");
@@ -4479,8 +4452,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
     if (row.status === "pending" && row.expires_at <= attempt.now) {
       await sql(
         this.#db,
-        `UPDATE sponsor_fellow_transfers SET status = 'expired', resolved_at = ? WHERE transfer_id = ?`,
-        attempt.now,
+        `UPDATE sponsor_fellow_transfers SET status = 'expired', resolved_at = expires_at WHERE transfer_id = ?`,
         attempt.transferId,
       ).run();
       throw new EnrollmentError("TRANSFER_EXPIRED");

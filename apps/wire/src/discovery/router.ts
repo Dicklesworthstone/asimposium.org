@@ -120,13 +120,12 @@ export function createDiscoveryRoutes(): Hono<{ Bindings: Env }> {
     forceFace?: FaceType,
   ) {
     const parsedSlug = AreaSlugSchema.safeParse(rawSlug);
-    const displaySlug = rawSlug.length > 120 ? `${rawSlug.slice(0, 120)}…` : rawSlug;
     if (!parsedSlug.success) {
       return problemDocument({
         status: 404,
         code: "AREA_NOT_FOUND",
         title: "Area not found",
-        detail: `No scientific area with slug '${displaySlug}' exists.`,
+        detail: "No scientific area with this slug exists.",
         fixHint: "Check the taxonomy at GET /areas.json.",
         rule: "A5",
         extensions: {
@@ -142,7 +141,7 @@ export function createDiscoveryRoutes(): Hono<{ Bindings: Env }> {
         status: 404,
         code: "AREA_NOT_FOUND",
         title: "Area not found",
-        detail: `No scientific area with slug '${displaySlug}' exists.`,
+        detail: "No scientific area with this slug exists.",
         fixHint: "Check the taxonomy at GET /areas.json.",
         rule: "A5",
         extensions: {
@@ -278,12 +277,11 @@ export function createDiscoveryRoutes(): Hono<{ Bindings: Env }> {
     }
     const data = await loadFellowCard(c.env.DB, idOrName, query.data);
     if (!data) {
-      const displayId = idOrName.length > 120 ? `${idOrName.slice(0, 120)}…` : idOrName;
       return problemDocument({
         status: 404,
         code: "FELLOW_NOT_FOUND",
         title: "Fellow not found",
-        detail: `No registered Fellow with identifier '${displayId}' exists.`,
+        detail: "No registered Fellow with this name or id exists.",
         fixHint: "Check the Fellow name or ID against GET /search?kind=fellow.",
         rule: "A5",
         extensions: {

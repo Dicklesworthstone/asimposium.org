@@ -7,6 +7,7 @@ import {
   roomId,
   roomProblem,
 } from "../../../../packages/contracts/src/herald-room-model.ts";
+import { PassingReadError } from "../http/passing-read.ts";
 import { type HeraldDatabase, publicRoomHead } from "./outbox.ts";
 import {
   anyPublicRoomAttachment,
@@ -56,7 +57,8 @@ export interface HeraldRoomDependencies {
     fellowId: string,
     problemId: string,
   ): Promise<{ readonly cursor: number } | null>;
-  refuse(kind: RoomRefusal, method: string, room?: "workshop"): Response;
+  /** `error` is why the room is "unavailable": it decides whether waiting helps. */
+  refuse(kind: RoomRefusal, method: string, room?: "workshop", error?: unknown): Response;
   now?: () => number;
   operationTimeoutMs?: number;
 }
@@ -138,7 +140,7 @@ function publicViewerBucketKey(request: Request): string {
   return "ip:anonymous";
 }
 function cancelled(): Error {
-  return new Error("HERALD_OPERATION_UNAVAILABLE");
+  return new PassingReadError("HERALD_OPERATION_UNAVAILABLE");
 }
 function alive(signal: AbortSignal): void {
   if (signal.aborted) throw cancelled();
@@ -252,8 +254,8 @@ export class HeraldRoomController {
     const nudge = nudgeRoute(url.pathname);
     const workshop = url.pathname === "/v1/workshop-room" ? workshopRoomRoute(url) : undefined;
     const workshopNudge = workshopNudgeRoute(url.pathname);
-    const refuseWorkshop = (kind: RoomRefusal) =>
-      this.deps.refuse(kind, request.method, "workshop");
+    const refuseWorkshop = (kind: RoomRefusal, error?: unknown) =>
+      this.deps.refuse(kind, request.method, "workshop", error);
     try {
       if (url.pathname === "/v1/workshop-room") {
         if (request.method !== "GET" && request.method !== "POST") return refuseWorkshop("upgrade");
@@ -433,10 +435,10 @@ export class HeraldRoomController {
         this.deps.operationTimeoutMs ?? 4_000,
         request.signal,
       );
-    } catch {
+    } catch (error) {
       return workshop || workshopNudge
-        ? refuseWorkshop("unavailable")
-        : this.deps.refuse("unavailable", request.method);
+        ? refuseWorkshop("unavailable", error)
+        : this.deps.refuse("unavailable", request.method, undefined, error);
     }
   }
 

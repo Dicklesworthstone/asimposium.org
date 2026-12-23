@@ -430,6 +430,7 @@ describe("Fable §11 Herald human public rooms, SSE fallback, and Ed25519 worksh
           { operationTimeoutMs: 20 },
         );
         expect(response.status).toBe(503);
+        expect(response.headers.get("retry-after")).toBe("5");
         expect(await response.text()).toContain("ROOM_UNAVAILABLE");
         delayed.release();
         await new Promise((resolve) => setTimeout(resolve, 5));

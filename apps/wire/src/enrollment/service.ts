@@ -3088,7 +3088,7 @@ export class InMemoryEnrollmentStore implements EnrollmentStore {
             throw new EnrollmentError("TRANSFER_PENDING_EXISTS");
           }
           t.status = "expired";
-          t.resolvedAt = attempt.now;
+          t.resolvedAt = t.expiresAt;
         }
       }
 
@@ -3149,7 +3149,7 @@ export class InMemoryEnrollmentStore implements EnrollmentStore {
       for (const t of this.#transfers.values()) {
         if (t.status === "pending" && t.expiresAt <= now) {
           t.status = "expired";
-          t.resolvedAt = now;
+          t.resolvedAt = t.expiresAt;
         }
         const summary: SponsorFellowTransferSummary = {
           transfer_id: t.transferId,
@@ -3189,7 +3189,7 @@ export class InMemoryEnrollmentStore implements EnrollmentStore {
       }
       if (t.status === "pending" && t.expiresAt <= now) {
         t.status = "expired";
-        t.resolvedAt = now;
+        t.resolvedAt = t.expiresAt;
       }
       return {
         transfer_id: t.transferId,
@@ -3218,7 +3218,7 @@ export class InMemoryEnrollmentStore implements EnrollmentStore {
       }
       if (t.status === "pending" && t.expiresAt <= attempt.now) {
         t.status = "expired";
-        t.resolvedAt = attempt.now;
+        t.resolvedAt = t.expiresAt;
         throw new EnrollmentError("TRANSFER_EXPIRED");
       }
       if (t.status !== "pending") {
@@ -3323,7 +3323,7 @@ export class InMemoryEnrollmentStore implements EnrollmentStore {
       }
       if (t.status === "pending" && t.expiresAt <= attempt.now) {
         t.status = "expired";
-        t.resolvedAt = attempt.now;
+        t.resolvedAt = t.expiresAt;
         throw new EnrollmentError("TRANSFER_EXPIRED");
       }
       if (t.status !== "pending") {
@@ -3359,7 +3359,7 @@ export class InMemoryEnrollmentStore implements EnrollmentStore {
       }
       if (t.status === "pending" && t.expiresAt <= attempt.now) {
         t.status = "expired";
-        t.resolvedAt = attempt.now;
+        t.resolvedAt = t.expiresAt;
         throw new EnrollmentError("TRANSFER_EXPIRED");
       }
       if (t.status !== "pending") {

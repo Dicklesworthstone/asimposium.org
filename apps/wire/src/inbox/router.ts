@@ -396,7 +396,7 @@ export function createInboxRouter(options: InboxRouterOptions): Hono<{ Bindings:
         status: 404,
         code: "PROBLEM_NOT_FOUND",
         title: "Problem not found",
-        detail: `The problem identifier ${rawProblemId} is not a valid problem ID.`,
+        detail: "The problem identifier in this address is not a valid problem ID.",
         fixHint: "Specify a valid problem identifier like P-4DSP.",
         rule: "A5",
         extensions: {

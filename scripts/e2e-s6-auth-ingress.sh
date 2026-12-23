@@ -2206,7 +2206,7 @@ fi
 # The Worker starts against a brand-new --persist-to root with no D1 migrations.
 # The checker retains its valid envelope only in its stopped process. After a
 # clean Worker stop, the real numbered migrations apply to that same root and
-# a fresh Worker resumes the exact checker to prove the prior 503 did not claim
+# a fresh Worker resumes the exact checker to prove the prior 500 did not claim
 # the nonce.
 if ! start_worker; then
   show_redacted "wrangler" "${SERVER_LOG}"
@@ -2220,7 +2220,7 @@ if ! start_restart_checker "pre-migration" "unavailable"; then
     "the held-envelope checker did not stop after the exact replay-store-unavailable refusal"
   exit 1
 fi
-emit "{\"suite\":\"s6-auth-ingress-local\",\"assertion\":\"pre_migration_replay_store\",\"status\":\"pass\",\"detail\":\"a valid held envelope received exact 503 AUTH_REPLAY_STORE_UNAVAILABLE before migrations\",\"reproduce\":\"${REPRODUCE}\"}"
+emit "{\"suite\":\"s6-auth-ingress-local\",\"assertion\":\"pre_migration_replay_store\",\"status\":\"pass\",\"detail\":\"a valid held envelope received exact 500 AUTH_REPLAY_STORE_UNAVAILABLE before migrations\",\"reproduce\":\"${REPRODUCE}\"}"
 if ! stop_worker; then
   fail_record "pre_migration_replay_store" "the un-migrated worker could not be cleanly stopped before migrations"
   exit 1

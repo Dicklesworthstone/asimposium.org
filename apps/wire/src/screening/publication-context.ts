@@ -113,8 +113,9 @@ export function screeningContextUnavailableProblem(error?: unknown): Response {
       ...(limited ? { maximum_context_bytes: MAX_PUBLICATION_SCREENING_BODY_BYTES } : {}),
     },
     headers: { "cache-control": "private, no-store" },
-    // The size stays the same until the author or an operator changes something.
-    waitsForPerson: limited,
+    // The size stays the same until the author or an operator changes something. Without an error
+    // the read did succeed: screening is not set up, or the context is not public any more.
+    waitsForPerson: limited || error === undefined,
   });
 }
 

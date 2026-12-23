@@ -105,7 +105,8 @@ import {
   prepareSessionCloseWorkshopActions,
   SessionCloseWorkshopError,
 } from "../../src/sessions/session-close-workshop.ts";
-import { migratedSqliteD1 } from "../support/migrated-sqlite.ts";
+import { migratedSqlite, migratedSqliteD1 } from "../support/migrated-sqlite.ts";
+import { localD1, seedCredentialRow } from "../support/session-routes.ts";
 
 function makeEnv(db: D1Database): Env {
   return {
@@ -596,6 +597,56 @@ describe("Wave 32 fail-closed D1 row reads and moderation middleware", () => {
     await expect(
       deliverHeraldRooms(heraldRetryFailDb, failingNs, () => 1_700_000_000_000),
     ).rejects.toThrow("HERALD_DELIVERY_UNAVAILABLE");
+  });
+
+  test("an offer to transfer a Fellow never states an unread list as an empty one", async () => {
+    const fellowId = "F-01ARZ3NDEKTSV4RRFFQ69G5KNN";
+    const now = Date.now();
+    for (const failing of ["FROM problem_memberships", "FROM sponsor_directives", undefined]) {
+      const sqlite = migratedSqlite({ strict: true });
+      let armed = false;
+      const db = localD1(sqlite, {
+        beforeRead: async ({ sql }) => {
+          if (armed && failing !== undefined && sql.includes(`${failing} WHERE fellow_id = ?`))
+            throw new Error("D1_ERROR: Network connection lost.");
+        },
+      });
+      for (const [name, id] of [
+        ["source", fellowId],
+        ["target", "F-01ARZ3NDEKTSV4RRFFQ69G5REV"],
+      ] as const)
+        await seedCredentialRow(db, {
+          fellowId: id,
+          sponsorId: `usr_${name}`,
+          credentialId: `cred-${name}`,
+          name: `${name}-fellow`,
+          model: "m",
+          harness: "h",
+          tokenHash: (name === "source" ? "a" : "b").repeat(64),
+          issuedAt: now - 9_000_000,
+          expiresAt: now + 3_600_000,
+          grantedScopes: ["promote"],
+          grantedResources: {},
+        } as unknown as Parameters<typeof seedCredentialRow>[1]);
+      armed = true;
+      const offer = new D1EnrollmentStore(db).initiateTransfer({
+        transferId: `TRF-${"1".repeat(26)}`,
+        fellowId,
+        sourceSponsorId: "usr_source",
+        targetSponsorId: "usr_target",
+        now,
+        expiresAt: now + 1_000_000,
+      } as unknown as Parameters<D1EnrollmentStore["initiateTransfer"]>[0]);
+      if (failing === undefined)
+        expect((await offer).manifest).toMatchObject({
+          open_problem_memberships: [],
+          pre_transfer_directive_count: 0,
+        });
+      else await expect(offer).rejects.toThrow("Network connection lost");
+      const stored = sqlite.query("SELECT COUNT(*) AS n FROM sponsor_fellow_transfers").get();
+      expect(stored).toEqual({ n: failing === undefined ? 1 : 0 });
+      sqlite.close();
+    }
   });
 
   test("Wave 34: checkedD1Batch, transfers, herald schema, sweeps, close plans, review requests, moves, and krater reads fail closed", async () => {

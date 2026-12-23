@@ -42,7 +42,7 @@ const WAITS_FOR_PERSON: Readonly<Record<string, string>> = {
   "problems/nkz2-router.ts | Operator external expert review reads are not configured": "setting",
   "problems/nkz2-router.ts | Operator external expert review writes are not configured": "setting",
   "screening/publication-context.ts | Complete publication context is unavailable":
-    "only when the text is over the size limit: its author or an operator changes that",
+    "the text is over the size limit, screening is not set up, or the context is not public any more",
   "screening/route.ts | Screening is not configured on this Worker": "setting",
   "screening/route.ts | Production OAuth metadata unavailable": "setting",
   "sessions/router-core.ts | Sponsor reads are not configured on this Worker": "setting",
@@ -56,8 +56,6 @@ const LOCAL = "a local check only; the deployed Worker (index.ts) does not impor
 
 /** Every other number 503, except comparisons: `file | source line`. */
 const OUTSIDE: Readonly<Record<string, string>> = {
-  'auth/local-check.ts | replayStoreUnavailable: { status: 503, code: "AUTH_REPLAY_STORE_UNAVAILABLE" },':
-    LOCAL,
   "directives/disclosure-router.ts | : 503;": CHOSEN,
   'enrollment/local-d1-worker.ts | return response({ code: "ENROLLMENT_UNAVAILABLE" }, 503);':
     LOCAL,
@@ -82,6 +80,7 @@ const OUTSIDE: Readonly<Record<string, string>> = {
 
 const SETTING = "the error is about a setting of this deployment";
 const KEYED = "a write: whether it was stored is open, and the same key answers that";
+const NOT_STORED = "a write: the answer says that nothing was stored, and the same key works again";
 
 /** An error gets a 503 here whatever its cause: `file | title or function`. */
 const UNJUDGED: Readonly<Record<string, string>> = {
@@ -93,12 +92,11 @@ const UNJUDGED: Readonly<Record<string, string>> = {
   "moderation/sponsor-suspension-http.ts | The sponsor control is temporarily unavailable": KEYED,
   "problems/brief-commands.ts | The brief command could not be confirmed": KEYED,
   "problems/proposal-commands.ts | The problem proposal could not be confirmed": KEYED,
-  "problems/synthesis-drafts.ts | screeningContextUnavailableProblem": KEYED,
   "screening/public-candidate.ts | screeningDecisionUnavailableProblem": KEYED,
   "screening/route.ts | oauthDryCheckUnavailable": SETTING,
-  "sessions/router-core.ts | Workshop admission is unavailable": KEYED,
-  "sessions/router-core.ts | Workshop contents are changing": KEYED,
-  "sessions/router-core.ts | claimNormUnavailableProblem": KEYED,
+  "sessions/router-core.ts | Workshop admission is unavailable": NOT_STORED,
+  "sessions/router-core.ts | Workshop contents are changing": NOT_STORED,
+  "sessions/router-core.ts | claimNormUnavailableProblem": NOT_STORED,
 };
 
 interface Found {

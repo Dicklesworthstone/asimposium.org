@@ -587,8 +587,8 @@ export async function publishSynthesisDraftForSponsor(
           return screeningContextUnavailableProblem();
         }
         screened = outcome;
-      } catch {
-        return screeningContextUnavailableProblem();
+      } catch (error) {
+        return screeningContextUnavailableProblem(error);
       }
 
       const eventId = mintCrockfordId("E");

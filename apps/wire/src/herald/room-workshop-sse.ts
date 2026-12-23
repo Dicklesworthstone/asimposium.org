@@ -3,6 +3,7 @@ import {
   parseWorkshopRoomAuth,
   workshopRoomNotice,
 } from "../../../../packages/contracts/src/herald-room-model.ts";
+import { PassingReadError } from "../http/passing-read.ts";
 import type { HeraldRoomDependencies, RoomRefusal } from "./room-controller.ts";
 
 type WorkshopScope = { readonly fellowId: string; readonly problemId: string };
@@ -17,8 +18,10 @@ interface WorkshopStreamDependencies
   readonly pollIntervalMs?: number;
 }
 
+const stopped = () => new PassingReadError("WORKSHOP_STREAM_STOPPED");
+
 function alive(signal: AbortSignal): void {
-  if (signal.aborted) throw new Error("WORKSHOP_STREAM_STOPPED");
+  if (signal.aborted) throw stopped();
 }
 
 /** Observe late provider results, but never let them continue after a deadline. */
@@ -34,8 +37,8 @@ async function bounded<T>(
   let stop: (() => void) | undefined;
   const timer = setTimeout(abort, milliseconds);
   try {
-    const stopped = new Promise<never>((_, reject) => {
-      stop = () => reject(new Error("WORKSHOP_STREAM_STOPPED"));
+    const deadline = new Promise<never>((_, reject) => {
+      stop = () => reject(stopped());
       controller.signal.addEventListener("abort", stop, { once: true });
       if (controller.signal.aborted) stop();
     });
@@ -43,7 +46,7 @@ async function bounded<T>(
       alive(controller.signal);
       return run(controller.signal);
     });
-    return await Promise.race([work, stopped]);
+    return await Promise.race([work, deadline]);
   } finally {
     clearTimeout(timer);
     incoming.removeEventListener("abort", abort);
@@ -120,7 +123,8 @@ export class WorkshopRoomStreams {
     const now = deps.now ?? Date.now;
     const verifyWorkshopTicket = deps.verifyWorkshopTicket;
     const workshopHead = deps.workshopHead;
-    const refuse = (kind: RoomRefusal) => deps.refuse(kind, request.method, "workshop");
+    const refuse = (kind: RoomRefusal, error?: unknown) =>
+      deps.refuse(kind, request.method, "workshop", error);
     if (!verifyWorkshopTicket || !workshopHead) return refuse("unconfigured");
     if (this.count() + deps.socketCount() >= LIMITS.connections) return refuse("capacity");
     const connection = Symbol();
@@ -261,8 +265,8 @@ export class WorkshopRoomStreams {
           "x-content-type-options": "nosniff",
         },
       });
-    } catch {
-      return refuse("unavailable");
+    } catch (error) {
+      return refuse("unavailable", error);
     } finally {
       if (!streaming) this.connections.delete(connection);
     }

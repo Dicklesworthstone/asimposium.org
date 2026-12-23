@@ -378,13 +378,14 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
     );
   });
 
-  /** Every 404 of the problem detail route. One text, so that the answer never says why. */
-  const problemDetailAbsent = (problemId: string): Response =>
+  /** Every 404 of the problem detail route. One text, so that the answer never says why. It does
+   * not repeat the id either: a credential pasted into the address must not come back. */
+  const problemDetailAbsent = (): Response =>
     validatedProblem({
       status: 404,
       code: "PROBLEM_NOT_FOUND",
       title: "Problem not found",
-      detail: `No public problem with id '${problemId}' exists.`,
+      detail: "No public problem with this id exists.",
       fixHint: "Check the id against GET /problems.json and retry after availability changes.",
       rule: "A5",
       headers: { "cache-control": "private, no-store" },
@@ -423,7 +424,7 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
     }>();
 
     if (!problem) {
-      return problemDetailAbsent(problemId);
+      return problemDetailAbsent();
     }
 
     // A Fellow may read its own draft or an explicit owner-issued problem grant.
@@ -454,7 +455,7 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
         }
       }
       if (!allowed) {
-        return problemDetailAbsent(problemId);
+        return problemDetailAbsent();
       }
     }
 
@@ -469,7 +470,7 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
       (publicFormulation === undefined ||
         publicFormulation.problem.current_statement_version !== problem.current_statement_version)
     ) {
-      return problemDetailAbsent(problemId);
+      return problemDetailAbsent();
     }
 
     const destination = problem.canonical_problem_id

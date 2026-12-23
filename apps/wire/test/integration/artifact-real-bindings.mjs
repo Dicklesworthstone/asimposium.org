@@ -1144,7 +1144,21 @@ try {
     recoveryOriginalToken,
     201,
   );
-  await uploadPart(recoveryFirst.path, recoveryFirstBytes, recoveryOriginalToken, 401);
+  const afterClose = await uploadPart(
+    recoveryFirst.path,
+    recoveryFirstBytes,
+    recoveryOriginalToken,
+    409,
+  );
+  assert.equal(afterClose.code, "SESSION_CLOSED");
+  assert.ok(afterClose.fix_hint.includes(`${recoveryUpload.upload_id}/resume`));
+  const completeAfterClose = await call(
+    recoveryUpload.complete_path,
+    {},
+    recoveryOriginalToken,
+    409,
+  );
+  assert.equal(completeAfterClose.data.code, "SESSION_CLOSED");
   assert.equal(
     await partRecoveryEnv.ARTIFACTS.head(recoveryStagingKey),
     null,
@@ -1204,8 +1218,14 @@ try {
     pendingRecovery.resumable.uploaded_parts.map((part) => part.part_number),
     [1],
   );
-  await call(recoveryUpload.complete_path, {}, replacementToken, 401);
-  await uploadPart(recoveryFirst.path, recoveryFirstBytes, replacementToken, 401);
+  const early = [
+    (await call(recoveryUpload.complete_path, {}, replacementToken, 409)).data,
+    await uploadPart(recoveryFirst.path, recoveryFirstBytes, replacementToken, 409),
+  ];
+  assert.deepEqual(
+    early.map(({ code }) => code),
+    ["SESSION_CLOSED", "SESSION_CLOSED"],
+  );
   assert.equal(
     await partRecoveryEnv.ARTIFACTS.head(recoveryStagingKey),
     null,
