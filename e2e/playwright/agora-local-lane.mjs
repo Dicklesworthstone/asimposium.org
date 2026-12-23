@@ -2403,6 +2403,50 @@ async function main() {
       });
       const mode = javaScriptEnabled ? "js" : "no-js";
       const phrase = "n squared has the same parity as n";
+      for (const [label, q] of [
+        ["words", "parity"],
+        ["an exact claim", `${problemId}#${claimId}`],
+        ["no result", "nosuchwordinanyrecord"],
+      ]) {
+        const asked = new URLSearchParams({ q });
+        const [machine, markdown] = await Promise.all(
+          ["json", "md"].map(async (face) => {
+            const response = await fetch(`${target.origin}/search.${face}?${asked}`, {
+              headers: { "user-agent": USER_AGENT },
+              signal: AbortSignal.timeout(15_000),
+            });
+            assert.equal(response.status, 200, `search.${face}`);
+            return face === "json"
+              ? SearchResponseSchema.parse(await response.json())
+              : response.text();
+          }),
+        );
+        await page.goto(`${agora.origin}/search?${asked}`, { waitUntil: "load" });
+        const shown = {
+          total: await page.locator(".search-results-section header strong").innerText(),
+          items: await page.locator("main .result-card").evaluateAll((cards) =>
+            cards.map((card) =>
+              [".kind-badge", "a.result-link", ".result-snippet"].map(
+                (part) => card.querySelector(part)?.textContent,
+              ),
+            ),
+          ),
+        };
+        const wanted = {
+          total: String(machine.total_matches),
+          items: machine.items.map((item) => [item.kind, item.title || item.id, item.snippet]),
+        };
+        const places = [];
+        for (const item of machine.items)
+          places.push(markdown.indexOf(item.read_url, (places.at(-1) ?? -1) + 1));
+        record(
+          `${mode} search: page, JSON and Markdown give the same results in the same order (${label})`,
+          JSON.stringify(shown) === JSON.stringify(wanted) &&
+            places.every((place) => place >= 0) &&
+            (machine.items.length > 0) === (label !== "no result"),
+          { shown: shown.total, wanted: wanted.total, places },
+        );
+      }
       const query = new URLSearchParams({ q: phrase, kind: "problem" });
       const machineSearch = await fetch(`${target.origin}/search.json?${query}`, {
         headers: { "user-agent": USER_AGENT },

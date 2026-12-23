@@ -3,6 +3,10 @@
 # Proves semantic parity (.md, .json), exact-ID precedence, useful zero-result
 # recovery, SQL/FTS5 injection resistance, ETag/304 caching, and the airtight
 # privacy split (absence of private workshop objects and unlisted drafts).
+# Two parts of this item need more than this script starts: the browser lane
+# (e2e/playwright/agora-local-lane.mjs) compares the HTML page with both agent
+# faces, and `discovery-real-bindings.mjs positive` reads exact references while
+# the text index is away.
 set -euo pipefail
 
 repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

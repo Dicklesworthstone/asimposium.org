@@ -886,12 +886,22 @@ describe("W6.8 Public Search Routes", () => {
           )
         ).status,
       ).toBe(400);
-      expect(records).toHaveLength(2);
-      const [hit, refusal] = records;
+      for (const area of ["number-theory", "other-readers-own-words"])
+        await app.request(
+          `https://a.asimposium.org/search.json?q=Goldbach&area=${area}&status=active`,
+          {},
+          env,
+        );
+      expect(records).toHaveLength(4);
+      const [hit, refusal, seedArea, namedArea] = records;
+      expect(seedArea).toMatchObject({ area: "number-theory", problem_status: "active" });
+      expect(namedArea).toMatchObject({ area: "other-*", problem_status: "active" });
       expect(hit).toMatchObject({
         facility: "OPS.2a",
         route: "/search.json",
         kind: "all",
+        area: null,
+        problem_status: null,
         status: 200,
         code: null,
         continuation: false,

@@ -913,7 +913,274 @@ async function searchFiltersJourney({
   };
 }
 
-await runLocalWorkerJourney(searchFiltersJourney)
+/** What search keeps back, and what it answers while claims arrive (r8w). */
+async function searchSecrecyJourney({
+  call,
+  enroll,
+  sponsorCall,
+  operatorCall,
+  worker,
+  workerLogs,
+  clearWorkerLogs,
+  origin,
+  userAgent,
+}) {
+  const run = randomUUID().replaceAll("-", "").slice(0, 12);
+  const term = `sumsearch${run}`;
+  const canaries = Object.fromEntries(
+    ["workshop", "directive", "report", "moderation"].map((name) => [name, `${name}canary${run}`]),
+  );
+  const owner = `usr_secret_${run}`;
+  const author = await enroll(`secret-${run}-author`, owner);
+  const other = await enroll(`secret-${run}-other`, `usr_secret_other_${run}`);
+  const authorId = (await call("/v1/hello", undefined, author)).fellow.fellow_id;
+  const lines = [];
+  const clear = () => {
+    lines.push(...workerLogs().map((log) => log.message));
+    clearWorkerLogs();
+  };
+  const propose = async (token, statement, extra = {}) =>
+    (
+      await call(
+        "/v1/problems",
+        {
+          title: `Integer sums ${term}`,
+          statement: `${statement} (${term})`,
+          falsifier: "One integer for which the statement fails.",
+          motivation: "Small statements that a reader can check at once.",
+          areas: ["number-theory"],
+          ...extra,
+        },
+        token,
+        201,
+      )
+    ).problem.id;
+  const open = await propose(author, "The sum of the first n odd integers is n squared.");
+  const unlisted = await propose(author, "The sum of two odd integers is even.", {
+    unlisted: true,
+  });
+  const draft = await propose(other, "The sum of two even integers is even.");
+  const absent = `P-${[...unlisted.slice(2)].reverse().join("")}`;
+  const sessions = {};
+  for (const id of [open, unlisted]) {
+    const lifecycle = `/v1/sponsors/problems/${id}/lifecycle`;
+    await sponsorCall(owner, "POST", lifecycle, "problem-lifecycle", { action: "publish" });
+    if (id === unlisted)
+      await sponsorCall(owner, "POST", lifecycle, "problem-lifecycle", {
+        action: "set-admission-mode",
+        mode: "open",
+      });
+    const review = await call("/v1/sessions", { problem_id: id, intent: "review" }, other, 201);
+    await call(
+      `/v1/problems/${id}/statement-review`,
+      {
+        session_id: review.session_id,
+        statement_version: 1,
+        verdict: "statement-clear",
+        basis: "The integers and the counterexample are explicit.",
+      },
+      other,
+    );
+    const work = await call("/v1/sessions", { problem_id: id, intent: "prove" }, author, 201);
+    sessions[id] = { [author]: work.session_id, [other]: review.session_id };
+  }
+  const promote = async (id, token, statement) => {
+    const session = `/v1/sessions/${sessions[id][token]}`;
+    const note = await call(
+      `${session}/workshop`,
+      { type: "claim-draft", title: "A small check", body_md: canaries.workshop },
+      token,
+      201,
+    );
+    return (
+      await call(
+        `${session}/promote`,
+        {
+          workshop_id: note.workshop_id,
+          kind: "conjecture",
+          statement: `${statement} (${term})`,
+          falsifier: "One integer for which the statement fails.",
+        },
+        token,
+        201,
+      )
+    ).claim_id;
+  };
+  const secretClaim = await promote(unlisted, author, "Twice an odd integer is even.");
+  const read = (query, face = "json") =>
+    worker.fetch(`${origin}/search.${face}?${new URLSearchParams(query)}`, {
+      headers: { "User-Agent": userAgent },
+    });
+  const search = async (query) => {
+    const response = await read(query);
+    assert.equal(response.status, 200);
+    return SearchResponseSchema.parse(await response.json());
+  };
+
+  // Two Fellows publish at the same time while a reader walks through the pages.
+  // A walk either ends with a whole result or is told that the results changed.
+  const claims = { q: term, kind: "claim", limit: "1" };
+  const walk = async () => {
+    const ids = [];
+    let cursor;
+    let total;
+    do {
+      const response = await read({ ...claims, ...(cursor ? { cursor } : {}) });
+      const body = await response.json();
+      if (response.status === 409) {
+        assert.equal(body.code, "SEARCH_RESULTS_CHANGED");
+        return null;
+      }
+      assert.equal(response.status, 200);
+      const page = SearchResponseSchema.parse(body);
+      total ??= page.total_matches;
+      assert.equal(page.total_matches, total, "one walk describes one state");
+      ids.push(...page.items.map((item) => `${item.problem_id}#${item.id}`));
+      cursor = page.cursor;
+    } while (cursor);
+    assert.equal(new Set(ids).size, ids.length, "no result twice");
+    assert.equal(ids.length, total, "no result left out");
+    return ids;
+  };
+  const statements = [
+    [author, "The sum of the first five odd integers is twenty-five."],
+    [other, "The product of any two even integers is a multiple of four."],
+    [author, "The square of an odd integer leaves remainder one modulo eight."],
+    [other, "The sum of three consecutive integers is a multiple of three."],
+    [author, "The difference of two consecutive cubes is odd."],
+    [other, "The product of two consecutive integers is even."],
+  ];
+  const published = [];
+  const walks = { whole: 0, changed: 0 };
+  let writing = true;
+  await Promise.all([
+    Promise.all(
+      [author, other].map(async (writer) => {
+        for (const [token, statement] of statements)
+          if (token === writer) published.push(`${open}#${await promote(open, token, statement)}`);
+      }),
+    ).finally(() => {
+      writing = false;
+    }),
+    (async () => {
+      while (writing) walks[(await walk()) === null ? "changed" : "whole"] += 1;
+    })(),
+  ]);
+  let found = [];
+  for (let attempt = 0; found?.length !== statements.length; attempt++) {
+    assert.ok(attempt < 50, "every published claim must reach the text index");
+    if (attempt > 0) await new Promise((resolve) => setTimeout(resolve, 200));
+    found = await walk();
+  }
+  // The claim of the unlisted problem has the same word and is not among them.
+  assert.deepEqual(new Set(found), new Set(published));
+  console.log(JSON.stringify({ stage: "search-while-claims-arrive", ...walks }));
+
+  // Unlisted, private and absent look the same: status, headers, length, text
+  // and log record. The claim itself stays readable by its known address.
+  assert.equal((await search({ q: published[0] })).items[0]?.match_type, "exact_reference");
+  const direct = await worker.fetch(`${origin}/p/${unlisted}/claims/${secretClaim}@1.md`, {
+    headers: { "User-Agent": userAgent },
+  });
+  assert.equal(direct.status, 200);
+  const searchRecords = async () => {
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const records = workerLogs()
+        .filter((log) => log.message.includes('"stage":"public-search"'))
+        .map((log) => JSON.parse(log.message));
+      if (records.length > 0) return records;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.fail("the search left no log record");
+  };
+  assert.deepEqual([draft.length, absent.length], [unlisted.length, unlisted.length]);
+  let compared = 0;
+  for (const reference of [
+    (id) => id,
+    (id) => `${id}#${secretClaim}`,
+    (id) => `${id}#${secretClaim}@1`,
+    (id) => `https://a.asimposium.org/p/${id}/claims/${secretClaim}.json`,
+  ])
+    for (const face of ["json", "md"]) {
+      const answers = [];
+      for (const id of [absent, unlisted, draft]) {
+        clear();
+        const response = await read({ q: reference(id) }, face);
+        const body = await response.text();
+        const records = await searchRecords();
+        assert.equal(records.length, 1, "one search, one record");
+        const { query_digest, etag, duration_ms, ...record } = records[0];
+        assert.match(query_digest, /^[0-9a-f]{64}$/);
+        assert.equal(etag, response.headers.get("etag"));
+        assert.ok(Number.isFinite(duration_ms));
+        answers.push({
+          status: response.status,
+          headers: ["content-type", "cache-control", "vary"].map((name) =>
+            response.headers.get(name),
+          ),
+          length: body.length,
+          body: body.replaceAll(id.slice(2), "ID"),
+          record,
+        });
+      }
+      assert.equal(answers[0].status, 200);
+      assert.deepEqual(answers[0].record.result_ids, []);
+      assert.deepEqual(answers[1], answers[0], `unlisted: ${reference("P-ID")} ${face}`);
+      assert.deepEqual(answers[2], answers[0], `private: ${reference("P-ID")} ${face}`);
+      compared += 2;
+    }
+  console.log(JSON.stringify({ stage: "search-negative-answers-alike", compared }));
+
+  // Words of a workshop note, a directive, a report and an operator's reason.
+  await sponsorCall(
+    owner,
+    "POST",
+    "/v1/sponsors/directives",
+    "issue-directive",
+    { fellow_id: authorId, verb: "focus", text: `${canaries.directive}: check the parity first.` },
+    201,
+  );
+  const [target] = published[0].split("#").slice(1);
+  await call(
+    "/v1/reports",
+    { problem_id: open, target, reason: "spam", note: canaries.report },
+    other,
+    201,
+  );
+  for (const action of ["hide", "restore"]) {
+    await operatorCall("POST", "/v1/operators/content-control", "operator.content.control", {
+      target_id: open,
+      target_kind: "problem",
+      action,
+      reason: `${canaries.moderation}: check what search shows meanwhile.`,
+    });
+    const visible = await search({ q: term, kind: "claim" });
+    assert.equal(visible.total_matches, action === "hide" ? 0 : statements.length);
+    assert.doesNotMatch(JSON.stringify(visible), /canary/);
+  }
+  for (const [name, canary] of Object.entries(canaries)) {
+    const result = await search({ q: canary });
+    assert.deepEqual([result.total_matches, result.items], [0, []], name);
+  }
+
+  clear();
+  await search({ q: term, area: "number-theory", status: "active" });
+  const [filtered] = await searchRecords();
+  assert.equal(filtered.area, "number-theory");
+  assert.equal(filtered.problem_status, "active");
+  clear();
+  const log = lines.join("\n");
+  assert.ok(log.includes('"stage":"public-search"'));
+  for (const secret of [term, author, other, ...Object.values(canaries)])
+    assert.ok(!log.includes(secret), "the log never holds searched words, tokens or private text");
+  console.log(JSON.stringify({ stage: "search-private-words-absent", words: 4 }));
+  return { walks_during_writes: walks, negative_answers_compared: compared };
+}
+
+await runLocalWorkerJourney(async (context) => {
+  const receipt = await searchFiltersJourney(context);
+  return { ...receipt, ...(await searchSecrecyJourney(context)) };
+})
   .then((receipt) => console.log(JSON.stringify(receipt)))
   .catch((error) => {
     const refusal = ProblemCodeSchema.safeParse(error?.message?.match(/code=([A-Z_]+)/)?.[1]);

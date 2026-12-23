@@ -1,4 +1,8 @@
-import { SearchQueryRequestSchema, type SearchResponse } from "@asimposium/contracts";
+import {
+  SEED_AREA_SLUGS,
+  SearchQueryRequestSchema,
+  type SearchResponse,
+} from "@asimposium/contracts";
 import { type Context, Hono } from "hono";
 import type { Env } from "../env";
 import { validatedProblem as problemDocument } from "../http/envelope";
@@ -64,6 +68,8 @@ async function searchStrongEtag(face: "json" | "markdown", body: string): Promis
  * the query is kept as a digest, never as text, and a cursor only as present. */
 interface SearchObservation {
   kind?: string;
+  area?: string;
+  problemStatus?: string;
   limit?: number;
   code?: string;
   sourceCursor?: number;
@@ -87,6 +93,8 @@ async function logSearch(
       method: request.method,
       query_digest: q === null ? null : await searchDigest(["search-log-v1", q]),
       kind: observed.kind ?? null,
+      area: observed.area ?? null,
+      problem_status: observed.problemStatus ?? null,
       limit: observed.limit ?? null,
       continuation: url.searchParams.has("cursor"),
       status: response.status,
@@ -164,6 +172,10 @@ export function createSearchRoutes(): Hono<{ Bindings: Env }> {
     const query = parseResult.data;
     observed.kind = query.kind;
     observed.limit = query.limit;
+    if (query.status !== undefined) observed.problemStatus = query.status;
+    // A named other-* area is text that the reader typed, so only its form is kept.
+    if (query.area !== undefined)
+      observed.area = SEED_AREA_SLUGS.some((slug) => slug === query.area) ? query.area : "other-*";
     let searchResponse: SearchResponse;
     try {
       searchResponse = await executeSearch(
