@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 // All scientific objects use production HTTP writes. The only restored rows
 // are legacy derived outbox handoffs, copied from those real event envelopes.
 export async function outboxFairness({ call, enroll, fixtures, env, userAgent }) {
+  const startedAt = performance.now();
   const problem = "P-OUTBOX-FAIRNESS";
   await fixtures.seedProblem(problem);
   const token = await enroll("outbox-author", "usr_outbox_author");
@@ -340,10 +341,86 @@ export async function outboxFairness({ call, enroll, fixtures, env, userAgent })
   assert.deepEqual(findDuplicate(JSON.parse(moveItem.body))?.refs, duplicate.refs);
   assert.ok(!JSON.stringify([next, publicNeeds, pack]).includes("restored-negative-fixture"));
 
+  // The database itself refuses a job kind that no consumer knows, on both
+  // ways in, and leaves the queue as it was.
+  const queue = async (id) =>
+    (
+      await env.DB.prepare(
+        "SELECT id, event_id, kind, dedupe_key, state FROM outbox WHERE problem_id = ? ORDER BY id",
+      )
+        .bind(id)
+        .all()
+    ).results;
+  const queueBefore = await queue(problem);
+  const refusedKinds = ["og_invalidate", "claim.unknown"];
+  for (const kind of refusedKinds) {
+    await assert.rejects(
+      env.DB.prepare(
+        `INSERT INTO outbox (event_id, problem_id, kind, dedupe_key, payload_sha256, created_at)
+         SELECT id, problem_id, ?, ? || ':' || id, payload_sha256, ? FROM events WHERE id = ?`,
+      )
+        .bind(kind, kind, new Date().toISOString(), sourceEvent)
+        .run(),
+      /INVALID_OUTBOX_KIND/,
+      `INSERT of ${kind}`,
+    );
+    await assert.rejects(
+      env.DB.prepare("UPDATE outbox SET kind = ? WHERE event_id = ? AND kind = 'og.invalidate'")
+        .bind(kind, sourceEvent)
+        .run(),
+      /INVALID_OUTBOX_KIND/,
+      `UPDATE to ${kind}`,
+    );
+  }
+  assert.deepEqual(await queue(problem), queueBefore);
+
+  // A problem that is still a private draft hands nothing to any consumer.
+  const privateProblem = "P-OUTBOX-PRIVATE-DRAFT";
+  await fixtures.seedProblem(privateProblem);
+  const privateSession = await call(
+    "/v1/sessions",
+    { problem_id: privateProblem, intent: "prove" },
+    token,
+    201,
+  );
+  const privatePath = `/v1/sessions/${privateSession.session_id}`;
+  const privateDraft = await call(
+    `${privatePath}/workshop`,
+    { type: "claim-draft", title: "Private draft", body_md: privateCanary, relates_to: [] },
+    token,
+    201,
+  );
+  await env.DB.prepare("UPDATE problems SET status = 'private-draft' WHERE id = ?")
+    .bind(privateProblem)
+    .run();
+  const refusedPromotion = await call(
+    `${privatePath}/promote`,
+    {
+      workshop_id: privateDraft.workshop_id,
+      kind: "conjecture",
+      statement: "For every integer n, the integer 10n is divisible by two.",
+      falsifier: "An integer n whose stated multiple is not divisible by two.",
+    },
+    token,
+    422,
+  );
+  assert.equal(refusedPromotion.code, "CLAIMS_BOARD_LOCKED");
+  assert.deepEqual(await queue(privateProblem), []);
+
+  const delivered = {};
+  for (const row of await queue(problem)) {
+    if (row.state === "delivered") delivered[row.kind] = (delivered[row.kind] ?? 0) + 1;
+  }
   console.log(
     JSON.stringify({
+      facility: "OPS.2a",
+      stage: "outbox-fairness",
       kind: "outbox-fairness-real-bindings",
       status: "pass",
+      duration_ms: Math.round(performance.now() - startedAt),
+      delivered_jobs: delivered,
+      refused_kinds: refusedKinds,
+      private_draft_jobs: 0,
       unsupported_events: unsupported.length,
       fresh_unsupported_jobs: freshJobs,
       indexed_claims: indexed.length,
