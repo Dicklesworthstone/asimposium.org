@@ -29,6 +29,7 @@ import {
   type RemovalPlan,
   readRemovalEvents,
   removalChangedMeanwhile,
+  removalStateDigests,
   removedTextDigests,
   repeatsRemovedText,
   storeRewrittenBodies,
@@ -411,11 +412,17 @@ export async function operatorContentRemoval(
 }
 
 /** What the log says about a removal: names, digests and numbers, never a text. */
+type RemovalState = Awaited<ReturnType<typeof removalStateDigests>>;
 interface RemovalLog {
   readonly removal_id: string;
   readonly audit_event_id: string;
   readonly state_digest_before: string;
   readonly state_digest_after: string;
+  /** Each event with the digest of the content it had. The digest stays public. */
+  readonly content: readonly { readonly event_id: string; readonly content_digest: string }[];
+  readonly before: RemovalState;
+  /** Null when the state could not be read again. The removal is done all the same. */
+  readonly after: RemovalState | null;
   readonly events: number;
   readonly cleared: number;
   readonly still_quoted: number;
@@ -459,7 +466,12 @@ async function removeOnce(
     issuedAt: createdAt,
     payload: contentRemovalSnapshotOf(header, plan, removedTexts),
   });
-  const before = await sha256(canonicalJson(plan.events.map(({ id }) => id)));
+  const content = events.map(({ id, payloadSha256 }) => ({
+    event_id: id,
+    content_digest: payloadSha256,
+  }));
+  const state = await removalStateDigests(db, plan);
+  const before = await sha256(canonicalJson({ content, ...state }));
   const statements = contentRemovalStatements(db, plan, header, removedTexts, [
     operatorAuditStatement(db, {
       eventId: header.auditEventId,
@@ -486,6 +498,9 @@ async function removeOnce(
     audit_event_id: header.auditEventId,
     state_digest_before: before,
     state_digest_after: control.controlDigest,
+    content,
+    before: state,
+    after: await removalStateDigests(db, plan).catch(() => null),
     events: plan.events.length,
     cleared: plan.cleared.length,
     still_quoted: plan.quoted.length,

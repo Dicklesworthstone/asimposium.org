@@ -65,15 +65,16 @@ Every `POST` under `/v1/operators/` that changes something is listed here and ta
 - `target_kind` takes the same values as for hiding, and `event`. `target_id` without a version means all versions. For one version of a problem, a claim or a citation add it, as in `P-4DSP/C-12@2`. For one event of the public record use its number, as in `P-4DSP/#17`: this is the way to a lease, or to a review of a problem's statement. `confirm_target_id` repeats `target_id`.
 - `category` is `legal`, `privacy` or `severe-safety`. It is public. The `reason` is private, stays for good, and is refused when it repeats the text.
 - The words go from the event, the object and all its versions, the search, held copies, appeals, and both file stores. Number, type, author, sponsor, session, time and digest stay, so the hash chain still verifies.
-- The private drafts of the same author and sponsor lose the same words and keep the rest. A draft that is linked to the removed object as its copy goes as a whole.
+- The private drafts of the same author and sponsor lose the same words and keep the rest. A draft that is linked to the removed object as its copy goes as a whole. When a removed lease had a stored answer for a second try, every stored lease answer of that Fellow goes with it.
 - A standing does not become stronger: a removed review or refutation still counts as it did.
-- The same text sent again, by anybody and on any problem, waits for an operator. So does the same file. Case, spacing, punctuation and an added paragraph make no difference. The same facts in other words are not recognised: only a person sees those. A sentence that still stands in public elsewhere, such as a usual falsifier, holds nobody.
+- The same text sent again, by anybody and on any problem, waits for an operator. So does each of its longer sentences alone, and the same file. Case, spacing, punctuation and an added paragraph make no difference. A sentence inside a longer one, and the same facts in other words, are not recognised: only a person sees those.
+- A sentence that stood in public elsewhere before the removal, and still does, such as a usual falsifier, holds nobody. Any other one waits until an operator releases it once. That release frees the sentences of the released text for everybody, and no other sentence of the removed one.
 
 Read the whole answer. Keep `removal_id`: it stands in the deletion journal and in every later question about an old backup. Then act on these four lists:
 
 - `still_quoted`: other people repeat a part of the text. Nothing of theirs was changed. Read each one. Remove it by its `target_id` when it has one. A row without `target_id` is not public.
 - `files`: `pending` means that a file is not deleted yet. The scheduled job tries again every five minutes; the same command with the same key shows how it ended. `still-used` means that another record needs the same file.
-- `incomplete`: how much the command did not look at. A second command cannot catch up, because the words are gone with the object.
+- `incomplete`: how much the command did not look at. A second command cannot catch up, because the words are gone with the object. Everything else was searched for the same words. Capitals, commas, line breaks, quotation marks at the start of a line and marks of emphasis make no difference there; another spelling or other words do.
   - `short_texts`: fields of the object under 24 characters. A name alone is such a text. The object lost it, but nobody looked for it elsewhere. Look for it yourself, on `/search` and in the problem's `full.md`. A single sentence under 40 characters was only looked for as part of its whole field.
   - `further_texts`: fields beyond the longest 240, or sentences beyond the first 40. Look for them in the same way.
   - `unlisted_rows`: rows that repeat the text and did not fit into `still_quoted`. Remove a listed object that repeats the same words: its answer names the next ones.

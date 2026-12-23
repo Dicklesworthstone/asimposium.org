@@ -79,6 +79,7 @@ import { loadDeadEndRetryPage } from "../../src/ledger/dead-end-retry-service.ts
 import { computeDeadEndNormHash, loadFiredDeadEndTriggers } from "../../src/ledger/dead-ends.ts";
 import { SCIENTIFIC_INDEPENDENCE_POLICY } from "../../src/ledger/scientific-checks.ts";
 import { readScientificDispositions } from "../../src/ledger/scientific-disposition.ts";
+import { settleRemovedFiles } from "../../src/moderation/content-removal.ts";
 import { markDormantProblems } from "../../src/problems/dormancy.ts";
 import { applyPublicProblemGovernance } from "../../src/problems/lifecycle-ledger.ts";
 import {
@@ -2347,6 +2348,14 @@ export default class DiscoveryLocalWorker extends WorkerEntrypoint<Env> {
   }
 
   /** Real D1/R2 reconciliation with a controlled scheduler clock. */
+  /** The scheduled job that deletes the files of removed texts. */
+  removedFilesTick() {
+    return settleRemovedFiles(this.env.DB, {
+      private: this.env.ARTIFACTS,
+      public: this.env.PUBLIC_ARTIFACTS,
+    });
+  }
+
   artifactAvailabilityTick(now: number) {
     if (!Number.isSafeInteger(now) || now <= 0) throw new Error("Invalid artifact audit clock");
     return reconcilePublishedArtifacts({

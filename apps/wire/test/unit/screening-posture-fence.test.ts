@@ -1136,7 +1136,7 @@ describe("what a person has to decide stays with a person", () => {
     }
   });
 
-  test("a removed text is known by its longer parts, or as a whole, and not by common words", async () => {
+  test("a removed text is known by each longer part, and not by words that still stand", async () => {
     const { f, removeText, answer, held } = await setup();
     try {
       const common = "We use the notation of the problem statement throughout.";
@@ -1150,7 +1150,7 @@ describe("what a person has to decide stays with a person", () => {
       }
       for (const again of [long, `${PERSONAL}\n\nSomething else here.\n\n${common}`, short])
         await held(await f.screen(f.input(again)));
-      // One paragraph alone is not the removed text, or common words would hold everybody.
+      // Words that stood in another public text before the removal hold nobody.
       // Another author, because the first one now has open cases of these texts.
       for (const other of [
         `${common}\n\nThen the claim follows by induction.`,

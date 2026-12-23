@@ -10,6 +10,7 @@ import { AesGcmEnrollmentReplayProtector } from "../../src/enrollment/service.ts
 import { casKeyForHash } from "../../src/krater/cas.ts";
 import { checkpointSigningKey } from "../../src/krater/checkpoint-signing.ts";
 import {
+  jsonWithoutPassages,
   removedFileNeedsPerson,
   removedTextDigests,
   withoutPassages,
@@ -74,10 +75,16 @@ async function remove(
   expect(raw).not.toContain("Zyxglorp");
   return AdminContentRemovalResponseSchema.parse(JSON.parse(raw));
 }
-const save = (stack: RemovalStack, at: SmallProblem, title: string, body_md: string) =>
+const save = (
+  stack: RemovalStack,
+  at: SmallProblem,
+  title: string,
+  body_md: string,
+  more: Record<string, unknown> = {},
+) =>
   stack.client.call(
     `/v1/sessions/${at.session}/workshop`,
-    { type: "scratch", title, body_md },
+    { type: "scratch", title, body_md, ...more },
     at.author,
     201,
   );
@@ -99,36 +106,171 @@ const row = (sqlite: Database, id: string) =>
     .get(id);
 const filesWith = (bucket: MemoryBucket, words: string) =>
   [...bucket.objects].filter(([, bytes]) => new TextDecoder().decode(bytes).includes(words));
+/** The journal of this site as a restore of another copy receives it. */
+async function journalOf(stack: RemovalStack) {
+  const signing = await checkpointSigningKey(
+    JSON.stringify({ kid: "removal-journal", seedHex: "11".repeat(32) }),
+  );
+  if (signing === null) throw new Error("test signing key did not parse");
+  const verifyKeys = [{ kid: "removal-journal", publicKeyHex: signing.publicKeyHex }];
+  const deletionJournalNdjson = await serializeDeletionJournal(
+    await readDeletionJournalRecords(stack.db),
+    "2026-12-23T00:00:00Z",
+    signing,
+  );
+  const journal = await parseAndVerifyDeletionJournal(deletionJournalNdjson, verifyKeys);
+  if (!journal.valid) throw new Error(journal.reason);
+  return {
+    targetIdentifier: "scratch_removal",
+    deletionJournalNdjson,
+    verifyKeys,
+    readCurrentJournal: async () => journal.head,
+  };
+}
 
 describe("what a removal takes, and what it leaves (r8l)", () => {
   test("passages go in every spelling, and nothing around them changes", () => {
     const passage = 'She said "the harbour" and nothing else that evening';
+    const wanted = [passage.toLowerCase()];
     const cases: [string, string][] = [
       [`Before. ${passage}. After.`, `Before. ${MARK}. After.`],
       [passage.replace(" and ", "\n> and "), MARK],
       [passage.replace(" and ", "  and\n"), MARK],
       [passage.replace("the harbour", "**the harbour**"), MARK],
+      [passage.replace("the harbour", "__the harbour__"), MARK],
+      [passage.toUpperCase(), MARK],
+      [passage.replace("nothing", "nothing,"), MARK],
+      [passage.replace(" and ", "\n>and "), MARK],
       [`${passage}. ${passage}.`, `${MARK}. ${MARK}.`],
       [
         "Nothing of it.\n\n- a list\n- with **marks**",
         "Nothing of it.\n\n- a list\n- with **marks**",
       ],
     ];
-    for (const [before, after] of cases) expect(withoutPassages(before, [passage])).toBe(after);
+    for (const [before, after] of cases) expect(withoutPassages(before, wanted)).toBe(after);
     // Inside JSON, and inside JSON inside JSON: still JSON, with every other field.
     const inner = JSON.stringify({ body: `One.\n${passage}.\nTwo.`, n: 1 });
-    expect(JSON.parse(withoutPassages(inner, [passage]))).toEqual({
+    expect(JSON.parse(jsonWithoutPassages(inner, wanted) ?? "")).toEqual({
       body: `One.\n${MARK}.\nTwo.`,
       n: 1,
     });
     const outer = JSON.stringify({ inner, kept: "C:\\path" });
-    const read = JSON.parse(withoutPassages(outer, [passage]));
+    const read = JSON.parse(jsonWithoutPassages(outer, wanted) ?? "");
     expect(read.kept).toBe("C:\\path");
     expect(JSON.parse(read.inner).body).toBe(`One.\n${MARK}.\nTwo.`);
     // Two passages that overlap leave one mark, and a short one never makes a row longer.
     expect(withoutPassages("a b c d e f", ["a b c", "c d e"])).toBe("[removed] f");
     expect("[removed]".length).toBeLessThan(24);
+    // A column without the words keeps its bytes. One whose structure spells them goes.
+    const spaced = '{ "body": "Nothing of it." }';
+    expect(jsonWithoutPassages(spaced, wanted)).toBe(spaced);
+    const pair = JSON.stringify({ body: "It ends in four.", falsifier: "Another end." });
+    expect(jsonWithoutPassages(pair, ['ends in four.""falsifier'])).toBeNull();
+    expect(jsonWithoutPassages(pair, ["it ends in four"])).toBe(
+      JSON.stringify({ body: "[removed].", falsifier: "Another end." }),
+    );
   });
+
+  test("words that look like the structure of a private row do not stop a removal", async () => {
+    const stack = await removalStack();
+    const m = await smallProblem(stack.client, "structure");
+    const intent = {
+      kind: "conjecture",
+      statement: "Every even square is a multiple of four in the end.",
+      falsifier: "An even square that is no multiple of four.",
+    };
+    const draft = await save(stack, m, "Next claim", "My notes.", {
+      type: "claim-draft",
+      publication: intent,
+    });
+    const proposals = `/v1/problems/${m.problem}/statement-proposals`;
+    await stack.client.call(
+      proposals,
+      {
+        session_id: m.session,
+        base_statement_version: 1,
+        statement: "Decide whether an integer and its cube always have the same parity.",
+        falsifier: "An integer whose cube has the opposite parity.",
+        motivation: "It is the next case of the same wider question about powers.",
+      },
+      m.author,
+      201,
+    );
+    const stored = () =>
+      stack.sqlite
+        .query<{ draft: string | null; proposal: string }, [string]>(
+          `SELECT (SELECT publication_json FROM workshop_objects WHERE workshop_id = ?) AS draft,
+             (SELECT payload_json FROM problem_statement_proposals) AS proposal`,
+        )
+        .get(draft.workshop_id);
+    const before = stored();
+    // Both fragments end inside the name of a field.
+    const fragment = (json: string, words: string) =>
+      json.slice(json.indexOf(words), json.indexOf('":', json.indexOf(words)));
+    const looksLikeRows = [
+      fragment(before?.draft ?? "", "Every even square"),
+      fragment(before?.proposal ?? "", "An integer whose cube"),
+    ];
+    for (const words of looksLikeRows) expect(words).toContain('","');
+    const claim = await publishClaim(
+      stack.client,
+      m,
+      `${SECRET}\n\n${looksLikeRows.join("\n\n")}`,
+      "Some other behaviour of an even square.",
+    );
+    await remove(stack, "claim", `${m.problem}/${claim.claim_id}`);
+    expect(placesOf(stack.sqlite, "Zyxglorp")).toEqual([]);
+    const after = stored();
+    expect(after?.draft).toBeNull();
+    expect(JSON.parse(after?.proposal ?? "")).toEqual({ removed: true });
+    // The author still reads the draft, and the page of proposals still answers.
+    const read = await stack.client.call(
+      `/v1/sessions/${m.session}/workshop/${draft.workshop_id}`,
+      undefined,
+      m.author,
+    );
+    expect(JSON.stringify(read)).toContain("My notes.");
+    // Another proposal is as possible as before.
+    const next = await stack.write(
+      proposals,
+      {
+        session_id: m.session,
+        base_statement_version: 1,
+        statement: "Decide whether an integer and its fifth power always have the same parity.",
+        falsifier: "An integer whose fifth power has the opposite parity.",
+        motivation: "It is a later case of the same wider question about powers.",
+      },
+      m.author,
+      "removal-structure-next",
+    );
+    expect(next.status).toBe(201);
+  }, 120_000);
+
+  test("capitals, commas and marks of emphasis hide no copy", async () => {
+    const stack = await removalStack();
+    const m = await smallProblem(stack.client, "spelling");
+    const claim = await publishClaim(stack.client, m, SECRET, SHARED);
+    const spellings = [
+      SECRET.toUpperCase(),
+      SECRET.replace("Wimbledorf lives", "Wimbledorf, lives"),
+      SECRET.replace("Zyxglorp Wimbledorf", "_Zyxglorp Wimbledorf_"),
+      SECRET.replace(" behind ", "\n>behind "),
+    ];
+    const drafts = [];
+    for (const [index, words] of spellings.entries())
+      drafts.push(await save(stack, m, `Copy ${index}`, `Mine. ${words} And more.`));
+    for (const words of [SECRET.toLowerCase(), `>${SECRET.replace(" behind ", "\n>behind ")}`])
+      await stack.client.call(
+        `/v1/sessions/${m.readerSession}/questions`,
+        { target_refs: [`${claim.claim_id}@1`], body_md: `Why is this here?\n\n${words}` },
+        m.reader,
+        201,
+      );
+    const answer = await remove(stack, "claim", `${m.problem}/${claim.claim_id}`);
+    for (const { workshop_id } of drafts)
+      expect(row(stack.sqlite, workshop_id)?.body_md).toBe(`Mine. ${MARK}. And more.`);
+    expect(answer.still_quoted.filter(({ target_id }) => target_id !== undefined).length).toBe(2);
+  }, 120_000);
 
   test("the author's other drafts lose the removed words and nothing else", async () => {
     const stack = await removalStack();
@@ -519,6 +661,143 @@ describe("what comes back after a removal (r8l)", () => {
     expect(again.claim_id).toBeUndefined();
   }, 120_000);
 
+  test("the removed words inside a longer sentence free nobody", async () => {
+    const stack = await removalStack();
+    const m = await smallProblem(stack.client, "longer");
+    const claim = await publishClaim(stack.client, m, SECRET, SHARED);
+    await remove(stack, "claim", `${m.problem}/${claim.claim_id}`);
+    const b = await smallProblem(stack.client, "longer2");
+    // A sentence inside another one is not known again. This is the limit of the digests.
+    const longer = `We were told that ${SECRET.replace("The", "the").slice(0, -1)}, as neighbours say.`;
+    const passed = await publishClaim(stack.client, b, longer, "Neighbours who say otherwise.");
+    expect(passed.claim_id).toBeString();
+    const c = await smallProblem(stack.client, "longer3");
+    const exact = await publishClaim(
+      stack.client,
+      c,
+      SECRET,
+      "A register with another street.",
+      202,
+    );
+    expect(exact.claim_id).toBeUndefined();
+    // Whoever removes the longer one finds it by its own words, and the exact one still waits.
+    await remove(stack, "claim", `${b.problem}/${passed.claim_id}`);
+    expect(await (await stack.read(`/p/${b.problem}/full.md`)).text()).not.toContain("Zyxglorp");
+    await publishClaim(stack.client, c, SECRET, "A register with a third street.", 202);
+  }, 120_000);
+
+  test("each sentence waits alone, and a person frees the sentences that they read", async () => {
+    const stack = await removalStack();
+    const m = await smallProblem(stack.client, "each");
+    const parts = [
+      SECRET,
+      "Their telephone number is five five five zero one three four, call at night.",
+      "Their children go to the small school beside the old railway bridge every day.",
+      "Their doctor writes that they have been taking strong medicine since the spring.",
+    ];
+    const claim = await publishClaim(stack.client, m, parts.join(" "), SHARED);
+    await remove(stack, "claim", `${m.problem}/${claim.claim_id}`);
+    const n = await smallProblem(stack.client, "each2");
+    const cases: string[] = [];
+    for (const [index, part] of parts.entries()) {
+      const answer = await publishClaim(stack.client, n, part, `Case ${index} behaves.`, 202);
+      expect(answer.claim_id, part).toBeUndefined();
+      cases.push(answer.case_id);
+    }
+    const decided = await stack.signed({
+      principal: "operator",
+      id: OPERATOR,
+      path: "/v1/operators/quarantine/decision",
+      action: "operator.quarantine.decide",
+      body: {
+        case_id: cases[2],
+        decision: "release",
+        reason: "A person read this sentence, and it names nobody.",
+        step_up_authenticated_at: Math.floor(Date.now() / 1000),
+      },
+    });
+    expect(decided.status).toBe(200);
+    const o = await smallProblem(stack.client, "each3");
+    const freed = await publishClaim(stack.client, o, parts[2] ?? "", "Another school.");
+    expect(freed.claim_id).toBeString();
+    for (const index of [0, 1, 3])
+      await publishClaim(stack.client, o, parts[index] ?? "", `Case ${index} differs.`, 202);
+    // The freed sentence carries no other one along.
+    await publishClaim(stack.client, o, `${parts[2]} ${parts[0]}`, "Both of them differ.", 202);
+  }, 240_000);
+
+  test("a backup from before the publication loses the author's own copies too", async () => {
+    const stack = await removalStack();
+    // The drafts lie on another problem, so the backup does not even know the one below.
+    const n = await smallProblem(stack.client, "early");
+    const intent = { kind: "conjecture", statement: SECRET, falsifier: SHARED };
+    const short = await save(stack, n, "Notes", `My copy.\n\n${SECRET}\n\nThe rest stays.`);
+    // One removed text stands in the long draft only, whose row shows just its beginning.
+    const onlyLong = "The person Quibblefax Ondermere keeps the second key of the same lighthouse.";
+    const long = await save(
+      stack,
+      n,
+      "Long notes",
+      `${ORDINARY}\n\n${SECRET} The end stays.\n\n${onlyLong}`,
+    );
+    const next = await save(stack, n, "Next claim", "My notes.", {
+      type: "claim-draft",
+      publication: intent,
+    });
+    await note(stack, n, "Notes of somebody else", `Read by nobody else. ${SECRET}`);
+    const image = stack.sqlite.serialize();
+    const files = new Map(stack.bucket.objects);
+    const m = await smallProblem(stack.client, "early2", {
+      sponsor: n.sponsor,
+      author: await stack.client.enroll("removal-early-sibling", n.sponsor),
+      reader: n.reader,
+    });
+    for (const [statement, falsifier] of [
+      [SECRET, SHARED],
+      [onlyLong, "A register that names another keeper for the second key."],
+    ] as const) {
+      const { claim_id } = await publishClaim(stack.client, m, statement, falsifier);
+      await remove(stack, "claim", `${m.problem}/${claim_id}`);
+    }
+    const journal = await journalOf(stack);
+    expect(journal.deletionJournalNdjson).not.toContain("Zyxglorp");
+
+    const older = Database.deserialize(image, { strict: true });
+    older.run("PRAGMA foreign_keys = ON");
+    expect(older.query("SELECT id FROM problems WHERE id = ?").get(m.problem)).toBeNull();
+    const store = new MemoryBucket();
+    for (const [key, bytes] of files) store.objects.set(key, bytes);
+    const options = {
+      ...journal,
+      db: localD1(older),
+      privateBucket: store as unknown as R2Bucket,
+    };
+    await applyDeletionJournal(options);
+    await applyDeletionJournal(options);
+    expect(row(older, short.workshop_id)?.body_md).toBe(`My copy.\n\n${MARK}.\n\nThe rest stays.`);
+    // Every removal wrote a shorter file. The scheduled job deletes the ones before the last.
+    await settleRemovedFiles(options.db, { private: options.privateBucket });
+    expect(filesWith(store, "The end stays.").length).toBe(1);
+    const { cas_hash } = row(older, long.workshop_id) ?? {};
+    const body = store.objects.get(casKeyForHash((cas_hash ?? "").replace("sha256:", "")));
+    expect(new TextDecoder().decode(body)).toBe(
+      `${ORDINARY}\n\n${MARK}. The end stays.\n\n${MARK}.`,
+    );
+    const publication = older
+      .query<{ publication_json: string }, [string]>(
+        "SELECT publication_json FROM workshop_objects WHERE workshop_id = ?",
+      )
+      .get(next.workshop_id);
+    expect(JSON.parse(publication?.publication_json ?? "")).toMatchObject({
+      statement: `${MARK}.`,
+      falsifier: `${MARK}.`,
+    });
+    // Another sponsor's private draft is counted on the live site and changed on neither.
+    expect(
+      older.query("SELECT title FROM workshop_objects WHERE body_md LIKE '%Zyxglorp%'").all(),
+    ).toEqual([{ title: "Notes of somebody else" }]);
+  }, 120_000);
+
   test("an older copy of the database loses the same words, with its files or without", async () => {
     const stack = await removalStack();
     const m = await smallProblem(stack.client, "restore");
@@ -687,6 +966,26 @@ describe("the record of a removal (r8l)", () => {
       before_state_digest: records[0].state_digest_before,
       after_state_digest: records[0].state_digest_after,
     });
+    // What was there before can be checked against the log, which keeps every digest.
+    expect(records[0].content).toEqual(
+      stack.sqlite
+        .query(
+          `SELECT id AS event_id, payload_sha256 AS content_digest FROM events
+            WHERE problem_id = ? AND object_id = ?`,
+        )
+        .all(m.problem, claim.claim_id),
+    );
+    const checkpoint = stack.sqlite
+      .query<{ checkpoint_digest: string }, [string]>(
+        `SELECT checkpoint_digest FROM integrity_checkpoints WHERE problem_id = ?
+          ORDER BY checkpoint_seq DESC LIMIT 1`,
+      )
+      .get(m.problem);
+    for (const state of [records[0].before, records[0].after]) {
+      expect(state.projection_digest).toMatch(/^[a-f0-9]{64}$/);
+      expect(state.checkpoint_digest).toBe(checkpoint?.checkpoint_digest ?? null);
+    }
+    expect(records[0].before.projection_digest).not.toBe(records[0].after.projection_digest);
     expect(lines.join("\n")).not.toContain("Zyxglorp");
     expect(lines.join("\n")).not.toContain(REASON);
   }, 60_000);

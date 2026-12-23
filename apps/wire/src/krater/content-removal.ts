@@ -17,7 +17,7 @@ import {
 } from "@asimposium/contracts";
 import type { D1Database, D1PreparedStatement, R2Bucket } from "@cloudflare/workers-types";
 import { reviewCarriesWeight } from "../ledger/review-weight.ts";
-import { type AuthoredText, authoredText, isSaidIn, normHash } from "../split/policy.ts";
+import { type AuthoredText, authoredText, normHash } from "../split/policy.ts";
 import { casKeyForHash, storeWorkshopBody } from "./cas.ts";
 import { claimContentDigest } from "./claim-version.ts";
 import {
@@ -333,8 +333,9 @@ const jsonRows = async <T>(statement: D1PreparedStatement): Promise<T[]> =>
 
 /**
  * The same words, however they are written: in a column, inside JSON, inside JSON inside
- * JSON, over a line break, in a quotation, between marks of emphasis. SQL and this module
- * make the same replacements in the same order, so both find the same places.
+ * JSON, in capitals (A to Z, as SQLite knows them), over a line break, in a quotation,
+ * between marks of emphasis, with a comma more or less. SQL and this module make the same
+ * replacements in the same order, so both find the same places.
  */
 const FLAT: readonly (readonly [from: string, to: "" | " "])[] = [
   ["\r", " "],
@@ -345,18 +346,23 @@ const FLAT: readonly (readonly [from: string, to: "" | " "])[] = [
   ["\\t", " "],
   ["\\", ""],
   ["*", ""],
-  ["> ", " "],
+  ["_", ""],
+  [",", ""],
+  [">", " "],
   ["  ", " "],
   ["  ", " "],
   ["  ", " "],
 ];
 const sqlText = (text: string) => (text < " " ? `char(${text.charCodeAt(0)})` : `'${text}'`);
 const flatSql = (expression: string) =>
-  FLAT.reduce((sql, [from, to]) => `replace(${sql}, ${sqlText(from)}, '${to}')`, expression);
+  FLAT.reduce(
+    (sql, [from, to]) => `replace(${sql}, ${sqlText(from)}, '${to}')`,
+    `lower(${expression})`,
+  );
 
 /** A text without those differences, and where each of its characters stood before. */
 function flatten(value: string): { readonly text: string; readonly at: readonly number[] } {
-  let text = value;
+  let text = value.replace(/[A-Z]+/g, (capitals) => capitals.toLowerCase());
   let at = Array.from(value, (_, index) => index);
   if (at.length !== value.length) at = [...value.split("").keys()];
   for (const [from, to] of FLAT) {
@@ -410,6 +416,32 @@ export function withoutPassages(value: string, passages: readonly string[]): str
     from = end;
   }
   return kept.join("") + value.slice(from);
+}
+
+/** The same for a column that holds JSON. Only its strings are cut, so it stays JSON with
+ * every field. Null when the words are still there, spelled by its structure: then nobody
+ * can cut them out, and the column goes. */
+export function jsonWithoutPassages(value: string, passages: readonly string[]): string | null {
+  const says = (text: string) => {
+    const flat = flatten(text).text;
+    return passages.some((passage) => flat.includes(passage));
+  };
+  if (!says(value)) return value;
+  const cut = (item: unknown): unknown => {
+    if (typeof item === "string") return withoutPassages(item, passages);
+    if (Array.isArray(item)) return item.map(cut);
+    if (isObject(item))
+      return Object.fromEntries(Object.entries(item).map(([key, part]) => [key, cut(part)]));
+    return item;
+  };
+  let read: unknown;
+  try {
+    read = JSON.parse(value);
+  } catch {
+    return null;
+  }
+  const kept = JSON.stringify(cut(read));
+  return says(kept) ? null : kept;
 }
 
 /** Shorter texts are too common to look for, and too easy to guess from a digest. */
@@ -502,14 +534,22 @@ const letters = (text: string) =>
     .replace(/[^\p{L}\p{N}]+/gu, "");
 const SENTENCE_BREAK = /(?<=[.!?])\s+|(?<=[。！？])/u;
 
-/** Digests of the texts that are long enough for a removal to know them again. In bytes,
- * because one Chinese character says more than one letter. */
-const longDigests = async (texts: Iterable<string>, bytes: number): Promise<string[]> =>
-  Promise.all(
-    [...new Set([...texts].map(letters))]
-      .filter((text) => new TextEncoder().encode(text).length >= bytes)
-      .map(sha256Hex),
+/** The texts that are long enough for a removal to know them again, by their digest. In
+ * bytes, because one Chinese character says more than one letter. */
+const longTexts = async (
+  texts: Iterable<string>,
+  bytes: number,
+): Promise<ReadonlyMap<string, string>> =>
+  new Map(
+    await Promise.all(
+      [...new Map([...texts].map((text) => [letters(text), text]))]
+        .filter(([said]) => new TextEncoder().encode(said).length >= bytes)
+        .map(async ([said, text]) => [await sha256Hex(said), text] as const),
+    ),
   );
+const longDigests = async (texts: Iterable<string>, bytes: number): Promise<string[]> => [
+  ...(await longTexts(texts, bytes)).keys(),
+];
 const withSentences = (texts: Iterable<string>) =>
   [...texts].flatMap((text) => [text, ...text.split(SENTENCE_BREAK)]);
 
@@ -533,38 +573,38 @@ export async function removedTextDigests(texts: Iterable<string>): Promise<TextD
   return [...digests.values()].sort((a, b) => (a.whole < b.whole ? -1 : 1));
 }
 
-/** The removed text is said again, whatever else stands there: all of it, half of its
- * longer sentences, or three of them. */
-const isKnownIn = ({ whole, parts }: TextDigests, digests: ReadonlySet<string>): boolean =>
-  digests.has(whole) ||
-  (parts.length > 0 &&
-    parts.filter((part) => digests.has(part)).length >= Math.min(3, Math.ceil(parts.length / 2)));
-
 /** More of them are not looked for, and count as gone. */
 const MAX_STANDING_TEXTS = 40;
 /**
- * Those of these texts that everybody can still read in the ledger. Many use the same
- * falsifier or the same introduction, and such words do not tell which text was removed.
- * This opens no way back for the removed text: whoever removes the last public place of its
- * words is shown every other one, and from then on they count again.
+ * Those of these texts that everybody could read elsewhere in the ledger when they were
+ * removed, and still can. Many use the same falsifier or the same introduction, and such
+ * words do not tell which text was removed. The operator was shown every such place. A place
+ * that came later does not count: whoever hides the words in a longer sentence would
+ * otherwise free them for everybody.
  */
-async function stillPublic(db: D1Database, texts: readonly string[]): Promise<ReadonlySet<string>> {
-  const asked = new Map(texts.slice(0, MAX_STANDING_TEXTS).map((text) => [bareText(text), text]));
-  asked.delete("");
-  const rows = await jsonRows<{ said: string }>(
+async function stillPublic(
+  db: D1Database,
+  texts: readonly { readonly text: string; readonly removedAt: string }[],
+): Promise<ReadonlySet<string>> {
+  const asked = texts
+    .map(({ text, removedAt }) => ({ said: bareText(text), text, removedAt }))
+    .filter(({ said }) => said !== "")
+    .slice(0, MAX_STANDING_TEXTS);
+  const rows = await jsonRows<{ place: number }>(
     db
       .prepare(
-        `SELECT asked.value AS said FROM json_each(?) asked WHERE EXISTS (
+        `SELECT asked.key AS place FROM json_each(?) asked WHERE EXISTS (
            SELECT 1 FROM events e
            JOIN event_content c ON c.event_id = e.id AND c.payload_sha256 = e.payload_sha256
            JOIN problems p ON p.id = e.problem_id
            WHERE c.redacted_at IS NULL AND e.seq <= p.public_seq AND p.status <> 'private-draft'
-             AND instr(lower(${flatSql("c.payload_json")}), asked.value) > 0
+             AND e.created_at < json_extract(asked.value, '$.removedAt')
+             AND instr(${flatSql("c.payload_json")}, json_extract(asked.value, '$.said')) > 0
              AND NOT ${eventContentHiddenSql("e")})`,
       )
-      .bind(JSON.stringify([...asked.keys()])),
+      .bind(JSON.stringify(asked.map(({ said, removedAt }) => ({ said, removedAt })))),
   );
-  return new Set(rows.map(({ said }) => asked.get(said) ?? ""));
+  return new Set(rows.map(({ place }) => asked[place]?.text ?? ""));
 }
 
 /** Newer decisions of a person that are compared. With more, the text stays held. */
@@ -595,56 +635,37 @@ export async function removedFileNeedsPerson(db: D1Database, sha256: string): Pr
 }
 
 /**
- * True when an operator removed a text of this statement for good and no person has
- * released it since. It binds every author on every problem: a text that endangers
- * somebody does not become harmless when another account sends it. The removal and the
- * releases are decisions of persons, and the newest one counts. A screen that passes
- * the text, or a hold that ended because an outage was over, is no such decision.
+ * True when an operator removed a text of this statement for good, or one of its longer
+ * sentences, and no person has released these words since. It binds every author on every
+ * problem: a text that endangers somebody does not become harmless when another account
+ * sends it. The removal and the releases are decisions of persons, and the newest one
+ * counts. A screen that passes the text, or a hold that ended because an outage was over,
+ * is no such decision. A release frees the sentences that the person read, for everybody,
+ * and no other sentence of the removed text.
  */
 export async function removedTextNeedsPerson(
   db: D1Database,
   sent: AuthoredText,
   automaton: string,
 ): Promise<boolean> {
-  const digests = await longDigests(withSentences(sent.all), WHOLE_FIELD_CHARS);
-  const rows = await jsonRows<{
-    removal_id: string;
-    text_no: number;
-    text_digest: string;
-    is_whole: number;
-    removed_at: string;
-  }>(
+  const said = await longTexts(withSentences(sent.all), WHOLE_FIELD_CHARS);
+  const rows = await jsonRows<{ digest: string; removed_at: string }>(
     db
       .prepare(
-        `SELECT t.removal_id, t.text_no, t.text_digest, t.is_whole, r.created_at AS removed_at
-           FROM (SELECT DISTINCT removal_id, text_no FROM content_removed_texts
-                  WHERE text_digest IN (SELECT value FROM json_each(?))) known
-           JOIN content_removed_texts t
-             ON t.removal_id = known.removal_id AND t.text_no = known.text_no
-           JOIN content_removals r ON r.removal_id = t.removal_id`,
+        `SELECT t.text_digest AS digest, MAX(r.created_at) AS removed_at
+           FROM content_removed_texts t JOIN content_removals r ON r.removal_id = t.removal_id
+          WHERE t.text_digest IN (SELECT value FROM json_each(?)) GROUP BY t.text_digest`,
       )
-      .bind(JSON.stringify(digests)),
+      .bind(JSON.stringify([...said.keys()])),
   );
-  const known = new Map<string, { whole: string; parts: string[]; removedAt: string }>();
-  for (const row of rows) {
-    const key = `${row.removal_id}/${row.text_no}`;
-    const text = known.get(key) ?? { whole: "", parts: [], removedAt: row.removed_at };
-    if (row.is_whole === 1) text.whole = row.text_digest;
-    else text.parts.push(row.text_digest);
-    known.set(key, text);
-  }
-  const sentDigests = new Set(digests);
-  let removed = [...known.values()].filter((text) => isKnownIn(text, sentDigests));
-  if (removed.length === 0) return false;
-  const saidAgain = new Set(removed.flatMap(({ whole, parts }) => [whole, ...parts]));
-  const matched = new Map<string, string>();
-  for (const text of withSentences(sent.all)) {
-    const [digest] = await longDigests([text], WHOLE_FIELD_CHARS);
-    if (digest !== undefined && saidAgain.has(digest)) matched.set(digest, text);
-  }
-  const standing = await stillPublic(db, [...matched.values()]);
-  for (const [digest, text] of matched) if (standing.has(text)) sentDigests.delete(digest);
-  removed = removed.filter((text) => isKnownIn(text, sentDigests));
+  if (rows.length === 0) return false;
+  const known = rows.map(({ digest, removed_at: removedAt }) => ({
+    digest,
+    text: said.get(digest) ?? "",
+    removedAt,
+  }));
+  const standing = await stillPublic(db, known);
+  const removed = known.filter(({ text }) => !standing.has(text));
   const oldest = removed.map(({ removedAt }) => removedAt).sort()[0];
   if (oldest === undefined) return false;
   const releases = await jsonRows<{
@@ -659,21 +680,15 @@ export async function removedTextNeedsPerson(
       )
       .bind(oldest, automaton),
   );
-  const released: { at: string; digests: ReadonlySet<string> }[] = [];
+  /** The newest release of each sentence. The newest cases come first. */
+  const released = new Map<string, string>();
   for (const { statement, falsifier, released_at: at } of releases) {
     if (statement === null) continue;
-    const read = authoredText(statement, falsifier);
-    // The person read these words, and nothing that is missing here.
-    if (isSaidIn(read, sent))
-      released.push({
-        at,
-        digests: new Set(await longDigests(withSentences(read.all), WHOLE_FIELD_CHARS)),
-      });
+    const read = withSentences(authoredText(statement, falsifier).all);
+    for (const digest of await longDigests(read, WHOLE_FIELD_CHARS))
+      if (!released.has(digest)) released.set(digest, at);
   }
-  return removed.some(
-    (text) =>
-      !released.some(({ at, digests: said }) => at > text.removedAt && isKnownIn(text, said)),
-  );
+  return removed.some(({ digest, removedAt }) => (released.get(digest) ?? "") <= removedAt);
 }
 
 /* ------------------------------------------- the object's own rows in the ledger */
@@ -1175,7 +1190,10 @@ export type RemovalGaps = Pick<
 >;
 export interface RemovalPlan {
   readonly problemId: string;
-  readonly publicSeq: number;
+  /** Null when a restored database does not know the problem. */
+  readonly publicSeq: number | null;
+  /** The Fellows and sponsors whose texts go. */
+  readonly authors: readonly string[];
   readonly events: readonly { readonly id: string; readonly retained: RetainedContent }[];
   readonly texts: ReadonlySet<string>;
   readonly cleared: readonly RemovalRow[];
@@ -1266,22 +1284,21 @@ const MAX_CLEARED_ROWS = 10_000;
 
 const digestOf = (casHash: string) => casHash.replace(/^sha256:/, "");
 /** Bodies over one kilobyte lie in R2, and the row holds only their beginning. Drafts of
- * the same problem are opened first, then the newest. */
-async function spilledCopies(
+ * the same problem are opened first, then the newest. Returns how many stay closed. */
+async function openLongDrafts(
   db: D1Database,
   bucket: R2Bucket | undefined,
   owners: string,
   problemId: string,
-  terms: readonly string[],
-): Promise<{ readonly bodies: ReadonlyMap<string, string>; readonly unopened: number }> {
+  read: (hash: string, body: string) => unknown,
+): Promise<number> {
   const files = `(SELECT cas_hash, fellow_id, problem_id, created_at FROM workshop_objects
     UNION ALL SELECT cas_hash, fellow_id, problem_id, created_at FROM workshop_revisions)`;
-  const bodies = new Map<string, string>();
   const all = await db
     .prepare(`SELECT COUNT(DISTINCT cas_hash) AS n FROM ${files}`)
     .first<{ n: number }>();
   if (all === null) throw new ContentRemovalError("UNAVAILABLE");
-  if (bucket === undefined || terms.length === 0) return { bodies, unopened: all.n };
+  if (bucket === undefined) return all.n;
   const hashes = await jsonRows<{ hash: string }>(
     db
       .prepare(
@@ -1296,12 +1313,73 @@ async function spilledCopies(
     await Promise.all(
       hashes.slice(start, start + 6).map(async ({ hash }) => {
         const stored = await bucket.get(casKeyForHash(digestOf(hash)));
-        const body = stored === null ? "" : await stored.text();
-        const flat = flatten(body).text;
-        if (terms.some((term) => flat.includes(term))) bodies.set(hash, body);
+        await read(hash, stored === null ? "" : await stored.text());
       }),
     );
-  return { bodies, unopened: all.n - hashes.length };
+  return all.n - hashes.length;
+}
+
+/**
+ * A backup can be older than the publication and hold the text all the same: in a draft of
+ * its author, or in a case that waited for the screen. No event says then what to look for.
+ * The digests of the removal do. They know whole texts and longer sentences, not a sentence
+ * that stands inside another one.
+ */
+async function textsKnownByDigest(
+  db: D1Database,
+  bucket: R2Bucket | undefined,
+  owners: string,
+  problemId: string,
+  removed: readonly TextDigests[],
+): Promise<ReadonlySet<string>> {
+  const digests = new Set(removed.flatMap(({ whole, parts }) => [whole, ...parts]));
+  const found = new Set<string>();
+  const look = async (texts: Iterable<string>): Promise<void> => {
+    const parts = withSentences([...texts].flatMap((text) => [text, ...text.split(/\n\s*\n/)]));
+    for (const [digest, part] of await longTexts(parts, WHOLE_FIELD_CHARS))
+      if (digests.has(digest)) found.add(part);
+  };
+  const lookInJson = (value: string): Promise<void> => {
+    const texts = new Set<string>();
+    collectTexts(JSON.parse(value), texts);
+    return look(texts);
+  };
+  for (const [table, rule] of Object.entries(PRIVATE_COPIES)) {
+    if (rule.own === "0") continue;
+    const columns = copiedColumns(rule);
+    for (let after = ""; ; ) {
+      const rows = await jsonRows<Record<string, string | null>>(
+        db
+          .prepare(
+            `SELECT ${rule.key} AS row_key, ${columns.join(", ")} FROM ${table}
+              WHERE (${rule.own}) AND ${rule.key} > ?1 ORDER BY ${rule.key} LIMIT 200`,
+          )
+          // The second parameter, the removed events, is not asked for here.
+          .bind(after, "[]", owners),
+      );
+      for (const row of rows)
+        for (const column of columns) {
+          const value = row[column];
+          if (value == null) continue;
+          await (rule.set.other?.[column] === undefined ? look([value]) : lookInJson(value));
+        }
+      const last = rows.at(-1)?.row_key;
+      if (rows.length < 200 || last == null) break;
+      after = last;
+    }
+  }
+  for (const { cases, author } of SCREENING_CASES)
+    for (const { candidate } of await jsonRows<{ candidate: string }>(
+      db
+        .prepare(
+          `SELECT DISTINCT candidate_json AS candidate FROM ${cases}
+            WHERE ${author} IN (SELECT value FROM json_each(?))`,
+        )
+        .bind(owners),
+    ))
+      await lookInJson(candidate);
+  await openLongDrafts(db, bucket, owners, problemId, (_, body) => look([body]));
+  return found;
 }
 
 /** Put the shortened bodies where the rows will point to. Before the transaction, because a
@@ -1341,6 +1419,9 @@ export async function planContentRemoval(
       readonly withoutText: readonly string[];
       /** Files that the removal deleted. An older row can still name one. */
       readonly files: readonly RemovalFile[];
+      readonly authors: readonly string[];
+      /** What the removal knows its texts by, when an event of it is not there. */
+      readonly digests: readonly TextDigests[];
     };
   } = {},
 ): Promise<RemovalPlan> {
@@ -1363,23 +1444,35 @@ export async function planContentRemoval(
     for (const [name, match] of ownRowsOf(event))
       matches.set(name, [...(matches.get(name) ?? []), match]);
   }
-  const { passages, needles: terms, short, further } = searchTerms(texts);
   const eventIds = JSON.stringify(events.map(({ id }) => id));
-  const sponsors = [...new Set(events.flatMap(({ sponsorId }) => sponsorId ?? []))];
+  const authors = [
+    ...new Set([
+      ...(restored?.authors ?? []),
+      ...events.flatMap(({ fellowId, sponsorId }) => [fellowId ?? [], sponsorId ?? []].flat()),
+    ]),
+  ].sort();
   const ownerRows = await jsonRows<{ fellow_id: string }>(
     db
       .prepare(
         "SELECT fellow_id FROM enrollment_fellows WHERE sponsor_id IN (SELECT value FROM json_each(?))",
       )
-      .bind(JSON.stringify(sponsors)),
+      .bind(JSON.stringify(authors)),
   );
   const owners = JSON.stringify([
-    ...new Set([
-      ...sponsors,
-      ...events.flatMap(({ fellowId }) => fellowId ?? []),
-      ...ownerRows.map(({ fellow_id }) => fellow_id),
-    ]),
+    ...new Set([...authors, ...ownerRows.map(({ fellow_id }) => fellow_id)]),
   ]);
+  if (restored !== undefined && restored.digests.length > 0)
+    for (const text of await textsKnownByDigest(
+      db,
+      options.bucket,
+      owners,
+      problemId,
+      restored.digests,
+    )) {
+      texts.add(text);
+      mainTexts.add(text);
+    }
+  const { passages, needles: terms, short, further } = searchTerms(texts);
 
   /** Table → row → the columns that go. */
   const cleared = new Map<string, Map<string, Set<string>>>();
@@ -1414,10 +1507,15 @@ export async function planContentRemoval(
   const head = await problemHead(db, problemId, kept);
   if (Object.keys(head).length > 0) clear("problems", problemId, Object.keys(head));
 
-  const spilled = await spilledCopies(db, options.bucket, owners, problemId, terms);
+  /** The long drafts that hold a removed text. */
+  const bodies = new Map<string, string>();
+  const unopened = await openLongDrafts(db, options.bucket, owners, problemId, (hash, body) => {
+    const { text } = flatten(body);
+    if (terms.some((term) => text.includes(term))) bodies.set(hash, body);
+  });
   // A backup can name a file that the removal deleted. Nobody can shorten what is not
   // there, so such a row goes whole.
-  const readable = new Set([...spilled.bodies.keys()].map(digestOf));
+  const readable = new Set([...bodies.keys()].map(digestOf));
   const deletedFiles = new Set(
     (restored?.files ?? []).map(({ sha256 }) => sha256).filter((sha256) => !readable.has(sha256)),
   );
@@ -1471,12 +1569,22 @@ export async function planContentRemoval(
           continue;
         }
         const values: Record<string, string | null> = {};
-        for (const column of columns)
+        for (const column of columns) {
+          const before = row[column] == null ? null : String(row[column]);
+          const cleared = rule.set.other?.[column];
+          // Every other column of a private copy holds JSON. Its cleared value is NULL or a
+          // quoted text.
           values[column] =
-            row[column] == null ? null : withoutPassages(String(row[column]), passages);
+            before === null
+              ? null
+              : cleared === undefined
+                ? withoutPassages(before, passages)
+                : (jsonWithoutPassages(before, passages) ??
+                  (cleared === "NULL" ? null : cleared.slice(1, -1)));
+        }
         for (const [column, of] of Object.entries(rule.digests ?? {}))
           values[column] = await sha256Hex(values[of] ?? "");
-        const body = casHash === null ? undefined : spilled.bodies.get(casHash);
+        const body = casHash === null ? undefined : bodies.get(casHash);
         if (file !== "NULL") values.cas_hash = casHash;
         const edited: RewrittenRow = {
           key,
@@ -1653,10 +1761,11 @@ export async function planContentRemoval(
     .prepare("SELECT public_seq FROM problems WHERE id = ?")
     .bind(problemId)
     .first<{ public_seq: number }>();
-  if (cursor === null) throw new ContentRemovalError("UNAVAILABLE");
+  if (cursor === null && restored === undefined) throw new ContentRemovalError("UNAVAILABLE");
   return {
     problemId,
-    publicSeq: cursor.public_seq,
+    publicSeq: cursor?.public_seq ?? null,
+    authors,
     events: [
       ...[...kept].map(([id, retained]) => ({ id, retained })),
       ...(restored?.withoutText ?? []).flatMap((id) => {
@@ -1678,7 +1787,7 @@ export async function planContentRemoval(
     incomplete: {
       short_texts: short,
       further_texts: further,
-      long_drafts: spilled.unopened,
+      long_drafts: unopened,
       unlisted_rows: unnamed + Math.max(0, quoted.length - CONTENT_REMOVAL_MAX_ROWS),
     },
     tables,
@@ -1764,26 +1873,6 @@ const fileStatement = (db: D1Database, removalId: string, files: readonly Remova
     )
     .bind(removalId, JSON.stringify(files.map(({ store, sha256 }) => [store, sha256])));
 
-/** For a restored database that never heard of the problem: there is nothing to clear,
- * but the removed text and files must still be known when somebody sends them again. */
-export const removalWithoutProblemStatements = (
-  db: D1Database,
-  header: RemovalHeader,
-  problemId: string,
-  texts: readonly TextDigests[],
-  files: readonly RemovalFile[],
-): D1PreparedStatement[] => [
-  headerStatement(db, header, problemId, 0, {
-    short_texts: 0,
-    further_texts: 0,
-    long_drafts: 0,
-    unlisted_rows: 0,
-  }),
-  textStatement(db, header.removalId, texts),
-  fileStatement(db, header.removalId, files),
-  sealStatement(db, header.removalId),
-];
-
 /** D1 takes two megabytes in one value. */
 const EDIT_BYTES = 1_000_000;
 /** Write the shortened private copies, but only over the text that was read. */
@@ -1839,7 +1928,7 @@ export function contentRemovalStatements(
     headerStatement(db, header, plan.problemId, plan.events.length, plan.incomplete),
     // A version added since the search would keep its text unseen.
     db
-      .prepare(refuseUnless("(SELECT public_seq FROM problems WHERE id = ?1) = ?2"))
+      .prepare(refuseUnless("(SELECT public_seq FROM problems WHERE id = ?1) IS ?2"))
       .bind(plan.problemId, plan.publicSeq),
     db
       .prepare(
@@ -2000,6 +2089,38 @@ export function contentRemovalStatements(
   }
   statements.push(sealStatement(db, id));
   return statements;
+}
+
+/** What the log compares before and after: the ledger rows of the removed objects, which
+ * change, and the newest checkpoint, which does not. */
+export async function removalStateDigests(
+  db: D1Database,
+  plan: Pick<RemovalPlan, "own" | "problemId">,
+): Promise<{ readonly projection_digest: string; readonly checkpoint_digest: string | null }> {
+  const rows: unknown[] = [];
+  for (const [name, matches] of plan.own) {
+    const { table, key, match, set } = OWN_ROWS[name];
+    const found = await jsonRows<Json>(
+      db
+        .prepare(
+          `SELECT ${set === null ? `${key} AS key` : "*"} FROM ${table}
+            WHERE ${match} IN (SELECT value FROM json_each(?)) ORDER BY ${key}`,
+        )
+        .bind(JSON.stringify(matches)),
+    );
+    rows.push([name, found]);
+  }
+  const checkpoint = await db
+    .prepare(
+      `SELECT checkpoint_digest FROM integrity_checkpoints WHERE problem_id = ?
+        ORDER BY checkpoint_seq DESC LIMIT 1`,
+    )
+    .bind(plan.problemId)
+    .first<{ checkpoint_digest: string }>();
+  return {
+    projection_digest: await sha256Hex(canonicalJson(rows)),
+    checkpoint_digest: checkpoint?.checkpoint_digest ?? null,
+  };
 }
 
 /** A plan that no longer fits the database fails as a whole; the caller plans again. */

@@ -66,7 +66,9 @@ export type AdminContentRemovalRequest = z.infer<typeof AdminContentRemovalReque
 /** What the operator decides, before the server adds the time of their sign-in. */
 export const AdminContentRemovalIntentSchema = RemovalFields.superRefine(checkTarget);
 
-/** What this command did not look at, in numbers. All zero: it looked at everything. */
+/** What this command did not look at, in numbers. All zero: it looked at every text for the
+ * same words. Capitals from A to Z, commas, line breaks, quotation marks at the start of a
+ * line and marks of emphasis make no difference. The same thing in other words is not found. */
 const IncompleteSchema = z
   .object({
     /** Texts of the object that are too short to look for elsewhere. They are gone from the

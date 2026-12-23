@@ -14,7 +14,6 @@ import {
   type RemovalPlan,
   type RetainedContent,
   readRemovalEvents,
-  removalWithoutProblemStatements,
   storeRewrittenBodies,
   type TextDigests,
 } from "./content-removal.ts";
@@ -42,6 +41,8 @@ export const ContentRemovalSnapshotSchema = z
       .min(1)
       .max(100),
     removed_texts: z.array(z.object({ whole: digest, parts: z.array(digest) }).strict()),
+    /** Whose texts they were. A backup from before the publication holds only their drafts. */
+    authors: z.array(identifier).max(200),
     /** The stored files that went. A restored store can hold them again. */
     files: z.array(z.object({ store: z.enum(["private", "public"]), sha256: digest }).strict()),
   })
@@ -70,6 +71,7 @@ export function contentRemovalSnapshotOf(
       retained_json: canonicalJson(retained),
     })),
     removed_texts: removedTexts,
+    authors: plan.authors,
     files: plan.files,
   });
 }
@@ -94,24 +96,25 @@ export function contentRemovalSnapshot(record: RetentionControlRecord): ContentR
 const idsOf = (row: ContentRemovalSnapshot) =>
   JSON.stringify(row.events.map(({ event_id }) => event_id));
 
-/** Events of the removal that this database holds with their text, and whether it
- * knows the removal and the problem at all. */
+/** Events of the removal that this database holds, those with their text, and whether it
+ * knows the removal at all. */
 async function standing(db: D1Database, row: ContentRemovalSnapshot) {
   const found = await db
     .prepare(
-      `SELECT EXISTS (SELECT 1 FROM problems WHERE id = ?1) AS problem,
-         EXISTS (SELECT 1 FROM content_removals WHERE removal_id = ?2 AND sealed_at IS NOT NULL) AS recorded,
+      `SELECT EXISTS (SELECT 1 FROM content_removals WHERE removal_id = ?1 AND sealed_at IS NOT NULL) AS recorded,
+         (SELECT COUNT(*) FROM events WHERE id IN (SELECT value FROM json_each(?2))) AS present,
          (SELECT COUNT(*) FROM events e LEFT JOIN event_content c ON c.event_id = e.id
-           WHERE e.id IN (SELECT value FROM json_each(?3)) AND c.redacted_at IS NULL) AS readable`,
+           WHERE e.id IN (SELECT value FROM json_each(?2)) AND c.redacted_at IS NULL) AS readable`,
     )
-    .bind(row.problem_id, row.removal_id, idsOf(row))
-    .first<{ problem: number; recorded: number; readable: number }>();
+    .bind(row.removal_id, idsOf(row))
+    .first<{ recorded: number; present: number; readable: number }>();
   if (found === null) throw new Error("CONTENT_REMOVAL_READBACK_UNAVAILABLE");
   return found;
 }
 
-/** Apply one journaled removal to a restored database. A snapshot older than the
- * object has nothing to clear; the removal is still recorded, so that the same text
+/** Apply one journaled removal to a restored database. A snapshot older than the object
+ * can hold its text in a draft of the author, or in a case that waited for the screen; it is
+ * found there by its digests. The removal is recorded in every case, so that the same text
  * sent again waits for a person. The files are pending again, for the scheduled job of
  * the restored site. Without the private store a draft whose file is gone is cleared whole. */
 export async function replayContentRemoval(
@@ -133,17 +136,6 @@ export async function replayContentRemoval(
     stepUpAuthenticatedAt: row.step_up_authenticated_at,
     createdAt: row.created_at,
   };
-  if (now.problem === 0) {
-    const record = removalWithoutProblemStatements(
-      db,
-      header,
-      row.problem_id,
-      row.removed_texts,
-      row.files,
-    );
-    checkedD1Batch(await db.batch(record), record.length);
-    return;
-  }
   const events = await readRemovalEvents(db, "e.id IN (SELECT value FROM json_each(?))", [
     idsOf(row),
   ]);
@@ -171,6 +163,8 @@ export async function replayContentRemoval(
       ),
       withoutText,
       files: row.files,
+      authors: row.authors,
+      digests: now.present < row.events.length ? row.removed_texts : [],
     },
   });
   await storeRewrittenBodies(plan, bucket);
