@@ -13,6 +13,7 @@ import { sha256Hex } from "../../src/krater/krater.ts";
 import { hardDeletePrivateDraft } from "../../src/krater/retention.ts";
 import { readPublishedProblemFormulation } from "../../src/ledger/problem-formulation-read.ts";
 import { applyPrivateProblemAccessAction } from "../../src/problems/access-actions.ts";
+import { sameFormulation } from "../../src/problems/boundaries.ts";
 import { applyPublicProblemGovernance } from "../../src/problems/lifecycle-ledger.ts";
 import { readProblemPublicationPreview } from "../../src/problems/publication-preview.ts";
 import {
@@ -227,6 +228,12 @@ async function expectUnchanged(response: Response) {
     }).success,
   ).toBe(true);
 }
+test("a superscript is another text, and two encodings of one letter are not (ejsx.91)", () => {
+  const text = (statement: string) => ({ statement, falsifier: null, motivation: null });
+  expect(sameFormulation(text("n\u00B2 is even"), text("n2 is even"))).toBe(false);
+  expect(sameFormulation(text("Erd\u0151s"), text("Erdo\u030Bs"))).toBe(true);
+});
+
 for (const published of [false, true])
   test(`a proposal that shows the same text as the ${published ? "public" : "private"} version is refused (ejsx.91)`, async () => {
     const f = await fixture(published);

@@ -1585,10 +1585,16 @@ const unscreened: Parameters<typeof applyPublicProblemGovernance>[5] = {
   },
 };
 
-for (const [text, sent] of Object.entries({
-  unchanged: {},
-  changed: { statement: "A different statement.", ...BOUNDARIES },
-}))
+/** Nothing in it repeats the parent, whose boundaries are BOUNDARIES. */
+const REWRITTEN = {
+  statement: "A different statement.",
+  falsifier: "A different falsifier.",
+  motivation: "A different motivation.",
+  scope: "Two-letter alphabets.",
+  out_of_scope: "Longer alphabets.",
+  success_criteria: "A counterexample only.",
+};
+for (const [text, sent] of Object.entries({ unchanged: {}, changed: REWRITTEN }))
   test(`a fork with ${text} text follows the visibility of its source until it is published (ejsx.81)`, async () => {
     const f = await fixture();
     await publishAuthoredParent(f);
@@ -1624,15 +1630,7 @@ test("a fork of a fork follows an earlier problem as far as it repeats its words
   await publishAuthoredParent(f);
   const first = await forkAs(f, FORKER, {}, "origin-first");
   expect((await publishAs(f, FORKER, first)).status).toBe(200);
-  const own = {
-    statement: "A different statement.",
-    falsifier: "A different falsifier.",
-    motivation: "A different motivation.",
-    scope: "Two-letter alphabets.",
-    out_of_scope: "Longer alphabets.",
-    success_criteria: "A counterexample only.",
-  };
-  const { motivation: _inherited, ...most } = own;
+  const { motivation: _inherited, ...most } = REWRITTEN;
   const forkOfFirst = (changed: Record<string, string>, key: string) => {
     // A sponsor creates two problems a day. These forks are from different days.
     f.sql
@@ -1643,10 +1641,10 @@ test("a fork of a fork follows an earlier problem as far as it repeats its words
   const same = await forkOfFirst({}, "origin-same");
   const partly = await forkOfFirst(most, "origin-partly");
   const respaced = await forkOfFirst(
-    { ...own, statement: "Every bounded  sequence of the narrower class\nconverges." },
+    { ...REWRITTEN, statement: "Every bounded  sequence of the narrower class\nconverges." },
     "origin-respaced",
   );
-  const rewritten = await forkOfFirst(own, "origin-rewritten");
+  const rewritten = await forkOfFirst(REWRITTEN, "origin-rewritten");
   setVisibility(f, PROBLEM, "hidden");
   expect((await publishAs(f, FORKER, same, unscreened)).status).toBe(409);
   expect((await publishAs(f, FORKER, partly, unscreened)).status).toBe(409);

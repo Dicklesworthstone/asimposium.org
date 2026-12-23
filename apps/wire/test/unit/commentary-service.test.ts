@@ -1163,6 +1163,23 @@ test("a review case that opens during screening holds the same comment too, and 
     );
   }));
 
+test("a comment whose public context changes during its screen publishes nothing and can be sent again", () =>
+  using(async (f) => {
+    const comment = f.input({ body: "A comment that is screened while another one is published." });
+    let before: ReturnType<typeof f.state> | undefined;
+    f.screen(async () => {
+      f.screen();
+      const other = await f.post(f.input({ body: "The other comment." }), "the-other-comment");
+      assert.equal(other.ok, true);
+      before = f.state();
+      return classifications();
+    });
+    await refusal(await f.post(comment, "screened-first"), 409, "SCREENING_CONTEXT_STALE");
+    assert.ok(before, "the other comment was never published");
+    assert.deepEqual(f.state(), before);
+    assert.equal((await f.post(comment, "screened-first")).ok, true);
+  }));
+
 test("a comment that a person rejected waits for a person again, and a release ends that", () =>
   using(async (f) => {
     const BODY = "A comment that somebody has to look at.";
