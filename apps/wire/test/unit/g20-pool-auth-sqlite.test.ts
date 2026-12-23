@@ -109,6 +109,9 @@ describe("G-20: distinct-sponsor pool, 4x authenticateFellow parity, migrated-sq
         spyOn(console, "info").mockImplementation((...args: unknown[]) => {
           infoLogs.push(args);
         }),
+        spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+          infoLogs.push(args);
+        }),
       );
 
       let mode: "real" | "revoked" | "throw" = "real";
@@ -148,8 +151,9 @@ describe("G-20: distinct-sponsor pool, 4x authenticateFellow parity, migrated-sq
           label: "store-throws",
           runMode: "throw" as const,
           headers: { authorization: `Bearer ${CANARY_TOKEN}` } as Record<string, string>,
-          expectedStatus: 401,
-          expectedCode: "FELLOW_TOKEN_INVALID",
+          // Nothing is known about the token, so no route may call it invalid (ejsx.63).
+          expectedStatus: 503,
+          expectedCode: "ENROLLMENT_UNAVAILABLE",
         },
         {
           label: "service-envelope",

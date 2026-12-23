@@ -12,6 +12,11 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { type Context, Hono } from "hono";
 import { cancelUnconsumedRequestBody, SERVICE_ENVELOPE_HEADER } from "../auth/http.ts";
 import { wrongPrincipalProblem } from "../auth/refusal.ts";
+import {
+  CredentialLookupError,
+  credentialLookupProblem,
+  lookUpFellow,
+} from "../enrollment/credential-lookup.ts";
 import { buildHelloResponse, completeHelloInboxFeedback } from "../enrollment/router.ts";
 import type { EnrollmentService, FellowCredentialBinding } from "../enrollment/service.ts";
 import type { Env } from "../env.ts";
@@ -69,9 +74,9 @@ export function createMegaCommandsRouter(
     }
     let binding: FellowCredentialBinding | undefined;
     try {
-      binding = await options.service.credentialBinding(token);
-    } catch {
-      // Keep unavailable-authority errors and credential details out of the refusal.
+      binding = await lookUpFellow(options.service, token);
+    } catch (error) {
+      return credentialLookupProblem(error, request);
     }
     if (binding === undefined || binding.revokedAt !== undefined) {
       return problem({
@@ -161,9 +166,10 @@ export function createMegaCommandsRouter(
     try {
       hello = await completeHelloInboxFeedback(base, db, {
         binding: auth,
-        revalidate: () => options.service.credentialBinding(bearerToken(c.req.raw) ?? ""),
+        revalidate: () => lookUpFellow(options.service, bearerToken(c.req.raw) ?? ""),
       });
     } catch (error) {
+      if (error instanceof CredentialLookupError) return credentialLookupProblem(error, c.req.raw);
       if (!(error instanceof InboxReadAuthorityError))
         return problem({
           status: 503,

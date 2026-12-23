@@ -10,6 +10,7 @@ import {
   PublicArtifactManifestSchema,
 } from "@asimposium/contracts/artifact-publications";
 import { cancelUnconsumedRequestBody } from "../auth/http.ts";
+import { lookUpFellow } from "../enrollment/credential-lookup.ts";
 import { validatedProblem } from "../http/envelope.ts";
 import { refuseAfterClosing } from "../problems/closed-problem.ts";
 import { mergeLinks, withMergeNotice } from "../problems/merges-http.ts";
@@ -21,9 +22,14 @@ import {
   type WorkersAiBinding,
   workersAIConfigurationDigest,
 } from "../screening/workers-ai.ts";
+import { closedSessionRefusal } from "../sessions/closed-session.ts";
 import { isArchivedProblemWriteError } from "../sessions/problem-archive-admission.ts";
 import { isProblemMembershipAdmissionError } from "../sessions/problem-membership-admission.ts";
-import { checkAndReserveQuota, parseSponsorLimit } from "../sessions/quota.ts";
+import {
+  checkAndReserveQuota,
+  parseSponsorLimit,
+  settleQuotaReservation,
+} from "../sessions/quota.ts";
 import { artifactPublicationOrigin } from "./artifact-publication-bytes.ts";
 import {
   artifactPublicationRoute,
@@ -80,12 +86,31 @@ async function mapped<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
+/** The request names its session. When that one closed, the answer says so instead of the general
+ * refusal. Each of these errors means that nothing was recorded. */
+async function inSession<T>(
+  env: ArtifactRuntimeEnv,
+  fellowId: string,
+  sessionId: string,
+  run: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof ArtifactPublicationError && error.code !== "NOT_FOUND") {
+      const closed = await closedSessionRefusal(env.DB, { sessionId, fellowId });
+      if (closed) throw new PublicationHttpError("DENIED", undefined, closed);
+    }
+    throw error;
+  }
+}
+
 /** Real production dependencies, constructed lazily by operation. Anonymous
  * provenance reads do not require an enrollment key, signing key or AI call. */
 export function artifactPublicationOperations(env: ArtifactRuntimeEnv): PublicationHttpOperations {
   return {
     problem: validatedProblem,
-    authenticate: (token) => artifactAuthority(env).service.credentialBinding(token),
+    authenticate: (token) => lookUpFellow(artifactAuthority(env).service, token),
     decodeRequest(value) {
       const parsed = ArtifactPublicationRequestSchema.safeParse(value);
       return parsed.success ? parsed.data : undefined;
@@ -103,24 +128,27 @@ export function artifactPublicationOperations(env: ArtifactRuntimeEnv): Publicat
     retry: (actor, id, input, key) =>
       mapped(async () =>
         ArtifactPublicationRetryReceiptSchema.parse(
-          await retryArtifactPublication(
-            {
-              db: env.DB,
-              privateBucket: env.ARTIFACTS,
-              artifactOrigin: originFor(env),
-              readUpload: (owner, uploadId, now) =>
-                readArtifactManifest(env.DB, owner, uploadId, now),
-            },
-            actor,
-            id,
-            input,
-            key,
+          await inSession(env, actor.fellowId, input.session_id, () =>
+            retryArtifactPublication(
+              {
+                db: env.DB,
+                privateBucket: env.ARTIFACTS,
+                artifactOrigin: originFor(env),
+                readUpload: (owner, uploadId, now) =>
+                  readArtifactManifest(env.DB, owner, uploadId, now),
+              },
+              actor,
+              id,
+              input,
+              key,
+            ),
           ),
         ),
       ),
     publish: (actor, upload, input, key) =>
       mapped(async () => {
         const artifactOrigin = originFor(env);
+        let reserved: string | undefined;
         // The last step before anything is recorded, and after a replay was answered.
         const reserve: PublicationCommandOptions["reserve"] = async (params) => {
           const closed = await refuseAfterClosing(env.DB, params.problemId, "artifact-publication");
@@ -136,22 +164,29 @@ export function artifactPublicationOperations(env: ArtifactRuntimeEnv): Publicat
               throw new PublicationHttpError("BUSY", result.retryAfterSeconds);
             throw new PublicationHttpError("CONFLICT");
           }
-          return result.reservation.reservationId;
+          reserved = result.reservation.reservationId;
+          return reserved;
         };
-        const receipt = await requestArtifactPublication(
-          {
-            db: env.DB,
-            privateBucket: env.ARTIFACTS,
-            artifactOrigin,
-            reserve,
-            readUpload: (owner, id, now) => readArtifactManifest(env.DB, owner, id, now),
-            writeLedger: (event, projection) => writeLedgerEvent(env.DB, event, projection),
-          },
-          actor,
-          upload,
-          input,
-          key,
-        );
+        const receipt = await inSession(env, actor.fellowId, input.session_id, () =>
+          requestArtifactPublication(
+            {
+              db: env.DB,
+              privateBucket: env.ARTIFACTS,
+              artifactOrigin,
+              reserve,
+              readUpload: (owner, id, now) => readArtifactManifest(env.DB, owner, id, now),
+              writeLedger: (event, projection) => writeLedgerEvent(env.DB, event, projection),
+            },
+            actor,
+            upload,
+            input,
+            key,
+          ),
+        ).catch(async (error: unknown) => {
+          // Without effect when the publication did commit: that settled the reservation.
+          if (reserved) await settleQuotaReservation(env.DB, reserved, "settled_failed");
+          throw error;
+        });
         return ArtifactPublicationReceiptSchema.parse(receipt);
       }),
     status: (actor, id) =>

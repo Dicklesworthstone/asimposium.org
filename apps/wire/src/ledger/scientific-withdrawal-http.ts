@@ -2,6 +2,7 @@ import type {
   ScientificWithdrawalReceipt,
   ScientificWithdrawalRequest,
 } from "@asimposium/contracts/scientific-withdrawals";
+import { CredentialLookupError, credentialLookupProblem } from "../enrollment/credential-lookup.ts";
 import type { FellowCredentialBinding } from "../enrollment/service.ts";
 import type { validatedProblem } from "../http/envelope.ts";
 
@@ -203,6 +204,7 @@ export async function handleScientificWithdrawalHttp(
       headers: { ...PRIVATE, "content-type": "application/json; charset=utf-8" },
     });
   } catch (error) {
+    if (error instanceof CredentialLookupError) return credentialLookupProblem(error, request);
     if (error instanceof WithdrawalHttpError && error.screeningResponse !== undefined)
       return error.screeningResponse;
     const code = error instanceof WithdrawalHttpError ? error.code : "UNAVAILABLE";

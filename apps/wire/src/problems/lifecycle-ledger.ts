@@ -49,6 +49,7 @@ import {
 } from "../screening/ingress";
 import {
   checkAndReserveQuota,
+  inFlightHint,
   promotionRateLimitedProblem,
   settleQuotaReservation,
   settleQuotaReservationStatement,
@@ -1204,7 +1205,7 @@ export async function applyPublicProblemGovernance(
         "WRITE_REFUSED",
         429,
         "An identical publication attempt is still in progress.",
-        "Wait for the current attempt, then retry the unchanged action with the same key.",
+        inFlightHint(admission),
       );
       response.headers.set("retry-after", String(admission.retryAfterSeconds));
       return response;

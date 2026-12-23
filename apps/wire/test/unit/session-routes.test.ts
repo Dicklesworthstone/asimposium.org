@@ -5381,9 +5381,9 @@ describe("session protocol routes", () => {
       } as RequestInit & { duplex: "half" }),
       env,
     );
-    expect(credentialStoreFailureResponse.status).toBe(401);
+    expect(credentialStoreFailureResponse.status).toBe(503);
     expect(await credentialStoreFailureResponse.json()).toMatchObject({
-      code: "FELLOW_TOKEN_INVALID",
+      code: "ENROLLMENT_UNAVAILABLE",
     });
     expect(credentialStoreFailure.cancellations()).toBe(1);
   });

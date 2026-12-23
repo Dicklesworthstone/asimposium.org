@@ -151,8 +151,9 @@ describe("published pack current authority", () => {
           };
           const raced = await call(path, conditional ? { headers } : {});
           expect(invalidated).toBe(true);
+          // A store that does not answer says nothing about the token (ejsx.63).
           const expectedStatus =
-            change === "revocation" || change === "authority store failure"
+            change === "revocation"
               ? 401
               : change === "session close"
                 ? 409
@@ -172,7 +173,9 @@ describe("published pack current authority", () => {
                 ? "SESSION_CLOSED"
                 : expectedStatus === 404
                   ? "SESSION_NOT_FOUND"
-                  : "INTERNAL_ERROR",
+                  : change === "authority store failure"
+                    ? "ENROLLMENT_UNAVAILABLE"
+                    : "INTERNAL_ERROR",
           );
           if (change === "quarantine") {
             const fresh = await call(path);

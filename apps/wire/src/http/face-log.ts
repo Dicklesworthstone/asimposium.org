@@ -20,7 +20,7 @@ export function faceOf(pathname: string): string {
   return FACE_SUFFIX.exec(pathname)?.[1] ?? "bare";
 }
 
-function safeCorrelationRequestId(rawHeader: string | undefined): string {
+export function safeCorrelationRequestId(rawHeader: string | undefined): string {
   const candidate = rawHeader?.trim() ?? "";
   if (
     SAFE_REQUEST_ID_RE.test(candidate) &&

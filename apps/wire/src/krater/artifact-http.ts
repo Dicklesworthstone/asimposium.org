@@ -22,8 +22,10 @@ import {
   readBoundedRequestBody,
   readUnambiguousJsonBody,
 } from "../auth/http.ts";
+import { CredentialLookupError, credentialLookupProblem } from "../enrollment/credential-lookup.ts";
 import { authorizeFellowWrite, type FellowCredentialBinding } from "../enrollment/service.ts";
 import { validatedProblem } from "../http/envelope.ts";
+import { closedSessionRefusal } from "../sessions/closed-session.ts";
 import { listArtifactUploads } from "./artifact-inventory.ts";
 import type { ArtifactSigningConfig } from "./artifact-presign.ts";
 import { resumeArtifactUpload } from "./artifact-recovery.ts";
@@ -448,6 +450,8 @@ async function handleArtifactHttpRequest(
   const url = new URL(request.url);
   const route = artifactRoute(url.pathname, request.method);
   if (!route) return undefined;
+  /** The session that the request itself names, once it is known. */
+  let named: { readonly sessionId: string; readonly fellowId: string } | undefined;
   try {
     if (url.search !== "" && route.operation !== "inventory")
       return contract(
@@ -553,6 +557,7 @@ async function handleArtifactHttpRequest(
             "Use an owned session, a lowercase SHA-256 digest, exact byte length, and text or lake-archive encoding. Other fields are not accepted.",
           );
         if (options.signing === undefined) return artifactUnavailable();
+        named = { sessionId: input.data.session_id, fellowId: credential.fellowId };
         const receipt = await declareArtifact(
           options.db,
           options.bucket,
@@ -589,6 +594,7 @@ async function handleArtifactHttpRequest(
             422,
             "Send an owned live session_id on this upload's problem and the expected_generation from its current status.",
           );
+        named = { sessionId: input.data.session_id, fellowId: credential.fellowId };
         return json(
           await resumeArtifactUpload(
             options.db,
@@ -717,6 +723,15 @@ async function handleArtifactHttpRequest(
       },
     );
   } catch (error) {
+    if (error instanceof CredentialLookupError) return credentialLookupProblem(error, request);
+    if (
+      named !== undefined &&
+      error instanceof ArtifactUploadError &&
+      (error.code === "NOT_ALLOWED" || error.code === "NOT_FOUND")
+    ) {
+      const closed = await closedSessionRefusal(options.db, named);
+      if (closed) return closed;
+    }
     return failure(error);
   } finally {
     cancelUnconsumedRequestBody(request);

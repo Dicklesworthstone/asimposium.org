@@ -24,6 +24,7 @@ import { validatedProblem } from "../http/envelope.ts";
 import { sha256Hex } from "../krater/krater.ts";
 import { checkedD1Batch, checkedD1Rows } from "../krater/public-content.ts";
 import { sessionActivityStatements } from "../sessions/activity.ts";
+import { closedSessionRefusal } from "../sessions/closed-session.ts";
 import { normHash } from "../split/policy.ts";
 import { problemBoundariesRequired, problemBoundaryFields, sameFormulation } from "./boundaries.ts";
 import { refuseAfterClosing } from "./closed-problem.ts";
@@ -350,7 +351,9 @@ export async function submitStatementProposal(
       out_of_scope: string | null;
       success_criteria: string | null;
     }>();
-  if (!state) return (await replay()) ?? denied();
+  const closedSession = () =>
+    closedSessionRefusal(db, { sessionId: request.session_id, fellowId: binding.fellowId });
+  if (!state) return (await replay()) ?? (await closedSession()) ?? denied();
   const isPrivate = state.status === "private-draft";
   const permission = authorizeFellowWrite({
     effect: isPrivate ? "workshop.push" : "promote",
@@ -449,7 +452,7 @@ export async function submitStatementProposal(
     if (winner) return winner;
     throw error;
   }
-  return (await replay()) ?? stale();
+  return (await replay()) ?? (await closedSession()) ?? stale();
 }
 
 export async function readOwnStatementProposal(

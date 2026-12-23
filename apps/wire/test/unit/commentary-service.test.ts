@@ -1252,6 +1252,41 @@ test("pre-provider commentary attempt reservation caps repeated held/rejected at
     );
   }));
 
+test("a comment whose Worker died says when its key works again (ejsx.63)", () =>
+  using(async (f) => {
+    const draft = f.input({ body: "A comment whose Worker died during the screening." });
+    // A row that nothing settles: the first request is still waiting for its screener.
+    const barrier = screenBarrier();
+    f.screen(barrier.screen);
+    const lost = f.post(draft, "dead-worker-key");
+    await barrier.entered;
+    const answer = async () => {
+      const response = await f.post(draft, "dead-worker-key");
+      assert.equal(response.ok, false);
+      if (response.ok) throw new Error("unreachable");
+      const { code, fix_hint } = ProblemDocumentSchema.parse(await response.response.json());
+      return {
+        code,
+        wait: Number(response.response.headers.get("retry-after")),
+        latest: Number(/in (\d+) seconds at the latest/.exec(String(fix_hint))?.[1]),
+      };
+    };
+    const early = await answer();
+    assert.deepEqual([early.code, early.wait], ["IDEMPOTENCY_CONFLICT", 1]);
+    assert.ok(early.latest > 50 && early.latest <= 60, String(early.latest));
+    const now = Date.now();
+    f.sql
+      .query(
+        "UPDATE sponsor_commentary_attempt_reservations SET reserved_at = ?, expires_at = ? WHERE idempotency_key = ?",
+      )
+      .run(now - 20_000, now + 40_000, "dead-worker-key");
+    const late = await answer();
+    assert.equal(late.wait, late.latest);
+    assert.ok(late.wait > 30 && late.wait <= 40, String(late.wait));
+    barrier.release();
+    await lost;
+  }));
+
 test("Wave 19: atomic sponsor hourly cap rejects concurrent overflow, throw settles reservation immediately, and operator quarantine suppresses tombstoned commentary context", () =>
   using(async (f) => {
     // 1. Transient D1 batch failure inside readPublicationContext returns 503

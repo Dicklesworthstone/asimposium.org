@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { D1Database } from "@cloudflare/workers-types";
+import { CredentialLookupError } from "../../src/enrollment/credential-lookup.ts";
 import { recoverIdleSessionSlots } from "../../src/sessions/admission-recovery.ts";
 import { expireIdleSessions, IDLE_SESSION_SWEEP_LIMIT } from "../../src/sessions/idle.ts";
 
@@ -374,6 +375,22 @@ describe("session-open recovery", () => {
         await recoverIdleSessionSlots(req, f.db, authority);
       }
       expect(f.batches()).toBe(0);
+    });
+  });
+
+  test("a lookup that gives no answer is not a stranger", async () => {
+    await withFixture(async (f) => {
+      f.add("S-one", "2000-01-02T00:00:00.000Z");
+      const req = request({ authorization: "Bearer approved" });
+      await expect(
+        recoverIdleSessionSlots(req, f.db, {
+          credentialBinding: async () => {
+            throw new Error("D1_ERROR: Network connection lost.");
+          },
+        }),
+      ).rejects.toBeInstanceOf(CredentialLookupError);
+      expect(f.closed("S-one")).toBe(null);
+      expect(req.bodyUsed).toBe(false);
     });
   });
 

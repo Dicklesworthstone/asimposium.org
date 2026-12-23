@@ -1385,7 +1385,7 @@
       {
         "value": "SESSION_CLOSED",
         "transparency_class": "contract-teaching",
-        "producer": "apps/wire/src/sessions/router-core.ts:createSessionRouter",
+        "producer": "apps/wire/src/sessions/closed-session.ts:sessionClosedProblem",
         "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
         "decision_changed": "Teaches the violated contract precondition and rule citation so the caller corrects its request deterministically (Rule A5).",
         "status": "active"

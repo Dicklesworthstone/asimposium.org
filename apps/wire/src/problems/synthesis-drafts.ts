@@ -62,6 +62,7 @@ import {
 } from "../sessions/problem-archive-admission.ts";
 import {
   checkAndReserveQuota,
+  inFlightHint,
   promotionRateLimitedProblem,
   settleQuotaReservationStatement,
   withQuotaReservation,
@@ -535,7 +536,10 @@ export async function publishSynthesisDraftForSponsor(
       code: admission.reason === "IN_FLIGHT_CONFLICT" ? "WRITE_REFUSED" : "IDEMPOTENCY_CONFLICT",
       title: "Synthesis publication is already in progress",
       detail: "A publication attempt for this draft already holds the write reservation.",
-      fixHint: "Retry the same draft publication after the current attempt finishes.",
+      fixHint:
+        admission.reason === "IN_FLIGHT_CONFLICT"
+          ? inFlightHint(admission)
+          : "Retry the same draft publication after the current attempt finishes.",
       headers: { "cache-control": "private, no-store" },
     });
     if (admission.reason === "IN_FLIGHT_CONFLICT")

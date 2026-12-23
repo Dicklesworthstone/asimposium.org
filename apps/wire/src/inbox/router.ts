@@ -18,6 +18,11 @@ import {
 import { wrongPrincipalProblem } from "../auth/refusal.ts";
 import { createActiveDirectiveRouter } from "../directives/active-router.ts";
 import type { DirectiveRouterOptions } from "../directives/router.ts";
+import {
+  CredentialLookupError,
+  credentialLookupProblem,
+  lookUpFellow,
+} from "../enrollment/credential-lookup.ts";
 import type { EnrollmentService, FellowCredentialBinding } from "../enrollment/service.ts";
 import type { Env } from "../env.ts";
 import { HINT_BEARER_AUTH, validatedProblem as problem } from "../http/envelope.ts";
@@ -124,10 +129,9 @@ export function createInboxRouter(options: InboxRouterOptions): Hono<{ Bindings:
     }
     let binding: FellowCredentialBinding | undefined;
     try {
-      binding = await options.service.credentialBinding(token);
-    } catch {
-      // An unavailable authority cannot endorse an earlier private read.
-      // Keep dependency errors and credential details out of the refusal.
+      binding = await lookUpFellow(options.service, token);
+    } catch (error) {
+      return credentialLookupProblem(error, request);
     }
     if (binding === undefined || binding.revokedAt !== undefined) {
       return problem({
@@ -148,7 +152,12 @@ export function createInboxRouter(options: InboxRouterOptions): Hono<{ Bindings:
       cancelUnconsumedRequestBody(request);
       return wrongPrincipalProblem();
     }
-    const principalId = await authenticatedFollowPrincipal(request, options.service);
+    let principalId: string | undefined;
+    try {
+      principalId = await authenticatedFollowPrincipal(request, options.service);
+    } catch (error) {
+      return credentialLookupProblem(error, request);
+    }
     if (principalId !== undefined) return { principalId };
 
     return problem({
@@ -233,10 +242,11 @@ export function createInboxRouter(options: InboxRouterOptions): Hono<{ Bindings:
     try {
       const inboxData = await getInboxNotices(db, auth.fellowId, query, Date.now(), {
         binding: auth,
-        revalidate: () => options.service.credentialBinding(bearerToken(c.req.raw) ?? ""),
+        revalidate: () => lookUpFellow(options.service, bearerToken(c.req.raw) ?? ""),
       });
       response = InboxResponseSchema.parse(inboxData);
     } catch (error) {
+      if (error instanceof CredentialLookupError) return credentialLookupProblem(error, c.req.raw);
       if (error instanceof InboxReadAuthorityError)
         return problem({
           status: 401,

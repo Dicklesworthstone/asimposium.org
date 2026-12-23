@@ -170,6 +170,11 @@ import {
   rebindCapsuleMarkdown,
   rebindCapsuleProjection,
 } from "./capsule.ts";
+import {
+  CredentialLookupError,
+  credentialLookupProblem,
+  lookUpFellow,
+} from "./credential-lookup.ts";
 import { ProtocolAckAuthorityChangedError, recordProtocolAcknowledgment } from "./protocol-ack.ts";
 import {
   EnrollmentError,
@@ -1914,7 +1919,8 @@ export async function completeHelloInboxFeedback(
     if (db !== undefined) feedback = await getInboxFeedbackSummary(db, authority);
     else await revalidateInboxAuthority(authority);
   } catch (error) {
-    if (error instanceof InboxReadAuthorityError) throw error;
+    if (error instanceof InboxReadAuthorityError || error instanceof CredentialLookupError)
+      throw error;
     // Existing identity/session discovery remains useful when inbox sources
     // are unavailable. That failed await may itself race a revoke or transfer;
     // prove current authority again without depending on the failed source.
@@ -2597,8 +2603,7 @@ export function createEnrollmentRouter(options: EnrollmentRouterOptions): Hono<{
         return wrongPrincipalProblem();
       }
       const token = bearerToken(c.req.raw);
-      const binding =
-        token === undefined ? undefined : await options.service.credentialBinding(token);
+      const binding = token === undefined ? undefined : await lookUpFellow(options.service, token);
       if (binding === undefined) {
         await logMegaCommand({
           endpoint: "hello",
@@ -2629,7 +2634,7 @@ export function createEnrollmentRouter(options: EnrollmentRouterOptions): Hono<{
       });
       const response = await completeHelloInboxFeedback(base, db, {
         binding,
-        revalidate: () => options.service.credentialBinding(token ?? ""),
+        revalidate: () => lookUpFellow(options.service, token ?? ""),
       });
       const logging = logMegaCommand({
         endpoint: "hello",
@@ -2650,6 +2655,7 @@ export function createEnrollmentRouter(options: EnrollmentRouterOptions): Hono<{
         ...fellowReadBudgetHeaders(readBudget),
       });
     } catch (error) {
+      if (error instanceof CredentialLookupError) return credentialLookupProblem(error, c.req.raw);
       if (error instanceof InboxReadAuthorityError)
         return problem(
           401,
@@ -2670,8 +2676,7 @@ export function createEnrollmentRouter(options: EnrollmentRouterOptions): Hono<{
         return wrongPrincipalProblem();
       }
       const token = bearerToken(c.req.raw);
-      const binding =
-        token === undefined ? undefined : await options.service.credentialBinding(token);
+      const binding = token === undefined ? undefined : await lookUpFellow(options.service, token);
       if (binding === undefined) {
         return problem(
           401,
@@ -2757,7 +2762,7 @@ export function createEnrollmentRouter(options: EnrollmentRouterOptions): Hono<{
       if (db === undefined) return enrollmentUnavailableResponse();
       await revalidateInboxAuthority({
         binding,
-        revalidate: () => options.service.credentialBinding(token ?? ""),
+        revalidate: () => lookUpFellow(options.service, token ?? ""),
       });
       const response = await recordProtocolAcknowledgment(
         db,
@@ -2768,6 +2773,7 @@ export function createEnrollmentRouter(options: EnrollmentRouterOptions): Hono<{
 
       return c.json(response, 200, { "cache-control": "private, no-store" });
     } catch (error) {
+      if (error instanceof CredentialLookupError) return credentialLookupProblem(error, c.req.raw);
       if (
         error instanceof InboxReadAuthorityError ||
         error instanceof ProtocolAckAuthorityChangedError

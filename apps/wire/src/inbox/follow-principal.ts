@@ -1,3 +1,5 @@
+import { lookUpFellow } from "../enrollment/credential-lookup.ts";
+
 /** Only the enrollment credential authority can name a Fellow on Stoa.
  * Sponsor IDs, token-shaped strings, and browser cookies are not credentials.
  * A future sponsor follow surface must verify the signed service envelope;
@@ -16,6 +18,6 @@ export async function authenticatedFollowPrincipal(
   const match = /^Bearer[\t ]+([^\s,]+)$/i.exec(header.trim());
   const token = match?.[1];
   if (token === undefined) return undefined;
-  const binding = await authority.credentialBinding(token);
+  const binding = await lookUpFellow(authority, token);
   return binding?.fellowId;
 }

@@ -89,12 +89,9 @@ function sameInboxAuthority(
 }
 
 export async function revalidateInboxAuthority(authority: InboxReadAuthority): Promise<void> {
-  let currentBinding: FellowCredentialBinding | undefined;
-  try {
-    currentBinding = await authority.revalidate();
-  } catch {
-    // A failed authority lookup cannot release any previous private data.
-  }
+  // A failed lookup throws: it releases no private data, and it does not say that the
+  // token was rejected.
+  const currentBinding = await authority.revalidate();
   if (!currentBinding || !sameInboxAuthority(authority.binding, currentBinding))
     throw new InboxReadAuthorityError();
 }

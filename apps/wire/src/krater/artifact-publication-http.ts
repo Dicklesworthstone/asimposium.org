@@ -11,6 +11,7 @@ import {
   renderPublicArtifactMarkdown,
 } from "@asimposium/render/artifact-publications";
 import { cancelUnconsumedRequestBody, readUnambiguousJsonBody } from "../auth/http.ts";
+import { CredentialLookupError, credentialLookupProblem } from "../enrollment/credential-lookup.ts";
 import type { FellowCredentialBinding } from "../enrollment/service.ts";
 import type { ValidatedProblemInput } from "../http/envelope.ts";
 import { ifNoneMatchMatches } from "../http/representation.ts";
@@ -456,7 +457,10 @@ export async function handleArtifactPublicationHttp(
       }
     }
   } catch (error) {
-    response = failure(ops, error, example);
+    response =
+      error instanceof CredentialLookupError
+        ? credentialLookupProblem(error, request)
+        : failure(ops, error, example);
   } finally {
     cancelUnconsumedRequestBody(request);
   }

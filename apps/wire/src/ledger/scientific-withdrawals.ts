@@ -444,12 +444,18 @@ export async function withdrawScientificInput(
     if (!saved) throw new ScientificWithdrawalError("UNAVAILABLE");
     return saved;
   } catch (error) {
-    const winner = await replay();
+    const settle = () =>
+      options.settleFailure(
+        reservation,
+        error instanceof ScientificWithdrawalError && error.code === "HELD",
+      );
+    // This read can fail too. Settling has no effect on a write that did commit.
+    const winner = await replay().catch(async (unreadable: unknown) => {
+      await settle();
+      throw unreadable;
+    });
     if (winner) return winner;
-    await options.settleFailure(
-      reservation,
-      error instanceof ScientificWithdrawalError && error.code === "HELD",
-    );
+    await settle();
     // Recover a committed receipt first. Only an unsettled attempt may retain
     // this exact transaction refusal for the HTTP adapter's admission response.
     if (isArchivedProblemWriteError(error) || isProblemMembershipAdmissionError(error)) throw error;

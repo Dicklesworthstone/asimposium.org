@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { CredentialLookupError } from "../../src/enrollment/credential-lookup.ts";
 import {
   authenticatedFollowPrincipal,
   type FollowCredentialAuthority,
@@ -114,6 +115,8 @@ describe("follow identity comes only from the Fellow credential authority", () =
     } catch (error) {
       caught = error;
     }
-    expect(caught).toBe(failure);
+    // The route turns this into "your token could not be checked", never into "invalid".
+    expect(caught).toBeInstanceOf(CredentialLookupError);
+    expect((caught as CredentialLookupError).cause).toBe(failure);
   });
 });

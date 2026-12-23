@@ -10,6 +10,11 @@ import {
 import type { D1Database } from "@cloudflare/workers-types";
 import { Hono } from "hono";
 import {
+  CredentialLookupError,
+  credentialLookupProblem,
+  lookUpFellow,
+} from "../enrollment/credential-lookup.ts";
+import {
   authorizeFellowWrite,
   type EnrollmentService,
   type FellowCredentialBinding,
@@ -105,7 +110,7 @@ export function createFellowBriefRouter(options: {
     app.get(detail ? "/v1/problem-briefs/read" : "/v1/problem-briefs", async (c) => {
       try {
         const token = /^Bearer\s+(\S+)$/i.exec(c.req.header("authorization")?.trim() ?? "")?.[1];
-        const binding = token ? await options.service.credentialBinding(token) : undefined;
+        const binding = token ? await lookUpFellow(options.service, token) : undefined;
         if (!binding || !fellowMayReadAssignedBriefs(binding, Date.now())) return invalidToken();
         const params = new URL(c.req.url).searchParams;
         const duplicate = [...params.keys()].some((key) => params.getAll(key).length !== 1);
@@ -228,7 +233,9 @@ export function createFellowBriefRouter(options: {
             }),
           ),
         );
-      } catch {
+      } catch (error) {
+        if (error instanceof CredentialLookupError)
+          return privateResponse(credentialLookupProblem(error, c.req.raw));
         return refusal({
           status: 503,
           code: "INTERNAL_ERROR",

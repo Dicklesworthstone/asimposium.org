@@ -7,6 +7,11 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { Hono } from "hono";
 import { cancelUnconsumedRequestBody, SERVICE_ENVELOPE_HEADER } from "../auth/http.ts";
 import { wrongPrincipalProblem } from "../auth/refusal.ts";
+import {
+  CredentialLookupError,
+  credentialLookupProblem,
+  lookUpFellow,
+} from "../enrollment/credential-lookup.ts";
 import type { EnrollmentService } from "../enrollment/service.ts";
 import type { Env } from "../env.ts";
 import { type ValidatedProblemInput, validatedProblem } from "../http/envelope.ts";
@@ -42,7 +47,7 @@ export function createActiveDirectiveRouter(options: {
         return privateResponse(wrongPrincipalProblem());
       }
       const token = /^Bearer\s+(\S+)$/i.exec(c.req.header("authorization")?.trim() ?? "")?.[1];
-      const binding = token ? await options.service.credentialBinding(token) : undefined;
+      const binding = token ? await lookUpFellow(options.service, token) : undefined;
       if (!binding) return invalidToken();
       const params = new URL(c.req.url).searchParams;
       const duplicate = [...params.keys()].some((key) => params.getAll(key).length !== 1);
@@ -91,7 +96,9 @@ export function createActiveDirectiveRouter(options: {
         }
         throw error;
       }
-    } catch {
+    } catch (error) {
+      if (error instanceof CredentialLookupError)
+        return privateResponse(credentialLookupProblem(error, c.req.raw));
       return refusal({
         status: 503,
         code: "INTERNAL_ERROR",

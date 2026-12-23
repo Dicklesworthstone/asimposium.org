@@ -54,6 +54,7 @@ import {
   isAccountDeletionSnapshotChanged,
   readAccountDeletionSnapshot,
 } from "./account-deletion.ts";
+import { StoredCredentialDamagedError } from "./credential-lookup.ts";
 import {
   type ClaimAttempt,
   type CredentialRevokeAttempt,
@@ -3285,7 +3286,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
       !credentialBindingIdentityIsValid(candidate) ||
       !credentialBindingEvidenceIsValid(candidate)
     ) {
-      throw new EnrollmentPersistenceError();
+      throw new StoredCredentialDamagedError(candidate.fellow_id);
     }
     let grantedScopes: readonly RequestedScope[];
     let grantedResources: EnrollmentResourceGrants;
@@ -3297,7 +3298,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
       requestedScopes = parseScopes(candidate.requested_scopes_json);
       requestedResources = parseResources(candidate.requested_resources_json);
     } catch {
-      throw new EnrollmentPersistenceError();
+      throw new StoredCredentialDamagedError(candidate.fellow_id);
     }
     if (
       candidate.requested_resource_key_count !== candidate.requested_resource_distinct_key_count ||
@@ -3315,7 +3316,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
         grantedResources,
       })
     ) {
-      throw new EnrollmentPersistenceError();
+      throw new StoredCredentialDamagedError(candidate.fellow_id);
     }
     const updateBindingPredicate = `${bindingPredicate}
       AND EXISTS (

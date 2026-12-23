@@ -397,12 +397,18 @@ export async function recordProtocolConflict(
     if (!saved) throw new ProtocolConflictError("UNAVAILABLE");
     return saved;
   } catch (error) {
-    const winner = await replay();
+    const settle = () =>
+      options.settleFailure(
+        reservation,
+        error instanceof ProtocolConflictError && error.code === "HELD",
+      );
+    // This read can fail too. Settling has no effect on a write that did commit.
+    const winner = await replay().catch(async (unreadable: unknown) => {
+      await settle();
+      throw unreadable;
+    });
     if (winner) return winner;
-    await options.settleFailure(
-      reservation,
-      error instanceof ProtocolConflictError && error.code === "HELD",
-    );
+    await settle();
     if (isArchivedProblemWriteError(error) || isProblemMembershipAdmissionError(error)) throw error;
     const unscreened = screeningCommitRefusal(error, {
       route: "protocol-conflict",

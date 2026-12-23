@@ -1002,13 +1002,23 @@ export default class DiscoveryLocalWorker extends WorkerEntrypoint<Env> {
         ) as unknown as WorkerResponse;
       }
     }
+    // An armed race applies to every route, the artifact routes in front of the app included.
+    const DB =
+      raceBeforeNextBatch === null &&
+      raceAfterNextRead === null &&
+      heldRead === null &&
+      competingLedgerWriteBeforeNextBatch === null &&
+      !captureDependencyGuardErrors
+        ? this.env.DB
+        : racingDb(this.env.DB);
+    const artifactEnv = { ...this.env, DB };
     const response = await heraldRoomFetch(raw, this.env, () =>
       publicWatchFetch(raw, () =>
         heraldSseFetch(raw, this.env, () =>
-          artifactPublicationFetch(raw, this.env, () =>
+          artifactPublicationFetch(raw, artifactEnv, () =>
             artifactFetch(
               raw,
-              this.env,
+              artifactEnv,
               () =>
                 app.fetch(
                   raw,
@@ -1019,14 +1029,7 @@ export default class DiscoveryLocalWorker extends WorkerEntrypoint<Env> {
                       heldPrivateBodyRead === null
                         ? this.env.ARTIFACTS
                         : heldPrivateBodyBucket(this.env.ARTIFACTS),
-                    DB:
-                      raceBeforeNextBatch === null &&
-                      raceAfterNextRead === null &&
-                      heldRead === null &&
-                      competingLedgerWriteBeforeNextBatch === null &&
-                      !captureDependencyGuardErrors
-                        ? this.env.DB
-                        : racingDb(this.env.DB),
+                    DB,
                   },
                   this.ctx,
                 ),

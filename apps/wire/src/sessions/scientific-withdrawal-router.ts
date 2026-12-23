@@ -4,6 +4,7 @@ import {
   ScientificWithdrawalRequestSchema,
 } from "@asimposium/contracts/scientific-withdrawals";
 import { Hono } from "hono";
+import { lookUpFellow } from "../enrollment/credential-lookup.ts";
 import type { Env } from "../env.ts";
 import { validatedProblem } from "../http/envelope.ts";
 import { writeLedgerEvent } from "../krater/krater.ts";
@@ -17,6 +18,7 @@ import {
   withdrawScientificInput,
 } from "../ledger/scientific-withdrawals.ts";
 import { screenPromotionWithWorkersAI, type WorkersAiBinding } from "../screening/workers-ai.ts";
+import { closedSessionRefusal } from "./closed-session.ts";
 import {
   archivedProblemWriteProblem,
   isArchivedProblemWriteError,
@@ -28,6 +30,11 @@ import {
 import { checkAndReserveQuota, parseSponsorLimit, settleQuotaReservation } from "./quota.ts";
 import type { SessionRouterOptions } from "./router-core.ts";
 
+/** Nothing was recorded, and the answer would not say why. */
+const withoutReason = (error: ScientificWithdrawalError): boolean =>
+  error.code === "NOT_ALLOWED" ||
+  (error.code === "UNAVAILABLE" && error.screeningResponse === undefined);
+
 export function scientificWithdrawalOperations(
   env: Env,
   options: SessionRouterOptions,
@@ -35,7 +42,7 @@ export function scientificWithdrawalOperations(
   return {
     schema: SCIENTIFIC_WITHDRAWALS_SCHEMA_ID,
     problem: validatedProblem,
-    authenticate: (token) => options.service.credentialBinding(token),
+    authenticate: (token) => lookUpFellow(options.service, token),
     decode(value) {
       const parsed = ScientificWithdrawalRequestSchema.safeParse(value);
       return parsed.success ? parsed.data : undefined;
@@ -83,6 +90,13 @@ export function scientificWithdrawalOperations(
         if (isProblemMembershipAdmissionError(error))
           throw new WithdrawalHttpError("DENIED", 30, problemMembershipAdmissionProblem());
         if (error instanceof ScientificWithdrawalError) {
+          if (withoutReason(error)) {
+            const closed = await closedSessionRefusal(env.DB, {
+              sessionId: session,
+              fellowId: actor.fellowId,
+            });
+            if (closed) throw new WithdrawalHttpError("DENIED", 30, closed);
+          }
           const code =
             error.code === "NOT_ALLOWED" || error.code === "NOT_FOUND"
               ? "DENIED"

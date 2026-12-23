@@ -17,6 +17,7 @@ import { fellowNameRefusal } from "@asimposium/contracts/fellow-names";
 import type { D1Database } from "@cloudflare/workers-types";
 
 import { createApp } from "../../src/app";
+import { StoredCredentialDamagedError } from "../../src/enrollment/credential-lookup";
 import { D1EnrollmentStore, FELLOW_CREDENTIAL_CAP_SQL_TOKEN } from "../../src/enrollment/d1-store";
 import {
   AesGcmEnrollmentReplayProtector,
@@ -4832,7 +4833,7 @@ describe("Fellow credential lifecycle constraints and authentication", () => {
         authFailure = error;
       }
       if ("authError" in fixture) {
-        expect(authFailure, fixture.label).toBeInstanceOf(EnrollmentPersistenceError);
+        expect(authFailure, fixture.label).toBeInstanceOf(StoredCredentialDamagedError);
       } else {
         expect(authFailure, fixture.label).toBeUndefined();
         expect(authBinding, fixture.label).toBeUndefined();
@@ -5169,7 +5170,7 @@ describe("Fellow credential lifecycle constraints and authentication", () => {
         NOW + 1,
         "bearer",
       ),
-    ).rejects.toBeInstanceOf(EnrollmentPersistenceError);
+    ).rejects.toBeInstanceOf(StoredCredentialDamagedError);
     expect(
       sqlite
         .prepare<{ last_used_at: number | null }, [string]>(
@@ -5202,7 +5203,7 @@ describe("Fellow credential lifecycle constraints and authentication", () => {
         NOW + 1,
         "bearer",
       ),
-    ).rejects.toBeInstanceOf(EnrollmentPersistenceError);
+    ).rejects.toBeInstanceOf(StoredCredentialDamagedError);
     expect(
       sqlite
         .prepare<{ last_used_at: number | null }, [string]>(
@@ -5438,7 +5439,7 @@ describe("Fellow credential lifecycle constraints and authentication", () => {
     } catch (error) {
       caught = error;
     }
-    expect(caught).toBeInstanceOf(EnrollmentPersistenceError);
+    expect(caught).toBeInstanceOf(StoredCredentialDamagedError);
     expect(
       fractional
         .prepare<{ last_used_at: number | null; storage_class: string }, [string]>(

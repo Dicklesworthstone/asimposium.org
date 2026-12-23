@@ -23,12 +23,9 @@ export async function recoverIdleSessionSlots(
   ) {
     return;
   }
-  let fellowId: string | undefined;
-  try {
-    fellowId = await authenticatedFollowPrincipal(request, authority);
-  } catch {
-    return;
-  }
+  // A lookup that gives no answer must not pass for a stranger: the slots would stay taken, and
+  // the Fellow would be told to close sessions that have already expired.
+  const fellowId = await authenticatedFollowPrincipal(request, authority);
   if (fellowId === undefined) return;
   await expireIdleSessions(db, { fellowId });
 }

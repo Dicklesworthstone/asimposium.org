@@ -2033,6 +2033,7 @@ describe("S-1 mountable enrollment router", () => {
       readonly path: string;
       readonly init: RequestInit;
       readonly plant: (service: EnrollmentService) => void;
+      readonly fixHint?: string;
       readonly forbidden: readonly string[];
     }[] = [
       {
@@ -2109,6 +2110,8 @@ describe("S-1 mountable enrollment router", () => {
             },
           });
         },
+        fixHint:
+          "Wait 5 seconds, then send the same request again with the same token and, for a write, the same Idempotency-Key. Do not enroll again.",
         forbidden: [privateMessage, privateStateCode, "FELLOW_TOKEN_INVALID"],
       },
       {
@@ -2155,6 +2158,7 @@ describe("S-1 mountable enrollment router", () => {
       expect(JSON.parse(text), scenario.name).toMatchObject({
         code: "ENROLLMENT_UNAVAILABLE",
         fix_hint:
+          scenario.fixHint ??
           "Retry later. For an authority-producing write, reuse its required original Idempotency-Key. Retry a read-only request normally.",
       });
       for (const forbidden of scenario.forbidden) {

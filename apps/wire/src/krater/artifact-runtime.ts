@@ -1,5 +1,6 @@
 import { isTrustedAgoraOrigin, isTrustedStoaOrigin } from "@asimposium/contracts";
 import { cancelUnconsumedRequestBody } from "../auth/http.ts";
+import { lookUpFellow } from "../enrollment/credential-lookup.ts";
 import { D1EnrollmentStore } from "../enrollment/d1-store.ts";
 import {
   EnrollmentService,
@@ -54,7 +55,7 @@ export async function artifactFetch(
       bucket: env.ARTIFACTS,
       codec,
       ...(signing === undefined ? {} : { signing }),
-      authenticate: (token) => service.credentialBinding(token),
+      authenticate: (token) => lookUpFellow(service, token),
       clock,
       waitUntil,
     });

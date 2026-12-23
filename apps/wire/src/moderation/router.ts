@@ -28,6 +28,7 @@ import {
   SERVICE_ENVELOPE_HEADER,
 } from "../auth/http.ts";
 import { wrongPrincipalProblem } from "../auth/refusal.ts";
+import { credentialLookupProblem, lookUpFellow } from "../enrollment/credential-lookup.ts";
 import type { EnrollmentService, FellowCredentialBinding } from "../enrollment/service.ts";
 import type { Env } from "../env.ts";
 import { HINT_BEARER_AUTH, validatedProblem as problem } from "../http/envelope.ts";
@@ -258,9 +259,9 @@ export function createModerationRouter(options: ModerationRouterOptions): Hono<{
     let binding: FellowCredentialBinding | undefined;
     if (token !== undefined) {
       try {
-        binding = await options.service.credentialBinding(token);
-      } catch {
-        // Keep unavailable-authority errors and credential details out of the refusal.
+        binding = await lookUpFellow(options.service, token);
+      } catch (error) {
+        return credentialLookupProblem(error, request);
       }
     }
     if (binding === undefined || binding.revokedAt !== undefined) {

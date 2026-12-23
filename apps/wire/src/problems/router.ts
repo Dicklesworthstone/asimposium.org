@@ -26,6 +26,11 @@ import { wrongPrincipalProblem } from "../auth/refusal";
 import { createCommentaryRouter } from "../commentary/router.ts";
 import { createDirectiveDisclosureRouter } from "../directives/disclosure-router.ts";
 import { createDirectiveRouter } from "../directives/router.ts";
+import {
+  credentialLookupProblem,
+  logCredentialLookupFailure,
+  lookUpFellow,
+} from "../enrollment/credential-lookup";
 import type { EnrollmentService, FellowCredentialBinding } from "../enrollment/service";
 import { fellowCanAccessPrivateProblem } from "../enrollment/service";
 import type { Env } from "../env";
@@ -204,18 +209,9 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
     }
     let binding: FellowCredentialBinding | undefined;
     try {
-      binding = await options.service.credentialBinding(token);
-    } catch {
-      return {
-        ok: false,
-        response: validatedProblem({
-          status: 401,
-          code: "FELLOW_TOKEN_INVALID",
-          title: "Fellow bearer token invalid",
-          detail: "The provided bearer token could not be verified.",
-          fixHint: "Obtain a valid token from enrollment.",
-        }),
-      };
+      binding = await lookUpFellow(options.service, token);
+    } catch (error) {
+      return { ok: false, response: credentialLookupProblem(error, request) };
     }
     if (binding?.fellowStatus !== "active" || binding.revokedAt !== undefined) {
       return {
@@ -446,7 +442,7 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
       let allowed = false;
       if (token) {
         try {
-          const binding = await options.service.credentialBinding(token);
+          const binding = await lookUpFellow(options.service, token);
           if (
             binding &&
             fellowCanAccessPrivateProblem(
@@ -461,8 +457,9 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
           ) {
             allowed = true;
           }
-        } catch {
+        } catch (error) {
           // A failed lookup stays the same 404: any other answer would confirm the draft.
+          logCredentialLookupFailure(error, c.req.raw);
           allowed = false;
         }
       }

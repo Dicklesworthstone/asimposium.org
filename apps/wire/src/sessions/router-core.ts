@@ -169,6 +169,7 @@ import {
   readActiveSponsorDirectives,
 } from "../directives/active.ts";
 import { ACTIVE_DIRECTIVE_AUTHORITY_SQL } from "../directives/active-source.ts";
+import { credentialLookupProblem, lookUpFellow } from "../enrollment/credential-lookup";
 import type {
   EncryptedEnrollmentReplay,
   EnrollmentService,
@@ -338,6 +339,7 @@ import {
 } from "../split/policy";
 import { SESSION_IDLE_MS, sessionActiveAtSql, sessionActivityStatements } from "./activity.ts";
 import { readClaimGraphPack } from "./claim-graph-pack";
+import { closedSessionRefusal, sessionClosedProblem } from "./closed-session.ts";
 import { readDigestPack } from "./digest.ts";
 import { readFormalRecordSection } from "./formal-pack";
 import { FullPackSourceUnavailableError, readFullPack } from "./full-pack.ts";
@@ -405,6 +407,7 @@ import {
   checkAndReserveQuota,
   checkAndReserveQuotaBatch,
   getRemainingBudget,
+  inFlightHint,
   parseSponsorLimit,
   promotionRateLimitedProblem,
   type QuotaReservation,
@@ -467,7 +470,11 @@ import {
 } from "./synthesis-draft-recovery.ts";
 import { composeWithWorkingMoveBudget, readWorkingMovesPack } from "./working-moves";
 import { readWorkshopDirectory, WorkshopDirectoryUnavailable } from "./workshop-directory.ts";
-import { reserveWorkshopWrite, workshopRateLimitedProblem } from "./workshop-quota";
+import {
+  releaseWorkshopKey,
+  reserveWorkshopWrite,
+  workshopRateLimitedProblem,
+} from "./workshop-quota";
 import { readWorkshopRevision } from "./workshop-revision-read.ts";
 import { CLIENT_OCCURRED_AT_HEADER, logFellowWrite } from "./write-ops-log";
 
@@ -886,10 +893,9 @@ export async function authenticateSessionFellow(
   const token = bearerToken(request);
   let binding: FellowCredentialBinding | undefined;
   try {
-    binding = token === undefined ? undefined : await service.credentialBinding(token);
-  } catch {
-    // Credential-store availability must not distinguish a known token from
-    // an unknown one, and the unread request stream still belongs to us.
+    binding = token === undefined ? undefined : await lookUpFellow(service, token);
+  } catch (error) {
+    return { ok: false, response: credentialLookupProblem(error, request) };
   }
   if (binding === undefined) {
     cancelUnconsumedRequestBody(request);
@@ -1299,6 +1305,29 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       headers: { "cache-control": "private, no-store" },
     });
   });
+  // What is left to do when a session-scoped write has failed, for every such route at once.
+  const writers = new WeakMap<Request, string>();
+  const admittedPushes = new WeakMap<Request, () => Promise<void>>();
+  app.use("/v1/sessions/:id/*", async (c, next) => {
+    const sessionId = c.req.param("id");
+    await next();
+    if (c.res.status < 400) return;
+    await admittedPushes.get(c.req.raw)?.();
+    const fellowId = writers.get(c.req.raw);
+    if (
+      c.error === undefined ||
+      c.res.status !== 500 ||
+      fellowId === undefined ||
+      ["GET", "HEAD"].includes(c.req.method)
+    )
+      return;
+    const closed = await closedSessionRefusal(c.env.DB, {
+      sessionId,
+      fellowId,
+      idempotencyKey: c.req.header("idempotency-key") ?? null,
+    });
+    if (closed) c.res = closed;
+  });
   // Outermost: a contract refusal links the refused route's own request
   // shape, never the whole 200 KB sessions document (refusal-schema.ts).
   app.use("/v1/sessions", narrowSessionRefusalSchema);
@@ -1473,14 +1502,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           title: "This Idempotency-Key already has a promotion in progress",
           detail:
             "Another request owns the active reservation. This retry did not start screening.",
-          fixHint: "Wait briefly, then retry the same request with the same Idempotency-Key.",
+          fixHint: inFlightHint(quotaResult),
           rule: "A5",
           extensions: {
             schema: SESSIONS_SCHEMA_URI,
             example: { headers: { "Idempotency-Key": "same-request-key" } },
           },
         });
-        pending.headers.set("retry-after", "1");
+        pending.headers.set("retry-after", String(quotaResult.retryAfterSeconds));
         return { error: privateNoStore(pending) };
       }
       return { error: idempotencyConflictProblem() };
@@ -1507,11 +1536,17 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
 
     // A hold opens a private review case attributed to this sponsor and route,
     // so held work waits for a reviewer instead of vanishing (Fable §7.7).
-    const screening = await screenPublicIngress(env, screeningInput, {
-      sponsorId: quotaParams.sponsorId,
-      route: quotaParams.route,
-      ...(about === null ? {} : { session: { sessionId: quotaParams.sessionId, about } }),
-    });
+    let screening: ScreenedPublication | Response;
+    try {
+      screening = await screenPublicIngress(env, screeningInput, {
+        sponsorId: quotaParams.sponsorId,
+        route: quotaParams.route,
+        ...(about === null ? {} : { session: { sessionId: quotaParams.sessionId, about } }),
+      });
+    } catch (error) {
+      await failQuota(env.DB, reservation);
+      throw error;
+    }
     if (screening instanceof Response) {
       const holdStatus =
         screening.status >= 500
@@ -2275,7 +2310,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     }
   }
 
-  const authenticate = (request: Request) => authenticateSessionFellow(request, options.service);
+  const authenticate = async (request: Request) => {
+    const auth = await authenticateSessionFellow(request, options.service);
+    if (auth.ok) writers.set(request, auth.binding.fellowId);
+    return auth;
+  };
 
   /** A deadline is enforced when the returning Fellow next uses the session,
    * even if cron has not run. Reuse the guarded idle transaction so drafts,
@@ -2350,24 +2389,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         },
       });
     }
-    if (row.closed_at !== null) {
-      return validatedProblem({
-        status: 409,
-        code: "SESSION_CLOSED",
-        title: "The session is closed",
-        detail: "A closed session accepts no packs or writes. Its status remains readable.",
-        fixHint: "Open a new session on the same problem; your previous handback is included.",
-        rule: "A5",
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          example: {
-            method: "POST",
-            path: "/v1/sessions",
-            body: { problem_id: row.problem_id, intent: "explore" },
-          },
-        },
-      });
-    }
+    if (row.closed_at !== null) return sessionClosedProblem(row.problem_id);
     return row;
   }
 
@@ -2601,20 +2623,19 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     db: Env["DB"],
     sessionResult: { readonly session: SessionRow },
     fellowId: string,
+    idempotencyKey: string,
     run: () => Promise<Response>,
   ): Promise<Response> {
     try {
       return await run();
     } catch (error) {
       if (isScreeningContextStaleError(error)) return screeningContextStaleProblem();
-      const row = await db
-        .prepare("SELECT closed_at FROM sessions WHERE session_id = ?")
-        .bind(sessionResult.session.session_id)
-        .first<{ closed_at: string | null }>();
-      if (row !== null && row.closed_at !== null) {
-        const current = await openSessionOf(db, sessionResult.session.session_id, fellowId);
-        if (current instanceof Response) return current;
-      }
+      const closed = await closedSessionRefusal(db, {
+        sessionId: sessionResult.session.session_id,
+        fellowId,
+        idempotencyKey,
+      });
+      if (closed) return closed;
       throw error;
     }
   }
@@ -2652,26 +2673,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       response.headers.set("cache-control", "private, no-store");
       return response;
     }
-    if (row.closed_at !== null) {
-      const response = validatedProblem({
-        status: 409,
-        code: "SESSION_CLOSED",
-        title: "The session is closed",
-        detail: "A closed session accepts no packs or writes. Its status remains readable.",
-        fixHint: "Open a new session on the same problem; your previous handback is included.",
-        rule: "A5",
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          example: {
-            method: "POST",
-            path: "/v1/sessions",
-            body: { problem_id: row.problem_id, intent: "explore" },
-          },
-        },
-      });
-      response.headers.set("cache-control", "private, no-store");
-      return response;
-    }
+    if (row.closed_at !== null) return sessionClosedProblem(row.problem_id);
     return row;
   }
 
@@ -6335,7 +6337,16 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           idempotencyKey: key,
           requestDigest: digest,
         });
-        if (admission.status === "admitted") return undefined;
+        if (admission.status === "admitted") {
+          admittedPushes.set(c.req.raw, () =>
+            releaseWorkshopKey(db, {
+              fellowId: auth.binding.fellowId,
+              idempotencyKey: key,
+              requestDigest: digest,
+            }),
+          );
+          return undefined;
+        }
         if (admission.status === "limited") return workshopRateLimitedProblem(admission.budget);
         if (admission.status === "conflict") return conflictResponse();
         // The first writer may have committed since our initial replay lookup.
@@ -6355,15 +6366,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           title: "This workshop request is already admitted",
           detail:
             "An identical request is in progress or its storage outcome is not yet known. This retry did not consume capacity or repeat storage work.",
-          fixHint:
-            "Retry the same request with the original Idempotency-Key. If the earlier attempt failed before committing, its admission expires within one minute.",
+          fixHint: inFlightHint(admission),
           rule: "A5",
           extensions: {
             schema: `${SESSIONS_V1_SCHEMA}/workshop_push_request.json`,
             example: { headers: { "Idempotency-Key": "original-workshop-request-key" } },
           },
         });
-        response.headers.set("retry-after", "1");
+        response.headers.set("retry-after", String(admission.retryAfterSeconds));
         return privateNoStore(response);
       } catch (error) {
         if (isReplayConflict(error)) return conflictResponse();
@@ -17380,7 +17390,12 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         "SELECT COALESCE(MAX(CAST(SUBSTR(citation_id, 3) AS INTEGER)), 0) + 1 AS next_id FROM citations WHERE problem_id = ?",
       )
       .bind(session.problem_id)
-      .first<{ next_id: number }>();
+      .first<{ next_id: number }>()
+      .catch(async (error: unknown) => {
+        await failQuota(db, reservation);
+        await cleanupOnFailure();
+        throw error;
+      });
 
     const nextNum = nextIdRow?.next_id ?? 1;
     const citationId = `L-${nextNum}`;
@@ -19686,8 +19701,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               code: "IDEMPOTENCY_CONFLICT",
               title: "This session close is already in progress",
               detail: "Another request owns screening for this same close invocation.",
-              fixHint:
-                "Retry the identical close with the same Idempotency-Key after a short wait.",
+              fixHint: inFlightHint(admission),
               rule: "A5",
               extensions: {
                 schema: SESSIONS_SCHEMA_URI,
@@ -19695,7 +19709,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               },
             }),
           );
-          refusal.headers.set("retry-after", "1");
+          refusal.headers.set("retry-after", String(admission.retryAfterSeconds));
           return refusal;
         }
         return conflictResponse();
@@ -21708,7 +21722,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (cleanupWorkshop) await cleanupWorkshop();
     };
 
-    return withJoinedSessionRefusal(db, sessionResult, auth.binding.fellowId, () =>
+    return withJoinedSessionRefusal(db, sessionResult, auth.binding.fellowId, key, () =>
       executeClaimPromotion({
         c,
         auth: { kind: "fellow", binding: auth.binding },
@@ -21782,7 +21796,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     );
     if (!sessionResult.ok) return sessionResult.response;
 
-    return withJoinedSessionRefusal(db, sessionResult, auth.binding.fellowId, () =>
+    return withJoinedSessionRefusal(db, sessionResult, auth.binding.fellowId, key, () =>
       executeHypothesisCreate({
         c,
         auth,
@@ -21860,7 +21874,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     );
     if (!sessionResult.ok) return sessionResult.response;
 
-    return withJoinedSessionRefusal(db, sessionResult, auth.binding.fellowId, () =>
+    return withJoinedSessionRefusal(db, sessionResult, auth.binding.fellowId, key, () =>
       executeEvidenceCreate({
         c,
         auth,
@@ -21925,7 +21939,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     );
     if (!sessionResult.ok) return sessionResult.response;
 
-    return withJoinedSessionRefusal(db, sessionResult, auth.binding.fellowId, () =>
+    return withJoinedSessionRefusal(db, sessionResult, auth.binding.fellowId, key, () =>
       executeReviewCreate({
         c,
         auth,
@@ -21997,7 +22011,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     );
     if (!sessionResult.ok) return sessionResult.response;
 
-    return withJoinedSessionRefusal(db, sessionResult, auth.binding.fellowId, () =>
+    return withJoinedSessionRefusal(db, sessionResult, auth.binding.fellowId, key, () =>
       executeDeadEndCreate({
         c,
         auth,
@@ -22950,14 +22964,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           code: "IDEMPOTENCY_CONFLICT",
           title: "This batch is already in progress",
           detail: "Another request owns this batch's screening reservation.",
-          fixHint: "Retry the identical batch with the same Idempotency-Key after a short wait.",
+          fixHint: inFlightHint(admission),
           rule: "A5",
           extensions: {
             schema: BATCH_SCHEMA_URI,
             example: { headers: { "Idempotency-Key": "same-batch-key" } },
           },
         });
-        pendingResponse.headers.set("retry-after", "1");
+        pendingResponse.headers.set("retry-after", String(admission.retryAfterSeconds));
         return privateNoStore(pendingResponse);
       }
       return conflictResponse();
@@ -23010,7 +23024,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             },
           })),
         },
-      );
+      ).catch(async (error: unknown) => {
+        await settleFailed();
+        throw error;
+      });
       if (screened instanceof Response) {
         await settleQuotaReservation(
           db,
@@ -23041,7 +23058,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         causedByEventIds,
       });
     }
-    return withJoinedSessionRefusal(db, sessionResult, principal, async () => {
+    return withJoinedSessionRefusal(db, sessionResult, principal, key, async () => {
       try {
         // Screening time is not publication age. All members use one server
         // timestamp captured only after the complete checkpoint has passed.
@@ -23133,9 +23150,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           scheduleCommittedPromotionNudge(c);
         return response(completed.plaintext, 201);
       } catch (error) {
+        // First, and without effect on a batch that did commit: the read below can fail too.
+        await settleFailed();
         const completed = await replay();
         if (completed) return completed;
-        await settleFailed();
         if (error instanceof PendingClaimDependencyError) return dependencyUnavailableProblem();
         for (const { prepared } of preparedMembers) {
           if (prepared.statementContext === undefined) continue;
@@ -23718,6 +23736,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             db,
             sessionResult,
             auth.binding.fellowId,
+            memberKey,
             () =>
               executeClaimPromotion({
                 c,
@@ -23770,6 +23789,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             db,
             sessionResult,
             auth.binding.fellowId,
+            memberKey,
             () =>
               executeClaimPromotion({
                 c,
@@ -23844,6 +23864,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             db,
             sessionResult,
             auth.binding.fellowId,
+            memberKey,
             () =>
               executeClaimRevision({
                 c,
@@ -23889,6 +23910,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             db,
             sessionResult,
             auth.binding.fellowId,
+            memberKey,
             () =>
               executeHypothesisCreate({
                 c,
@@ -23934,6 +23956,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             db,
             sessionResult,
             auth.binding.fellowId,
+            memberKey,
             () =>
               executeEvidenceCreate({
                 c,
@@ -23976,6 +23999,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             db,
             sessionResult,
             auth.binding.fellowId,
+            memberKey,
             () =>
               executeReviewCreate({
                 c,
@@ -24016,6 +24040,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             db,
             sessionResult,
             auth.binding.fellowId,
+            memberKey,
             () =>
               executeDeadEndCreate({
                 c,

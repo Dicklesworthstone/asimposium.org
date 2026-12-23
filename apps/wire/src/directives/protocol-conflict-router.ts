@@ -10,10 +10,17 @@ import {
   parseExactJsonBytes,
   readBoundedRequestBody,
 } from "../auth/http.ts";
+import {
+  CredentialLookupError,
+  credentialLookupProblem,
+  lookUpFellow,
+} from "../enrollment/credential-lookup.ts";
+import type { FellowCredentialBinding } from "../enrollment/service.ts";
 import type { Env } from "../env.ts";
 import { validatedProblem } from "../http/envelope.ts";
 import { writeLedgerEvent } from "../krater/krater.ts";
 import { screenPromotionWithWorkersAI, type WorkersAiBinding } from "../screening/workers-ai.ts";
+import { closedSessionRefusal } from "../sessions/closed-session.ts";
 import {
   archivedProblemWriteProblem,
   isArchivedProblemWriteError,
@@ -72,6 +79,7 @@ export function createProtocolConflictRouter(
         },
         headers,
       });
+    let actor: FellowCredentialBinding | undefined;
     try {
       if (request.method !== "POST")
         return contract(405, "Recording a protocol conflict requires POST.", { allow: "POST" });
@@ -83,7 +91,7 @@ export function createProtocolConflictRouter(
         throw new ProtocolConflictError("NOT_ALLOWED");
       const bearer = /^Bearer ([^\s,]+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
       if (!bearer || bearer.length > 256) throw new ProtocolConflictError("NOT_ALLOWED");
-      const actor = await options.service.credentialBinding(bearer);
+      actor = await lookUpFellow(options.service, bearer);
       if (actor?.credentialProfile !== "bearer") throw new ProtocolConflictError("NOT_ALLOWED");
       if (
         !/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(
@@ -152,11 +160,23 @@ export function createProtocolConflictRouter(
         },
       });
     } catch (error) {
+      if (error instanceof CredentialLookupError) return credentialLookupProblem(error, request);
       if (isArchivedProblemWriteError(error)) return archivedProblemWriteProblem();
       if (isProblemMembershipAdmissionError(error)) return problemMembershipAdmissionProblem();
       if (error instanceof ProtocolConflictError && error.screeningResponse)
         return error.screeningResponse;
       const code = error instanceof ProtocolConflictError ? error.code : "UNAVAILABLE";
+      if (
+        actor !== undefined &&
+        error instanceof ProtocolConflictError &&
+        (code === "NOT_ALLOWED" || code === "UNAVAILABLE")
+      ) {
+        const closed = await closedSessionRefusal(c.env.DB, {
+          sessionId: c.req.param("id"),
+          fellowId: actor.fellowId,
+        });
+        if (closed) return closed;
+      }
       if (code === "NOT_ALLOWED")
         return problem({
           status: 401,

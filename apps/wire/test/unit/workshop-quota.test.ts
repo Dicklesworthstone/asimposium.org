@@ -4,6 +4,7 @@ import { ProblemDocumentSchema } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import {
   getWorkshopBudget,
+  releaseWorkshopKey,
   reserveWorkshopWrite,
   WORKSHOP_RATE_WINDOW_MS,
   workshopRateLimitedProblem,
@@ -95,11 +96,35 @@ describe("workshop rolling admission", () => {
       expect((await getWorkshopBudget(db, "fellow-one", NOW)).remaining).toBe(59);
       for (let index = 0; index < 59; index++)
         await reserveWorkshopWrite(db, input(`fill-${index}`));
-      expect(await reserveWorkshopWrite(db, input("shared"))).toEqual({ status: "pending" });
+      expect(await reserveWorkshopWrite(db, input("shared"))).toEqual({
+        status: "pending",
+        retryAfterSeconds: 1,
+        releasedInSeconds: 60,
+      });
       expect((await getWorkshopBudget(db, "fellow-one", NOW)).remaining).toBe(0);
     } finally {
       sqlite.close();
     }
+  });
+
+  test("sixty failed pushes give their key back and still use up the minute", async () => {
+    const f = fixture();
+    const push = input("one-key");
+    for (let count = 1; count <= 60; count += 1) {
+      expect(await reserveWorkshopWrite(f.db, push)).toEqual({ status: "admitted" });
+      // While the push runs, its key is taken.
+      if (count === 1)
+        expect(await reserveWorkshopWrite(f.db, push)).toMatchObject({ status: "pending" });
+      await releaseWorkshopKey(f.db, push);
+      expect((await getWorkshopBudget(f.db, push.fellowId, NOW)).remaining).toBe(60 - count);
+    }
+    expect(await reserveWorkshopWrite(f.db, push)).toMatchObject({
+      status: "limited",
+      budget: { remaining: 0, retry_after_seconds: 60 },
+    });
+    expect(
+      await reserveWorkshopWrite(f.db, { ...push, now: NOW + WORKSHOP_RATE_WINDOW_MS }),
+    ).toEqual({ status: "admitted" });
   });
 
   test("rolling expiry admits only the expired slots and bounds retained rows", async () => {

@@ -595,6 +595,7 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/auth/principal.ts
   apps/wire/src/auth/refusal.ts
   apps/wire/src/enrollment/capsule.ts
+  apps/wire/src/enrollment/credential-lookup.ts
   apps/wire/src/enrollment/d1-store.ts
   apps/wire/src/enrollment/protocol-ack.ts
   apps/wire/src/enrollment/router.ts
@@ -950,6 +951,7 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/screening/publication-context.ts
   apps/wire/src/sessions/claim-graph-pack.ts
   apps/wire/src/sessions/claim-proof-obligations.ts
+  apps/wire/src/sessions/closed-session.ts
   apps/wire/src/sessions/digest.ts
   apps/wire/src/sessions/discrimination-receipt.ts
   apps/wire/src/sessions/discrimination-request.ts

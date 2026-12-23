@@ -51,7 +51,13 @@ import {
   type WorkersAiBinding,
   workersAIConfigurationDigest,
 } from "../screening/workers-ai.ts";
-import { PROMOTION_RATE_LIMIT_WINDOW_MS, parseSponsorLimit } from "../sessions/quota.ts";
+import {
+  type InFlightConflict,
+  inFlightConflict,
+  inFlightHint,
+  PROMOTION_RATE_LIMIT_WINDOW_MS,
+  parseSponsorLimit,
+} from "../sessions/quota.ts";
 import { authoredText } from "../split/policy.ts";
 
 export const COMMENTARY_MAX_BODY_CHARS = 2000;
@@ -150,16 +156,17 @@ function idempotencyConflict(): Response {
   });
 }
 
-function idempotencyInFlight(): Response {
+function idempotencyInFlight(conflict: InFlightConflict): Response {
+  const retryAfter = String(conflict.retryAfterSeconds);
   const response = commentaryContractProblem({
     status: 409,
     code: "IDEMPOTENCY_CONFLICT",
     title: "This commentary submission is already in progress",
     detail: "Another identical request currently owns screening for this Idempotency-Key.",
-    fixHint: "Wait briefly and retry the exact unchanged request with the same Idempotency-Key.",
-    example: { headers: { "Retry-After": "1" } },
+    fixHint: inFlightHint(conflict),
+    example: { headers: { "Retry-After": retryAfter } },
   });
-  response.headers.set("retry-after", "1");
+  response.headers.set("retry-after", retryAfter);
   return response;
 }
 
@@ -1021,7 +1028,16 @@ export class CommentaryService {
         if (nonCommitted instanceof Response) return { ok: false, response: nonCommitted };
         if (nonCommitted === undefined) break;
       }
-      return { ok: false, response: idempotencyInFlight() };
+      const holder = await db
+        .prepare(
+          `SELECT reserved_at, expires_at FROM sponsor_commentary_attempt_reservations
+            WHERE sponsor_id = ? AND problem_id = ? AND idempotency_key = ?
+              AND status = 'reserved' AND expires_at > ?
+            LIMIT 1`,
+        )
+        .bind(sponsorId, input.problem_id, idempotencyKey, Date.now())
+        .first<{ reserved_at: number; expires_at: number }>();
+      return { ok: false, response: idempotencyInFlight(inFlightConflict(holder, Date.now())) };
     };
 
     const sealed = await this.replayNonCommittedAttempt({

@@ -16,6 +16,8 @@ export const PROMOTION_RATE_LIMIT_PER_HOUR = 20;
 export const DEFAULT_SPONSOR_PROMOTION_RATE_LIMIT_PER_HOUR = 60;
 export const PROMOTION_RATE_LIMIT_WINDOW_MS = 3_600_000;
 export const RESERVATION_EXPIRY_MS = 60_000;
+/** A request that is still working normally finishes within this time. */
+const RESERVATION_USUALLY_DONE_MS = 10_000;
 
 export type QuotaReservationStatus =
   | "reserved"
@@ -56,6 +58,8 @@ export type QuotaCheckResult =
       readonly allowed: false;
       readonly reason: "IN_FLIGHT_CONFLICT";
       readonly retryAfterSeconds: number;
+      /** When the key works again even if the request that holds it was lost. */
+      readonly releasedInSeconds: number;
     }
   | {
       readonly allowed: false;
@@ -250,6 +254,59 @@ async function quotaRefusal(
   };
 }
 
+export type InFlightConflict = Extract<QuotaCheckResult, { reason: "IN_FLIGHT_CONFLICT" }>;
+
+/** The unfinished reservation of one key, if there is one. */
+async function readInFlight(
+  db: D1Database,
+  key: { readonly fellowId: string; readonly route: string; readonly idempotencyKey: string },
+  now: number,
+): Promise<{ readonly reserved_at: number; readonly expires_at: number } | null> {
+  const row = await db
+    .prepare(
+      `SELECT reserved_at, expires_at, status
+         FROM public_write_attempt_reservations
+        WHERE fellow_id = ?
+          AND route = ?
+          AND idempotency_key = ?
+          AND status = 'reserved'
+          AND expires_at > ?
+        LIMIT 1`,
+    )
+    .bind(key.fellowId, key.route, key.idempotencyKey, now)
+    .first<{ reserved_at: number; expires_at: number; status: unknown }>();
+  if (row === null || row === undefined) return null;
+  decodeQuotaReservationStatus(row.status);
+  return row;
+}
+
+/**
+ * How long to wait for the request that holds this key. A live one answers within seconds. One
+ * whose Worker died keeps the key until the reservation expires, and then "wait one second"
+ * would be untrue. A holder that is gone by the time it is read has just finished.
+ */
+export function inFlightConflict(
+  holder: { readonly reserved_at: number; readonly expires_at: number } | null,
+  now: number,
+): InFlightConflict {
+  const releasedInSeconds =
+    holder === null ? 1 : Math.max(1, Math.ceil((holder.expires_at - now) / 1000));
+  return {
+    allowed: false,
+    reason: "IN_FLIGHT_CONFLICT",
+    retryAfterSeconds:
+      holder === null || now - holder.reserved_at < RESERVATION_USUALLY_DONE_MS
+        ? 1
+        : releasedInSeconds,
+    releasedInSeconds,
+  };
+}
+
+/** The advice of every answer that says a key is taken. */
+export function inFlightHint(conflict: { readonly releasedInSeconds: number }): string {
+  return `Send the unchanged request again with the same Idempotency-Key after Retry-After. If the request that holds the key was lost, the key works again in ${conflict.releasedInSeconds} seconds at the latest.`;
+}
+
 /**
  * Check rate limit and create an atomic reservation before calling paid screening.
  * If quota is exhausted or an in-flight conflict occurs, returns a refusal without
@@ -305,34 +362,14 @@ export async function checkAndReserveQuota(
   // 3. Check for an active in-flight reservation for this exact
   // (fellow_id, route, idempotency_key) BEFORE refusing on exhausted budget,
   // so retrying a request that holds the final Fellow or sponsor slot returns
-  // IN_FLIGHT_CONFLICT (Retry-After: 1) rather than 429 RATE_LIMITED (3600s).
-  const inflight = await db
-    .prepare(
-      `SELECT reservation_id, request_digest, expires_at, status
-         FROM public_write_attempt_reservations
-        WHERE fellow_id = ?
-          AND route = ?
-          AND idempotency_key = ?
-          AND status = 'reserved'
-          AND expires_at > ?
-        LIMIT 1`,
-    )
-    .bind(params.fellowId, params.route, params.idempotencyKey, now)
-    .first<{
-      reservation_id: string;
-      request_digest: string;
-      expires_at: number;
-      status?: unknown;
-    }>();
+  // IN_FLIGHT_CONFLICT (at most a minute) rather than 429 RATE_LIMITED (3600s).
+  const inflight = await readInFlight(db, params, now);
 
-  if (inflight !== null && inflight !== undefined) {
-    if (inflight.status !== undefined) {
-      decodeQuotaReservationStatus(inflight.status);
-    }
+  if (inflight !== null) {
     // Only the request that inserted this reservation may enter paid screening.
     // Completed results replay before quota admission; an unfinished retry must
     // never turn one charged reservation into arbitrarily many provider calls.
-    return { allowed: false, reason: "IN_FLIGHT_CONFLICT", retryAfterSeconds: 1 };
+    return inFlightConflict(inflight, now);
   }
 
   if (initialBudget.sponsor_remaining === 0) return refuse("sponsor", initialBudget);
@@ -380,21 +417,9 @@ export async function checkAndReserveQuota(
     const insertedChanges = insertResult.meta?.changes ?? 1;
     if (insertedChanges === 0) {
       // Distinguish a concurrent same-key in-flight retry on the final sponsor slot
-      // (Retry-After: 1) from a new request exceeding the shared hourly sponsor budget.
-      const racedInflight = await db
-        .prepare(
-          `SELECT reservation_id
-             FROM public_write_attempt_reservations
-            WHERE fellow_id = ?
-              AND route = ?
-              AND idempotency_key = ?
-              AND status = 'reserved'
-              AND expires_at > ?
-            LIMIT 1`,
-        )
-        .bind(params.fellowId, params.route, params.idempotencyKey, now)
-        .first<{ reservation_id: string }>();
-      if (racedInflight !== null && racedInflight !== undefined) {
+      // from a new request exceeding the shared hourly sponsor budget.
+      const racedInflight = await readInFlight(db, params, now);
+      if (racedInflight !== null) {
         await logQuotaDecision({
           route: params.route,
           fellowId: params.fellowId,
@@ -403,7 +428,7 @@ export async function checkAndReserveQuota(
           decision: "conflict",
           durationMs: Date.now() - startTime,
         });
-        return { allowed: false, reason: "IN_FLIGHT_CONFLICT", retryAfterSeconds: 1 };
+        return inFlightConflict(racedInflight, now);
       }
       return refuse("sponsor", await getRemainingBudget(db, budgetParams));
     }
@@ -427,8 +452,11 @@ export async function checkAndReserveQuota(
         decision: "conflict",
         durationMs: Date.now() - startTime,
       });
-      return { allowed: false, reason: "IN_FLIGHT_CONFLICT", retryAfterSeconds: 1 };
+      return inFlightConflict(await readInFlight(db, params, now), now);
     }
+    // The insert may have committed before its answer was lost. Without this the caller's
+    // own key would stay taken for a minute by a request that never started screening.
+    await settleQuotaReservation(db, reservationId, "settled_failed");
     throw error;
   }
 
@@ -455,9 +483,25 @@ export async function checkAndReserveQuota(
     status: "reserved",
   };
 
-  const budget = await getRemainingBudget(db, budgetParams);
+  return {
+    allowed: true,
+    reservation,
+    budget: await budgetOrRelease(db, budgetParams, [reservationId]),
+  };
+}
 
-  return { allowed: true, reservation, budget };
+/** Admission that cannot be answered is given back, so that the same key works at once. */
+async function budgetOrRelease(
+  db: D1Database,
+  params: BudgetQuery,
+  reservationIds: readonly string[],
+): Promise<RateLimitBudget> {
+  try {
+    return await getRemainingBudget(db, params);
+  } catch (error) {
+    for (const id of reservationIds) await settleQuotaReservation(db, id, "settled_failed");
+    throw error;
+  }
 }
 
 /** Reserve every member before any paid screening. Admission is one D1
@@ -510,40 +554,30 @@ export async function checkAndReserveQuotaBatch(
     return quotaRefusal(db, budgetParams, count, budget, dimension);
   };
   const initialBudget = await getRemainingBudget(db, budgetParams);
-  const hasInFlightMember = async (): Promise<boolean> => {
+  const inFlightMember = async () => {
     for (const member of params.members) {
-      const existing = await db
-        .prepare(
-          `SELECT reservation_id
-             FROM public_write_attempt_reservations
-            WHERE fellow_id = ?
-              AND route = ?
-              AND idempotency_key = ?
-              AND status = 'reserved'
-              AND expires_at > ?
-            LIMIT 1`,
-        )
-        .bind(params.fellowId, member.route, member.idempotencyKey, now)
-        .first<{ reservation_id: string }>();
-      if (existing !== null && existing !== undefined) return true;
+      const existing = await readInFlight(db, { fellowId: params.fellowId, ...member }, now);
+      if (existing !== null) return existing;
     }
-    return false;
+    return null;
   };
   if (
     initialBudget.sponsor_remaining !== null &&
     initialBudget.sponsor_remaining !== undefined &&
     initialBudget.sponsor_remaining < count
   ) {
-    if (sponsorLimit > 0 && count <= sponsorLimit && (await hasInFlightMember())) {
+    const holder = sponsorLimit > 0 && count <= sponsorLimit ? await inFlightMember() : null;
+    if (holder !== null) {
       await log("conflict");
-      return { allowed: false, reason: "IN_FLIGHT_CONFLICT", retryAfterSeconds: 1 };
+      return inFlightConflict(holder, now);
     }
     return rateLimited(initialBudget, "sponsor");
   }
   if (initialBudget.remaining < count) {
-    if (count <= initialBudget.limit && (await hasInFlightMember())) {
+    const holder = count <= initialBudget.limit ? await inFlightMember() : null;
+    if (holder !== null) {
       await log("conflict");
-      return { allowed: false, reason: "IN_FLIGHT_CONFLICT", retryAfterSeconds: 1 };
+      return inFlightConflict(holder, now);
     }
     return rateLimited(initialBudget, "fellow_problem");
   }
@@ -617,11 +651,18 @@ export async function checkAndReserveQuotaBatch(
       message.includes("public_write_reservations_inflight_key_idx")
     ) {
       await log("conflict");
-      return { allowed: false, reason: "IN_FLIGHT_CONFLICT", retryAfterSeconds: 1 };
+      return inFlightConflict(await inFlightMember(), now);
     }
+    // As above: the batch may have committed before its answer was lost.
+    for (const { reservationId } of reservations)
+      await settleQuotaReservation(db, reservationId, "settled_failed");
     throw error;
   }
-  const budget = await getRemainingBudget(db, budgetParams);
+  const budget = await budgetOrRelease(
+    db,
+    budgetParams,
+    reservations.map(({ reservationId }) => reservationId),
+  );
   await log("allowed");
   return { allowed: true, reservations, budget };
 }

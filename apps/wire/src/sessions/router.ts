@@ -6,6 +6,7 @@ import {
 import { Hono } from "hono";
 import { cancelUnconsumedRequestBody } from "../auth/http.ts";
 import { createProtocolConflictRouter } from "../directives/protocol-conflict-router.ts";
+import { CredentialLookupError, credentialLookupProblem } from "../enrollment/credential-lookup.ts";
 import type { Env } from "../env.ts";
 import { validatedProblem } from "../http/envelope.ts";
 import { createReviewRequestRouter } from "../review-requests/router.ts";
@@ -58,7 +59,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
   app.use("/v1/sessions", async (c, next) => {
     try {
       await recoverIdleSessionSlots(c.req.raw, c.env?.DB, options.service);
-    } catch {
+    } catch (error) {
+      if (error instanceof CredentialLookupError) return credentialLookupProblem(error, c.req.raw);
       cancelUnconsumedRequestBody(c.req.raw);
       return validatedProblem({
         status: 503,

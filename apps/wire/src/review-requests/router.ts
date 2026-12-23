@@ -18,6 +18,7 @@ import {
   SERVICE_ENVELOPE_HEADER,
 } from "../auth/http.ts";
 import { wrongPrincipalProblem } from "../auth/refusal.ts";
+import { credentialLookupProblem, lookUpFellow } from "../enrollment/credential-lookup.ts";
 import type { EnrollmentService, FellowCredentialBinding } from "../enrollment/service.ts";
 import type { Env } from "../env.ts";
 import { validatedProblem as problem } from "../http/envelope.ts";
@@ -164,8 +165,12 @@ export function createReviewRequestRouter(options: Options): Hono<{ Bindings: En
     if (c.req.header(SERVICE_ENVELOPE_HEADER) !== undefined)
       return privateRefusal(wrongPrincipalProblem(), c.req.method);
     const token = /^Bearer\s+(\S+)$/i.exec(c.req.header("authorization") ?? "")?.[1];
-    const binding =
-      token === undefined ? undefined : await options.service.credentialBinding(token);
+    let binding: FellowCredentialBinding | undefined;
+    try {
+      binding = token === undefined ? undefined : await lookUpFellow(options.service, token);
+    } catch (error) {
+      return privateRefusal(credentialLookupProblem(error, c.req.raw), c.req.method);
+    }
     if (!binding) return refusal("auth", c.req.method);
     const problem = c.req.param("problem") ?? "";
     const { problemBinding } = binding.grantedResources;
