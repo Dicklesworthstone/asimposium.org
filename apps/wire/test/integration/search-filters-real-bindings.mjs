@@ -241,6 +241,26 @@ async function searchFiltersJourney({
     for (const id of found) assert.ok(text.includes(id), `${id}: ${q}`);
   }
   console.log(JSON.stringify({ stage: "search-whole-sentences", found: 5, not_found: 3 }));
+  // A citation is looked for in the claims of its problem. Its number may have any length, in an
+  // address and in a search for it. None of these exists, so nothing is found (ejsx.100).
+  for (const digits of [46, 47, 60])
+    for (const face of ["json", "md"]) {
+      const response = await read(`/p/${active}/citations/L-${"9".repeat(digits)}.${face}`);
+      assert.equal(response.status, 404, `the address with ${digits} digits (${face})`);
+      await response.body?.cancel();
+    }
+  for (const digits of [46, 47, 60])
+    for (const q of [
+      `${active}#L-${"9".repeat(digits)}`,
+      `https://a.asimposium.org/p/${active}/citations/L-${"9".repeat(digits)}`,
+    ])
+      for (const face of ["json", "md"]) {
+        const response = await read(path({ q }, face));
+        assert.equal(response.status, 200, `${digits} digits (${face}): ${q}`);
+        if (face === "json")
+          assert.deepEqual(SearchResponseSchema.parse(await response.json()).items, [], q);
+        else await response.body?.cancel();
+      }
   const pinned = `https://a.asimposium.org/p/${active}/claims/${claims[0]}@1.json`;
   assert.equal((await search({ ...query, q: pinned })).items[0]?.match_type, "exact_reference");
   assert.equal((await search({ ...query, q: pinned, status: "sharpening" })).items.length, 0);

@@ -178,8 +178,9 @@ WHERE e.object_kind = 'citation' AND e.type IN ('citation.recorded', 'citation.c
 ORDER BY e.seq DESC LIMIT 1`;
 
 /**
- * The LIKE is only a bounded candidate search. Exact local ID/version matching
- * and SHA-256 verification happen after it. No projection body is returned.
+ * The text search only finds candidates. Exact local ID/version matching and
+ * SHA-256 verification happen after it. No projection body is returned. Not LIKE:
+ * D1 takes no pattern of more than 50 bytes, and an address may have more digits.
  */
 export const PUBLIC_CITATION_MENTIONS_SQL = `${SCOPE_SQL}, candidates AS (
   SELECT ${ENVELOPE_SQL},
@@ -189,7 +190,7 @@ export const PUBLIC_CITATION_MENTIONS_SQL = `${SCOPE_SQL}, candidates AS (
   WHERE ((e.object_kind = 'claim' AND e.type IN ('claim.created', 'claim.revised'))
       OR (e.object_kind = 'evidence' AND e.type = 'evidence.created'))
     AND ec.redacted_at IS NULL AND NOT ${eventContentHiddenSql("e")}
-    AND ec.payload_json LIKE ?
+    AND instr(ec.payload_json, ?) > 0
     AND NOT EXISTS (
       SELECT 1 FROM events newer
       WHERE newer.problem_id = e.problem_id AND newer.object_id = e.object_id
@@ -423,7 +424,7 @@ export async function loadCommittedCitation(
       .bind(through ?? null, problemId, citationId, SCAN_LIMIT + 1),
     db
       .prepare(PUBLIC_CITATION_MENTIONS_SQL)
-      .bind(through ?? null, problemId, `%${citationId}%`, SCAN_LIMIT + 1),
+      .bind(through ?? null, problemId, citationId, SCAN_LIMIT + 1),
   ]);
   const { problem, cursor } = readScope(scope, problemId, through);
   if (problem === null) return null;
