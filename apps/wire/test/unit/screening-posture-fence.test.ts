@@ -48,6 +48,13 @@ const refusal = (f: Fixture, n: number) =>
     inputDigest: n.toString(16).padStart(64, "0"),
   });
 
+/** What a write failed with. `rejects.toSatisfy` hands over the promise itself in Bun 1.4.4. */
+const failureOf = (write: Promise<unknown>): Promise<unknown> =>
+  write.then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+
 function publication(value: Response | ScreenedPublication): ScreenedPublication {
   if (value instanceof Response) throw new Error("The test expected a screened publication.");
   return value;
@@ -890,7 +897,7 @@ describe("what a person has to decide stays with a person", () => {
       await Bun.sleep(2);
       // The later members of the batch are still being screened.
       await decide(caseId, "confirm_rejection");
-      await expect(f.write(f.input(TEXT), screened)).rejects.toSatisfy(
+      expect(await failureOf(f.write(f.input(TEXT), screened))).toSatisfy(
         isScreeningDecisionChangedError,
       );
       expect(f.state()).toEqual(before);
@@ -924,7 +931,7 @@ describe("what a person has to decide stays with a person", () => {
         else if (between === "boundary review")
           await held(await screenAs(quarantine("dual-use-boundary")));
         else await decideAppeal((await appeal(caseId)).appeal_id, "uphold");
-        await expect(f.write(candidate, screened), between).rejects.toSatisfy(
+        expect(await failureOf(f.write(candidate, screened)), between).toSatisfy(
           isScreeningDecisionChangedError,
         );
         expect(f.state()).toEqual(before);
@@ -1120,7 +1127,7 @@ describe("what a person has to decide stays with a person", () => {
         [elsewhere, passed],
         [f.input(PERSONAL), released],
       ] as const)
-        await expect(f.write(candidate, screened)).rejects.toSatisfy(
+        expect(await failureOf(f.write(candidate, screened))).toSatisfy(
           isScreeningDecisionChangedError,
         );
       expect(f.state()).toEqual(before);

@@ -1374,7 +1374,7 @@ describe("P7 public-write census (kqz5)", async () => {
       const planted = byShape([...mounted, ...(await routedWrites([app as unknown as Routed]))]);
       expect(censusProblems(planted, classified, documented)).toEqual([
         `${method} ${path}: served, but not classified in the census`,
-        expect.stringMatching(`^${method} ${path}: served, but agents cannot find it`),
+        expect.stringMatching(new RegExp(`^${method} ${path}: served, but agents cannot find it`)),
       ]);
     }
   });
