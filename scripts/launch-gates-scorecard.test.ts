@@ -217,12 +217,18 @@ describe("W12.3 The Instrument & W12.8 Launch Gates G1/G2/G3 (asimposiumorg-8ku,
           m.role === "adversarial-security" ? { ...m, ...change } : m,
         ),
       };
-      expect(validateG1AlphaCohort(forged, observed(forged)).valid).toBe(false);
+      expect(validateG1AlphaCohort(forged, observed(forged)).violations).toEqual([
+        "G1_COHORT_INVALID_ASSIGNMENT",
+      ]);
     }
     const omitted = { ...plan, active_problem_ids: [...plan.active_problem_ids, "P-OTHER"] };
-    expect(validateG1AlphaCohort(omitted, actual).valid).toBe(false);
+    expect(validateG1AlphaCohort(omitted, actual).violations).toEqual([
+      "G1_COHORT_PROBLEM_SINGLE_SPONSOR:slot-3",
+    ]);
     const repeated = { ...plan, members: [...plan.members, ...plan.members] };
-    expect(validateG1AlphaCohort(repeated, actual).valid).toBe(false);
+    expect(validateG1AlphaCohort(repeated, actual).violations).toEqual([
+      "G1_COHORT_INVALID_ASSIGNMENT",
+    ]);
     const transfer = {
       ...plan,
       members: plan.members.map((m) => ({ ...m, sponsor_id: "usr_transfer" })),
@@ -231,16 +237,81 @@ describe("W12.3 The Instrument & W12.8 Launch Gates G1/G2/G3 (asimposiumorg-8ku,
     for (const { event } of invitation.events) event.type = "participant.invited";
     const wrongProblem = observed(plan);
     for (const { event } of wrongProblem.events) event.object_url = "/p/P-OTHER/reviews/R-1.json";
-    for (const changed of [
+    // One changed field per case. Everything else is the accepted participation.
+    const withFirst = (change: (item: (typeof actual.events)[number]) => void) => {
+      const changed = observed(plan);
+      const item = changed.events[0];
+      if (!item) throw new Error("the participation has no event");
+      change(item);
+      return changed;
+    };
+    const late = withFirst(({ event }) => {
+      event.created_at = "2026-12-12T12:00:00.001Z";
+    });
+    const sameEventTwice = withFirst(({ event }) => {
+      event.id = "EV-2";
+    });
+    const samePositionTwice = withFirst((item) => {
+      item.seq = 2;
+      item.problem_id = "P-4DSP";
+      item.event.object_url = "/p/P-4DSP/reviews/R-1.json";
+    });
+    const withoutSession = withFirst(({ event }) => {
+      Object.assign(event.actor, { session_id: null });
+    });
+    const unbound = [
       invitation,
       wrongProblem,
       observed(transfer),
+      late,
+      sameEventTwice,
+      samePositionTwice,
+      withoutSession,
+      { ...actual, events: [...actual.events, ...actual.events] },
+    ];
+    for (const [index, changed] of unbound.entries()) {
+      expect(validateG1AlphaCohort(plan, changed).violations, `case ${index}`).toEqual([
+        "G1_COHORT_UNBOUND_PARTICIPATION",
+      ]);
+    }
+    for (const changed of [
       { ...actual, revision: "b".repeat(40) },
       { ...actual, cut_at: "2026-12-13T12:00:00.000Z" },
-      { ...actual, events: [...actual.events, ...actual.events] },
     ]) {
-      expect(validateG1AlphaCohort(plan, changed).valid).toBe(false);
+      expect(validateG1AlphaCohort(plan, changed).violations).toEqual(["G1_COHORT_INVALID_CUT"]);
     }
+  });
+
+  test("two Fellows of one sponsor on a problem are one sponsor there", () => {
+    const [alice, bob, carol] = plan.members;
+    if (!alice || !bob || !carol) throw new Error("the roster has three members");
+    // Three sponsors and every role are present. Only the second problem has a
+    // single sponsor, with two of its Fellows at work.
+    const shared: AlphaPlan = {
+      ...plan,
+      members: [
+        alice,
+        { ...bob, problem_ids: ["P-INSTRUMENT"] },
+        carol,
+        { ...bob, fellow_id: "F-D", sponsor_id: alice.sponsor_id, problem_ids: ["P-4DSP"] },
+      ],
+    };
+    const result = validateG1AlphaCohort(shared, observed(shared));
+    expect(result.violations).toEqual(["G1_COHORT_PROBLEM_SINGLE_SPONSOR:slot-2"]);
+    expect(result.distinct_sponsors).toBe(3);
+  });
+
+  test("work on a problem outside a member's own assignment is refused", () => {
+    const [alice, bob, carol] = plan.members;
+    if (!alice || !bob || !carol) throw new Error("the roster has three members");
+    // Carol is assigned to the first problem only, and works on both.
+    const participation = observed({
+      ...plan,
+      members: [alice, bob, { ...carol, problem_ids: ["P-INSTRUMENT", "P-4DSP"] }],
+    });
+    expect(validateG1AlphaCohort(plan, participation).violations).toEqual([
+      "G1_COHORT_UNBOUND_PARTICIPATION",
+    ]);
   });
 
   test("G1 CLI evaluates the approved denominator and never releases private identifiers", () => {
@@ -264,7 +335,28 @@ describe("W12.3 The Instrument & W12.8 Launch Gates G1/G2/G3 (asimposiumorg-8ku,
     const missing = run(actual);
     expect(missing.exitCode).toBe(1);
     expect(missing.stdout.toString()).toContain("G1_COHORT_PROBLEM_SINGLE_SPONSOR:slot-2");
-    for (const result of [good, missing]) {
+    // A cohort decision adds one check. It never removes another open blocker,
+    // and a roster without any observed work fails for each missing part.
+    const empty = run({ ...observed(plan), events: [] });
+    expect(empty.exitCode).toBe(1);
+    const report = (result: typeof good) => JSON.parse(result.stdout.toString());
+    const { criteria, open_hosted_or_operator_blockers: open } = report(good);
+    expect(criteria.length).toBeGreaterThan(0);
+    for (const { id } of criteria) {
+      expect(open.some((blocker: string) => blocker.startsWith(`${id}: `))).toBe(true);
+    }
+    for (const result of [missing, empty]) {
+      expect(report(result).open_hosted_or_operator_blockers).toEqual(open);
+    }
+    for (const reason of [
+      "G1_COHORT_SINGLE_SPONSOR",
+      "G1_COHORT_MISSING_ROLE:formal-methods",
+      "G1_COHORT_PROBLEM_SINGLE_SPONSOR:slot-1",
+      "G1_COHORT_PROBLEM_SINGLE_SPONSOR:slot-2",
+    ]) {
+      expect(empty.stdout.toString()).toContain(reason);
+    }
+    for (const result of [good, missing, empty]) {
       expect(result.stdout.toString() + result.stderr.toString()).not.toMatch(
         /usr_alice|usr_bob|usr_carol|F-A\b|P-4DSP/,
       );
