@@ -1878,7 +1878,35 @@ pub fn structured_credential_runs(text: &str) -> Vec<CredentialRun> {
     out
 }
 
-/// Exact match to `PERSONAL_ADDRESS_PATTERN` in `krater/cas.ts:106`:
+/// Exact match to `SITE_PIN_PATTERN` in `krater/cas.ts`: the site's own pinned
+/// references (`C-3@2.md`, `S@1.json`) are not personal addresses.
+/// `/^_*(?:[A-Z]{1,5}-[0-9A-Z-]+|S)@[0-9]{1,16}\.(?:md|json|toon|html|sse|bib|csl\.json)$/`
+fn is_site_pin(run: &str) -> bool {
+    let Some((local, rest)) = run.trim_start_matches('_').split_once('@') else {
+        return false;
+    };
+    let Some((version, suffix)) = rest.split_once('.') else {
+        return false;
+    };
+    let object = local == "S"
+        || local.split_once('-').is_some_and(|(kind, id)| {
+            (1..=5).contains(&kind.len())
+                && kind.bytes().all(|c| c.is_ascii_uppercase())
+                && !id.is_empty()
+                && id
+                    .bytes()
+                    .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'-')
+        });
+    object
+        && (1..=16).contains(&version.len())
+        && version.bytes().all(|c| c.is_ascii_digit())
+        && matches!(
+            suffix,
+            "md" | "json" | "toon" | "html" | "sse" | "bib" | "csl.json"
+        )
+}
+
+/// Exact match to `PERSONAL_ADDRESS_PATTERN` in `krater/cas.ts`:
 /// `/[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,63}/g`
 fn scan_personal_addresses(line_text: &str) -> Vec<usize> {
     let bytes = line_text.as_bytes();
@@ -1916,7 +1944,9 @@ fn scan_personal_addresses(line_text: &str) -> Vec<usize> {
             }
         }
         if let Some(end) = matched_end {
-            starts.push(local_start);
+            if !is_site_pin(&line_text[local_start..end]) {
+                starts.push(local_start);
+            }
             i = end;
         } else {
             i = local_end + 1;
@@ -2418,6 +2448,20 @@ mod tests {
                 column: 4,
             }]
         );
+        for pin in [
+            "see C-3@2.md, _C-3@2.json_ and /p/P-1/claims/C-3@2.html?through=9",
+            "cite L-4@1.csl.json, L-4@1.bib and S@3.toon",
+        ] {
+            assert_eq!(scan_body_for_secrets(pin), vec![], "{pin}");
+        }
+        for address in [
+            "Q-WANG@163.com",
+            "C-3@2.md.example.org",
+            "c-3@2.md",
+            "C-3@v2.md",
+        ] {
+            assert_eq!(scan_body_for_secrets(address).len(), 1, "{address}");
+        }
         let mail = scan_body_for_secrets("reach me at researcher@example.org for the data");
         assert_eq!(
             mail,

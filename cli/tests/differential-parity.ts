@@ -15,7 +15,7 @@
  * echoing secret material).
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import type { z } from "zod";
 import {
@@ -53,9 +53,12 @@ function resolveAsimpBin(): string {
     resolve(REPO_ROOT, "cli/target/debug/asimp"),
     resolve(REPO_ROOT, "cli/target/release/asimp"),
   ];
-  for (const candidate of candidates) {
-    if (existsSync(candidate)) return candidate;
-  }
+  // The newest build: an old binary in another target directory would compare
+  // the Worker with source that is no longer here.
+  const [newest] = candidates
+    .filter((candidate) => existsSync(candidate))
+    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
+  if (newest) return newest;
   throw new Error(
     `Compiled asimp binary not found. Build with \`rch exec -- cargo build --manifest-path cli/Cargo.toml --locked -j 2\` or set ASIMP_BIN. Checked: ${candidates.join(", ")}`,
   );
@@ -1068,6 +1071,11 @@ function runScrubParity(): number {
       id: "artifact-personal-address",
       input: "reach me at researcher@example.org for the data",
       canaries: ["researcher@example.org"],
+    },
+    {
+      id: "artifact-site-pins",
+      input: "see C-3@2.md, _C-3@2.json_ and L-4@1.csl.json\nbut Q-WANG@163.com and C-3@2.md.example.org are addresses",
+      canaries: ["Q-WANG@163.com"],
     },
     {
       id: "artifact-json-multiline-cred",
