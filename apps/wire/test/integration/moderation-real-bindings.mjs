@@ -188,9 +188,10 @@ await runModerationJourney(
           decision: "release",
           reason: "Reviewed: ordinary arithmetic, odd wording.",
         },
-        503,
+        // A refused insert fails the same way every time, so nobody is told to wait.
+        500,
       );
-      assert.equal(unavailable.code, "ENROLLMENT_UNAVAILABLE");
+      assert.equal(unavailable.code, "INTERNAL_ERROR");
       assert.deepEqual(await decisionEffects(), beforeFailedDecision, "D1 rolls back all effects");
     } finally {
       await env.DB.prepare("DROP TRIGGER lane_fail_decision_notice").run();
@@ -215,11 +216,11 @@ await runModerationJourney(
         releasePath,
         "operator.quarantine.decide",
         releaseCommand,
-        503,
+        500,
         releasePath,
         releaseKey,
       );
-      assert.equal(unavailable.code, "ENROLLMENT_UNAVAILABLE");
+      assert.equal(unavailable.code, "INTERNAL_ERROR");
       assert.deepEqual(await decisionEffects(), beforeFailedDecision);
       assert.equal(
         (await env.DB.prepare("SELECT COUNT(*) AS n FROM operator_command_receipts").first()).n,
@@ -2186,7 +2187,7 @@ await runModerationJourney(
       WHEN NEW.action = 'suspend-sponsor'
       BEGIN SELECT RAISE(ABORT, 'planted suspension journal failure'); END`).run();
     try {
-      assert.equal((await suspend(command, 503)).code, "OPERATOR_CONTROL_UNAVAILABLE");
+      assert.equal((await suspend(command, 500)).code, "OPERATOR_CONTROL_UNAVAILABLE");
       assert.deepEqual(
         await accountEffects(),
         beforeSuspension,

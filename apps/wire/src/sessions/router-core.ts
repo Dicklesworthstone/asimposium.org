@@ -157,7 +157,7 @@ import {
   screeningNoticeText,
 } from "@asimposium/render";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
-import { type Context, Hono } from "hono";
+import { type Context, Hono, type MiddlewareHandler } from "hono";
 import {
   cancelUnconsumedRequestBody,
   readBoundedRequestBody,
@@ -1308,7 +1308,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
   const writers = new WeakMap<Request, Writer>();
   const openedFor = new WeakMap<Writer, { problemId: string; kind: ProblemWriteKind }>();
   const admittedPushes = new WeakMap<Request, () => Promise<void>>();
-  const publishing = new WeakMap<
+  const workNamedInBody = new WeakMap<
     Request,
     { problemId: string; kind: ProblemWriteKind; principal: string }
   >();
@@ -1336,16 +1336,19 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const closed = await closedSessionRefusal(c.env.DB, { sessionId, fellowId, idempotencyKey });
     if (closed) answerInstead(c, closed);
   });
-  // A sponsor publishes for a Fellow. When the problem closes meanwhile, the route finds that
-  // the credential may no longer write there, and that would send the sponsor the wrong way.
-  app.use("/v1/sponsors/workshop/action", async (c, next) => {
+  // The same for two writes that name their session or draft in the body. When the problem
+  // closes meanwhile, a sponsor who publishes for a Fellow would hear that the credential may
+  // not write there, and a lost read would ask a reviewer to try again.
+  const refuseWhenClosedMeanwhile: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
     await next();
-    const work = publishing.get(c.req.raw);
+    const work = workNamedInBody.get(c.req.raw);
     if (c.res.status < 400 || work === undefined) return;
     const idempotencyKey = c.req.header("idempotency-key") ?? null;
     const ended = await closedProblemMeanwhile(c.env.DB, { ...work, idempotencyKey });
     if (ended) answerInstead(c, privateNoStore(ended));
-  });
+  };
+  app.use("/v1/sponsors/workshop/action", refuseWhenClosedMeanwhile);
+  app.use("/v1/problems/:id/statement-review", refuseWhenClosedMeanwhile);
   // Outermost: a contract refusal links the refused route's own request
   // shape, never the whole 200 KB sessions document (refusal-schema.ts).
   app.use("/v1/sessions", narrowSessionRefusalSchema);
@@ -1482,12 +1485,13 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       }
       return {
         error: validatedProblem({
-          status: 500,
           code: "INTERNAL_ERROR",
           title: "Promotion admission is unavailable",
           detail: "The Worker could not reserve promotion capacity. No screening was started.",
-          fixHint:
+          ...writeFailure(
+            error,
             "Keep using the private workshop and retry this promotion later with the same key.",
+          ),
         }),
       };
     }
@@ -11106,6 +11110,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (decision.decision !== "allow") return writeRefusedProblem();
       const closed = await refuseAfterClosing(db, problemId, "statement-review");
       if (closed) return closed;
+      workNamedInBody.set(c.req.raw, {
+        problemId,
+        kind: "statement-review",
+        principal: auth.binding.fellowId,
+      });
       const stale = () =>
         refuse(
           "OBJECT_VERSION_CONFLICT",
@@ -11339,12 +11348,13 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (isScreeningContextStaleError(error)) return screeningContextStaleProblem();
       return privateNoStore(
         validatedProblem({
-          status: 500,
           code: "INTERNAL_ERROR",
           title: "Statement review is unavailable",
           detail: "The Worker could not complete this request safely.",
-          fixHint:
+          ...writeFailure(
+            error,
             "Retry the identical request with the same Idempotency-Key to recover a committed outcome.",
+          ),
         }),
       );
     }
@@ -20655,7 +20665,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         : undefined;
       if (closed) return privateNoStore(closed);
       if (promoting)
-        publishing.set(c.req.raw, {
+        workNamedInBody.set(c.req.raw, {
           problemId: data.problem_id,
           kind: publicationKind,
           principal,
@@ -22975,11 +22985,13 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         return completed ?? archivedProblemWriteProblem();
       }
       return validatedProblem({
-        status: 500,
         code: "INTERNAL_ERROR",
         title: "Batch admission is unavailable",
         detail: "No batch screening or publication was started.",
-        fixHint: "Keep the work in your private workshop and retry this batch with the same key.",
+        ...writeFailure(
+          error,
+          "Keep the work in your private workshop and retry this batch with the same key.",
+        ),
       });
     }
     if (!admission.allowed) {

@@ -6,6 +6,7 @@ import {
 import type { D1Database } from "@cloudflare/workers-types";
 import type { NotificationConfig } from "../email/transactional-email.ts";
 import { validatedProblem } from "../http/envelope";
+import { writeFailure } from "../http/storage-failure";
 import { scanFieldsForCredentials, secretShapedContentProblem } from "../screening/credential-scan";
 import {
   readSponsorSuspension,
@@ -155,12 +156,13 @@ export async function sponsorSuspensionHttp(input: {
     }
     return privateResponse(
       validatedProblem({
-        status: 503,
-        code: "OPERATOR_CONTROL_UNAVAILABLE",
-        title: "The sponsor control is temporarily unavailable",
-        detail: "The account control could not be read or committed safely.",
-        fixHint:
+        ...writeFailure(
+          error,
           "Retry later. Reuse the exact command and key to recover a possibly accepted receipt.",
+        ),
+        code: "OPERATOR_CONTROL_UNAVAILABLE",
+        title: "The sponsor control is unavailable",
+        detail: "The account control could not be read or committed safely.",
       }),
     );
   }

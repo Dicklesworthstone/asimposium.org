@@ -21,6 +21,7 @@ import { cancelUnconsumedRequestBody, parseAuthenticatedJsonBytes } from "../aut
 import type { EnrollmentRouterOptions } from "../enrollment/router";
 import type { Env } from "../env";
 import { validatedProblem } from "../http/envelope";
+import { writeFailure } from "../http/storage-failure";
 import { operatorSignInRefusal, operatorSignInTooOld } from "../moderation/operator-command";
 import { type PublicCandidateScreener, screenPublicCandidate } from "../screening/public-candidate";
 import { screenPromotionWithWorkersAI, type WorkersAiBinding } from "../screening/workers-ai";
@@ -111,15 +112,16 @@ function invalidIdProblem(detail: string, fixHint: string, example: Record<strin
 }
 
 /** Whether a change was stored is open here. The same request again answers it. */
-function reviewStorageUnavailable(): Response {
+function reviewStorageUnavailable(error: unknown): Response {
   return privateResponse(
     validatedProblem({
-      status: 503,
       code: "OPERATOR_CONTROL_UNAVAILABLE",
-      title: "The outside reviews are temporarily unavailable",
+      title: "The outside reviews are unavailable",
       detail: "The outside reviews could not be read or changed safely.",
-      fixHint:
+      ...writeFailure(
+        error,
         "Retry later with the exact body and key. If the change was stored, the answer is its record.",
+      ),
     }),
   );
 }
@@ -362,8 +364,10 @@ export function createSynthesisDraftsAndExternalReviewsApp(
         { problem_id: "P-1" },
       );
     }
-    const reviews = await listExternalExpertReviews(options.db, problemId).catch(() => undefined);
-    if (reviews === undefined) return reviewStorageUnavailable();
+    const reviews = await listExternalExpertReviews(options.db, problemId).catch(
+      reviewStorageUnavailable,
+    );
+    if (reviews instanceof Response) return reviews;
     return privateResponse(c.json({ problem_id: problemId, reviews }, 200));
   });
 
@@ -484,8 +488,8 @@ export function createSynthesisDraftsAndExternalReviewsApp(
         problemId,
         authenticated.principal.operatorId,
         revocation,
-      ).catch(() => undefined);
-      if (record === undefined) return reviewStorageUnavailable();
+      ).catch(reviewStorageUnavailable);
+      if (record instanceof Response) return record;
       if (record === null) {
         return privateResponse(
           validatedProblem({
@@ -508,8 +512,8 @@ export function createSynthesisDraftsAndExternalReviewsApp(
       authenticated.principal.operatorId,
       bodyValue,
       c.req.header("Idempotency-Key") ?? "",
-    ).catch(() => undefined);
-    if (result === undefined) return reviewStorageUnavailable();
+    ).catch(reviewStorageUnavailable);
+    if (result instanceof Response) return result;
     if (!result.ok) {
       if (result.code === "STEP_UP_REQUIRED") return privateResponse(operatorSignInTooOld());
       return privateResponse(

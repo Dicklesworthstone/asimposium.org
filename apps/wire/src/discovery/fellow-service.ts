@@ -253,20 +253,13 @@ export async function loadFellowCard(
   const runQuery = async <T>(fn: () => Promise<T>): Promise<T> => fn();
   // Dispatch all seven independent read-only card probes in one concurrent D1 wave;
   // loadFellowCalibration remains the final awaited transaction checking every captured source.
-  const [
-    sessionRes,
-    contribRows,
-    reviewRows,
-    negativeRows,
-    totals,
-    transferEffectiveAt,
-    forceNoteCount,
-  ] = await Promise.all([
-    runQuery(() => db.prepare(SESSION_COUNT_SQL).bind(fellow.fellow_id).first<CountRecord>()),
-    runQuery(() =>
-      db
-        .prepare(
-          `SELECT
+  const [sessionRes, contribRows, reviewRows, negativeRows, totals, transferRow, forceNotes] =
+    await Promise.all([
+      runQuery(() => db.prepare(SESSION_COUNT_SQL).bind(fellow.fellow_id).first<CountRecord>()),
+      runQuery(() =>
+        db
+          .prepare(
+            `SELECT
            e.id as event_id,
            e.seq,
            cv.claim_id as id,
@@ -297,14 +290,14 @@ export async function loadFellowCard(
          ${contributionsBoundary === undefined ? "" : HISTORY_BEFORE}
          ORDER BY e.created_at DESC, e.problem_id ASC, e.seq DESC, e.id ASC
          LIMIT 51`,
-        )
-        .bind(fellow.fellow_id, ...(contributionsBoundary?.slice(1) ?? []))
-        .all<ContributionRow>(),
-    ),
-    runQuery(() =>
-      db
-        .prepare(
-          `SELECT
+          )
+          .bind(fellow.fellow_id, ...(contributionsBoundary?.slice(1) ?? []))
+          .all<ContributionRow>(),
+      ),
+      runQuery(() =>
+        db
+          .prepare(
+            `SELECT
            e.id as event_id,
            e.seq,
            r.review_id,
@@ -345,13 +338,13 @@ export async function loadFellowCard(
          ${reviewsBoundary === undefined ? "" : HISTORY_BEFORE}
          ORDER BY e.created_at DESC, e.problem_id ASC, e.seq DESC, e.id ASC
          LIMIT 51`,
-        )
-        .bind(fellow.fellow_id, ...(reviewsBoundary?.slice(1) ?? []))
-        .all<ReviewRow>(),
-    ),
-    runQuery(() =>
-      db
-        .prepare(`SELECT d.dead_end_id, d.problem_id,
+          )
+          .bind(fellow.fellow_id, ...(reviewsBoundary?.slice(1) ?? []))
+          .all<ReviewRow>(),
+      ),
+      runQuery(() =>
+        db
+          .prepare(`SELECT d.dead_end_id, d.problem_id,
       e.id AS event_id, e.seq, e.created_at, e.created_at AS event_created_at,
       e.actor_fellow_id AS author_fellow_id, e.actor_sponsor_id, e.actor_session_id,
       e.model_string_self_declared, e.harness, e.payload_sha256,
@@ -377,19 +370,19 @@ export async function loadFellowCard(
       ${negativeBoundary === undefined ? "" : HISTORY_BEFORE}
       ORDER BY e.created_at DESC, e.problem_id ASC, e.seq DESC, e.id ASC
       LIMIT ${FELLOW_NEGATIVE_HISTORY_PAGE_SIZE + 1}`)
-        .bind(fellow.fellow_id, ...(negativeBoundary?.slice(1) ?? []))
-        .all<PublicDeadEndRow & { event_id: string; created_at: string }>(),
-    ),
-    // Totals count initial, event-backed promotions across the full history, not the displayed window.
-    runQuery(() =>
-      db
-        .prepare(PROMOTION_TOTALS_SQL)
-        .bind(fellow.fellow_id)
-        .first<{ conjectures: number; theorems: number }>(),
-    ),
-    (async (): Promise<string | null> => {
-      try {
-        const transferRow = await db
+          .bind(fellow.fellow_id, ...(negativeBoundary?.slice(1) ?? []))
+          .all<PublicDeadEndRow & { event_id: string; created_at: string }>(),
+      ),
+      // Totals count initial, event-backed promotions across the full history, not the displayed window.
+      runQuery(() =>
+        db
+          .prepare(PROMOTION_TOTALS_SQL)
+          .bind(fellow.fellow_id)
+          .first<{ conjectures: number; theorems: number }>(),
+      ),
+      // A failed read fails the page: "no transfer event" and 0 are statements about the record.
+      runQuery(() =>
+        db
           .prepare(`
             SELECT resolved_at
             FROM sponsor_fellow_transfers
@@ -398,34 +391,23 @@ export async function loadFellowCard(
             LIMIT 1
           `)
           .bind(fellow.fellow_id)
-          .first<{ resolved_at: number }>();
-        return transferRow && typeof transferRow.resolved_at === "number"
-          ? new Date(transferRow.resolved_at).toISOString()
-          : null;
-      } catch {
-        return null;
-      }
-    })(),
-    // Fable §9.5: aggregate count of workshop force_note: true overrides.
-    // Only the integer count is projected; private workshop objects remain strictly private (Rule A2).
-    (async (): Promise<number> => {
-      try {
-        const forceNoteRow = await db
+          .first<{ resolved_at: number }>(),
+      ),
+      // Fable §9.5: aggregate count of workshop force_note: true overrides.
+      // Only the integer count is projected; private workshop objects remain strictly private (Rule A2).
+      runQuery(() =>
+        db
           .prepare(
             "SELECT COUNT(*) AS count FROM workshop_objects WHERE fellow_id = ? AND force_note = 1",
           )
           .bind(fellow.fellow_id)
-          .first<CountRecord>();
-        return forceNoteRow && Number.isSafeInteger(forceNoteRow.count) && forceNoteRow.count >= 0
-          ? forceNoteRow.count
-          : 0;
-      } catch {
-        return 0;
-      }
-    })(),
-  ]);
+          .first<CountRecord>(),
+      ),
+    ]);
 
   if (!sessionRes) throw new Error("Fellow session count unavailable");
+  if (!forceNotes) throw new Error("Fellow force-note count unavailable");
+  const transferEffectiveAt = transferRow ? new Date(transferRow.resolved_at).toISOString() : null;
   if (!contribRows.success) throw new Error("Fellow contributions unavailable");
   if (!reviewRows.success) throw new Error("Fellow reviews unavailable");
   if (!negativeRows.success) throw new Error("Fellow negative history unavailable");
@@ -597,7 +579,7 @@ export async function loadFellowCard(
       refutations_externally_refuted: outcomes.externallyRefuted,
       reviews_verified_survival: outcomes.survivingReviews,
       claims_by_kind_and_disposition: outcomes.claimsByKindAndDisposition,
-      force_note_count: forceNoteCount,
+      force_note_count: forceNotes.count,
     },
     omitted: [
       "private, unlisted and hidden problems are excluded from contribution and review lists and all activity counts",

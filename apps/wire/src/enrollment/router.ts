@@ -101,8 +101,9 @@ import { wrongPrincipalProblem } from "../auth/refusal.ts";
 import { readActiveDirectivePage } from "../directives/active-page.ts";
 import type { Env } from "../env.ts";
 import { DEFAULT_RETRY_SECONDS, HINT_BEARER_AUTH, validatedProblem } from "../http/envelope.ts";
+import { PassingReadError } from "../http/passing-read.ts";
 import { ifNoneMatchMatches, selectMediaFace } from "../http/representation.ts";
-import { readFailure } from "../http/storage-failure.ts";
+import { readFailure, unhandledErrorProblem } from "../http/storage-failure.ts";
 import {
   confirmInboxReadAuthority,
   getInboxFeedbackSummary,
@@ -973,14 +974,39 @@ function enrollmentOperationalFailure(error: unknown): Response | undefined {
   }
   return error instanceof EnrollmentReplayConfigurationError
     ? enrollmentNotConfiguredResponse()
-    : enrollmentUnavailableResponse();
+    : enrollmentUnavailableResponse(error);
 }
 
-function enrollmentUnavailableResponse(): Response {
-  return problem(
-    503,
+/**
+ * What a route answers to an error that it does not know (http/storage-failure.ts): 503 with this
+ * code and the time to wait when the cause can pass, otherwise 500, because the same request
+ * would fail again. Only the kind of the error is used, never its text.
+ */
+function failureResponse(
+  error: unknown,
+  code: ProblemCode,
+  subject: string,
+  detail: string,
+  advice: string,
+): Response {
+  const failure = readFailure(error, advice);
+  const passes = failure.status === 503;
+  return validatedProblem({
+    ...failure,
+    code: passes ? code : "INTERNAL_ERROR",
+    title: `${subject} is ${passes ? "temporarily " : ""}unavailable`,
+    detail,
+    fixHint: passes
+      ? advice
+      : "Repeating this request will probably fail in the same way. Report the route and time. Keep the Idempotency-Key of a write: the unchanged request with it shows whether the write was stored.",
+  });
+}
+
+function enrollmentUnavailableResponse(error: unknown): Response {
+  return failureResponse(
+    error,
     "ENROLLMENT_UNAVAILABLE",
-    "Enrollment is temporarily unavailable",
+    "Enrollment",
     "The enrollment service could not complete this request safely.",
     "Retry later. For an authority-producing write, reuse its required original Idempotency-Key. Retry a read-only request normally.",
   );
@@ -1978,6 +2004,8 @@ export async function completeHelloInboxFeedback(
  */
 export function createEnrollmentRouter(options: EnrollmentRouterOptions): Hono<{ Bindings: Env }> {
   const app = new Hono<{ Bindings: Env }>();
+  // The Worker fetches this router as an app of its own, so its handler never sees these errors.
+  app.onError((error, c) => unhandledErrorProblem(error, c.req.raw));
 
   const suspensionRoute = "/v1/operators/sponsors/:sponsorId/suspension";
   for (const method of ["GET", "POST"] as const) {
@@ -2214,7 +2242,7 @@ export function createEnrollmentRouter(options: EnrollmentRouterOptions): Hono<{
       // service or schema failure is operational instead, never a false 404.
       return error instanceof EnrollmentError
         ? capsuleUnavailableResponse(c.req.raw)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
 
@@ -2263,7 +2291,7 @@ export function createEnrollmentRouter(options: EnrollmentRouterOptions): Hono<{
     const trustedClientAddress = trustedDeviceClientAddress(c.req.raw);
     if (trustedClientAddress === undefined) {
       cancelUnconsumedRequestBody(c.req.raw);
-      return enrollmentUnavailableResponse();
+      return enrollmentNotConfiguredResponse();
     }
     const idempotency = idempotencyOptions(c.req.raw);
     if (idempotency instanceof Response) {
@@ -2285,7 +2313,7 @@ export function createEnrollmentRouter(options: EnrollmentRouterOptions): Hono<{
       if (operational !== undefined) return operational;
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, c.req.raw)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
 
@@ -2337,7 +2365,7 @@ export function createEnrollmentRouter(options: EnrollmentRouterOptions): Hono<{
       trustedClientAddress = trustedDeviceClientAddress(c.req.raw);
       if ((hasCfIpHeader || hasCfRayHeader) && trustedClientAddress === undefined) {
         cancelUnconsumedRequestBody(c.req.raw);
-        return enrollmentUnavailableResponse();
+        return enrollmentNotConfiguredResponse();
       }
       const idempotency = idempotencyOptions(c.req.raw);
       if (idempotency instanceof Response) {
@@ -2383,7 +2411,7 @@ export function createEnrollmentRouter(options: EnrollmentRouterOptions): Hono<{
       }
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, c.req.raw)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
 
@@ -2441,7 +2469,7 @@ export function createEnrollmentRouter(options: EnrollmentRouterOptions): Hono<{
       if (operational !== undefined) return operational;
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, request)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   };
 
@@ -2496,7 +2524,7 @@ export function createEnrollmentRouter(options: EnrollmentRouterOptions): Hono<{
     } catch (error) {
       return error instanceof EnrollmentError
         ? capsuleUnavailableResponse(c.req.raw)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
 
@@ -2545,7 +2573,7 @@ export function createEnrollmentRouter(options: EnrollmentRouterOptions): Hono<{
       if (operational !== undefined) return operational;
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, c.req.raw)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
 
@@ -2597,7 +2625,7 @@ export function createEnrollmentRouter(options: EnrollmentRouterOptions): Hono<{
       if (operational !== undefined) return operational;
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, request)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
 
@@ -2687,7 +2715,7 @@ export function createEnrollmentRouter(options: EnrollmentRouterOptions): Hono<{
           "Use a current Fellow bearer token from an explicitly approved enrollment flow.",
         );
       const operational = enrollmentOperationalFailure(error);
-      return operational ?? enrollmentUnavailableResponse();
+      return operational ?? enrollmentUnavailableResponse(error);
     }
   });
 
@@ -2808,7 +2836,7 @@ export function createEnrollmentRouter(options: EnrollmentRouterOptions): Hono<{
           "Use a current Fellow bearer token, read the active protocol, and acknowledge its digest.",
         );
       const operational = enrollmentOperationalFailure(error);
-      return operational ?? enrollmentUnavailableResponse();
+      return operational ?? enrollmentUnavailableResponse(error);
     }
   });
 
@@ -2863,9 +2891,15 @@ async function requireSponsor(
     // the original stream under this router's ownership.
     cancelUnconsumedRequestBody(request);
     return result;
-  } catch {
+  } catch (error) {
     cancelUnconsumedRequestBody(request);
-    return sponsorAuthUnavailableResponse();
+    return failureResponse(
+      error,
+      "SPONSOR_AUTH_UNAVAILABLE",
+      "Sponsor authentication",
+      "The Worker could not verify this sponsor request safely.",
+      "Retry later with a newly signed request. Keep the Idempotency-Key of a write.",
+    );
   }
 }
 
@@ -2903,9 +2937,15 @@ async function requireOperator(
     }
     cancelUnconsumedRequestBody(request);
     return { principal: result.principal, rawBody: result.rawBody };
-  } catch {
+  } catch (error) {
     cancelUnconsumedRequestBody(request);
-    return operatorAuthUnavailableResponse();
+    return failureResponse(
+      error,
+      "OPERATOR_AUTH_UNAVAILABLE",
+      "Operator authentication",
+      "The Worker could not verify this operator request safely.",
+      "Retry later with a newly signed request. Keep the Idempotency-Key of a write.",
+    );
   }
 }
 
@@ -3073,7 +3113,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       if (operational !== undefined) return operational;
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, c.req.raw)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
 
@@ -3130,7 +3170,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       if (operational !== undefined) return operational;
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, c.req.raw)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
 
@@ -3195,7 +3235,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       if (operational !== undefined) return operational;
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, c.req.raw)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
 
@@ -3256,7 +3296,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       if (operational !== undefined) return operational;
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, c.req.raw)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
 
@@ -3274,8 +3314,8 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
     if (options.db === undefined) return operatorControlUnavailableResponse();
     try {
       return await operatorQuarantineQueue(options.db);
-    } catch {
-      return enrollmentUnavailableResponse();
+    } catch (error) {
+      return enrollmentUnavailableResponse(error);
     }
   });
 
@@ -3297,8 +3337,8 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
     if (options.db === undefined) return operatorControlUnavailableResponse();
     try {
       return await operatorQuarantineCase(options.db, c.req.param("caseId"));
-    } catch {
-      return enrollmentUnavailableResponse();
+    } catch (error) {
+      return enrollmentUnavailableResponse(error);
     }
   });
 
@@ -3360,7 +3400,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
           "Admin tools cannot alter scientific dispositions or rewrite events.",
         );
       }
-      return enrollmentUnavailableResponse();
+      return enrollmentUnavailableResponse(err);
     }
   });
 
@@ -3378,8 +3418,8 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
     if (options.db === undefined) return operatorControlUnavailableResponse();
     try {
       return await operatorReportsQueue(options.db, authenticated.principal.operatorId);
-    } catch {
-      return enrollmentUnavailableResponse();
+    } catch (error) {
+      return enrollmentUnavailableResponse(error);
     }
   });
 
@@ -3410,8 +3450,8 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
           authenticated.principal.operatorId,
         ),
       );
-    } catch {
-      return privateResponse(enrollmentUnavailableResponse());
+    } catch (error) {
+      return privateResponse(enrollmentUnavailableResponse(error));
     }
   });
 
@@ -3472,7 +3512,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
           "Admin tools cannot alter scientific dispositions or rewrite events.",
         );
       }
-      return enrollmentUnavailableResponse();
+      return enrollmentUnavailableResponse(err);
     }
   });
 
@@ -3538,7 +3578,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
           "Admin tools cannot alter scientific dispositions or rewrite events.",
         );
       }
-      return enrollmentUnavailableResponse();
+      return enrollmentUnavailableResponse(err);
     }
   });
 
@@ -3580,9 +3620,9 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
         { private: c.env?.ARTIFACTS, public: c.env?.PUBLIC_ARTIFACTS },
         c.req.header("cf-ray") ?? null,
       );
-    } catch {
-      // Never the cause: an error text could repeat what is being removed.
-      return enrollmentUnavailableResponse();
+    } catch (error) {
+      // The answer uses only the kind of the error: its text could repeat what is being removed.
+      return enrollmentUnavailableResponse(error);
     }
   });
 
@@ -3628,8 +3668,8 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
         parsed.data,
         replay.idempotencyKey,
       );
-    } catch {
-      return enrollmentUnavailableResponse();
+    } catch (error) {
+      return enrollmentUnavailableResponse(error);
     }
   });
 
@@ -3647,8 +3687,8 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
     if (options.db === undefined) return operatorControlUnavailableResponse();
     try {
       return await operatorAuditHistory(options.db, authenticated.principal.operatorId);
-    } catch {
-      return enrollmentUnavailableResponse();
+    } catch (error) {
+      return enrollmentUnavailableResponse(error);
     }
   });
 
@@ -3687,9 +3727,9 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
         started,
       });
       return c.json(report, 200, { "cache-control": "private, no-store" });
-    } catch {
+    } catch (error) {
       logProjectionDoctor({ mode: "dry-run", problemId, status: "failed", started });
-      return enrollmentUnavailableResponse();
+      return enrollmentUnavailableResponse(error);
     }
   });
 
@@ -3797,7 +3837,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
         outcomeRecorded,
         started,
       });
-      return enrollmentUnavailableResponse();
+      return enrollmentUnavailableResponse(error);
     }
   });
 
@@ -3829,9 +3869,9 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
         200,
         { "cache-control": "private, no-store" },
       );
-    } catch {
+    } catch (error) {
       logSearchIndexOps({ mode: "dry-run", problemId, status: "failed", started });
-      return enrollmentUnavailableResponse();
+      return enrollmentUnavailableResponse(error);
     }
   });
 
@@ -3898,15 +3938,19 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
         outcomeRecorded,
         started,
       });
-      if (!parsed.success) return enrollmentUnavailableResponse();
+      // Somebody wrote in between, so the same command can end clean.
+      if (!parsed.success)
+        return enrollmentUnavailableResponse(
+          new PassingReadError("SEARCH_INDEX_CHANGED_MEANWHILE"),
+        );
       return c.json(parsed.data, 200, { "cache-control": "private, no-store" });
-    } catch {
+    } catch (error) {
       const outcomeRecorded = await audit.outcome(
         "incomplete",
         "the check after the change did not finish.",
       );
       logSearchIndexOps({ mode: "rebuild", problemId, status: "failed", outcomeRecorded, started });
-      return enrollmentUnavailableResponse();
+      return enrollmentUnavailableResponse(error);
     }
   });
 
@@ -3961,7 +4005,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
         return linkUnknownResponse();
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, c.req.raw)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
 
@@ -3998,7 +4042,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       if (operational !== undefined) return operational;
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, c.req.raw)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
 
@@ -4056,7 +4100,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
         return linkUnknownResponse();
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, c.req.raw)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
 
@@ -4085,7 +4129,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       if (operational !== undefined) return operational;
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, c.req.raw)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
 
@@ -4164,7 +4208,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       if (operational !== undefined) return operational;
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, c.req.raw)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
 
@@ -4190,7 +4234,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       if (operational !== undefined) return operational;
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, c.req.raw)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
 
@@ -4223,7 +4267,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       if (operational !== undefined) return operational;
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, c.req.raw)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
 
@@ -4281,7 +4325,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       if (operational !== undefined) return operational;
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, c.req.raw)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
 
@@ -4339,7 +4383,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       if (operational !== undefined) return operational;
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, c.req.raw)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
 
@@ -4396,7 +4440,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       if (operational !== undefined) return operational;
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, c.req.raw)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
 
@@ -4426,8 +4470,8 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
         200,
         { "cache-control": "private, no-store" },
       );
-    } catch {
-      return enrollmentUnavailableResponse();
+    } catch (error) {
+      return enrollmentUnavailableResponse(error);
     }
   });
 
@@ -4546,7 +4590,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
           headers: { "cache-control": "private, no-store" },
         });
       }
-      return enrollmentUnavailableResponse();
+      return enrollmentUnavailableResponse(error);
     }
   });
 
@@ -4590,8 +4634,8 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
         },
         raw,
       );
-    } catch {
-      return enrollmentUnavailableResponse();
+    } catch (error) {
+      return enrollmentUnavailableResponse(error);
     }
   });
 
@@ -4648,7 +4692,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       if (operational !== undefined) return operational;
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, c.req.raw)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
 
@@ -4673,7 +4717,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       return enrollmentErrorResponse(new EnrollmentError("WRONG_PRINCIPAL"), c.req.raw);
     }
     if (options.db === undefined) {
-      return enrollmentUnavailableResponse();
+      return enrollmentNotConfiguredResponse();
     }
     try {
       const isOperator = options.operatorPrincipalIds?.has(principal.sponsorId) === true;
@@ -4720,7 +4764,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       if (operational !== undefined) return operational;
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, c.req.raw)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
 
@@ -4763,7 +4807,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       if (operational !== undefined) return operational;
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, c.req.raw)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
 
@@ -4816,7 +4860,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       if (operational !== undefined) return operational;
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, c.req.raw)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
 
@@ -4842,7 +4886,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       if (operational !== undefined) return operational;
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, c.req.raw)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
 
@@ -4871,7 +4915,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       if (operational !== undefined) return operational;
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, c.req.raw)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
 
@@ -4929,7 +4973,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       if (operational !== undefined) return operational;
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, c.req.raw)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
 
@@ -4987,7 +5031,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       if (operational !== undefined) return operational;
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, c.req.raw)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
 
@@ -5045,7 +5089,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       if (operational !== undefined) return operational;
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, c.req.raw)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
 
@@ -5087,7 +5131,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       if (operational !== undefined) return operational;
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, c.req.raw)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
   app.get("/v1/sponsors/rebinds", async (c) => {
@@ -5111,7 +5155,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       if (operational !== undefined) return operational;
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, c.req.raw)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
   app.post("/v1/sponsors/rebinds/:rebindId/decision", async (c) => {
@@ -5163,7 +5207,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       if (operational !== undefined) return operational;
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, c.req.raw)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
 
@@ -5274,7 +5318,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       if (operational !== undefined) return operational;
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, c.req.raw)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
 
@@ -5302,7 +5346,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       if (operational !== undefined) return operational;
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, c.req.raw)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
 
@@ -5358,7 +5402,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
       if (operational !== undefined) return operational;
       return error instanceof EnrollmentError
         ? enrollmentErrorResponse(error, c.req.raw)
-        : enrollmentUnavailableResponse();
+        : enrollmentUnavailableResponse(error);
     }
   });
 }

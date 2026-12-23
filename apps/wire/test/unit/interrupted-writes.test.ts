@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { ProblemDocumentSchema } from "@asimposium/contracts";
-import { PROBLEM, problemWithWork, type Write } from "../support/problem-with-work.ts";
+import {
+  admitStatement,
+  PROBLEM,
+  problemWithWork,
+  type Write,
+} from "../support/problem-with-work.ts";
 
 /**
  * What a Fellow is told when a write is interrupted (ejsx.63). Each write below is sent again
@@ -25,6 +30,18 @@ async function siteWithSteps() {
     },
     beforeBatch: async () => step?.("batch"),
   });
+  await admitStatement(f);
+  const statementReview: Write = {
+    kind: "statement-review",
+    path: `/v1/problems/${PROBLEM}/statement-review`,
+    body: {
+      session_id: f.theirs.split("/")[3],
+      statement_version: 1,
+      verdict: "statement-clear",
+      basis: "The domain and the predicate are explicit.",
+    },
+    by: "peer",
+  };
   // Every attempt counts against the hourly limit, also a refused one. The guard keeps settled
   // attempts as they are; here they grow old between two tries.
   await f.db.prepare("DROP TRIGGER public_write_reservations_update_guard").run();
@@ -55,6 +72,7 @@ async function siteWithSteps() {
     f.db.prepare("UPDATE problems SET status = ? WHERE id = ?").bind(status, PROBLEM).run();
   return {
     ...f,
+    newWork: [...f.newWork, statementReview],
     grow,
     /** Send one write. Before step `at` of the request its session or its problem closes, or
      * that step gives no answer, or both. "-batch" counts the batches only; after "die-batch"
@@ -72,7 +90,7 @@ async function siteWithSteps() {
         | "end-problem-and-lose-batch" = "close",
     ) {
       const joined = write.by === "peer" ? f.theirs : f.mine;
-      const session = (isDirect(write) ? joined : write.path).split("/")[3]!;
+      const session = (write.path.startsWith("/v1/sessions/") ? write.path : joined).split("/")[3]!;
       const recorded = () =>
         count(
           `SELECT (SELECT COUNT(*) FROM events WHERE COALESCE(actor_session_id, ?1) = ?1)
@@ -111,6 +129,8 @@ async function siteWithSteps() {
           response.status < 300
             ? undefined
             : `${response.status} ${ProblemDocumentSchema.parse(JSON.parse(text)).code}${finalButTimed}`,
+        /** Seconds that the answer names. */
+        wait: Number(response.headers.get("retry-after")),
         steps,
         /** Something was recorded after the session or the problem had closed. */
         late: before !== undefined && (await recorded()) !== before,
@@ -163,7 +183,7 @@ describe("a write that is interrupted", () => {
     });
     expect(wrong).toEqual([]);
     // Each write was refused at least before its session was read and before it was committed.
-    expect(refusals.size).toBe(31);
+    expect(refusals.size).toBe(32);
     expect([...refusals].filter(([, steps]) => steps < 3)).toEqual([]);
   }, 300_000);
 
@@ -216,15 +236,16 @@ describe("a write that is interrupted", () => {
           if (answer.held) wrong.push(`${name}, ${what} ${at}: the attempt keeps its key`);
           // Accepted, or held for a person, because the reviewers' decisions were not readable.
           if (answer.refusal === undefined) return;
-          if (!answer.refusal.startsWith("50"))
-            wrong.push(`${name}, ${what} ${at}: ${answer.refusal}`);
+          // The interruption passes, so the answer says to wait (ejsx.72).
+          if (!answer.refusal.startsWith("503") || !(answer.wait > 0))
+            wrong.push(`${name}, ${what} ${at}: ${answer.refusal}, retry-after ${answer.wait}`);
           lost[what].add(name);
         }
         wrong.push(`${name}: never accepted`);
-      });
+      }, "with direct appends");
     expect(wrong).toEqual([]);
-    expect(lost.lose.size).toBe(31);
-    expect(lost["lose-batch"].size).toBe(31);
+    expect(lost.lose.size).toBe(39);
+    expect(lost["lose-batch"].size).toBe(39);
   }, 300_000);
 
   test("the Worker is gone: the answer says when the key works again", async () => {
@@ -259,7 +280,7 @@ describe("a write that is interrupted", () => {
       expect({ name, status: (await again()).status < 202 }).toEqual({ name, status: true });
     });
     // All but a workshop push, a heartbeat and the end of the session, which reserve nothing here.
-    expect(left.length).toBe(28);
+    expect(left.length).toBe(29);
   }, 300_000);
 
   test("a direct append opens a session of its own, or says that the joined one closed", async () => {

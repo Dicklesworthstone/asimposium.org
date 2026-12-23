@@ -1229,18 +1229,27 @@ describe("W6.2 Mega-Commands (hello, triage, next)", () => {
   test("protocol acknowledgment never claims persistence when D1 is absent or fails", async () => {
     const { db, service, enrollFellow } = await createTestHarness();
     const fellow = await enrollFellow();
-    const missing = createEnrollmentRouter({ service });
-    const unavailable = beforeProtocolAckWrite(db, async () => {
-      throw new Error("synthetic ACK storage failure");
-    });
-    const failed = createEnrollmentRouter({ service, db: unavailable.db });
-    for (const router of [missing, failed]) {
+    const failing = (message: string) => {
+      const unavailable = beforeProtocolAckWrite(db, async () => {
+        throw new Error(message);
+      });
+      return { db: unavailable.db, invoked: unavailable.invoked };
+    };
+    const passing = failing("D1_ERROR: Network connection lost.");
+    const lasting = failing("synthetic ACK storage failure");
+    for (const [broken, status, code, wait] of [
+      [undefined, 503, "ENROLLMENT_UNAVAILABLE", null],
+      [passing, 503, "ENROLLMENT_UNAVAILABLE", "5"],
+      [lasting, 500, "INTERNAL_ERROR", null],
+    ] as const) {
+      const router = createEnrollmentRouter(broken ? { service, db: broken.db } : { service });
       const response = await router.fetch(protocolAckRequest(fellow.token));
-      expect(response.status).toBe(503);
+      expect(response.status).toBe(status);
+      expect(response.headers.get("retry-after")).toBe(wait);
       expect(response.headers.get("cache-control")).toBe("private, no-store");
-      expect(((await response.json()) as { code: string }).code).toBe("ENROLLMENT_UNAVAILABLE");
+      expect(((await response.json()) as { code: string }).code).toBe(code);
+      if (broken) expect(broken.invoked()).toBe(true);
     }
-    expect(unavailable.invoked()).toBe(true);
     expect((await db.prepare("SELECT * FROM fellow_protocol_acks").all()).results).toEqual([]);
   });
 

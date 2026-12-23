@@ -796,10 +796,12 @@ describe("sponsor enrollment routes", () => {
       const response = await h.app.fetch(
         new Request(`${origin}/v1/enrollments/proposals`, { method: "GET" }),
       );
-      expect(response.status, `sponsor ${cause}`).toBe(503);
+      // A verifier that throws has met a fault; without one, the deployment lacks it.
+      const thrown = cause === "thrown";
+      expect(response.status, `sponsor ${cause}`).toBe(thrown ? 500 : 503);
       expect(response.headers.get("cache-control"), `sponsor ${cause}`).toBe("private, no-store");
       expect(await response.json(), `sponsor ${cause}`).toMatchObject({
-        code: "SPONSOR_AUTH_UNAVAILABLE",
+        code: thrown ? "INTERNAL_ERROR" : "SPONSOR_AUTH_UNAVAILABLE",
       });
     }
 
@@ -807,19 +809,21 @@ describe("sponsor enrollment routes", () => {
       const response = await h.app.fetch(
         new Request(`${origin}/v1/operators/sponsors/${SPONSOR}/fellow-cap`, { method: "GET" }),
       );
-      expect(response.status, `operator ${cause}`).toBe(503);
+      const thrown = cause === "thrown";
+      expect(response.status, `operator ${cause}`).toBe(thrown ? 500 : 503);
       expect(response.headers.get("cache-control"), `operator ${cause}`).toBe("private, no-store");
       expect(await response.json(), `operator ${cause}`).toMatchObject({
-        code: "OPERATOR_AUTH_UNAVAILABLE",
+        code: thrown ? "INTERNAL_ERROR" : "OPERATOR_AUTH_UNAVAILABLE",
       });
     }
   });
 
-  test("auth-seam throws become one coarse 503 on every sponsor route", async () => {
+  test("auth-seam throws become one coarse answer on every sponsor route", async () => {
     const privateMessage = "private keyring or nonce-store failure";
+    let thrown = new Error(privateMessage);
     const h = await harness({
       verifiedSponsor: async () => {
-        throw new Error(privateMessage);
+        throw thrown;
       },
     });
     const cases = [
@@ -848,24 +852,28 @@ describe("sponsor enrollment routes", () => {
       { method: "POST", path: "/v1/sponsors/panic", body: "{}" },
     ] as const;
 
-    for (const scenario of cases) {
-      const response = await h.app.fetch(
-        new Request(`${origin}${scenario.path}`, {
-          method: scenario.method,
-          ...(scenario.method === "POST"
-            ? { headers: { "content-type": "application/json" } }
-            : {}),
-          ...("body" in scenario ? { body: scenario.body } : {}),
-        }),
-      );
-      expect(response.status, scenario.path).toBe(503);
-      const text = await response.text();
-      expect(JSON.parse(text), scenario.path).toMatchObject({
-        code: "SPONSOR_AUTH_UNAVAILABLE",
-        fix_hint:
-          "Retry later. If the failure persists, check the service-envelope keyring and nonce store before re-signing the request.",
-      });
-      expect(text, scenario.path).not.toContain(privateMessage);
+    for (const passes of [false, true]) {
+      if (passes) thrown = new Error("D1_ERROR: Network connection lost.", { cause: thrown });
+      for (const scenario of cases) {
+        const response = await h.app.fetch(
+          new Request(`${origin}${scenario.path}`, {
+            method: scenario.method,
+            ...(scenario.method === "POST"
+              ? { headers: { "content-type": "application/json" } }
+              : {}),
+            ...("body" in scenario ? { body: scenario.body } : {}),
+          }),
+        );
+        expect(response.status, scenario.path).toBe(passes ? 503 : 500);
+        expect(response.headers.get("retry-after"), scenario.path).toBe(passes ? "5" : null);
+        const text = await response.text();
+        expect(JSON.parse(text), scenario.path).toMatchObject({
+          code: passes ? "SPONSOR_AUTH_UNAVAILABLE" : "INTERNAL_ERROR",
+          detail: "The Worker could not verify this sponsor request safely.",
+        });
+        expect(text, scenario.path).not.toContain(privateMessage);
+        expect(text, scenario.path).not.toContain("D1");
+      }
     }
   });
 
@@ -2438,10 +2446,10 @@ describe("sponsor enrollment routes", () => {
     const response = await h.app.fetch(
       envelopeRequest(`/v1/enrollments/${target}/decision`, headers, "POST", body),
     );
-    expect(response.status).toBe(503);
+    expect(response.status).toBe(500);
     const responseText = await response.text();
     expect(JSON.parse(responseText)).toMatchObject({
-      code: "ENROLLMENT_UNAVAILABLE",
+      code: "INTERNAL_ERROR",
     });
     expect(responseText).not.toContain("private planted service fault");
     expect(responseText).not.toContain("PROPOSAL_NOT_PENDING");
@@ -2590,12 +2598,13 @@ describe("sponsor enrollment routes", () => {
       const response = await h.app.fetch(
         envelopeRequest(scenario.path, headers, scenario.method, scenario.body),
       );
-      expect(response.status).toBe(503);
+      // Each of these faults meets the same request again, so none says "wait".
+      expect(response.status, scenario.name).toBe(500);
+      expect(response.headers.get("retry-after"), scenario.name).toBeNull();
       const text = await response.text();
       expect(JSON.parse(text)).toMatchObject({
-        code: "ENROLLMENT_UNAVAILABLE",
-        fix_hint:
-          "Retry later. For an authority-producing write, reuse its required original Idempotency-Key. Retry a read-only request normally.",
+        code: "INTERNAL_ERROR",
+        title: "Enrollment is unavailable",
       });
       for (const forbidden of scenario.forbidden) {
         expect(text).not.toContain(forbidden);

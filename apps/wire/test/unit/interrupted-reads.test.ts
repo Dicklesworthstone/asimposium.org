@@ -1,12 +1,18 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { ProblemDocumentSchema } from "@asimposium/contracts";
+import { encodeOperatorFellowCapAuditCursor, ProblemDocumentSchema } from "@asimposium/contracts";
 import type { ExecutionContext } from "@cloudflare/workers-types";
-import { DISCLOSED_OPERATIONS } from "../../src/discovery/discovery.ts";
+import {
+  DISCLOSED_OPERATIONS,
+  DISCOVERY_UNDISCLOSED_ROUTES,
+} from "../../src/discovery/discovery.ts";
+import { createEnrollmentRouter } from "../../src/enrollment/router.ts";
 import type { Env } from "../../src/env.ts";
+import { createInboxRouter } from "../../src/inbox/router.ts";
 import worker from "../../src/index.ts";
-import { sha256Hex, writeLedgerEvent } from "../../src/krater/krater.ts";
-import { PROBLEM, problemWithWork } from "../support/problem-with-work.ts";
-import { SESSION_FIXTURE_STATEMENT } from "../support/session-routes.ts";
+import { createMegaCommandsRouter } from "../../src/mega-commands/router.ts";
+import { createProblemRouter } from "../../src/problems/router.ts";
+import { createSessionRouter } from "../../src/sessions/router-core.ts";
+import { admitStatement, PROBLEM, problemWithWork } from "../support/problem-with-work.ts";
 
 /**
  * What a reader is told when a storage call fails (asimposiumorg-rc1222-epic-ejsx.72). Every GET
@@ -87,45 +93,7 @@ afterEach(() => {
 /** A published problem with every kind of public record, one Fellow who wrote it, and a peer. */
 async function site() {
   const work = await problemWithWork();
-  const admission = JSON.stringify({
-    action: "publish",
-    acting_principal: { type: "sponsor", id: work.binding.sponsorId },
-    source_fellow_id: work.binding.fellowId,
-    previous_status: "private-draft",
-    previous_statement_version: 1,
-    problem: {
-      id: PROBLEM,
-      title: "Session protocol fixture",
-      status: "sharpening",
-      current_statement_version: 1,
-      ...SESSION_FIXTURE_STATEMENT,
-      updated_at: new Date().toISOString(),
-    },
-  });
-  await writeLedgerEvent(
-    work.db,
-    {
-      problemId: PROBLEM,
-      eventId: "EV-ADMISSION",
-      idempotencyKey: "admission",
-      requestDigest: await sha256Hex(admission),
-      eventType: "problem.admitted",
-      objectKind: "problem",
-      objectId: PROBLEM,
-      objectVersion: 1,
-      payloadJson: admission,
-      createdAt: new Date().toISOString(),
-      attribution: {
-        principalType: "sponsor",
-        sponsorId: work.binding.sponsorId,
-        fellowId: null,
-        sessionId: null,
-        modelSelfDeclared: null,
-        harness: null,
-      },
-    },
-    { statementsAfterEvent: () => [] },
-  );
+  await admitStatement(work);
   const wrote = async (kind: string, by?: "peer") => {
     const write = work.newWork.find((one) => one.kind === kind && one.by === by);
     const response = await work.send(write?.path ?? "", write?.body, by);
@@ -137,7 +105,26 @@ async function site() {
   await work.publishSynthesis(synthesis.synthesis_id ?? "");
   await wrote("review", "peer");
   const note = work.stays.find((one) => one.kind === "workshop-note");
-  const noted = await work.send(note?.path ?? "", note?.body);
+  // The page of this Fellow counts such notes and names its transfer. Without them, a failed
+  // call that is taken for "none" would change nothing.
+  const noted = await work.send(note?.path ?? "", { ...(note?.body as object), force_note: true });
+  const moved = Date.now() - 86_400_000;
+  await work.db
+    .prepare(
+      `INSERT INTO sponsor_fellow_transfers (transfer_id, fellow_id, source_sponsor_id,
+        target_sponsor_id, status, transfer_manifest_json, request_digest, created_at, expires_at,
+        resolved_at) VALUES (?, ?, 'usr_sessionsponsor2', ?, 'accepted', '{}', ?, ?, ?, ?)`,
+    )
+    .bind(
+      `TRF-${"0".repeat(26)}`,
+      work.binding.fellowId,
+      work.binding.sponsorId,
+      `sha256:${"0".repeat(64)}`,
+      moved,
+      moved + 1000,
+      moved + 500,
+    )
+    .run();
   const { workshop_id: workshopId } = (await noted.json()) as { workshop_id: string };
 
   // Its window is one minute, and the sweep takes longer: the allowance would change meanwhile.
@@ -291,7 +278,13 @@ const PACKS = [
   "claim-graph",
 ];
 
-/** An address for every disclosed GET route, with the identifiers of the recorded work. */
+/** Mounted reads that the published list leaves out. */
+const unlisted = (kind: RegExp) =>
+  Object.keys(DISCOVERY_UNDISCLOSED_ROUTES)
+    .filter((key) => key.startsWith("GET ") && kind.test(key.slice(4)))
+    .map((key) => key.slice(4));
+
+/** An address for every public GET route, with the identifiers of the recorded work. */
 async function addresses(f: Site): Promise<Map<string, string>> {
   const first = async (column: string, table: string) => {
     const sql = `SELECT ${column} AS id FROM ${table} LIMIT 1`;
@@ -325,6 +318,8 @@ async function addresses(f: Site): Promise<Map<string, string>> {
     ...DISCLOSED_OPERATIONS.filter(({ method }) => method === "GET").map(
       ({ honoPath }) => [honoPath, fill(honoPath)] as const,
     ),
+    // Without the pattern that refuses other spellings, and the slices of a schema file.
+    ...unlisted(/^\/(?!v1\/|schemas\/|p\/:id\/\*)/).map((path) => [path, fill(path)] as const),
     ...PACKS.map((profile) => [profile, `${f.mine}/pack?profile=${profile}`] as const),
   ]);
 }
@@ -333,6 +328,7 @@ async function addresses(f: Site): Promise<Map<string, string>> {
  * other bindings. The sweep of every route on real bindings is asimposiumorg-rc1222-epic-ejsx.71. */
 const NOT_ASKED: Readonly<Record<string, string>> = {
   "/internal/health": "names the missing bindings and reads no storage",
+  "/internal/oauth-dry-check": "a setting of the staging Worker, which reads no storage",
   "/join/:enrollmentId": "no waiting invitation",
   "/rebind/:rebindId": "no waiting move",
   "/p/:id/statements/compare": "one published formulation, and a comparison needs two",
@@ -396,6 +392,115 @@ test("follow and unfollow say so when a storage call fails, and work when repeat
   }
   expect(found).toEqual([]);
 }, 60_000);
+
+/** Signed reads that app.ts gives to other routers; the sweep on real bindings asks them (ejsx.71). */
+const SIGNED_ELSEWHERE = [
+  "/v1/operators/email-outbox/health",
+  "/v1/operators/problems/:id/external-expert-reviews",
+  "/v1/sponsors/disclosures/:problemId/:claimId/:version",
+  "/v1/sponsors/email-preferences",
+  "/v1/sponsors/follows",
+  "/v1/sponsors/problems/:id/governance",
+  "/v1/sponsors/problems/:id/governance/after/:cursor",
+  "/v1/sponsors/problems/:id/governance/after/:cursor/stewards/after/:stewardCursor",
+  "/v1/sponsors/problems/:id/governance/stewards/after/:stewardCursor",
+  "/v1/sponsors/problems/:id/publication-preview",
+  "/v1/sponsors/problems/:id/statement-proposals",
+  "/v1/sponsors/problems/:id/statement-proposals/:proposalId",
+  "/v1/sponsors/problems/:id/statement-proposals/after/:after",
+  "/v1/sponsors/problems/:id/syntheses/drafts",
+];
+
+test("every signed read says so when its first storage call fails", async () => {
+  const historyCursor = encodeOperatorFellowCapAuditCursor({ sponsor_seq: 1 });
+  const elsewhere: string[] = [];
+  const found: string[] = [];
+  for (const failure of ["passing", "lasting"] as const) {
+    const fail = () => Promise.reject(new Error(FAILURES[failure]));
+    const statement: object = { bind: () => statement, first: fail, all: fail, run: fail };
+    const signed = (principal: object) => async () => ({ principal, rawBody: new Uint8Array() });
+    const router = createEnrollmentRouter({
+      service: new Proxy({}, { get: () => fail }),
+      db: { prepare: () => statement, batch: fail },
+      verifiedSponsor: signed({ type: "sponsor", sponsorId: "usr_signedreader" }),
+      verifiedOperator: signed({
+        type: "operator",
+        operatorId: "usr_signedoperator",
+        serviceEnvelopeKid: "reads-1",
+      }),
+    } as unknown as Parameters<typeof createEnrollmentRouter>[0]);
+    for (const route of unlisted(/^\/v1\/(?:sponsors|operators)\//)) {
+      const path = route
+        .replace(":sponsorId", "usr_signedreader")
+        .replace(":caseId", `QC-${"0".repeat(26)}`)
+        .replace(":reportId", `RP-${"0".repeat(26)}`)
+        .replace(":transferId", `TRF-${"0".repeat(26)}`)
+        .replace(/history\/after\/:cursor$/, `history/after/${historyCursor}`)
+        .replace(/:(?:id|problemId)\b/, PROBLEM);
+      const response = await router.fetch(new Request(`${ORIGIN}${path}`));
+      const got: Answer = {
+        status: response.status,
+        text: await response.text(),
+        retryAfter: response.headers.get("retry-after"),
+        cache: response.headers.get("cache-control") ?? "",
+        calls: [],
+        logged: logged.join("\n"),
+      };
+      if (got.status < 500) {
+        if (failure === "passing") elsewhere.push(route);
+        continue;
+      }
+      const what = wrong({ ...got, status: 200 }, got, failure, "");
+      if (what) found.push(`${route}, ${failure}: ${what}`);
+    }
+  }
+  expect(found).toEqual([]);
+  expect(elsewhere.sort()).toEqual([...SIGNED_ELSEWHERE].sort());
+});
+
+test("the page of a Fellow never takes an unread transfer for none", async () => {
+  // The page says that the history of transfers is not available when there is none, and the
+  // sweep above would take that for a stated gap.
+  const f = await site();
+  const path = `/fellows/${f.binding.fellowId}.json`;
+  const clean = await f.ask(path);
+  expect(JSON.parse(clean.text).transfer_effective_at).toBeString();
+  const at = clean.calls.findIndex((call) => call.includes("FROM sponsor_fellow_transfers")) + 1;
+  expect(at).toBeGreaterThan(0);
+  for (const [failure, status] of [
+    ["passing", 503],
+    ["lasting", 500],
+  ] as const)
+    expect((await f.ask(path, { fault: { at, failure } })).status).toBe(status);
+});
+
+test("a router that is fetched as an app of its own answers an error that no route catches", async () => {
+  // Every route has a catch of its own today, so only a route like this one gets here.
+  const routers = {
+    enrollment: createEnrollmentRouter({} as Parameters<typeof createEnrollmentRouter>[0]),
+    problems: createProblemRouter({} as Parameters<typeof createProblemRouter>[0]),
+    sessions: createSessionRouter({} as Parameters<typeof createSessionRouter>[0]),
+    inbox: createInboxRouter({} as Parameters<typeof createInboxRouter>[0]),
+    moves: createMegaCommandsRouter({} as Parameters<typeof createMegaCommandsRouter>[0]),
+  };
+  for (const [name, router] of Object.entries(routers)) {
+    router.get("/uncaught/:failure", (c) => {
+      throw new Error(FAILURES[c.req.param("failure") as keyof typeof FAILURES]);
+    });
+    for (const [failure, status, wait] of [
+      ["passing", 503, "5"],
+      ["lasting", 500, null],
+    ] as const) {
+      const response = await router.request(`${ORIGIN}/uncaught/${failure}`);
+      expect([name, response.status, response.headers.get("retry-after")]).toEqual([
+        name,
+        status,
+        wait,
+      ]);
+      expect(await response.json()).toMatchObject({ code: "INTERNAL_ERROR", status });
+    }
+  }
+});
 
 test("a review pack without a target never takes an unread list for an empty one", async () => {
   const f = await site();

@@ -172,20 +172,16 @@ export async function operatorQuarantineCase(db: D1Database, caseId: string): Pr
     : undefined;
   if (row === undefined) return notFound({ case_id: "QC-0123456789ABCDEFGHJKMNPQRS" });
   let candidate: AdminQuarantineCaseDetail["candidate"];
-  try {
-    if (row.contextual_input_json) {
-      const input = JSON.parse(row.contextual_input_json);
-      candidate = { ...input.current_candidate, context: input.context };
-    } else candidate = JSON.parse(row.candidate_json);
-    candidate = AdminQuarantineCaseDetailSchema.shape.candidate.parse(candidate);
-    if (
-      candidate.context !== undefined &&
-      !(await storedPublicationContextIsVisible(db, candidate.context))
-    )
-      return screeningContextUnavailableProblem();
-  } catch {
+  if (row.contextual_input_json) {
+    const input = JSON.parse(row.contextual_input_json);
+    candidate = { ...input.current_candidate, context: input.context };
+  } else candidate = JSON.parse(row.candidate_json);
+  candidate = AdminQuarantineCaseDetailSchema.shape.candidate.parse(candidate);
+  if (
+    candidate.context !== undefined &&
+    !(await storedPublicationContextIsVisible(db, candidate.context))
+  )
     return screeningContextUnavailableProblem();
-  }
   return privateJson(
     AdminQuarantineCaseDetailSchema.parse({
       item: queueItem(row),

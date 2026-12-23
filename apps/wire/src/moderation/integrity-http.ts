@@ -11,6 +11,7 @@ import { Hono } from "hono";
 import { cancelUnconsumedRequestBody, parseAuthenticatedJsonBytes } from "../auth/http.ts";
 import type { EnrollmentRouterOptions } from "../enrollment/router.ts";
 import { validatedProblem } from "../http/envelope.ts";
+import { writeFailure } from "../http/storage-failure.ts";
 import {
   scanFieldsForCredentials,
   secretShapedContentProblem,
@@ -206,7 +207,18 @@ export function createIntegrityCaseRouter(
       try {
         if (new URL(c.req.url).search) return invalid("This route accepts no query parameters.");
         const verify = route.operator ? options.verifiedOperator : options.verifiedSponsor;
-        if (!verify || !options.db) throw new Error("INTEGRITY_UNAVAILABLE");
+        if (!verify || !options.db)
+          return privateResponse(
+            validatedProblem({
+              status: 503,
+              code: "OPERATOR_CONTROL_UNAVAILABLE",
+              title: "Integrity cases are not configured on this Worker",
+              detail: "Signed human requests or the storage are not configured here.",
+              fixHint:
+                "The operator has to finish this configuration. Repeating the request cannot.",
+              waitsForPerson: true,
+            }),
+          );
         const authenticated = await verify(c.req.raw, route.path, route.action);
         cancelUnconsumedRequestBody(c.req.raw);
         if (authenticated instanceof Response) return privateResponse(authenticated);
@@ -312,12 +324,13 @@ export function createIntegrityCaseRouter(
         if (error instanceof IntegrityCaseError) return refusal(error, example);
         return privateResponse(
           validatedProblem({
-            status: 503,
             code: "OPERATOR_CONTROL_UNAVAILABLE",
-            title: "The integrity review service is temporarily unavailable",
+            title: "The integrity review service is unavailable",
             detail: "The restricted investigation state could not be read or committed reliably.",
-            fixHint:
+            ...writeFailure(
+              error,
               "Retry the exact signed request with its original key. Reload the case to determine whether an earlier attempt succeeded.",
+            ),
           }),
         );
       } finally {

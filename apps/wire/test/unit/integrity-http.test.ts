@@ -260,6 +260,8 @@ test("missing authority, wrong human role, schema drift and stale operator auth 
     });
   const missing = await send(unavailable, `${OPERATOR_PATH}/open`, openRequest(f.reportId));
   expect(missing.status).toBe(503);
+  // A missing setting waits for the operator, not for the clock.
+  expect(missing.headers.get("retry-after")).toBeNull();
   expect(missing.headers.get("cache-control")).toBe("private, no-store");
   const app = createIntegrityCaseRouter({
     db: f.db,

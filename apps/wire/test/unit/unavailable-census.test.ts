@@ -33,6 +33,8 @@ const WAITS_FOR_PERSON: Readonly<Record<string, string>> = {
   "inbox/router.ts | Database unavailable": "binding",
   "krater/artifact-http.ts | Artifact storage is not configured": "setting",
   "krater/artifact-publication-http.ts | Artifact publication is not configured": "setting",
+  "moderation/appeals-http.ts | Screening appeals are not configured on this Worker": "setting",
+  "moderation/integrity-http.ts | Integrity cases are not configured on this Worker": "setting",
   "moderation/router.ts | Reports are unavailable": "binding",
   "moderation/router.ts | The moderation log is unavailable": "binding",
   "problems/nkz2-router.ts | Synthesis draft listing is not configured": "setting",
@@ -76,6 +78,27 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   'split/local-worker.ts | return json({ code: "LOCAL_S4_FIXTURE_SEED_FAILED" }, 503);': LOCAL,
   'split/local-worker.ts | return json({ status: "misconfigured", bindings: ["DB", "ARTIFACTS"] }, 503);':
     LOCAL,
+};
+
+const SETTING = "the error is about a setting of this deployment";
+const KEYED = "a write: whether it was stored is open, and the same key answers that";
+
+/** An error gets a 503 here whatever its cause: `file | title or function`. */
+const UNJUDGED: Readonly<Record<string, string>> = {
+  "app.ts | Enrollment is not configured on this Worker": SETTING,
+  "commentary/service.ts | commentaryLimitUnavailable": SETTING,
+  "directives/protocol-conflict-router.ts | Protocol conflict temporarily unavailable": KEYED,
+  "ledger/scientific-withdrawal-http.ts | Correction temporarily unavailable": KEYED,
+  "moderation/problem-hide.ts | Problem hiding is temporarily unavailable": KEYED,
+  "moderation/sponsor-suspension-http.ts | The sponsor control is temporarily unavailable": KEYED,
+  "problems/brief-commands.ts | The brief command could not be confirmed": KEYED,
+  "problems/proposal-commands.ts | The problem proposal could not be confirmed": KEYED,
+  "problems/synthesis-drafts.ts | screeningContextUnavailableProblem": KEYED,
+  "screening/public-candidate.ts | screeningDecisionUnavailableProblem": KEYED,
+  "screening/route.ts | oauthDryCheckUnavailable": SETTING,
+  "sessions/router-core.ts | Workshop admission is unavailable": KEYED,
+  "sessions/router-core.ts | Workshop contents are changing": KEYED,
+  "sessions/router-core.ts | claimNormUnavailableProblem": KEYED,
 };
 
 interface Found {
@@ -144,6 +167,50 @@ function census(file: string, text: string): Found[] {
   return found;
 }
 
+/**
+ * The places that answer an error with a 503 of their own and never ask whether waiting can help:
+ * a fixed 503 inside a catch block, or a call there of a function that always gives one. The
+ * others hand the error to http/storage-failure.ts.
+ */
+function unjudged(file: string, text: string, fixed: ReadonlySet<string>): string[] {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const found: string[] = [];
+  const visit = (node: ts.Node, caught: boolean): void => {
+    if (caught && ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+      const name = node.expression.text;
+      if (fixed.has(name) && node.arguments.length === 0) found.push(`${file} | ${name}`);
+    }
+    if (caught && ts.isNumericLiteral(node) && node.text === "503" && !isComparison(node)) {
+      const call = problemCall(node);
+      if (call !== undefined) found.push(`${file} | ${nameOf(call)}`);
+    }
+    // A function that is only defined there runs later, for another reason.
+    const inside = ts.isCatchClause(node) || (caught && !ts.isFunctionDeclaration(node));
+    ts.forEachChild(node, (child) => visit(child, inside));
+  };
+  visit(source, false);
+  return found;
+}
+
+/** The functions of the Worker whose own body gives a 503 whatever has happened. */
+function fixedFunctions(file: string, text: string): string[] {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const names: string[] = [];
+  const visit = (node: ts.Node): void => {
+    ts.forEachChild(node, visit);
+    if (!ts.isNumericLiteral(node) || node.text !== "503" || isComparison(node)) return;
+    if (problemCall(node) === undefined) return;
+    for (let at: ts.Node | undefined = node; at !== undefined; at = at.parent)
+      if (ts.isFunctionDeclaration(at)) {
+        if (at.name !== undefined && (at.body?.statements.length ?? 0) <= 2)
+          names.push(at.name.text);
+        return;
+      }
+  };
+  visit(source);
+  return names;
+}
+
 const files = readdirSync(SOURCE, { recursive: true, encoding: "utf8" })
   .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts") && !name.endsWith(".d.ts"))
   .sort();
@@ -163,6 +230,40 @@ describe("every 503 says how long to wait, or stands in a list with its reason",
 
   test("only these do not go through a shared problem function", () => {
     expect(named("outside")).toEqual(Object.keys(OUTSIDE).sort());
+  });
+
+  test("only these answer an error with 503 without asking whether it can pass", () => {
+    const fixed = new Set(files.flatMap((file) => fixedFunctions(file, read(file))));
+    expect(fixed.has("operatorControlUnavailableResponse")).toBe(true);
+    const places = files.flatMap((file) => unjudged(file, read(file), fixed));
+    expect([...new Set(places)].sort()).toEqual(Object.keys(UNJUDGED).sort());
+    // The walk itself works, also for an error that has no name.
+    const sample = (body: string) =>
+      unjudged("x.ts", `async function f() { try { g(); } ${body} }`, new Set(["gone"]));
+    expect(sample("catch { return gone(); }")).toEqual(["x.ts | gone"]);
+    expect(sample('catch (e) { return problem({ status: 503, title: "T" }); }')).toEqual([
+      "x.ts | T",
+    ]);
+    expect(sample("catch (e) { return gone(e); }")).toEqual([]);
+  });
+
+  test("a storage error of the enrollment store always hands over what it caught", () => {
+    // Without its cause such an error reads as a damaged row, and the answer says "do not repeat".
+    const dropped = (file: string, code: string): string[] => {
+      const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
+      const found: string[] = [];
+      const visit = (node: ts.Node, caught: boolean): void => {
+        if (caught && ts.isNewExpression(node) && !node.arguments?.length)
+          if (node.expression.getText() === "EnrollmentPersistenceError")
+            found.push(`${file}:${source.getLineAndCharacterOfPosition(node.getStart()).line + 1}`);
+        ts.forEachChild(node, (child) => visit(child, caught || ts.isCatchClause(node)));
+      };
+      visit(source, false);
+      return found;
+    };
+    expect(files.flatMap((file) => dropped(file, read(file)))).toEqual([]);
+    const sample = "try { g(); } catch (error) { throw new EnrollmentPersistenceError(); }";
+    expect(dropped("x.ts", sample)).toEqual(["x.ts:1"]);
   });
 
   test("the shared functions add the time, keep a stated one, and leave it out for a person", () => {

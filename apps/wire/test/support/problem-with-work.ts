@@ -1,5 +1,11 @@
 import { expect } from "bun:test";
-import { addApprovedFellow, fixture, type LocalD1Options } from "./session-routes.ts";
+import { sha256Hex, writeLedgerEvent } from "../../src/krater/krater.ts";
+import {
+  addApprovedFellow,
+  fixture,
+  type LocalD1Options,
+  SESSION_FIXTURE_STATEMENT,
+} from "./session-routes.ts";
 import { workOnProblem } from "./work-on-problem.ts";
 
 export type { Write } from "./work-on-problem.ts";
@@ -55,4 +61,54 @@ export async function problemWithWork(options: LocalD1Options = {}) {
     post,
   });
   return { ...f, peer, send, newWork, stays, mine, theirs, screened: () => screened };
+}
+
+/** Records in the log that the sponsor published the statement, written by its Fellow. */
+export async function admitStatement(work: Awaited<ReturnType<typeof problemWithWork>>) {
+  const admission = JSON.stringify({
+    action: "publish",
+    acting_principal: { type: "sponsor", id: work.binding.sponsorId },
+    source_fellow_id: work.binding.fellowId,
+    scientific_author: {
+      fellow_id: work.binding.fellowId,
+      sponsor_id: work.binding.sponsorId,
+      session_id: null,
+      model_self_declared: work.binding.model,
+      harness: work.binding.harness,
+    },
+    previous_status: "private-draft",
+    previous_statement_version: 1,
+    problem: {
+      id: PROBLEM,
+      title: "Session protocol fixture",
+      status: "sharpening",
+      current_statement_version: 1,
+      ...SESSION_FIXTURE_STATEMENT,
+      updated_at: new Date().toISOString(),
+    },
+  });
+  await writeLedgerEvent(
+    work.db,
+    {
+      problemId: PROBLEM,
+      eventId: "EV-ADMISSION",
+      idempotencyKey: "admission",
+      requestDigest: await sha256Hex(admission),
+      eventType: "problem.admitted",
+      objectKind: "problem",
+      objectId: PROBLEM,
+      objectVersion: 1,
+      payloadJson: admission,
+      createdAt: new Date().toISOString(),
+      attribution: {
+        principalType: "sponsor",
+        sponsorId: work.binding.sponsorId,
+        fellowId: null,
+        sessionId: null,
+        modelSelfDeclared: null,
+        harness: null,
+      },
+    },
+    { statementsAfterEvent: () => [] },
+  );
 }

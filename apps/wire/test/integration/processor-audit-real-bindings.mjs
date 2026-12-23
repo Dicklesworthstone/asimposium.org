@@ -159,7 +159,7 @@ try {
               SELECT 1 FROM email_preferences WHERE sponsor_id = NEW.sponsor_id
                 AND notification_email = 'rollback@example.invalid')
             BEGIN SELECT RAISE(ABORT, 'approval insert failed'); END`).run();
-          await submit(503);
+          await submit(500);
           assert.equal(await row(invite.enrollment_id), null);
           const retained = await env.DB.prepare(`SELECT secret_consumed_at,
             (SELECT COUNT(*) FROM enrollment_proposals WHERE enrollment_id = ?) AS proposals

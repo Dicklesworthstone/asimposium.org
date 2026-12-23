@@ -281,7 +281,8 @@ async function journey({ call, enroll, sponsorCall, operatorCall, fixtures, env 
     reason: REASON,
   };
   const reviewed = `${problem}/${claim}@1`;
-  // While storage fails, nothing is recorded and the operator gets a refusal to act on.
+  // While storage fails, nothing is recorded and the operator gets a refusal to act on. This
+  // failure would come again, so it is a 500 and names no time to wait.
   const whileFailing = (event, run) => async () => {
     const before = await counts();
     await db.exec(
@@ -298,7 +299,7 @@ async function journey({ call, enroll, sponsorCall, operatorCall, fixtures, env 
     "record-review-while-storage-fails",
     REVIEWS,
     whileFailing("INSERT", () =>
-      send(routeOf(REVIEWS), { id: problem }, signedIn(review), 503, "record-review-failing"),
+      send(routeOf(REVIEWS), { id: problem }, signedIn(review), 500, "record-review-failing"),
     ),
   );
   await change(
@@ -326,7 +327,7 @@ async function journey({ call, enroll, sponsorCall, operatorCall, fixtures, env 
         routeOf(`${REVIEWS}/revoke`),
         { id: problem },
         signedIn(revocation),
-        503,
+        500,
         "revoke-review-failing",
       ),
     ),

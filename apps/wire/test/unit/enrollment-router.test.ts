@@ -15,7 +15,9 @@ import {
   DEVICE_START_RATE_LIMIT_ATTEMPTS,
   EnrollmentError,
   type EnrollmentErrorCode,
+  EnrollmentPersistenceError,
   EnrollmentService,
+  enrollmentChangedMeanwhile,
   FELLOW_TOKEN_TTL_MS,
   InMemoryEnrollmentStore,
 } from "../../src/enrollment/service.ts";
@@ -1136,7 +1138,7 @@ describe("S-1 mountable enrollment router", () => {
       const exactBefore = snapshot();
       const exactResponse = await router.fetch(exactIncoming);
       const exactRaw = await exactResponse.text();
-      expect(exactResponse.status, route.path).toBe(503);
+      expect(exactResponse.status, route.path).toBe(500);
       expect(calls[route.service], route.path).toBe(exactBefore[route.service] + 1);
       expect(exactBody.cancellations(), route.path).toBe(0);
       expect(exactIncoming.body?.locked, route.path).toBe(false);
@@ -1521,7 +1523,7 @@ describe("S-1 mountable enrollment router", () => {
           "content-type": "application/json",
           "idempotency-key": "mint-throwing-verifier",
         },
-        status: 503,
+        status: 500,
       },
       {
         router: successfulVerifier,
@@ -1562,7 +1564,7 @@ describe("S-1 mountable enrollment router", () => {
           "content-type": "application/json",
           "idempotency-key": "operator-throwing-verifier",
         },
-        status: 503,
+        status: 500,
       },
     ] as const;
 
@@ -1607,7 +1609,7 @@ describe("S-1 mountable enrollment router", () => {
       },
       body: exactCap,
     });
-    expect(admitted.status).toBe(503);
+    expect(admitted.status).toBe(500);
     expect(deviceStartCalls).toBe(1);
 
     const compressed = await request(router, "/v1/device-code", {
@@ -2158,18 +2160,56 @@ describe("S-1 mountable enrollment router", () => {
       const { router, service } = routerFixture();
       scenario.plant(service);
       const response = await request(router, scenario.path, scenario.init);
-      expect(response.status, scenario.name).toBe(503);
+      // The lookup of a token failed, whatever the reason, so the token itself was not judged.
+      const waits = scenario.fixHint !== undefined;
+      expect(response.status, scenario.name).toBe(waits ? 503 : 500);
+      expect(response.headers.has("retry-after"), scenario.name).toBe(waits);
       const text = await response.text();
       expect(JSON.parse(text), scenario.name).toMatchObject({
-        code: "ENROLLMENT_UNAVAILABLE",
+        code: waits ? "ENROLLMENT_UNAVAILABLE" : "INTERNAL_ERROR",
         fix_hint:
           scenario.fixHint ??
-          "Retry later. For an authority-producing write, reuse its required original Idempotency-Key. Retry a read-only request normally.",
+          "Repeating this request will probably fail in the same way. Report the route and time. Keep the Idempotency-Key of a write: the unchanged request with it shows whether the write was stored.",
       });
       for (const forbidden of scenario.forbidden) {
         expect(text, scenario.name).not.toContain(forbidden);
       }
     }
+  });
+
+  test("a storage error that can pass says how long to wait, and names no cause", async () => {
+    const lost = new Error("D1_ERROR: Network connection lost.");
+    const busy = new Error("D1_ERROR: D1 DB is overloaded. Too many requests queued.");
+    const post = (body: object) => ({
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    for (const [method, path, init] of [
+      ["capsule", "/join/ASIMP-EN-01JXYZ4K6Q", {}],
+      ["claim", "/v1/fellows", post({})],
+      ["poll", "/v1/fellows/flow", post({ flow_handle: `flow_${"A".repeat(43)}` })],
+    ] as const)
+      for (const [error, seconds] of [
+        [lost, "5"],
+        [new EnrollmentPersistenceError(lost), "5"],
+        [new EnrollmentPersistenceError(busy), "30"],
+        [enrollmentChangedMeanwhile(), "5"],
+      ] as const) {
+        const { router, service } = routerFixture();
+        Object.defineProperty(service, method, { value: () => Promise.reject(error) });
+        const response = await request(router, path, init);
+        const text = await response.text();
+        expect(response.status, `${path} ${text}`).toBe(503);
+        expect(response.headers.get("retry-after"), path).toBe(seconds);
+        expect(JSON.parse(text), path).toMatchObject({
+          code: "ENROLLMENT_UNAVAILABLE",
+          title: "Enrollment is temporarily unavailable",
+          fix_hint:
+            "Retry later. For an authority-producing write, reuse its required original Idempotency-Key. Retry a read-only request normally.",
+        });
+        expect(text, path).not.toContain("D1");
+      }
   });
 
   // A refusal whose text exceeds its schema throws while it is built, and the caller

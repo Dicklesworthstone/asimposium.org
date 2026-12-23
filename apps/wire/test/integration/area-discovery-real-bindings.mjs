@@ -321,7 +321,7 @@ async function areaDiscoveryJourney({
   const faultIntent = renameBody(intent.area_id, "Recovered atomic path label");
   const beforeFault = await eventCount();
   const titleBeforeFault = (await call(`/area/${intent.area_id}.json`)).area.label;
-  await rename(faultIntent, 503, "area-rename-atomic-fault");
+  await rename(faultIntent, 500, "area-rename-atomic-fault");
   assert.equal(await eventCount(), beforeFault);
   assert.equal((await call(`/area/${intent.area_id}.json`)).area.label, titleBeforeFault);
   await env.DB.prepare("UPDATE area_rename_lane_fault SET enabled = 0").run();

@@ -111,6 +111,7 @@ import {
 import { redactCredentials } from "@asimposium/contracts/diagnostic-safety";
 import { fellowNameRefusal, suggestedNameStem } from "@asimposium/contracts/fellow-names";
 import { constantTimeEqual } from "../auth/canonical.ts";
+import { PassingReadError } from "../http/passing-read.ts";
 import { type CredentialRevoker, createRetentionControlRecord } from "../krater/retention.ts";
 import {
   type AccountDeletionSnapshot,
@@ -360,10 +361,17 @@ export class EnrollmentAgoraOriginError extends Error {
 
 /** A D1 failure is operational, never an enrollment or credential verdict. */
 export class EnrollmentPersistenceError extends Error {
-  constructor() {
-    super("enrollment persistence is unavailable");
+  /** The cause decides whether waiting can help (http/storage-failure.ts). An error without one
+   * reports a stored row that is damaged, or a result that the statement cannot give. */
+  constructor(cause?: unknown) {
+    super("enrollment persistence is unavailable", cause === undefined ? undefined : { cause });
     this.name = "EnrollmentPersistenceError";
   }
+}
+
+/** Another request was faster, and nothing is damaged. The same request can succeed. */
+export function enrollmentChangedMeanwhile(): EnrollmentPersistenceError {
+  return new EnrollmentPersistenceError(new PassingReadError("ENROLLMENT_CHANGED_MEANWHILE"));
 }
 
 /** A proven opaque-identifier collision whose transaction did not commit. */
@@ -2230,7 +2238,7 @@ export class InMemoryEnrollmentStore implements EnrollmentStore {
         // A panic that linearized first cannot leave behind an approved but
         // permanently unissuable grant. The unchanged keyed retry may succeed
         // once its grant timestamp is strictly beyond the panic boundary.
-        throw new EnrollmentPersistenceError();
+        throw enrollmentChangedMeanwhile();
       }
       if (
         this.activeFellowCount(attempt.sponsorId) >=
@@ -4174,7 +4182,7 @@ export class EnrollmentService {
 
   async #readRaceReplay<T>(attempt: IdempotencyAttempt): Promise<T> {
     const replay = await this.#store.idempotencyReplay(attempt);
-    if (replay === undefined) throw new EnrollmentPersistenceError();
+    if (replay === undefined) throw enrollmentChangedMeanwhile();
     return await this.#decodeReplay<T>(replay);
   }
 
@@ -4843,7 +4851,7 @@ export class EnrollmentService {
         }
         if (error instanceof EnrollmentIdentifierCollisionError) {
           if (attempt + 1 < MAX_ID_ATTEMPTS) continue;
-          throw new EnrollmentPersistenceError();
+          throw enrollmentChangedMeanwhile();
         }
         // A persistence failure may mean the transaction committed but its
         // response was lost. Never retry it with fresh IDs: keyed calls recover
@@ -4852,7 +4860,7 @@ export class EnrollmentService {
         throw error;
       }
     }
-    throw new EnrollmentPersistenceError();
+    throw enrollmentChangedMeanwhile();
   }
 
   /**

@@ -1409,10 +1409,11 @@ test("Fable §6.2 & 2026-11-02: famous-problem resolve requires verified operato
   }
 });
 
-test("an operator is told to try again when the outside reviews cannot be read or changed (ejsx.9)", async () => {
+test("an operator learns whether waiting helps when the outside reviews cannot be read or changed (ejsx.9)", async () => {
+  let failure = "";
   const failing = {
     prepare: () => {
-      throw new Error("D1_ERROR: a private storage detail");
+      throw new Error(failure);
     },
   } as unknown as D1Database;
   const router = createSynthesisDraftsAndExternalReviewsApp({
@@ -1453,12 +1454,21 @@ test("an operator is told to try again when the outside reviews cannot be read o
       post({ review_record_id: "EER-01ARZ3NDEKTSV4RRFFQ69G5FAV", reason: "recorded-in-error" }),
     ],
   ] as const) {
-    const response = await router.request(url, init);
-    const text = await response.text();
-    expect(response.status, `${url}: ${text}`).toBe(503);
-    expect(response.headers.get("cache-control")).toBe("private, no-store");
-    expect(ProblemDocumentSchema.parse(JSON.parse(text)).code).toBe("OPERATOR_CONTROL_UNAVAILABLE");
-    expect(text).not.toContain("storage detail");
+    for (const [cause, status, wait] of [
+      ["Network connection lost.", 503, "5"],
+      ["no such column: x", 500, null],
+    ] as const) {
+      failure = `D1_ERROR: ${cause} a private storage detail`;
+      const response = await router.request(url, init);
+      const text = await response.text();
+      expect(response.status, `${url}: ${text}`).toBe(status);
+      expect(response.headers.get("retry-after")).toBe(wait);
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+      const { code, fix_hint } = ProblemDocumentSchema.parse(JSON.parse(text));
+      expect(code).toBe("OPERATOR_CONTROL_UNAVAILABLE");
+      expect(fix_hint).toContain("with the exact body and key");
+      expect(text).not.toContain("storage detail");
+    }
   }
 });
 

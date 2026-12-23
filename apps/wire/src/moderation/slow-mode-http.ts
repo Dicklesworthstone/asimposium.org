@@ -1,6 +1,7 @@
 import { ProblemSlowModeRequestSchema } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import { validatedProblem } from "../http/envelope";
+import { writeFailure } from "../http/storage-failure";
 import { scanFieldsForCredentials, secretShapedContentProblem } from "../screening/credential-scan";
 import {
   changeProblemSlowMode,
@@ -110,11 +111,13 @@ export async function problemSlowModeHttp(input: {
     }
     return privateResponse(
       validatedProblem({
-        status: 503,
         code: "OPERATOR_CONTROL_UNAVAILABLE",
         title: "The temporary limit is unavailable",
         detail: "The control could not be read or applied safely.",
-        fixHint: "Retry later. Reuse the exact body and key to recover an accepted receipt.",
+        ...writeFailure(
+          error,
+          "Retry later. Reuse the exact body and key to recover an accepted receipt.",
+        ),
       }),
     );
   }

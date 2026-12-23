@@ -4462,7 +4462,7 @@ export async function readEvents(
     ) {
       throw error;
     }
-    readError("event cursor read could not be completed.");
+    readError("event cursor read could not be completed.", error);
   }
 }
 
@@ -4628,7 +4628,7 @@ export async function readCheckpoints(
     ) {
       throw error;
     }
-    readError("checkpoint stream could not be read.");
+    readError("checkpoint stream could not be read.", error);
   }
 }
 

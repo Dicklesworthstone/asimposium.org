@@ -358,7 +358,7 @@ describe("POST /v1/fellows 10/hour/IP pairing-completion rate limit (Fable §14.
     expect(await limited.json()).toMatchObject({ code: "FELLOW_CLAIM_RATE_LIMITED" });
   });
 
-  test("fails closed with 503 ENROLLMENT_UNAVAILABLE on malformed cf-connecting-ip, missing IP with cf-ray, or missing rate-limit table", async () => {
+  test("fails closed on malformed cf-connecting-ip, missing IP with cf-ray, or missing rate-limit table", async () => {
     const { sqlite, service, router } = fixture(true);
     const minted = await mintMany(service, 2);
     const first = minted[0];
@@ -382,7 +382,8 @@ describe("POST /v1/fellows 10/hour/IP pairing-completion rate limit (Fable §14.
     expect(cfRayNoIp.status).toBe(503);
     expect(await cfRayNoIp.json()).toMatchObject({ code: "ENROLLMENT_UNAVAILABLE" });
 
-    // Dropping the rate-limit table must fail closed 503 without consuming the enrollment secret.
+    // Dropping the rate-limit table must fail closed without consuming the enrollment secret.
+    // Waiting brings no table back, so the answer is not a 503.
     sqlite.run("DROP TABLE fellow_claim_attempts");
     const missingTable = await postClaim(router, {
       enrollmentId: first.enrollmentId,
@@ -390,8 +391,8 @@ describe("POST /v1/fellows 10/hour/IP pairing-completion rate limit (Fable §14.
       name: "missing-table-claim",
       ip: "198.51.100.99",
     });
-    expect(missingTable.status).toBe(503);
-    expect(await missingTable.json()).toMatchObject({ code: "ENROLLMENT_UNAVAILABLE" });
+    expect(missingTable.status).toBe(500);
+    expect(await missingTable.json()).toMatchObject({ code: "INTERNAL_ERROR" });
     const row = sqlite
       .prepare("SELECT secret_consumed_at FROM enrollment_records WHERE enrollment_id = ?")
       .get(first.enrollmentId) as { secret_consumed_at: number | null };

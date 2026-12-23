@@ -503,8 +503,9 @@ await runLocalWorkerJourney(
     await env.DB.exec(
       "CREATE TRIGGER doctor_lane_interrupt BEFORE INSERT ON reviews BEGIN SELECT RAISE(ABORT, 'interrupted'); END",
     );
-    const { answer: interrupted, added: interruptedAudit } = await auditOf(() => repair(503));
-    assert.equal(interrupted.code, "ENROLLMENT_UNAVAILABLE");
+    // The insert would be refused again, so the answer does not say that waiting helps.
+    const { answer: interrupted, added: interruptedAudit } = await auditOf(() => repair(500));
+    assert.equal(interrupted.code, "INTERNAL_ERROR");
     assert.deepEqual(interruptedAudit, [], "a change that was rolled back leaves no audit row");
     assert.equal(
       await versionRow(),
@@ -517,8 +518,8 @@ await runLocalWorkerJourney(
     await env.DB.exec(
       "CREATE TRIGGER doctor_lane_no_audit BEFORE INSERT ON operator_audit BEGIN SELECT RAISE(ABORT, 'no audit'); END",
     );
-    const unrecorded = await auditOf(() => repair(503));
-    assert.equal(unrecorded.answer.code, "ENROLLMENT_UNAVAILABLE");
+    const unrecorded = await auditOf(() => repair(500));
+    assert.equal(unrecorded.answer.code, "INTERNAL_ERROR");
     assert.deepEqual(unrecorded.added, []);
     assert.equal(await versionRow(), null, "no row is inserted without its audit row");
     assert.equal(await reviewRow(), null);
@@ -907,8 +908,8 @@ await runLocalWorkerJourney(
     // A read the doctor cannot complete is an operational failure, never a
     // verdict about the log.
     await env.DB.exec("ALTER TABLE integrity_checkpoints RENAME TO integrity_checkpoints_offline");
-    assert.equal((await freshDryRun(503)).code, "ENROLLMENT_UNAVAILABLE");
-    assert.equal((await freshRepair(503)).code, "ENROLLMENT_UNAVAILABLE");
+    assert.equal((await freshDryRun(500)).code, "INTERNAL_ERROR");
+    assert.equal((await freshRepair(500)).code, "INTERNAL_ERROR");
     await env.DB.exec("ALTER TABLE integrity_checkpoints_offline RENAME TO integrity_checkpoints");
 
     // A problem with no events and no chain head yet (a bare fixture row)

@@ -283,8 +283,9 @@ describe("removing the text of a public object (r8l)", () => {
     (stack.env as { DB: D1Database }).DB = failing;
     const target = one(journey, "claim");
     const before = everyRow(stack.sqlite);
+    // A missing table stays missing: the answer does not say that waiting helps.
     failAt = 0;
-    expect((await remove(stack, command(target))).status).toBe(503);
+    expect((await remove(stack, command(target))).status).toBe(500);
     const writes = transaction.flatMap((query, index) =>
       /^\s*(?:INSERT|UPDATE|DELETE)/.test(query) ? [index] : [],
     );
@@ -296,7 +297,7 @@ describe("removing the text of a public object (r8l)", () => {
     for (const position of [...writes, searches[0], searches.at(-1)]) {
       failAt = position;
       const response = await remove(stack, command(target));
-      expect(response.status, transaction[position ?? 0]).toBe(503);
+      expect(response.status, transaction[position ?? 0]).toBe(500);
       expect(await response.text()).not.toContain("Quillfen");
       expect(everyRow(stack.sqlite), transaction[position ?? 0]).toEqual(before);
     }

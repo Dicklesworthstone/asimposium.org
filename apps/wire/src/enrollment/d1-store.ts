@@ -74,6 +74,7 @@ import {
   type EnrollmentRecord,
   type EnrollmentResourceGrants,
   type EnrollmentStore,
+  enrollmentChangedMeanwhile,
   enrollmentGrantIsWithinRequest,
   FELLOW_TOKEN_TTL_MS,
   type FellowCredentialBinding,
@@ -501,8 +502,8 @@ function parseScopes(encoded: string): readonly RequestedScope[] {
     const unique = uniqueEnrollmentScopes(parsed);
     if (unique.length !== parsed.length) throw new TypeError("duplicate scope payload");
     return unique;
-  } catch {
-    throw new EnrollmentPersistenceError();
+  } catch (error) {
+    throw new EnrollmentPersistenceError(error);
   }
 }
 
@@ -545,8 +546,8 @@ function parseResources(encoded: string): EnrollmentResourceGrants {
         ? {}
         : { fellowGrantExpiresAt: parsed.fellow_grant_expires_at }),
     };
-  } catch {
-    throw new EnrollmentPersistenceError();
+  } catch (error) {
+    throw new EnrollmentPersistenceError(error);
   }
 }
 
@@ -845,7 +846,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
       if (isSponsorEnrollmentRateFailure(error)) {
         throw await this.sponsorEnrollmentRateLimitError(record.sponsorId, record.createdAt);
       }
-      throw new EnrollmentPersistenceError();
+      throw new EnrollmentPersistenceError(error);
     }
   }
 
@@ -1087,7 +1088,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
         throw error;
       }
       await this.raceIfPresent(idempotency);
-      throw new EnrollmentPersistenceError();
+      throw new EnrollmentPersistenceError(error);
     }
 
     throw new EnrollmentError("PAIRING_INVALID");
@@ -1112,8 +1113,8 @@ export class D1EnrollmentStore implements EnrollmentStore {
            FROM enrollment_records WHERE enrollment_id = ?`,
         enrollmentId,
       ).first<RecordAuthorityEvidenceRow>();
-    } catch {
-      throw new EnrollmentPersistenceError();
+    } catch (error) {
+      throw new EnrollmentPersistenceError(error);
     }
     if (row === null) throw new EnrollmentError("PAIRING_INVALID");
     if (!recordEvidenceIsValid(row)) throw new EnrollmentPersistenceError();
@@ -1157,9 +1158,9 @@ export class D1EnrollmentStore implements EnrollmentStore {
       let result: D1Result<unknown>;
       try {
         result = await sql(this.#db, EXPIRE_PENDING_PROPOSAL_SQL, row.proposal_id).run();
-      } catch {
+      } catch (error) {
         await this.raceIfPresent(idempotency);
-        throw new EnrollmentPersistenceError();
+        throw new EnrollmentPersistenceError(error);
       }
       if (result.meta.changes < 1) {
         await this.raceIfPresent(idempotency);
@@ -1280,7 +1281,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
         if (isSponsorBootstrapRequiredFailure(error)) {
           throw new EnrollmentError("FELLOW_LIFECYCLE_NOT_CURRENT");
         }
-        throw new EnrollmentPersistenceError();
+        throw new EnrollmentPersistenceError(error);
       }
       throw new EnrollmentError("PROPOSAL_NOT_PENDING");
     }
@@ -1383,7 +1384,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
         throw await this.sponsorEnrollmentRateLimitError(attempt.sponsorId, attempt.now);
       }
       if (isActiveFellowCapFailure(error)) throw new EnrollmentError("FELLOW_CAP_REACHED");
-      throw new EnrollmentPersistenceError();
+      throw new EnrollmentPersistenceError(error);
     }
   }
 
@@ -1705,7 +1706,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
       rows = grantRows;
     } catch (error) {
       if (error instanceof EnrollmentPersistenceError) throw error;
-      throw new EnrollmentPersistenceError();
+      throw new EnrollmentPersistenceError(error);
     }
 
     const fellows = new Map<string, SponsorFellowRecord>();
@@ -1735,8 +1736,8 @@ export class D1EnrollmentStore implements EnrollmentStore {
         try {
           grantedScopes = parseScopes(row.granted_scopes_json);
           grantedResources = parseResources(row.granted_resources_json);
-        } catch {
-          throw new EnrollmentPersistenceError();
+        } catch (error) {
+          throw new EnrollmentPersistenceError(error);
         }
         fellow = {
           fellowId: row.fellow_id,
@@ -1920,14 +1921,14 @@ export class D1EnrollmentStore implements EnrollmentStore {
       }
       const productResults = results.slice(5);
       if (productResults.every((result) => result.meta.changes >= 1)) return;
-      throw new EnrollmentPersistenceError();
+      throw enrollmentChangedMeanwhile();
     } catch (error) {
       if (error instanceof EnrollmentError) throw error;
       if (error instanceof EnrollmentIdentifierCollisionError) throw error;
       if (error instanceof EnrollmentIdempotencyRaceError) throw error;
       await this.raceIfPresent(idempotency);
       if (error instanceof EnrollmentPersistenceError) throw error;
-      throw new EnrollmentPersistenceError();
+      throw new EnrollmentPersistenceError(error);
     }
   }
 
@@ -2051,8 +2052,8 @@ export class D1EnrollmentStore implements EnrollmentStore {
           attempt.failureLimit,
         ),
       ]);
-    } catch {
-      throw new EnrollmentPersistenceError();
+    } catch (error) {
+      throw new EnrollmentPersistenceError(error);
     }
     const countRow = (results[4]?.results?.[0] ?? undefined) as
       | { readonly failures?: number }
@@ -2213,8 +2214,8 @@ export class D1EnrollmentStore implements EnrollmentStore {
           attempt.fellowId,
           attempt.credentialId,
         ).first<LifecycleCredentialRow>();
-      } catch {
-        throw new EnrollmentPersistenceError();
+      } catch (error) {
+        throw new EnrollmentPersistenceError(error);
       }
       if (current === null) {
         throw new EnrollmentError("FELLOW_LIFECYCLE_NOT_CURRENT");
@@ -2225,7 +2226,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
         !Number.isSafeInteger(current.issued_at) ||
         (current.last_used_at !== null && !Number.isSafeInteger(current.last_used_at))
       ) {
-        throw new EnrollmentPersistenceError();
+        throw enrollmentChangedMeanwhile();
       }
       if (attempt.effectiveAt < current.issued_at) {
         throw new EnrollmentError("FELLOW_LIFECYCLE_NOT_CURRENT");
@@ -2266,7 +2267,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
         ),
       );
       if (committed) return result;
-      throw new EnrollmentPersistenceError();
+      throw enrollmentChangedMeanwhile();
     } finally {
       if (!committed) await this.releaseLifecycleLease(attempt.sponsorId, attempt.eventId);
     }
@@ -2298,8 +2299,8 @@ export class D1EnrollmentStore implements EnrollmentStore {
           attempt.sponsorId,
           attempt.fellowId,
         ).first<LifecycleFellowRow>();
-      } catch {
-        throw new EnrollmentPersistenceError();
+      } catch (error) {
+        throw new EnrollmentPersistenceError(error);
       }
       if (current === null) {
         throw new EnrollmentError("FELLOW_LIFECYCLE_NOT_CURRENT");
@@ -2311,7 +2312,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
         !Number.isSafeInteger(current.created_at) ||
         (current.status_changed_at !== null && !Number.isSafeInteger(current.status_changed_at))
       ) {
-        throw new EnrollmentPersistenceError();
+        throw enrollmentChangedMeanwhile();
       }
       if (
         attempt.effectiveAt < current.created_at ||
@@ -2355,7 +2356,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
           : [],
       );
       if (committed) return result;
-      throw new EnrollmentPersistenceError();
+      throw enrollmentChangedMeanwhile();
     } finally {
       if (!committed) await this.releaseLifecycleLease(attempt.sponsorId, attempt.eventId);
     }
@@ -2380,8 +2381,8 @@ export class D1EnrollmentStore implements EnrollmentStore {
             WHERE sponsor.sponsor_id = ?`,
           attempt.sponsorId,
         ).first<LifecycleSponsorRow>();
-      } catch {
-        throw new EnrollmentPersistenceError();
+      } catch (error) {
+        throw new EnrollmentPersistenceError(error);
       }
       if (current === null) {
         throw new EnrollmentError("FELLOW_LIFECYCLE_NOT_CURRENT");
@@ -2391,7 +2392,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
         current.lifecycle_seq !== reservedHead ||
         (current.panic_at !== null && !Number.isSafeInteger(current.panic_at))
       ) {
-        throw new EnrollmentPersistenceError();
+        throw enrollmentChangedMeanwhile();
       }
       const effectiveAt = Math.max(attempt.effectiveAt, (current.panic_at ?? -1) + 1);
       const result = {
@@ -2428,7 +2429,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
         }),
       );
       if (committed) return result;
-      throw new EnrollmentPersistenceError();
+      throw enrollmentChangedMeanwhile();
     } finally {
       if (!committed) await this.releaseLifecycleLease(attempt.sponsorId, attempt.eventId);
     }
@@ -2446,8 +2447,8 @@ export class D1EnrollmentStore implements EnrollmentStore {
           WHERE sponsor_id = ?`,
         attempt.sponsorId,
       ).first<OperatorFellowCapRow>();
-    } catch {
-      throw new EnrollmentPersistenceError();
+    } catch (error) {
+      throw new EnrollmentPersistenceError(error);
     }
     if (
       current === null ||
@@ -2499,7 +2500,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
       }
       if (replay !== undefined && (results[1]?.meta.changes ?? 0) !== 1) {
         await this.raceIfPresent(replay);
-        throw new EnrollmentPersistenceError();
+        throw enrollmentChangedMeanwhile();
       }
       return result;
     } catch (error) {
@@ -2510,7 +2511,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
       if (isOperatorFellowCapStateFailure(error)) {
         throw new EnrollmentError("OPERATOR_FELLOW_CAP_NOT_CURRENT");
       }
-      throw new EnrollmentPersistenceError();
+      throw new EnrollmentPersistenceError(error);
     }
   }
 
@@ -2524,8 +2525,8 @@ export class D1EnrollmentStore implements EnrollmentStore {
           WHERE sponsor_id = ?`,
         sponsorId,
       ).first<OperatorFellowCapRow>();
-    } catch {
-      throw new EnrollmentPersistenceError();
+    } catch (error) {
+      throw new EnrollmentPersistenceError(error);
     }
     if (
       current === null ||
@@ -2577,8 +2578,8 @@ export class D1EnrollmentStore implements EnrollmentStore {
             );
       const result = await statement.all<OperatorFellowCapAuditRow>();
       rows = checkedEnrollmentRows(result);
-    } catch {
-      throw new EnrollmentPersistenceError();
+    } catch (error) {
+      throw new EnrollmentPersistenceError(error);
     }
     const window = rows.map((row): OperatorFellowCapAuditRecord => {
       const parsed = OperatorFellowCapAuditEventSchema.safeParse({
@@ -2671,7 +2672,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
         } catch (error) {
           if (error instanceof EnrollmentIdempotencyRaceError) throw error;
           await this.raceIfPresent(idempotency);
-          throw new EnrollmentPersistenceError();
+          throw new EnrollmentPersistenceError(error);
         }
       }
       if (row.enrollment_kind === "device") {
@@ -2724,8 +2725,8 @@ export class D1EnrollmentStore implements EnrollmentStore {
           ]);
           if (result?.meta.changes === 1) return decision;
           continue;
-        } catch {
-          throw new EnrollmentPersistenceError();
+        } catch (error) {
+          throw new EnrollmentPersistenceError(error);
         }
       }
       if (row.status === "denied" || row.status === "expired") {
@@ -2738,11 +2739,11 @@ export class D1EnrollmentStore implements EnrollmentStore {
           const [result] = await this.#batch([this.standaloneIdempotencyStatement(idempotency)]);
           if (result?.meta.changes === 1) return decision;
           await this.raceIfPresent(idempotency);
-          throw new EnrollmentPersistenceError();
+          throw enrollmentChangedMeanwhile();
         } catch (error) {
           if (error instanceof EnrollmentIdempotencyRaceError) throw error;
           await this.raceIfPresent(idempotency);
-          throw new EnrollmentPersistenceError();
+          throw new EnrollmentPersistenceError(error);
         }
       }
       if (row.durable_granted_resources_json === null) {
@@ -2810,7 +2811,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
         } catch (error) {
           if (error instanceof EnrollmentIdempotencyRaceError) throw error;
           await this.raceIfPresent(idempotency);
-          throw new EnrollmentPersistenceError();
+          throw new EnrollmentPersistenceError(error);
         }
       }
       const issued = await attempt.createToken();
@@ -2930,7 +2931,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
         if (String(error).includes("enrollment token was replaced by a rebind")) {
           throw new EnrollmentError("FLOW_INVALID");
         }
-        throw new EnrollmentPersistenceError();
+        throw new EnrollmentPersistenceError(error);
       }
     }
     const final = await this.proposalByFlow(attempt.flowHandleHash);
@@ -2971,8 +2972,8 @@ export class D1EnrollmentStore implements EnrollmentStore {
         name,
       ).first<{ held: number }>();
       return row !== null;
-    } catch {
-      throw new EnrollmentPersistenceError();
+    } catch (error) {
+      throw new EnrollmentPersistenceError(error);
     }
   }
 
@@ -3031,8 +3032,8 @@ export class D1EnrollmentStore implements EnrollmentStore {
         limit,
       ).all<{ name: string }>();
       candidates = checkedEnrollmentRows(rows);
-    } catch {
-      throw new EnrollmentPersistenceError();
+    } catch (error) {
+      throw new EnrollmentPersistenceError(error);
     }
 
     // Defense in depth: SQL knows occupancy, the name policy lives here, and
@@ -3300,8 +3301,8 @@ export class D1EnrollmentStore implements EnrollmentStore {
         `SELECT ${bindingColumns} FROM fellow_tokens WHERE ${bindingPredicate}`,
         ...authorizationValues,
       ).first<CredentialRow>();
-    } catch {
-      throw new EnrollmentPersistenceError();
+    } catch (error) {
+      throw new EnrollmentPersistenceError(error);
     }
     if (candidate === null) return undefined;
     if (
@@ -3370,8 +3371,8 @@ export class D1EnrollmentStore implements EnrollmentStore {
         candidate.requested_resources_json,
         candidate.requested_record_created_at,
       ).first<CredentialRow>();
-    } catch {
-      throw new EnrollmentPersistenceError();
+    } catch (error) {
+      throw new EnrollmentPersistenceError(error);
     }
     if (row === null) return undefined;
     return {
@@ -3408,8 +3409,8 @@ export class D1EnrollmentStore implements EnrollmentStore {
         attempt.key,
         attempt.now,
       ).first<IdempotencyRow>();
-    } catch {
-      throw new EnrollmentPersistenceError();
+    } catch (error) {
+      throw new EnrollmentPersistenceError(error);
     }
     if (row === null) return undefined;
     if (!constantTimeEqual(row.request_digest, attempt.digest)) {
@@ -3449,9 +3450,9 @@ export class D1EnrollmentStore implements EnrollmentStore {
           effectiveAt,
           eventId,
         ).first<{ lifecycle_seq: number }>();
-      } catch {
+      } catch (error) {
         await this.releaseLifecycleLease(sponsorId, eventId);
-        throw new EnrollmentPersistenceError();
+        throw new EnrollmentPersistenceError(error);
       }
       if (row !== null) {
         if (!Number.isSafeInteger(row.lifecycle_seq) || row.lifecycle_seq < 0) {
@@ -3468,8 +3469,8 @@ export class D1EnrollmentStore implements EnrollmentStore {
             "SELECT sponsor_id FROM sponsors WHERE sponsor_id = ?",
             sponsorId,
           ).first<{ sponsor_id: string }>();
-        } catch {
-          throw new EnrollmentPersistenceError();
+        } catch (error) {
+          throw new EnrollmentPersistenceError(error);
         }
         if (sponsor === null) throw new EnrollmentError("FELLOW_LIFECYCLE_NOT_CURRENT");
       }
@@ -3702,8 +3703,8 @@ export class D1EnrollmentStore implements EnrollmentStore {
         sponsorId,
         sponsorId,
       ).first<{ latest_attempt: number | null }>();
-    } catch {
-      throw new EnrollmentPersistenceError();
+    } catch (error) {
+      throw new EnrollmentPersistenceError(error);
     }
     const latestAt = row?.latest_attempt;
     if (!Number.isSafeInteger(latestAt) || (latestAt ?? 0) <= 0) {
@@ -4016,7 +4017,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
     try {
       const results = await this.#batch(statements);
       if ((results[0]?.meta.changes ?? 0) < 1) {
-        throw new EnrollmentPersistenceError();
+        throw enrollmentChangedMeanwhile();
       }
       return response;
     } catch (error) {
@@ -4365,7 +4366,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
         throw new EnrollmentError("TRANSFER_NOT_PENDING");
       }
       if ((results[1]?.meta.changes ?? 0) < 1) {
-        throw new EnrollmentPersistenceError();
+        throw enrollmentChangedMeanwhile();
       }
       return response;
     } catch (error) {
@@ -4598,9 +4599,9 @@ export class D1EnrollmentStore implements EnrollmentStore {
       if (String(error).includes("rebind lacks transferred-grant authority")) {
         throw new EnrollmentError("REBIND_FELLOW_NOT_ELIGIBLE");
       }
-      throw new EnrollmentPersistenceError();
+      throw new EnrollmentPersistenceError(error);
     }
-    throw new EnrollmentPersistenceError();
+    throw enrollmentChangedMeanwhile();
   }
 
   async rebindCapsule(rebindId: string, now: number): Promise<RebindCapsuleState> {
@@ -4662,7 +4663,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
     } catch (error) {
       if (error instanceof EnrollmentIdempotencyRaceError) throw error;
       await this.raceIfPresent(idempotency);
-      throw new EnrollmentPersistenceError();
+      throw new EnrollmentPersistenceError(error);
     }
     throw new EnrollmentError("REBIND_CLAIM_INVALID");
   }
@@ -4760,7 +4761,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
       if (String(error).includes("rebind approval requires the Fellow identity")) {
         throw new EnrollmentError("REBIND_NOT_DECIDABLE");
       }
-      throw new EnrollmentPersistenceError();
+      throw new EnrollmentPersistenceError(error);
     }
     throw new EnrollmentError("REBIND_NOT_DECIDABLE");
   }
@@ -4814,7 +4815,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
       } catch (error) {
         if (error instanceof EnrollmentIdempotencyRaceError) throw error;
         await this.raceIfPresent(idempotency);
-        throw new EnrollmentPersistenceError();
+        throw new EnrollmentPersistenceError(error);
       }
       throw new EnrollmentError("FLOW_INVALID");
     }
@@ -4868,7 +4869,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
       if (isFellowCredentialCapFailure(error)) {
         throw new EnrollmentError("FELLOW_CREDENTIAL_CAP_REACHED");
       }
-      throw new EnrollmentPersistenceError();
+      throw new EnrollmentPersistenceError(error);
     }
     // A concurrent poll redeemed it first.
     const final = await sql(
@@ -5117,7 +5118,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
     try {
       const results = await this.#batch(statements);
       if ((results[1]?.meta.changes ?? 0) < 1) {
-        throw new EnrollmentPersistenceError();
+        throw enrollmentChangedMeanwhile();
       }
       return response;
     } catch (error) {

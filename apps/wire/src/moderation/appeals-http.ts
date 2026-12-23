@@ -10,6 +10,7 @@ import { cancelUnconsumedRequestBody, parseAuthenticatedJsonBytes } from "../aut
 import type { EnrollmentRouterOptions } from "../enrollment/router";
 import type { Env } from "../env";
 import { validatedProblem } from "../http/envelope";
+import { writeFailure } from "../http/storage-failure";
 import { scanFieldsForCredentials, secretShapedContentProblem } from "../screening/credential-scan";
 import {
   decideScreeningAppeal,
@@ -98,7 +99,18 @@ export function createScreeningAppealsApp(
       try {
         if (new URL(c.req.url).search) return invalid("This route accepts no query parameters.");
         const verify = route.operator ? options.verifiedOperator : options.verifiedSponsor;
-        if (!verify || !options.db) throw new Error("APPEAL_UNAVAILABLE");
+        if (!verify || !options.db)
+          return privateResponse(
+            validatedProblem({
+              status: 503,
+              code: "OPERATOR_CONTROL_UNAVAILABLE",
+              title: "Screening appeals are not configured on this Worker",
+              detail: "Signed human requests or the storage are not configured here.",
+              fixHint:
+                "The operator has to finish this configuration. Repeating the request cannot.",
+              waitsForPerson: true,
+            }),
+          );
         const authenticated = await verify(c.req.raw, route.path, route.action);
         cancelUnconsumedRequestBody(c.req.raw);
         if (authenticated instanceof Response) return privateResponse(authenticated);
@@ -199,12 +211,13 @@ export function createScreeningAppealsApp(
           );
         return privateResponse(
           validatedProblem({
-            status: 503,
             code: "OPERATOR_CONTROL_UNAVAILABLE",
-            title: "Screening appeals are temporarily unavailable",
+            title: "Screening appeals are unavailable",
             detail: "The private review state could not be read or committed safely.",
-            fixHint:
+            ...writeFailure(
+              error,
               "Retry the exact request with its retained key. Reload the case list to check whether a prior attempt succeeded.",
+            ),
           }),
         );
       } finally {

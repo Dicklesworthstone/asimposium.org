@@ -914,7 +914,7 @@ function nonceClaimingD1(sponsorState: "active" | "suspended" | "unavailable" = 
             if (sql !== "SELECT event_id FROM suspended_sponsors WHERE sponsor_id = ?")
               throw new Error("Unexpected authority read in the nonce unit fixture");
             if (sponsorState === "unavailable")
-              throw new Error("Synthetic moderation read failure");
+              throw new Error("D1_ERROR: Network connection lost.");
             return sponsorState === "suspended" ? { event_id: "SS-mounted-fixture" } : null;
           },
         }),
