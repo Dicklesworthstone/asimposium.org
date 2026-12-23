@@ -11,17 +11,8 @@ import { authorizeFellowWrite, type FellowCredentialBinding } from "../enrollmen
 import type { Env } from "../env.ts";
 import { inboxNoticeStatement } from "../inbox/notice-write.ts";
 import type { KraterLedgerEventInput, KraterLedgerProjectionPlan } from "../krater/krater.ts";
-import { isScreeningPostureChangedError } from "../moderation/posture.ts";
-import {
-  isScreeningDecisionChangedError,
-  screeningPublicationStatements,
-} from "../screening/ingress.ts";
+import { screeningCommitRefusal, screeningPublicationStatements } from "../screening/ingress.ts";
 import { screenPublicCandidate } from "../screening/public-candidate.ts";
-import {
-  isScreeningContextStaleError,
-  screeningContextStaleProblem,
-  screeningDecisionUnavailableProblem,
-} from "../screening/publication-context.ts";
 import type {
   PublicationScreeningObservation,
   WorkersAIPromotionInput,
@@ -413,10 +404,11 @@ export async function recordProtocolConflict(
       error instanceof ProtocolConflictError && error.code === "HELD",
     );
     if (isArchivedProblemWriteError(error) || isProblemMembershipAdmissionError(error)) throw error;
-    if (isScreeningPostureChangedError(error) || isScreeningDecisionChangedError(error))
-      throw new ProtocolConflictError("UNAVAILABLE", 30, screeningDecisionUnavailableProblem());
-    if (isScreeningContextStaleError(error))
-      throw new ProtocolConflictError("UNAVAILABLE", 30, screeningContextStaleProblem());
+    const unscreened = screeningCommitRefusal(error, {
+      route: "protocol-conflict",
+      problemId: authority.problem_id,
+    });
+    if (unscreened !== undefined) throw new ProtocolConflictError("UNAVAILABLE", 30, unscreened);
     if (error instanceof Error && error.message.includes("PROTOCOL_CONFLICT_AUTHORITY_CHANGED"))
       throw new ProtocolConflictError("NOT_ALLOWED");
     if (

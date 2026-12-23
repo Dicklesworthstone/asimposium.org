@@ -3,17 +3,8 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { authorizeFellowWrite, type FellowCredentialBinding } from "../enrollment/service.ts";
 import type { Env } from "../env";
 import type { KraterLedgerEventInput, KraterLedgerProjectionPlan } from "../krater/krater.ts";
-import { isScreeningPostureChangedError } from "../moderation/posture";
-import {
-  isScreeningDecisionChangedError,
-  screeningPublicationStatements,
-} from "../screening/ingress";
+import { screeningCommitRefusal, screeningPublicationStatements } from "../screening/ingress";
 import { screenPublicCandidate } from "../screening/public-candidate";
-import {
-  isScreeningContextStaleError,
-  screeningContextStaleProblem,
-  screeningDecisionUnavailableProblem,
-} from "../screening/publication-context";
 import type {
   PublicationScreeningObservation,
   WorkersAIPromotionInput,
@@ -462,10 +453,12 @@ export async function withdrawScientificInput(
     // Recover a committed receipt first. Only an unsettled attempt may retain
     // this exact transaction refusal for the HTTP adapter's admission response.
     if (isArchivedProblemWriteError(error) || isProblemMembershipAdmissionError(error)) throw error;
-    if (isScreeningPostureChangedError(error) || isScreeningDecisionChangedError(error))
-      throw new ScientificWithdrawalError("UNAVAILABLE", 30, screeningDecisionUnavailableProblem());
-    if (isScreeningContextStaleError(error))
-      throw new ScientificWithdrawalError("UNAVAILABLE", 30, screeningContextStaleProblem());
+    const unscreened = screeningCommitRefusal(error, {
+      route: "scientific-withdrawal",
+      problemId: source.problem_id,
+    });
+    if (unscreened !== undefined)
+      throw new ScientificWithdrawalError("UNAVAILABLE", 30, unscreened);
     throw error instanceof ScientificWithdrawalError
       ? error
       : new ScientificWithdrawalError("UNAVAILABLE");

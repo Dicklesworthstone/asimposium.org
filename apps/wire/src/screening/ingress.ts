@@ -3,7 +3,10 @@ import {
   ScreeningPublicationProvenanceSchema,
 } from "@asimposium/contracts";
 import type { Env } from "../env";
-import { screeningPostureGuardStatement } from "../moderation/posture";
+import {
+  isScreeningPostureChangedError,
+  screeningPostureGuardStatement,
+} from "../moderation/posture";
 import {
   screeningCaseReleasedSql,
   sponsorScreeningCaseReleasedSql,
@@ -15,8 +18,11 @@ import {
   sponsorIdFromCaseActor,
 } from "../moderation/store";
 import {
+  isScreeningContextStaleError,
   type PublicationContextGuard,
   screeningContextGuardStatement,
+  screeningContextStaleProblem,
+  screeningDecisionUnavailableProblem,
 } from "./publication-context";
 import {
   type PublicationScreeningObservation,
@@ -42,6 +48,9 @@ export interface ScreenedPublication {
   readonly contextGuard?: PublicationContextGuard;
   /** The binding decisions with which the reviewer rule was read (bindingDecisions). */
   readonly decisionsRead: string;
+  /** Set by the screen when a sponsor wrote the text. Absent means a Fellow did,
+   * and then the Fellow's standing is checked again at the commit. */
+  readonly writtenBySponsor?: true;
   /** A pending hold of exactly these bytes that this publication makes moot.
    * It is superseded only in the batch that writes the event, never before:
    * a write that then fails leaves the hold pending (asimposiumorg-qi6t). */
@@ -161,6 +170,9 @@ export async function releasedPublicationProvenance(
   });
 }
 
+/** Who signs the event: a Fellow in its session, or a sponsor. */
+type EventSigner = { readonly sessionId: string } | { readonly sponsorId: string };
+
 /**
  * In the same D1 batch as the event and replay election. An event written
  * with a mismatched actor produces NULL and aborts the batch, rather than
@@ -169,25 +181,30 @@ export async function releasedPublicationProvenance(
  * is inserted, so the batch commits nothing and the writer reports the
  * refusal or retries (rg73) instead of failing on the NULL.
  */
-export function screeningPublicationStatement(
+function screeningProvenanceStatement(
   db: Env["DB"],
   screened: ScreenedPublication,
   eventId: string,
-  sessionId: string,
+  signer: EventSigner,
   requestDigest: string,
 ) {
+  const [actor, bindings] =
+    "sessionId" in signer
+      ? ([
+          "actor_fellow_id = ? AND actor_session_id = ?",
+          [screened.fellowId, signer.sessionId],
+        ] as const)
+      : (["actor_fellow_id IS NULL AND actor_sponsor_id = ?", [signer.sponsorId]] as const);
   return db
     .prepare(
       `INSERT INTO screening_publications (event_id, request_digest, provenance_json)
-     SELECT (SELECT id FROM events WHERE id = ? AND problem_id = ?
-       AND actor_fellow_id = ? AND actor_session_id = ?), ?, ?
+     SELECT (SELECT id FROM events WHERE id = ? AND problem_id = ? AND ${actor}), ?, ?
       WHERE EXISTS (SELECT 1 FROM events WHERE id = ?)`,
     )
     .bind(
       eventId,
       screened.problemId,
-      screened.fellowId,
-      sessionId,
+      ...bindings,
       requestDigest,
       JSON.stringify(screened.provenance),
       eventId,
@@ -278,9 +295,54 @@ export function screeningDecisionGuardStatement(
     );
 }
 
-/** The provenance row plus, when this publication makes a pending hold of
- * the same bytes moot, the guarded supersede of that case. Both are no-ops
+/**
+ * Every fact that a screen relied on, read again inside the transaction that
+ * publishes. All public writes take the list from here: a check added here
+ * reaches each of them. A sponsor's own text has no Fellow whose standing counts.
+ */
+function screeningCommitChecks(db: Env["DB"], screened: ScreenedPublication, eventId: string) {
+  return [
+    ...(screened.writtenBySponsor === true
+      ? []
+      : [
+          screeningPostureGuardStatement(db, {
+            eventId,
+            problemId: screened.problemId,
+            fellowId: screened.fellowId,
+            inputDigest: screened.provenance.input_digest,
+            contextDigest: screened.provenance.context_digest,
+            ...(screened.provenance.decision_path === "operator-release"
+              ? { reviewCaseId: screened.provenance.review_case_id }
+              : {}),
+          }),
+        ]),
+    screeningDecisionGuardStatement(db, screened, eventId),
+    ...(screened.contextGuard === undefined
+      ? []
+      : [screeningContextGuardStatement(db, screened.contextGuard, eventId)]),
+  ];
+}
+
+/** The checks, the provenance row and, when this publication makes a pending
+ * hold of the same bytes moot, the guarded supersede of that case. All are no-ops
  * unless the event exists, so they commit with the publication or not at all. */
+function publicationStatements(
+  db: Env["DB"],
+  screened: ScreenedPublication,
+  eventId: string,
+  signer: EventSigner,
+  requestDigest: string,
+) {
+  return [
+    ...screeningCommitChecks(db, screened, eventId),
+    screeningProvenanceStatement(db, screened, eventId, signer, requestDigest),
+    ...(screened.supersedeInputDigest === undefined
+      ? []
+      : [supersedeHeldCaseStatement(db, screened, eventId)]),
+  ];
+}
+
+/** For an event that a Fellow signs in its session. */
 export function screeningPublicationStatements(
   db: Env["DB"],
   screened: ScreenedPublication,
@@ -288,27 +350,53 @@ export function screeningPublicationStatements(
   sessionId: string,
   requestDigest: string,
 ) {
-  const statements = [
-    screeningPostureGuardStatement(db, {
-      eventId,
-      problemId: screened.problemId,
-      fellowId: screened.fellowId,
-      inputDigest: screened.provenance.input_digest,
-      contextDigest: screened.provenance.context_digest,
-      ...(screened.provenance.decision_path === "operator-release"
-        ? { reviewCaseId: screened.provenance.review_case_id }
-        : {}),
+  return publicationStatements(db, screened, eventId, { sessionId }, requestDigest);
+}
+
+/** For an event that a sponsor signs. The text can still be a Fellow's, as in a
+ * published problem: then the Fellow's standing is checked, and the record of
+ * the screen names that Fellow without making the Fellow the signer. */
+export function sponsorScreeningPublicationStatements(
+  db: Env["DB"],
+  screened: ScreenedPublication,
+  eventId: string,
+  sponsorId: string,
+  requestDigest: string,
+) {
+  return publicationStatements(db, screened, eventId, { sponsorId }, requestDigest);
+}
+
+/**
+ * The answer when one of these checks stopped a write, or undefined for any
+ * other error. Nothing was published and no case was stored, so the author
+ * retries. The log names the check, never the text. The answer does not.
+ */
+export function screeningCommitRefusal(
+  error: unknown,
+  write: { readonly route: string; readonly problemId: string | null },
+): Response | undefined {
+  const check = isScreeningPostureChangedError(error)
+    ? "author-standing"
+    : isScreeningDecisionChangedError(error)
+      ? "review-decision"
+      : isScreeningContextStaleError(error)
+        ? "public-context"
+        : undefined;
+  if (check === undefined) return undefined;
+  const stale = check === "public-context";
+  const answer = stale ? screeningContextStaleProblem() : screeningDecisionUnavailableProblem();
+  console.warn(
+    JSON.stringify({
+      facility: "OPS.2a",
+      stage: "screening-commit-check",
+      check,
+      route: write.route,
+      problem_id: write.problemId,
+      status: answer.status,
+      code: stale ? "SCREENING_CONTEXT_STALE" : "SCREENING_DECISION_UNAVAILABLE",
     }),
-    screeningDecisionGuardStatement(db, screened, eventId),
-    ...(screened.contextGuard === undefined
-      ? []
-      : [screeningContextGuardStatement(db, screened.contextGuard, eventId)]),
-    screeningPublicationStatement(db, screened, eventId, sessionId, requestDigest),
-  ];
-  if (screened.supersedeInputDigest !== undefined) {
-    statements.push(supersedeHeldCaseStatement(db, screened, eventId));
-  }
-  return statements;
+  );
+  return answer;
 }
 
 export function supersedeHeldCaseStatement(

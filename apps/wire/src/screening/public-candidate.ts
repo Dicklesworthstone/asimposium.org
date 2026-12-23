@@ -486,6 +486,7 @@ export async function screenPublicCandidate(
     return screeningContextUnavailableProblem(error);
   }
 
+  const author = writtenByFellow(input, holdContext) ? {} : { writtenBySponsor: true as const };
   // A reviewer's decision on exactly these bytes, by this author, on this
   // problem, binds: a release publishes them without re-asking the model; a
   // confirmed rejection refuses them with the same starved policy face.
@@ -498,7 +499,7 @@ export async function screenPublicCandidate(
       // An operator may have removed this text since, from somebody else's work.
       if (await removedTextNeedsPerson(env.DB, text, AUTOMATED_REJECTION_DECIDED_BY))
         return screeningDecisionUnavailableProblem();
-      return await releasedPublicationProvenance(
+      const released = await releasedPublicationProvenance(
         input,
         {
           caseId: decided.case_id,
@@ -510,6 +511,7 @@ export async function screenPublicCandidate(
         },
         decisions,
       );
+      return { ...released, ...author };
     } catch {
       // The release does not bind this write, and its case is closed.
       return screeningDecisionUnavailableProblem();
@@ -628,7 +630,10 @@ export async function screenPublicCandidate(
     return hold(incoherent);
   }
   try {
-    const published = await publicationProvenance(input, screening, decisions);
+    const published = {
+      ...(await publicationProvenance(input, screening, decisions)),
+      ...author,
+    };
     // Quarantine-first: a Fellow past its refusal threshold waits for a
     // human even when the screen passes. Its pending case (if any) stays open.
     const posture = await quarantineFirst(env, input, holdContext);

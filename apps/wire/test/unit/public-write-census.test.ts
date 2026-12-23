@@ -1555,4 +1555,82 @@ describe("P7 public-write census (kqz5)", async () => {
       "src/commentary/service.ts: screenPublicCandidate( precedes this.reserveAttempt(",
     );
   });
+
+  // ejsx.81: the checks at the commit and the record of the screen are one list
+  // in src/screening/ingress.ts. A writer that stores the record itself, takes
+  // a single check, or screens without the list leaves a check out.
+  const SHARED_LIST = /\b(?:sponsorScreening|screening)PublicationStatements\(/;
+  function commitCheckProblems(files: ReadonlyMap<string, string>): string[] {
+    const problems: string[] = [];
+    const defines: Readonly<Record<string, string>> = {
+      screeningPostureGuardStatement: "src/moderation/posture.ts",
+      screeningDecisionGuardStatement: "src/screening/ingress.ts",
+      screeningContextGuardStatement: "src/screening/publication-context.ts",
+    };
+    const owner = "src/screening/ingress.ts";
+    for (const [rel, text] of files) {
+      const inserts = [...text.matchAll(/\bINTO\s+["`]?screening_publications\b/gi)].length;
+      if (inserts !== (rel === owner ? 1 : 0))
+        problems.push(`${rel}: ${inserts} statements write screening_publications`);
+      for (const [check, home] of Object.entries(defines))
+        if (rel !== owner && rel !== home && text.includes(check))
+          problems.push(`${rel}: takes ${check} alone`);
+    }
+    // The artifact writer screens a file, not a public text, and has its own record.
+    const executors = new Set(
+      Object.values(SCREEN_CANDIDATE_GATES)
+        .flat()
+        .filter((gate) => !gate.screenToken.includes("Workers"))
+        .map((gate) => gate.executor),
+    );
+    for (const rel of executors)
+      if (!SHARED_LIST.test(files.get(rel) ?? ""))
+        problems.push(`${rel}: publishes without the list`);
+    const list = files.get(owner) ?? "";
+    const checks = list.slice(
+      list.indexOf("function screeningCommitChecks("),
+      list.indexOf("function publicationStatements("),
+    );
+    for (const check of Object.keys(defines))
+      if (!checks.includes(`${check}(`)) problems.push(`${owner}: the list lacks ${check}`);
+    return problems;
+  }
+  const shippedSources = () =>
+    new Map(
+      sourceFiles(SRC).map((full) => [
+        full.slice(WIRE.length + 1).replaceAll("\\", "/"),
+        readFileSync(full, "utf8"),
+      ]),
+    );
+
+  test("every public write takes its commit-time checks from the one list (ejsx.81)", () => {
+    expect(commitCheckProblems(shippedSources())).toEqual([]);
+  });
+
+  test("PLANTED: a writer beside the one list of commit-time checks is found (ejsx.81)", () => {
+    const planted = (rel: string, change: (text: string) => string) => {
+      const files = shippedSources();
+      files.set(rel, change(files.get(rel) ?? ""));
+      return commitCheckProblems(files);
+    };
+    expect(
+      planted(
+        "src/example/writer.ts",
+        () => "db.prepare(`INSERT OR IGNORE INTO\n  screening_publications (event_id) VALUES (?)`)",
+      ),
+    ).toEqual(["src/example/writer.ts: 1 statements write screening_publications"]);
+    expect(planted("src/example/writer.ts", () => "screeningDecisionGuardStatement(db)")).toEqual([
+      "src/example/writer.ts: takes screeningDecisionGuardStatement alone",
+    ]);
+    expect(
+      planted("src/problems/lifecycle-ledger.ts", (text) =>
+        text.replace("...sponsorScreeningPublicationStatements(", "...noStatements("),
+      ),
+    ).toEqual(["src/problems/lifecycle-ledger.ts: publishes without the list"]);
+    expect(
+      planted("src/screening/ingress.ts", (text) =>
+        text.replace("screeningDecisionGuardStatement(db, screened, eventId),", ""),
+      ),
+    ).toEqual(["src/screening/ingress.ts: the list lacks screeningDecisionGuardStatement"]);
+  });
 });

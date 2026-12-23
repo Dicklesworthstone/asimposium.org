@@ -43,17 +43,10 @@ import {
 } from "../ledger/scientific-checks";
 import { sponsorCaseActorId } from "../moderation/store.ts";
 import {
-  isScreeningDecisionChangedError,
   type ScreenedPublication,
-  screeningDecisionGuardStatement,
-  supersedeHeldCaseStatement,
+  screeningCommitRefusal,
+  sponsorScreeningPublicationStatements,
 } from "../screening/ingress";
-import {
-  isScreeningContextStaleError,
-  screeningContextGuardStatement,
-  screeningContextStaleProblem,
-  screeningDecisionUnavailableProblem,
-} from "../screening/publication-context";
 import {
   checkAndReserveQuota,
   promotionRateLimitedProblem,
@@ -76,6 +69,7 @@ import {
 } from "./creation-quota.ts";
 import { unknownMappedClaim } from "./merges-read.ts";
 import {
+  forkOriginHidden,
   loadProblemPublicationSnapshot,
   type ProblemPublicationSnapshot,
   problemPublicationGuard,
@@ -589,6 +583,13 @@ export async function applyPublicProblemGovernance(
         "Read the signed publication preview, review its complete formulation and visibility, and submit its statement version and review digest with a new key.",
       );
     }
+    if (await forkOriginHidden(db, problem.id))
+      return refusal(
+        "OBJECT_VERSION_CONFLICT",
+        409,
+        "This draft cannot be published now.",
+        "Propose a new problem in your own words, or try this draft again later with a new key.",
+      );
   }
   const publicationGuard = reviewedPublication
     ? problemPublicationGuard(reviewedPublication)
@@ -1735,21 +1736,10 @@ export async function applyPublicProblemGovernance(
               .bind(eventId),
           );
 
-          if (screened !== undefined) {
-            stmts.push(screeningDecisionGuardStatement(db, screened, eventId));
-            if (screened.contextGuard !== undefined)
-              stmts.push(screeningContextGuardStatement(db, screened.contextGuard, eventId));
-            // Sponsor governance retains its own actor; the source Fellow in
-            // the contextual receipt never impersonates the signing sponsor.
+          if (screened !== undefined)
             stmts.push(
-              db
-                .prepare(`INSERT INTO screening_publications(event_id,request_digest,provenance_json)
-              SELECT id, ?, ? FROM events WHERE id = ? AND problem_id = ? AND actor_sponsor_id = ?`)
-                .bind(digest, JSON.stringify(screened.provenance), eventId, problem.id, sponsorId),
+              ...sponsorScreeningPublicationStatements(db, screened, eventId, sponsorId, digest),
             );
-            if (screened.supersedeInputDigest !== undefined)
-              stmts.push(supersedeHeldCaseStatement(db, screened, eventId));
-          }
           if (reservationId !== undefined)
             stmts.push(settleQuotaReservationStatement(db, reservationId, eventId));
           return stmts;
@@ -1771,8 +1761,11 @@ export async function applyPublicProblemGovernance(
       }
       return problemCreationQuotaUnavailableProblem();
     }
-    if (isScreeningDecisionChangedError(error)) return screeningDecisionUnavailableProblem();
-    if (isScreeningContextStaleError(error)) return screeningContextStaleProblem();
+    const unscreened = screeningCommitRefusal(error, {
+      route: `problem-${action.action}`,
+      problemId: problem.id,
+    });
+    if (unscreened !== undefined) return unscreened;
     if (error instanceof KraterIdempotencyConflictError) return conflict();
     if (error instanceof KraterLedgerPreconditionError)
       return refusal(

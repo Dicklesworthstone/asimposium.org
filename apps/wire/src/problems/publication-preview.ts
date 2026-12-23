@@ -6,6 +6,7 @@ import {
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import { sha256Hex } from "../krater/krater.ts";
+import { hiddenByContentControlSql } from "../krater/public-content.ts";
 import { problemBoundaryFields, type StoredProblemBoundaries } from "./boundaries.ts";
 
 interface PublicationRow extends StoredProblemBoundaries {
@@ -176,6 +177,40 @@ export async function readProblemPublicationPreview(
   return (await loadProblemPublicationSnapshot(db, problemId, sponsorId))?.preview;
 }
 
+const FORMULATION_FIELDS = [
+  // The statement without its white space, so that spacing alone is no new text.
+  "norm_hash",
+  "falsifier",
+  "motivation",
+  "scope",
+  "out_of_scope",
+  "success_criteria",
+];
+/** A fork follows the visibility rule of the problems it comes from: of its
+ * direct source, and of an earlier one whose words it still repeats. */
+const ORIGIN_HIDDEN_SQL = `EXISTS (
+  WITH RECURSIVE origin(draft, id, next, hop) AS (
+    SELECT fork.id, source.id, source.forked_from_problem_id, 1
+      FROM problems fork JOIN problems source ON source.id = fork.forked_from_problem_id
+     WHERE fork.id = ?
+    UNION ALL
+    SELECT origin.draft, source.id, source.forked_from_problem_id, origin.hop + 1
+      FROM origin JOIN problems source ON source.id = origin.next)
+  SELECT 1 FROM origin
+   WHERE ${hiddenByContentControlSql("origin.id", "'problem'")}
+     AND (origin.hop = 1 OR EXISTS (SELECT 1 FROM problem_statement_versions own
+       JOIN problem_statement_versions earlier ON earlier.problem_id = origin.id
+       WHERE own.problem_id = origin.draft
+         AND (${FORMULATION_FIELDS.map((field) => `earlier.${field} = own.${field}`).join(" OR ")}))))`;
+
+export async function forkOriginHidden(db: D1Database, problemId: string): Promise<boolean> {
+  const row = await db
+    .prepare(`SELECT ${ORIGIN_HIDDEN_SQL} AS hidden`)
+    .bind(problemId)
+    .first<{ hidden: number }>();
+  return row?.hidden !== 0;
+}
+
 /** Reused by the sequence increment and event insert inside Krater's batch.
  * The public cursor itself changes within that batch, so this predicate pins
  * the reviewed content/authority and absence of a prior event instead. */
@@ -188,6 +223,7 @@ export function problemPublicationGuard(snapshot: ProblemPublicationSnapshot) {
       AND reviewed.unlisted = ? AND reviewed.areas = ? AND reviewed.famous_guardrail IS ?
       AND reviewed.created_at = ?)
       AND NOT EXISTS (SELECT 1 FROM events WHERE problem_id = ?)
+      AND NOT ${ORIGIN_HIDDEN_SQL}
       AND EXISTS (SELECT 1 FROM problem_statement_versions WHERE problem_id = ?
         AND version = ? AND statement = ? AND falsifier = ? AND motivation = ?
         AND scope IS ? AND out_of_scope IS ? AND success_criteria IS ? AND distinct_because IS ?
@@ -223,6 +259,7 @@ export function problemPublicationGuard(snapshot: ProblemPublicationSnapshot) {
       row.areas,
       row.famous_guardrail,
       row.created_at,
+      row.id,
       row.id,
       row.id,
       row.current_statement_version,

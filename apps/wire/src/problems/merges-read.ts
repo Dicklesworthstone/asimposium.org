@@ -92,6 +92,19 @@ export async function readMergeDestination(
   );
 }
 
+/** Whether a reader may be told this problem's id. The destination of a merge
+ * and the source of a fork follow this one rule. */
+export async function canNameProblem(db: D1Database, problemId: string): Promise<boolean> {
+  const rows = checkedD1Rows(
+    await db
+      .prepare(`SELECT ${nameableSql("named")} AS nameable FROM problems named WHERE named.id = ?`)
+      .bind(problemId)
+      .all<{ nameable: number }>(),
+    "PROBLEM_MERGES_UNAVAILABLE",
+  );
+  return rows[0]?.nameable === 1;
+}
+
 /** The first entry of a proposed mapping that names no recorded claim. Public
  * claims and their versions are never deleted, so an entry that is right when
  * the command is checked is still right when the merge is written. */

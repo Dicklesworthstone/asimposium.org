@@ -60,7 +60,7 @@ import {
   governanceTargetRefusal,
   problemGovernanceRefused,
 } from "./lifecycle-ledger";
-import { readMergeDestination } from "./merges-read.ts";
+import { canNameProblem, readMergeDestination } from "./merges-read.ts";
 import { runProblemProposalCommand } from "./proposal-commands.ts";
 import { readProblemPublicationPreview } from "./publication-preview.ts";
 import {
@@ -501,6 +501,9 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
       }
     }
 
+    const source = problem.forked_from_problem_id;
+    const sourceNamed = source !== null && (await canNameProblem(db, source));
+
     const statementRow =
       problem.status === "private-draft"
         ? await db
@@ -570,8 +573,13 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
             ProblemAdmissionModeSchema.safeParse(problem.admission_mode).data ?? "open",
           // Absent for a merge into a problem that a reader may not be shown.
           canonical_problem_id: destination?.problem_id ?? undefined,
-          forked_from_problem_id: problem.forked_from_problem_id ?? undefined,
-          forked_from_cursor: problem.forked_from_cursor ?? undefined,
+          // The same for a fork of such a problem.
+          ...(sourceNamed
+            ? {
+                forked_from_problem_id: source,
+                forked_from_cursor: problem.forked_from_cursor ?? undefined,
+              }
+            : {}),
           writer_cap: problem.writer_cap ?? undefined,
           stewards:
             stewards.length > 0 ? stewards : problem.sponsor_id ? [problem.sponsor_id] : undefined,

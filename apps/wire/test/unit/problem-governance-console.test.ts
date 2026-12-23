@@ -1025,6 +1025,45 @@ test("a fork keeps its parent's guardrail and areas, whether or not the statemen
   }
 });
 
+test("a fork names its source only while a reader may be shown that problem", async () => {
+  const f = await fixture(),
+    { app, env } = await signedApp(f);
+  await publishLineageProblem(f);
+  const response = await lineageAction(
+    f,
+    PROBLEM,
+    { action: "fork", title: "Named variant" },
+    "named-fork",
+  );
+  expect(response.status, await response.clone().text()).toBe(200);
+  const { forked_problem_id: id } = (await response.json()) as { forked_problem_id: string };
+  await publishLineageProblem(f, id, true);
+  const source = async () => {
+    const detail = await app.request(`https://a.asimposium.org/v1/problems/${id}`, {}, env);
+    expect(detail.status).toBe(200);
+    const text = await detail.text();
+    const { problem } = JSON.parse(text) as { problem: Record<string, unknown> };
+    // Whatever field would name it, the id is nowhere in the answer.
+    if (problem.forked_from_problem_id === undefined) expect(text).not.toContain(PROBLEM);
+    return [problem.forked_from_problem_id, typeof problem.forked_from_cursor];
+  };
+  const named = [PROBLEM, "number"],
+    withheld = [undefined, "undefined"];
+  const control = (version: number, visibility: "hidden" | "visible") =>
+    f.sql
+      .query(`INSERT INTO content_controls (control_id,problem_id,target_kind,target_ref,visibility,
+        source,reason_category,actor,reason,version,created_at)
+        VALUES (?,?,'problem','problem',?,'operator','privacy','operator','Reviewed.',?,?)`)
+      .run(`CC-named-${version}`, PROBLEM, visibility, version, new Date().toISOString());
+  expect(await source()).toEqual(named);
+  control(1, "hidden");
+  expect(await source()).toEqual(withheld);
+  control(2, "visible");
+  expect(await source()).toEqual(named);
+  f.sql.query("UPDATE problems SET unlisted=1 WHERE id=?").run(PROBLEM);
+  expect(await source()).toEqual(withheld);
+});
+
 test("every face shows the published guardrail text and withholds it with its publication", async () => {
   const f = await fixture(),
     { app, env } = await signedApp(f);
@@ -1450,6 +1489,96 @@ test("an unchanged fork names the Fellow of the publication it copies, not the p
   const published = await readPublishedProblemFormulation(f.db, id, 1);
   expect(published?.source_fellow_id).toBe(FELLOW);
   expect(published).not.toHaveProperty("text_origin");
+});
+
+/** The state of a problem's visibility from now on, as an operator sets it. */
+function setVisibility(f: Fixture, id: string, visibility: "hidden" | "visible") {
+  const { version } = f.sql
+    .query(
+      "SELECT COALESCE(MAX(version),0)+1 AS version FROM content_controls WHERE problem_id=? AND target_ref='problem'",
+    )
+    .get(id) as { version: number };
+  f.sql
+    .query(`INSERT INTO content_controls(control_id,problem_id,target_kind,target_ref,
+      visibility,source,reason_category,actor,reason,version,created_at)
+      VALUES(?,?,'problem','problem',?,'operator','privacy','operator-test','Reviewed by an operator.',?,?)`)
+    .run(`CC-${id}-${version}`, id, visibility, version, new Date().toISOString());
+}
+const unscreened: Parameters<typeof applyPublicProblemGovernance>[5] = {
+  sponsorLimit: 100,
+  screen: async () => {
+    throw new Error("A draft that cannot be published reached the screen");
+  },
+};
+
+for (const [text, sent] of Object.entries({
+  unchanged: {},
+  changed: { statement: "A different statement.", ...BOUNDARIES },
+}))
+  test(`a fork with ${text} text follows the visibility of its source until it is published (ejsx.81)`, async () => {
+    const f = await fixture();
+    await publishAuthoredParent(f);
+    const id = await forkAs(f, FORKER, sent, `origin-${text}`);
+    // Hidden after every earlier check, just before the commit.
+    let hidden: ReturnType<typeof lineageState> | undefined;
+    const race = beforeLineageBatch(f, () => {
+      setVisibility(f, PROBLEM, "hidden");
+      hidden = lineageState(f);
+    });
+    const between = await publishAs(f, FORKER, id, undefined, race.db);
+    expect(race.happened()).toBe(true);
+    expect(between.status, await between.clone().text()).toBe(409);
+    expect(await between.json()).toMatchObject({ code: "OBJECT_VERSION_CONFLICT" });
+    // Hidden before the request: no screen is paid for, and the answer names nothing.
+    const refused = await publishAs(f, FORKER, id, unscreened);
+    expect(refused.status).toBe(409);
+    const answer = await refused.text();
+    expect(JSON.parse(answer)).toMatchObject({
+      code: "OBJECT_VERSION_CONFLICT",
+      detail: "This draft cannot be published now.",
+    });
+    expect(answer).not.toContain(PROBLEM);
+    assert.ok(hidden);
+    expect(lineageState(f)).toEqual(hidden);
+    setVisibility(f, PROBLEM, "visible");
+    const published = await publishAs(f, FORKER, id);
+    expect(published.status, await published.clone().text()).toBe(200);
+  });
+
+test("a fork of a fork follows an earlier problem as far as it repeats its words (ejsx.81)", async () => {
+  const f = await fixture();
+  await publishAuthoredParent(f);
+  const first = await forkAs(f, FORKER, {}, "origin-first");
+  expect((await publishAs(f, FORKER, first)).status).toBe(200);
+  const own = {
+    statement: "A different statement.",
+    falsifier: "A different falsifier.",
+    motivation: "A different motivation.",
+    scope: "Two-letter alphabets.",
+    out_of_scope: "Longer alphabets.",
+    success_criteria: "A counterexample only.",
+  };
+  const { motivation: _inherited, ...most } = own;
+  const forkOfFirst = (changed: Record<string, string>, key: string) => {
+    // A sponsor creates two problems a day. These forks are from different days.
+    f.sql
+      .query("UPDATE problem_creation_admissions SET created_at = ?")
+      .run(Date.now() - 2 * 86_400_000);
+    return forkAs(f, FORKER, changed, key, first);
+  };
+  const same = await forkOfFirst({}, "origin-same");
+  const partly = await forkOfFirst(most, "origin-partly");
+  const respaced = await forkOfFirst(
+    { ...own, statement: "Every bounded  sequence of the narrower class\nconverges." },
+    "origin-respaced",
+  );
+  const rewritten = await forkOfFirst(own, "origin-rewritten");
+  setVisibility(f, PROBLEM, "hidden");
+  expect((await publishAs(f, FORKER, same, unscreened)).status).toBe(409);
+  expect((await publishAs(f, FORKER, partly, unscreened)).status).toBe(409);
+  expect((await publishAs(f, FORKER, respaced, unscreened)).status).toBe(409);
+  const published = await publishAs(f, FORKER, rewritten);
+  expect(published.status, await published.clone().text()).toBe(200);
 });
 
 test("a draft without a Fellow stays closed unless a sponsor changed it while forking", async () => {

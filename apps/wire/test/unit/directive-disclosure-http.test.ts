@@ -295,6 +295,61 @@ describe("signed sponsor disclosure and public canonical document routes", () =>
     expect(f.sql.query("SELECT COUNT(*) AS n FROM screening_publications").get()).toEqual({ n: 1 });
   });
 
+  test("the standing of the Fellow does not hold up a disclosure that its sponsor writes (ejsx.81)", async () => {
+    const f = await fixture();
+    seedPublicFormulation(f);
+    const read = await f.read();
+    const source = read.scopes[0]?.directives[0];
+    if (!source) throw new Error("The sponsor must own an instruction scope.");
+    const command = {
+      ...(await f.command()),
+      decision: "disclose",
+      disclosures: [
+        {
+          directive_id: source.directive_id,
+          source_kind: source.source_kind,
+          scope: "The original finite search direction.",
+          summary: "The sponsor suggested checking every member of the finite set.",
+        },
+      ],
+    };
+    const { fellowId } = f.binding;
+    for (const n of [1, 2, 3])
+      await recordRefusal(f.db, {
+        fellowId,
+        sponsorId: DISCLOSURE_SPONSOR,
+        problemId: DISCLOSURE_PROBLEM,
+        outcome: "reject",
+        coarseCategory: "injection",
+        inputDigest: String(n).padStart(64, "0"),
+      });
+    expect((await postureOf(f.db, fellowId)).quarantineFirst).toBe(true);
+    const router = createProblemRouter({
+      service: f.service,
+      verifiedSponsor: async (request) => ({
+        principal: { type: "sponsor", sponsorId: DISCLOSURE_SPONSOR },
+        rawBody: new Uint8Array(await request.arrayBuffer()),
+      }),
+      screenPromotion: (input) =>
+        syntheticScreeningObservation(input, {
+          decision: "pass",
+          coarse_category: "benign-context",
+          provider_status: "ok",
+        }),
+    });
+    const published = await router.request(
+      privatePath,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", "idempotency-key": "engaged-disclosure" },
+        body: JSON.stringify(command),
+      },
+      f.env,
+    );
+    expect(published.status, await published.clone().text()).toBe(200);
+    expect(f.sql.query("SELECT COUNT(*) AS n FROM screening_publications").get()).toEqual({ n: 1 });
+  });
+
   test("a sponsor disclosure cannot publish after its exact review case is rejected", async () => {
     const f = await fixture();
     seedPublicFormulation(f);

@@ -2,6 +2,7 @@ import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { ProblemDocumentSchema, ScreeningPublicationProvenanceSchema } from "@asimposium/contracts";
 import type { Env } from "../../src/env";
+import { recordRefusal } from "../../src/moderation/posture";
 import { decideScreeningCase, sponsorCaseActorId } from "../../src/moderation/store";
 import { applyPublicProblemGovernance } from "../../src/problems/lifecycle-ledger";
 import { readProblemPublicationPreview } from "../../src/problems/publication-preview";
@@ -297,6 +298,93 @@ test("same-Fellow publication during sponsor revision refuses stale context and 
       ).status,
       "settled_failed",
     );
+  }));
+
+test("a standing that changes after the screen stops a Fellow's problem, not a sponsor's, and the log names the check (ejsx.81)", () =>
+  using(async (f) => {
+    f.sql.query("UPDATE problems SET status='private-draft' WHERE id = ?").run(PROBLEM);
+    const preview = await readProblemPublicationPreview(f.db, PROBLEM, SPONSOR);
+    assert.ok(preview);
+    const action = {
+      action: "publish",
+      reviewed_statement_version: preview.problem.current_statement_version,
+      reviewed_digest: preview.review_digest,
+    } as const;
+    const candidate: WorkersAIPromotionInput = {
+      ...f.input("Context problem\n\nExact public problem statement.\n\nExact public motivation."),
+      kind: "problem-proposal",
+      falsifier: "Exact public falsifier.",
+    };
+    const refuse = (n: number) =>
+      recordRefusal(f.db, {
+        fellowId: FELLOW,
+        sponsorId: SPONSOR,
+        problemId: PROBLEM,
+        outcome: "reject",
+        coarseCategory: "injection",
+        inputDigest: String(n).padStart(64, "0"),
+      });
+    await refuse(1);
+    await refuse(2);
+    const before = f.state();
+    const publish = (screen: ReturnType<typeof screening>["screen"]) =>
+      applyPublicProblemGovernance(
+        f.db,
+        snapshot(f),
+        SPONSOR,
+        action,
+        request("standing-publish"),
+        { sponsorLimit: 100, screen },
+      );
+    const logged: string[] = [];
+    const warn = console.warn;
+    console.warn = (line: string) => void logged.push(line);
+    try {
+      const stopped = await publish(async () => {
+        const passed = await screening(f, candidate, { calls: 0 }).screen();
+        await refuse(3);
+        return passed;
+      });
+      assert.equal(stopped.status, 503, await stopped.clone().text());
+      assert.equal(
+        ProblemDocumentSchema.parse(await stopped.json()).code,
+        "SCREENING_DECISION_UNAVAILABLE",
+      );
+    } finally {
+      console.warn = warn;
+    }
+    assert.deepEqual(f.state(), before);
+    assert.equal(snapshot(f).status, "private-draft");
+    assert.deepEqual(
+      logged.map((line) => JSON.parse(line)),
+      [
+        {
+          facility: "OPS.2a",
+          stage: "screening-commit-check",
+          check: "author-standing",
+          route: "problem-publish",
+          problem_id: PROBLEM,
+          status: 503,
+          code: "SCREENING_DECISION_UNAVAILABLE",
+        },
+      ],
+    );
+    // The same Fellow is still held up. A text that the sponsor wrote is not.
+    const sponsorWritten = await publish(() =>
+      screenPublicCandidate(
+        (input) =>
+          syntheticScreeningObservation(input, {
+            decision: "pass",
+            coarse_category: "benign-context",
+            provider_status: "ok",
+          }),
+        { DB: f.db } as Env,
+        candidate,
+        { sponsorId: SPONSOR, route: "problem-publish", authorKind: "sponsor" },
+      ),
+    );
+    assert.equal(sponsorWritten.status, 200, await sponsorWritten.clone().text());
+    assert.equal(count(f, "screening_publications"), 1);
   }));
 
 test("complete-context failure settles governance quota before any paid classifier call", () =>

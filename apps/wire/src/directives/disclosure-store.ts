@@ -33,17 +33,10 @@ import {
   prepareDependencyClosure,
 } from "../ledger/claim-dependency-closure.ts";
 import {
-  isScreeningDecisionChangedError,
   type ScreenedPublication,
-  screeningDecisionGuardStatement,
-  supersedeHeldCaseStatement,
+  screeningCommitRefusal,
+  sponsorScreeningPublicationStatements,
 } from "../screening/ingress.ts";
-import {
-  isScreeningContextStaleError,
-  screeningContextGuardStatement,
-  screeningContextStaleProblem,
-  screeningDecisionUnavailableProblem,
-} from "../screening/publication-context.ts";
 import {
   checkAndReserveQuota,
   promotionRateLimitedProblem,
@@ -932,25 +925,16 @@ export async function recordDirectiveDisclosure(
                 .bind(eventId),
               settleQuotaReservationStatement(db, reservationId, eventId),
             ];
-            if (screened) {
-              statements.push(screeningDecisionGuardStatement(db, screened, eventId));
-              if (screened.contextGuard)
-                statements.push(screeningContextGuardStatement(db, screened.contextGuard, eventId));
+            if (screened)
               statements.push(
-                db
-                  .prepare(`INSERT INTO screening_publications(event_id, request_digest, provenance_json)
-            SELECT id, ?, ? FROM events WHERE id = ? AND problem_id = ? AND actor_sponsor_id = ?`)
-                  .bind(
-                    requestDigest,
-                    JSON.stringify(screened.provenance),
-                    eventId,
-                    target.problemId,
-                    sponsorId,
-                  ),
+                ...sponsorScreeningPublicationStatements(
+                  db,
+                  screened,
+                  eventId,
+                  sponsorId,
+                  requestDigest,
+                ),
               );
-              if (screened.supersedeInputDigest)
-                statements.push(supersedeHeldCaseStatement(db, screened, eventId));
-            }
             return statements;
           },
         },
@@ -965,8 +949,11 @@ export async function recordDirectiveDisclosure(
     } catch (error) {
       const winner = await replay();
       if (winner) return winner;
-      if (isScreeningDecisionChangedError(error)) return screeningDecisionUnavailableProblem();
-      if (isScreeningContextStaleError(error)) return screeningContextStaleProblem();
+      const unscreened = screeningCommitRefusal(error, {
+        route: "directive-disclosure",
+        problemId: target.problemId,
+      });
+      if (unscreened !== undefined) return unscreened;
       if (
         error instanceof KraterIdempotencyConflictError ||
         error instanceof KraterLedgerPreconditionError ||

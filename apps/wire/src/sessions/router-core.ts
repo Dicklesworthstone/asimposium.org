@@ -183,6 +183,7 @@ import {
   validatedProblem,
   validatedProblemCode,
 } from "../http/envelope";
+import { redactPathname } from "../http/redact";
 import { IfcViolationError, ifcViolationResponse, stampIfcTag } from "../ifc/lattice.ts";
 import { planBatchCommit } from "../krater/batch";
 import { casKeyForHash, storeWorkshopBody, workshopBodyAddresses } from "../krater/cas";
@@ -293,7 +294,6 @@ import {
 import { synthesisMaterialEventSql } from "../ledger/synthesis-events.ts";
 import { isStatementReviewMove } from "../mega-commands/move-permissions.ts";
 import type { MegaCommandsMoveProvider } from "../mega-commands/provider";
-import { isScreeningPostureChangedError } from "../moderation/posture";
 import {
   buildOpsTelemetryRecord,
   prepareRedactedSinkEvent,
@@ -311,8 +311,8 @@ import {
   secretShapedContentProblem,
 } from "../screening/credential-scan";
 import {
-  isScreeningDecisionChangedError,
   type ScreenedPublication,
+  screeningCommitRefusal,
   screeningPublicationStatements,
 } from "../screening/ingress";
 import { type ScreeningHoldContext, screenPublicCandidate } from "../screening/public-candidate.ts";
@@ -1283,11 +1283,12 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
   const app = new Hono<{ Bindings: Env }>();
   // This nested app handles errors before the outer Worker. A failed atomic
   // write must preserve JSON retry guidance without exposing the D1 exception.
-  app.onError((error) => {
-    // The write stored no review case, so it is not held: the author retries.
-    if (isScreeningPostureChangedError(error) || isScreeningDecisionChangedError(error))
-      return screeningDecisionUnavailableProblem();
-    if (isScreeningContextStaleError(error)) return screeningContextStaleProblem();
+  app.onError((error, c) => {
+    const unscreened = screeningCommitRefusal(error, {
+      route: redactPathname(c.req.path),
+      problemId: null,
+    });
+    if (unscreened !== undefined) return unscreened;
     return validatedProblem({
       status: 500,
       code: "INTERNAL_ERROR",

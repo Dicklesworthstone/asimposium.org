@@ -29,9 +29,8 @@ import {
   secretShapedContentProblem,
 } from "../screening/credential-scan.ts";
 import {
-  isScreeningDecisionChangedError,
-  screeningDecisionGuardStatement,
-  supersedeHeldCaseStatement,
+  screeningCommitRefusal,
+  sponsorScreeningPublicationStatements,
 } from "../screening/ingress.ts";
 import { screenWithProvider } from "../screening/provider.ts";
 import {
@@ -40,12 +39,6 @@ import {
   screeningHoldResponse,
   screenPublicCandidate,
 } from "../screening/public-candidate.ts";
-import {
-  isScreeningContextStaleError,
-  screeningContextGuardStatement,
-  screeningContextStaleProblem,
-  screeningDecisionUnavailableProblem,
-} from "../screening/publication-context.ts";
 import { publicationScreeningNotice } from "../screening/publication-notice.ts";
 import { POLICY_CATEGORIES, type PolicyCategory } from "../screening/types.ts";
 import {
@@ -1239,29 +1232,14 @@ export class CommentaryService {
               );
             }
 
-            stmts.push(screeningDecisionGuardStatement(db, screened, eventId));
-            if (screened.contextGuard !== undefined) {
-              stmts.push(screeningContextGuardStatement(db, screened.contextGuard, eventId));
-            }
             stmts.push(
-              db
-                .prepare(
-                  `INSERT INTO screening_publications (event_id, request_digest, provenance_json)
-                   SELECT id, ?, ? FROM events
-                    WHERE id = ? AND problem_id = ? AND actor_sponsor_id = ? AND actor_fellow_id IS NULL`,
-                )
-                .bind(
-                  requestDigest,
-                  JSON.stringify(screened.provenance),
-                  eventId,
-                  input.problem_id,
-                  sponsorId,
-                ),
-            );
-            if (screened.supersedeInputDigest !== undefined) {
-              stmts.push(supersedeHeldCaseStatement(db, screened, eventId));
-            }
-            stmts.push(
+              ...sponsorScreeningPublicationStatements(
+                db,
+                screened,
+                eventId,
+                sponsorId,
+                requestDigest,
+              ),
               db
                 .prepare(
                   `UPDATE sponsor_commentary_attempt_reservations
@@ -1281,12 +1259,11 @@ export class CommentaryService {
       const winner = await this.replay(replayInput);
       if (winner instanceof Response) return { ok: false, response: winner };
       if (winner) return { ok: true, item: winner, isReplay: true };
-      if (isScreeningDecisionChangedError(error)) {
-        return { ok: false, response: screeningDecisionUnavailableProblem() };
-      }
-      if (isScreeningContextStaleError(error)) {
-        return { ok: false, response: screeningContextStaleProblem() };
-      }
+      const unscreened = screeningCommitRefusal(error, {
+        route: "post-commentary",
+        problemId: input.problem_id,
+      });
+      if (unscreened !== undefined) return { ok: false, response: unscreened };
       if (error instanceof KraterIdempotencyConflictError)
         return { ok: false, response: idempotencyConflict() };
       if (error instanceof KraterLedgerPreconditionError) {

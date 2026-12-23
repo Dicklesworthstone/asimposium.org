@@ -330,6 +330,265 @@ await runLocalWorkerJourney(
       "sponsor-authored policy refusals do not change a Fellow's posture",
     );
 
+    // ejsx.81: a problem repeats at its commit the checks of every other public
+    // write. Each fact below changes after the screen and before the batch.
+    const CHECKED = "usr_problem_commit_owner";
+    const checked = await enroll("problem-commit-author", CHECKED);
+    const checkedFellow = (await call("/v1/hello", undefined, checked)).fellow.fellow_id;
+    const draft = async (top) =>
+      (
+        await call(
+          "/v1/problems",
+          {
+            title: `Commit check ${top}`,
+            statement: `Every integer in 0..${top} has a cube of the same parity.`,
+            falsifier: `An integer in 0..${top} whose cube has the opposite parity.`,
+            motivation: "Exercise the checks inside the publishing transaction.",
+            areas: ["number-theory"],
+          },
+          checked,
+          201,
+        )
+      ).problem.id;
+    const refusals = `INSERT INTO screening_refusals (refusal_id,fellow_id,sponsor_id,problem_id,
+      outcome,coarse_category,input_digest,created_at) VALUES (?,?,?,?,'reject','injection',?,?)`;
+    let refused = 0;
+    const refusal = (id) => {
+      const n = String(++refused);
+      return [
+        `SR-commit-${n}`,
+        checkedFellow,
+        CHECKED,
+        id,
+        n.padStart(64, "0"),
+        new Date().toISOString(),
+      ];
+    };
+    const seedRefusals = async (id, count) => {
+      for (let n = 0; n < count; n++)
+        await env.DB.prepare(refusals)
+          .bind(...refusal(id))
+          .run();
+    };
+    const pendingCase = (id) =>
+      env.DB.prepare(
+        "SELECT case_id FROM screening_cases WHERE problem_id=? AND state='pending' ORDER BY rowid DESC LIMIT 1",
+      )
+        .bind(id)
+        .first("case_id");
+    const act = (id, action, key, expected) =>
+      action.action === "revise-statement"
+        ? reviseStatement(id, CHECKED, checked, action, expected, key)
+        : sponsorCall(
+            CHECKED,
+            "POST",
+            `/v1/sponsors/problems/${id}/lifecycle`,
+            "problem-lifecycle",
+            action,
+            expected,
+            `/v1/sponsors/problems/${id}/lifecycle`,
+            key,
+          );
+    const attempts = async (id) =>
+      (
+        await env.DB.prepare(
+          "SELECT status FROM public_write_attempt_reservations WHERE problem_id=? ORDER BY rowid",
+        )
+          .bind(id)
+          .all()
+      ).results.map((row) => row.status);
+    const publicState = (id) =>
+      env.DB.prepare(`SELECT status,public_seq,chain_digest,current_statement_version,
+        (SELECT COUNT(*) FROM events WHERE problem_id=problems.id) AS events,
+        (SELECT COUNT(*) FROM screening_publications s JOIN events e ON e.id=s.event_id
+          WHERE e.problem_id=problems.id) AS screens,
+        (SELECT cursor FROM public_cursor WHERE singleton=1) AS cursor
+        FROM problems WHERE id=?`)
+        .bind(id)
+        .first();
+    /** The same request, stopped once by the changed fact and then sent again. */
+    const stopped = async (id, action, key, arm, code) => {
+      const before = await publicState(id);
+      await arm();
+      const answer = await act(
+        id,
+        action,
+        key,
+        code === "SCREENING_DECISION_UNAVAILABLE" ? 503 : 409,
+      );
+      assert.equal(answer.code, code, `${key}: the one retryable answer`);
+      assert.equal(await fixtures.raceStillArmed(), false, `${key}: the change came in time`);
+      const after = await publicState(id);
+      // The other two changes are public themselves and move the public counter.
+      if (code === "SCREENING_DECISION_UNAVAILABLE")
+        assert.deepEqual(after, before, `${key}: nothing is published`);
+      assert.deepEqual(
+        [after.status, after.current_statement_version, after.screens],
+        [before.status, before.current_statement_version, before.screens],
+        `${key}: the problem and its statement stay as they were`,
+      );
+      assert.equal((await attempts(id)).at(-1), "settled_failed", `${key}: the attempt is settled`);
+    };
+    const standingChanges = async (id) =>
+      fixtures.armRaceBeforeNextBatch(refusals, refusal(id), "INSERT INTO events");
+    const reviewerRejects = async (id) =>
+      fixtures.armRaceBeforeNextBatch(
+        `UPDATE screening_cases SET state='rejected',decided_at=?,decided_by='lane-operator',
+          decision_reason='The reviewer rejected exactly this text.' WHERE case_id=?`,
+        [new Date().toISOString(), await pendingCase(id)],
+        "INSERT INTO events",
+      );
+    const widened = (top) => ({
+      action: "revise-statement",
+      statement: `Every integer in 0..${top} has a cube of the same parity.`,
+      falsifier: `An integer in 0..${top} whose cube has the opposite parity.`,
+      motivation: `Extend the checked range to ${top}.`,
+    });
+
+    const [first, second] = [await draft(301), await draft(302)];
+    const publish = { action: "publish" };
+    // The author's standing: held for review, and published once the sponsor cleared it.
+    await seedRefusals(first, 2);
+    await stopped(
+      first,
+      publish,
+      "publish-standing",
+      () => standingChanges(first),
+      "SCREENING_DECISION_UNAVAILABLE",
+    );
+    assert.equal((await act(first, publish, "publish-standing", 202)).code, "SCREENING_HOLD");
+    assert.equal(await clearScreeningPosture(CHECKED), 1);
+    await act(first, publish, "publish-standing", 200);
+    assert.equal((await publicState(first)).status, "sharpening");
+    // The reviewer's decision: the retry gives the recorded rejection.
+    await fixtures.setScreenMode("quarantine");
+    await act(second, publish, "publish-decision", 202);
+    await fixtures.setScreenMode("pass");
+    await stopped(
+      second,
+      publish,
+      "publish-decision",
+      () => reviewerRejects(second),
+      "SCREENING_DECISION_UNAVAILABLE",
+    );
+    assert.equal((await act(second, publish, "publish-decision", 403)).code, "POLICY_DENIED");
+    assert.equal((await publicState(second)).status, "private-draft");
+    // The public context, which a first publication does not have yet.
+    await stopped(
+      first,
+      widened(311),
+      "revise-context",
+      () =>
+        fixtures.armCompetingLedgerWrite(first, undefined, undefined, {
+          eventType: "lane.competing-write",
+          objectKind: "lane",
+          objectId: "LANE-commit-context",
+          fellowId: checkedFellow,
+          payload: { competing: true },
+        }),
+      "SCREENING_CONTEXT_STALE",
+    );
+    await act(first, widened(311), "revise-context", 200);
+    // The held publication of the second problem already counts as one refusal.
+    await seedRefusals(first, 1);
+    await stopped(
+      first,
+      widened(312),
+      "revise-standing",
+      () => standingChanges(first),
+      "SCREENING_DECISION_UNAVAILABLE",
+    );
+    assert.equal((await act(first, widened(312), "revise-standing", 202)).code, "SCREENING_HOLD");
+    // The standing of the Fellow does not hold up what the sponsor writes.
+    await sponsorCall(
+      CHECKED,
+      "POST",
+      `/v1/problems/${first}/commentary`,
+      "post-commentary",
+      { problem_id: first, body: "The sponsor explains why the checked range grows." },
+      201,
+      `/v1/problems/${first}/commentary`,
+      "commit-commentary",
+    );
+    assert.equal(await clearScreeningPosture(CHECKED), 1);
+    await act(first, widened(312), "revise-standing", 200);
+    await fixtures.setScreenMode("quarantine");
+    await act(first, widened(313), "revise-decision", 202);
+    await fixtures.setScreenMode("pass");
+    await stopped(
+      first,
+      widened(313),
+      "revise-decision",
+      () => reviewerRejects(first),
+      "SCREENING_DECISION_UNAVAILABLE",
+    );
+    assert.equal((await act(first, widened(313), "revise-decision", 403)).code, "POLICY_DENIED");
+    assert.equal((await publicState(first)).current_statement_version, 3);
+    // A fork follows the visibility of its source until it is published. It is
+    // the third problem of this sponsor, so the first two are from an earlier day.
+    await env.DB.prepare(
+      "UPDATE problem_creation_admissions SET created_at = ? WHERE sponsor_id = ?",
+    )
+      .bind(Date.now() - 86_400_000, CHECKED)
+      .run();
+    const fork = (
+      await act(first, { action: "fork", title: "Commit check fork" }, "commit-fork", 200)
+    ).forked_problem_id;
+    const control = `INSERT INTO content_controls (control_id,problem_id,target_kind,target_ref,
+      visibility,source,reason_category,actor,reason,version,created_at)
+      VALUES (?,?,'problem','problem',?,'operator','privacy','lane-operator','Reviewed.',?,?)`;
+    await stopped(
+      fork,
+      publish,
+      "publish-fork",
+      () =>
+        fixtures.armRaceBeforeNextBatch(
+          control,
+          ["CC-commit-1", first, "hidden", 1, new Date().toISOString()],
+          "INSERT INTO events",
+        ),
+      "OBJECT_VERSION_CONFLICT",
+    );
+    assert.equal(
+      (await act(fork, publish, "publish-fork-hidden", 409)).code,
+      "OBJECT_VERSION_CONFLICT",
+    );
+    await env.DB.prepare(control)
+      .bind("CC-commit-2", first, "visible", 2, new Date().toISOString())
+      .run();
+    await act(fork, publish, "publish-fork-shown", 200);
+    assert.equal((await publicState(fork)).status, "sharpening");
+    // Its public page names the source under the same rule.
+    const namedSource = async () =>
+      (await call(`/v1/problems/${fork}`, undefined, undefined, 200)).problem
+        .forked_from_problem_id;
+    assert.equal(await namedSource(), first);
+    for (const [version, visibility, expected] of [
+      [3, "hidden", undefined],
+      [4, "visible", first],
+    ]) {
+      await env.DB.prepare(control)
+        .bind(`CC-commit-${version}`, first, visibility, version, new Date().toISOString())
+        .run();
+      assert.equal(await namedSource(), expected);
+    }
+    await seedRefusals(first, 3);
+    await act(
+      first,
+      { action: "retire", reason: "The sponsor retires the explored range." },
+      "sponsor-retires",
+      200,
+    );
+    console.log(
+      JSON.stringify({
+        stage: "problem-commit-checks-passed",
+        publish: ["author-standing", "review-decision"],
+        revise: ["public-context", "author-standing", "review-decision"],
+        fork: ["source-visibility", "source-named"],
+        sponsor_written: ["commentary", "retire"],
+      }),
+    );
+
     console.log(
       JSON.stringify({
         stage: "problem-screening-retire-merge-passed",

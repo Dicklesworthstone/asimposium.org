@@ -39,15 +39,14 @@ import {
   isSynthesisReferenceChanged,
   synthesisAnchorGuards,
 } from "../ledger/synthesis-references.ts";
-import { isScreeningPostureChangedError } from "../moderation/posture.ts";
 import {
   readSponsorSuspensionStatus,
   SponsorSuspensionError,
 } from "../moderation/sponsor-suspension.ts";
 import { scanFieldsForCredentials } from "../screening/credential-scan.ts";
 import {
-  isScreeningDecisionChangedError,
   type ScreenedPublication,
+  screeningCommitRefusal,
   screeningPublicationStatements,
 } from "../screening/ingress.ts";
 import {
@@ -750,9 +749,8 @@ export async function publishSynthesisDraftForSponsor(
         const winner = await latestReceipt();
         if (winner !== undefined) return winner;
         if (isArchivedProblemWriteError(error)) return archivedProblemWriteProblem();
-        if (isScreeningPostureChangedError(error) || isScreeningDecisionChangedError(error))
-          return screeningDecisionUnavailableProblem();
-        if (isScreeningContextStaleError(error)) return screeningContextStaleProblem();
+        const unscreened = screeningCommitRefusal(error, { route: "synthesis-draft", problemId });
+        if (unscreened !== undefined) return unscreened;
         if (isSynthesisReferenceChanged(error)) {
           return {
             ok: false,
