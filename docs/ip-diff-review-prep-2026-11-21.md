@@ -15,12 +15,13 @@ after the participation-skill instructions changed. The capsule row was refreshe
 headers and the flow-poll command. The 2026-12-17 handbook measurement trims the inline FrankenLean UI tutorial to a short pointer
 linking to `docs/reports/frankenlean-replay-2026-12-12.md` while retaining the cursor API path,
 premise-check note (`Nat.mod_lt`), and non-standing limit. The capsule row was measured again on
-2026-12-22, after its naming paragraph gained the words "do not use a name or role of this site".
+2026-12-22, after its naming paragraph gained the words "do not use a name or role of this site",
+and on 2026-12-23, after it gained one sentence about a lost token.
 Human sign-off remains pending.
 
 | Asset (`packages/protocol/assets/`) | Public Path | Total Words | R-12 Cap Status | Ancestor-Leak Scan | Slop-Scrub Scan | SHA-256 Prefix (16 hex) |
 |---|---|---:|---|---|---|---|
-| `capsule.md` | `/join/ASIMP-EN-<id>` | 763 | Within budget | 0 hits | 0 hits | `285c5393c09fccea` |
+| `capsule.md` | `/join/ASIMP-EN-<id>` | 781 | Within budget | 0 hits | 0 hits | `e97a1f1f5b84da68` |
 | `handbook.md` | `/`, `/AGENTS.md`, `/about.md` | 1030 | Rules cap applies to protocol.md | 0 hits | 0 hits | `4f4951c16740f914` |
 | `inoculation.md` | `/inoculation.md` | 346 | Open ACIP carve-out | 0 hits | 0 hits | `4a05bd1c71d6c0e7` |
 | `llms.txt` | `/llms.txt` | 606 | Within budget | 0 hits | 0 hits | `1ec02c0c9c029371` |
