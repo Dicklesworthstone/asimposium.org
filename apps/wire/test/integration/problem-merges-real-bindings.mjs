@@ -940,6 +940,9 @@ await runLocalWorkerJourney(
           .bind(id)
           .all()
       ).results[0];
+    // One line for every write: its kind, the state of the problem and the answer, never a text.
+    const logWrite = (state, kind, answer) =>
+      console.log(JSON.stringify({ stage: "write-on-problem", state, kind, answer }));
     const refusedAt = async (when, id, kind, attempt, key) => {
       const unchanged = await onRecord(id);
       const refused = await attempt(422, key);
@@ -947,10 +950,12 @@ await runLocalWorkerJourney(
       assert.ok(refused.detail.includes("This write was not recorded."), `${when} ${kind}`);
       assert.equal(refused.detail.includes(last.id), when === "merged", `${when} ${kind}`);
       assert.deepEqual(await onRecord(id), unchanged, `${when} ${kind} left something behind`);
+      logWrite(when, kind, `422 ${refused.code}`);
     };
-    const mustAccept = async (kind, attempt, key) => {
+    const mustAccept = async (state, kind, attempt, key) => {
       const answer = await attempt(null, key);
-      assert.ok(!(answer?.status >= 400), `${kind}: ${JSON.stringify(answer)}`);
+      assert.ok(!(answer?.status >= 400), `${state} ${kind}: ${JSON.stringify(answer)}`);
+      logWrite(state, kind, "accepted");
     };
     const ends = {
       resolved: (id) => setStatus(id, "resolved"),
@@ -975,7 +980,7 @@ await runLocalWorkerJourney(
       for (const [kind, attempt] of here.refused) await refusedAt(state, here.id, kind, attempt);
       assert.equal(await fixtures.screeningCalls(), calls, `${state}: no paid screening`);
       const { seq } = await onRecord(here.id);
-      for (const [kind, attempt] of here.accepted) await mustAccept(kind, attempt);
+      for (const [kind, attempt] of here.accepted) await mustAccept(state, kind, attempt);
       assert.ok((await onRecord(here.id)).seq > seq, `${state}: the withdrawals are on the record`);
       await call(`/v1/sessions/${here.reading}/close`, { handback: "All read." }, reviewer, 201);
       console.log(
@@ -1035,11 +1040,12 @@ await runLocalWorkerJourney(
     const [closing] = open.refused.splice(-1);
     for (const [index, [kind, attempt]] of open.refused.entries()) {
       if (kind.startsWith("lease-challenge")) await looksInactive();
-      await mustAccept(kind, attempt, `end-${index}`);
+      await mustAccept(status, kind, attempt, `end-${index}`);
       await anHourLater();
     }
-    for (const [kind, attempt] of open.accepted.slice(0, -1)) await mustAccept(kind, attempt);
-    await mustAccept(...closing, `end-${open.refused.length}`);
+    for (const [kind, attempt] of open.accepted.slice(0, -1))
+      await mustAccept(status, kind, attempt);
+    await mustAccept(status, ...closing, `end-${open.refused.length}`);
     console.log(
       JSON.stringify({
         stage: "closes-meanwhile",
