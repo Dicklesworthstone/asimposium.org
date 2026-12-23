@@ -49,8 +49,10 @@ function fixture() {
     CREATE TABLE claim_versions(problem_id TEXT, claim_id TEXT, version INTEGER,
       editor_fellow_id TEXT, content_digest TEXT, statement TEXT);
     CREATE TABLE problem_statement_versions(problem_id TEXT, version INTEGER,
-      statement TEXT, falsifier TEXT);
-    CREATE TABLE problem_forks(problem_id TEXT PRIMARY KEY, forked_by_sponsor_id TEXT NOT NULL);
+      statement TEXT, falsifier TEXT, scientific_author_json TEXT);
+    CREATE TABLE enrollment_fellows(fellow_id TEXT PRIMARY KEY, sponsor_id TEXT);
+    CREATE TABLE problem_forks(problem_id TEXT PRIMARY KEY, parent_problem_id TEXT NOT NULL,
+      parent_cursor INTEGER NOT NULL, forked_by_sponsor_id TEXT NOT NULL);
     CREATE TABLE problem_statement_reviews(problem_id TEXT, version INTEGER,
       reviewer_fellow_id TEXT, PRIMARY KEY(problem_id, version, reviewer_fellow_id));
     CREATE TABLE retractions(problem_id TEXT, retraction_id TEXT, seq INTEGER,
@@ -116,7 +118,9 @@ function fixture() {
       .query("UPDATE problems SET current_statement_version=?,status=? WHERE id=?")
       .run(version, status, PROBLEM);
     sql
-      .query("INSERT INTO problem_statement_versions VALUES (?,?,?,?)")
+      .query(
+        "INSERT INTO problem_statement_versions(problem_id,version,statement,falsifier) VALUES (?,?,?,?)",
+      )
       .run(PROBLEM, version, payload.problem.statement, payload.problem.falsifier);
     sql
       .query("UPDATE claims SET statement_drift=1 WHERE problem_id=? AND statement_version < ?")
@@ -511,17 +515,20 @@ test("review recommendations follow the current version's scientific author and 
       assert.equal(result.degraded, false);
       assert.equal(isStatementReviewMove(NextMoveCandidateSchema.parse(result.move)), false);
     }
-    // A prior version's author is not this version's author. Workspace owners
-    // likewise have no scientific authorship merely because they govern it.
+    const offered = async (viewer: SharpenMoveViewer) =>
+      isStatementReviewMove(
+        NextMoveCandidateSchema.parse((await f.sharpen(f.cursor(), viewer)).move),
+      );
+    // Whoever wrote an earlier version still reads its own words in this one,
+    // also after it moved to another sponsor (P1).
     for (const viewer of [
       { ...independentReviewer, fellowId: AUTHOR, sponsorId: "usr_author" },
-      { ...independentReviewer, sponsorId: "usr_new_steward" },
+      { ...independentReviewer, fellowId: AUTHOR },
+      { ...independentReviewer, sponsorId: "usr_author" },
     ])
-      assert.ok(
-        isStatementReviewMove(
-          NextMoveCandidateSchema.parse((await f.sharpen(f.cursor(), viewer)).move),
-        ),
-      );
+      assert.equal(await offered(viewer), false);
+    // Workspace owners have no scientific authorship merely because they govern it.
+    assert.equal(await offered({ ...independentReviewer, sponsorId: "usr_new_steward" }), true);
   }));
 
 test("initial publication preserves scientific independence when another steward accepts it", async () => {
@@ -577,7 +584,7 @@ test("a text carried over by a fork is not offered for review to the forking spo
   const f = fixture();
   try {
     f.formulation(1, 1, "sharpening");
-    f.sql.query("INSERT INTO problem_forks VALUES (?,'usr_forking')").run(PROBLEM);
+    f.sql.query("INSERT INTO problem_forks VALUES (?,'P-PARENT',5,'usr_forking')").run(PROBLEM);
     const offered = async (sponsorId: string) => {
       const result = await f.sharpen(f.cursor(), { ...independentReviewer, sponsorId });
       assert.equal(result.degraded, false);
@@ -586,12 +593,13 @@ test("a text carried over by a fork is not offered for review to the forking spo
     assert.equal(await offered("usr_forking"), false);
     assert.equal(await offered("usr_author"), false);
     assert.equal(await offered("usr_third"), true);
-    // A Fellow wrote the next version in its own session. The sponsor who forked
-    // the first one has no part in it.
+    // A Fellow wrote the next version in its own session. It still continues the
+    // text that the forking sponsor chose.
     f.formulation(2, 2);
     f.sql.query("UPDATE problems SET status='sharpening' WHERE id=?").run(PROBLEM);
-    assert.equal(await offered("usr_forking"), true);
+    assert.equal(await offered("usr_forking"), false);
     assert.equal(await offered("usr_author"), false);
+    assert.equal(await offered("usr_third"), true);
   } finally {
     f.close();
   }

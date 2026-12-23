@@ -1681,6 +1681,10 @@ async function forkedStatementReview({
     motivation: "The smallest case that the narrower fork wants to settle.",
   });
   assert.equal((await review(changed, chooser, await open(changed, chooser), 2, 422)).rule, "P1");
+  // The fork grew out of the parent's text, so its author judges its own words here too.
+  const parentAuthor = await review(changed, author, await open(changed, author), 2, 422);
+  assert.equal(parentAuthor.code, "REVIEWER_IS_AUTHOR");
+  assert.equal(parentAuthor.rule, "P1");
   assert.equal((await review(changed, outsider, outsiderSession, 2, 200)).status, "active");
   console.log(
     JSON.stringify({

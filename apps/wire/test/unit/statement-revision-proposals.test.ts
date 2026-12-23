@@ -1,11 +1,15 @@
 import { afterEach, expect, test } from "bun:test";
 import {
+  canonicalJson,
+  ProblemDocumentSchema,
   ProblemGovernanceEventSchema,
   ProblemLifecycleActionRequestSchema,
   type ProblemStatementProposalRequest,
+  ProblemStatementProposalRequestSchema,
   ProblemStatementProposalSchema,
   ProblemStatementRevisionPreviewSchema,
 } from "@asimposium/contracts";
+import { sha256Hex } from "../../src/krater/krater.ts";
 import { hardDeletePrivateDraft } from "../../src/krater/retention.ts";
 import { readPublishedProblemFormulation } from "../../src/ledger/problem-formulation-read.ts";
 import { applyPrivateProblemAccessAction } from "../../src/problems/access-actions.ts";
@@ -201,6 +205,98 @@ test("public acceptance carries the Fellow tuple and replays without duplicate e
   expect((await f.accept(action, "new-key")).status).toBe(409);
   expect((await f.submit()).status).toBe(201);
 });
+
+const SAME = {
+  statement: initial.statement,
+  falsifier: initial.falsifier,
+  motivation: initial.motivation,
+  scope: initial.scope,
+  out_of_scope: initial.out_of_scope,
+  success_criteria: initial.success_criteria,
+};
+async function expectUnchanged(response: Response) {
+  expect(response.status).toBe(422);
+  expect(response.headers.get("cache-control")).toBe("private, no-store");
+  const problem = ProblemDocumentSchema.parse(await response.json());
+  expect(problem).toMatchObject({ code: "STATEMENT_UNCHANGED", rule: "P1" });
+  // The body that the refusal shows has to be one that this route takes.
+  expect(
+    ProblemStatementProposalRequestSchema.safeParse({
+      ...(problem as { example: object }).example,
+      session_id: `S-${"R".repeat(26)}`,
+    }).success,
+  ).toBe(true);
+}
+for (const published of [false, true])
+  test(`a proposal that shows the same text as the ${published ? "public" : "private"} version is refused (ejsx.91)`, async () => {
+    const f = await fixture(published);
+    const stored = () =>
+      f.sql.query("SELECT COUNT(*) AS n FROM problem_statement_proposals").get() as { n: number };
+    for (const [key, text] of Object.entries({
+      same: SAME,
+      spacing: { ...SAME, statement: `  ${initial.statement.replaceAll(" ", " \n")}` },
+      invisible: { ...SAME, scope: `Finite\u200B undirected\u00AD simple\u2060 trees.` },
+    }))
+      await expectUnchanged(await f.submit({ ...f.body, ...text }, `unchanged-${key}`));
+    expect(stored()).toEqual({ n: 0 });
+    // Each field alone is a change, and so are case and a superscript.
+    const changes = {
+      ...Object.fromEntries(
+        Object.keys(SAME).map((field) => [
+          field,
+          { [field]: `${SAME[field as keyof typeof SAME]} More.` },
+        ]),
+      ),
+      case: { statement: initial.statement.toUpperCase() },
+      superscript: { scope: `${initial.scope.slice(0, -1)}\u00B2.` },
+    };
+    for (const [key, text] of Object.entries(changes)) {
+      const response = await f.submit({ ...f.body, ...SAME, ...text }, `changed-${key}`);
+      expect(response.status, `${key}: ${await response.clone().text()}`).toBe(201);
+    }
+    expect(stored()).toEqual({ n: Object.keys(changes).length });
+  });
+
+for (const published of [false, true])
+  test(`an unchanged ${published ? "public" : "private"} proposal from before the rule cannot be accepted, and its receipt stays (ejsx.91)`, async () => {
+    const f = await fixture(published);
+    const proposal = await f.propose();
+    // What the Worker stored before it compared the texts.
+    const old = { ...f.body, ...SAME };
+    const payload = canonicalJson(old);
+    const request = await sha256Hex(canonicalJson({ problem_id: f.id, request: old }));
+    const triggers = f.sql
+      .query("SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name=?")
+      .all("problem_statement_proposals") as { name: string; sql: string }[];
+    for (const { name } of triggers) f.sql.run(`DROP TRIGGER ${name}`);
+    f.sql
+      .query(
+        "UPDATE problem_statement_proposals SET payload_json=?,payload_digest=? WHERE proposal_id=?",
+      )
+      .run(payload, await sha256Hex(payload), proposal);
+    for (const { sql } of triggers) f.sql.run(sql);
+    f.sql
+      .query("UPDATE problem_statement_proposal_receipts SET request_digest=? WHERE proposal_id=?")
+      .run(request, proposal);
+
+    const repeated = await f.submit(old);
+    expect(repeated.status, await repeated.clone().text()).toBe(201);
+    const snapshot = await loadStatementRevisionSnapshot(
+      f.db,
+      f.id,
+      proposal,
+      f.principal.sponsorId,
+    );
+    expect(snapshot?.preview.can_accept).toBe(false);
+    const before = f.head();
+    await expectUnchanged(await f.accept(await f.review(proposal)));
+    expect(f.head()).toEqual(before);
+    expect(
+      f.sql
+        .query("SELECT accepted_at FROM problem_statement_proposals WHERE proposal_id=?")
+        .get(proposal),
+    ).toEqual({ accepted_at: null });
+  });
 
 test("a source revocation between reviewed snapshot and commit publishes nothing", async () => {
   const f = await fixture(true),

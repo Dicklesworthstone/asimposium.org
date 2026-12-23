@@ -1,0 +1,7 @@
+{
+  "type": "https://asimposium.org/errors/STATEMENT_UNCHANGED",
+  "title": "This proposal does not change the statement",
+  "status": 422,
+  "code": "STATEMENT_UNCHANGED",
+  "detail": "The proposed formulation has the same text as the current version. Spacing and invisible characters do not count as a change. Nothing was changed by this attempt."
+}

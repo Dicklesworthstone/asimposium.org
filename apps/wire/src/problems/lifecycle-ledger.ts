@@ -59,7 +59,7 @@ import {
   type ProblemAccessAction,
   problemAccessActionReceipt,
 } from "./access-actions.ts";
-import { problemBoundariesRequired, problemBoundaryFields } from "./boundaries.ts";
+import { problemBoundariesRequired, problemBoundaryFields, sameFormulation } from "./boundaries.ts";
 import {
   getProblemCreationBudget,
   isProblemCreationRateLimitError,
@@ -84,7 +84,7 @@ import {
   statementProposalAcceptanceStatement,
   statementRevisionGuard,
   statementRevisionReceipt,
-  statementRevisionStale,
+  statementRevisionRefusal,
 } from "./statement-revision-proposals.ts";
 
 interface ProblemSnapshot {
@@ -550,7 +550,7 @@ export async function applyPublicProblemGovernance(
       reviewedRevision.row.problem_status !== problem.status ||
       reviewedRevision.row.title !== problem.title
     )
-      return currentStateRefusal(statementRevisionStale());
+      return currentStateRefusal(statementRevisionRefusal(reviewedRevision));
   }
   const revisionGuard = reviewedRevision ? statementRevisionGuard(reviewedRevision) : undefined;
   if (action.action === "publish") {
@@ -1609,12 +1609,15 @@ export async function applyPublicProblemGovernance(
             const source = forkSource?.problem;
             const unchanged =
               source !== undefined &&
-              forkStatement === source.statement &&
-              forkFalsifier === source.falsifier &&
-              forkMotivation === source.motivation &&
-              forkBoundaries.scope === source.scope &&
-              forkBoundaries.out_of_scope === source.out_of_scope &&
-              forkBoundaries.success_criteria === source.success_criteria;
+              sameFormulation(
+                {
+                  statement: forkStatement,
+                  falsifier: forkFalsifier,
+                  motivation: forkMotivation,
+                  ...forkBoundaries,
+                },
+                source,
+              );
             const forkAuthor =
               unchanged && forkSource?.scientific_author
                 ? { ...forkSource.scientific_author, session_id: null }

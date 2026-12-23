@@ -139,6 +139,7 @@ async function readFixture(f: DatabaseFixture) {
   // The shared seed deliberately has unknown legacy authorship. Obtain a
   // current approved source and accept its immutable private proposal before
   // publishing, so later independent review has actual version attribution.
+  // Words that stay the same keep their author, so the proposal changes some.
   const revision = await reviewedStatementRevisionFixture(
     f.db,
     SPONSOR,
@@ -146,7 +147,7 @@ async function readFixture(f: DatabaseFixture) {
     {
       statement: "Exact public problem statement.",
       falsifier: "Exact public falsifier.",
-      motivation: "Exact public motivation.",
+      motivation: "Exact public motivation, written by its author.",
     },
     "warning-read-authored-formulation",
   );

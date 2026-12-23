@@ -140,6 +140,9 @@ test("private, accepted and stale proposals do not imply public disclosure or a 
     expect(html).toContain("No new acceptance is offered");
     expect(html).toContain("PRIVATE_REVISION_STATEMENT");
   }
+  // A stored proposal can repeat the text it would replace (ejsx.91).
+  previewResult = { ok: true, data: { ...revisionPreview, can_accept: false } };
+  expect((await renderDetail()).replace(/\s+/g, " ")).toContain("It may repeat the current text");
 });
 
 test("missing current detail retains a metadata-only recovery surface without showing private content", async () => {

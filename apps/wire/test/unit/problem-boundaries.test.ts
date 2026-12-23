@@ -4,6 +4,7 @@ import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types"
 import { redactEventContent } from "../../src/krater/krater.ts";
 import { diffProjections } from "../../src/krater/projection-replay.ts";
 import { hardDeletePrivateDraft } from "../../src/krater/retention.ts";
+import { sameFormulation } from "../../src/problems/boundaries.ts";
 import {
   applyPublicProblemGovernance,
   type PublicProblemGovernanceAction,
@@ -257,6 +258,35 @@ test("forks inherit unchanged boundaries and require explicit ones for a changed
       )
       .get(explicitChild),
   ).toEqual(changed);
+});
+
+test("two formulations are the same when a reader sees the same words (ejsx.91)", () => {
+  const text = { ...formulation, ...boundaries };
+  for (const [statement, same] of [
+    [formulation.statement, true],
+    [`  ${formulation.statement.replaceAll(" ", "\n\t")}`, true],
+    [formulation.statement.replace("tree", "tr\u200bee"), true],
+    [formulation.statement.toUpperCase(), false],
+    [`${formulation.statement} `.replace("one", "two"), false],
+  ] as const)
+    expect(sameFormulation(text, { ...text, statement }), statement).toBe(same);
+  // One composed letter and the letter with its accent; x squared and x2.
+  expect(sameFormulation({ ...text, scope: "Erd\u0151s" }, { ...text, scope: "Erdo\u030bs" })).toBe(
+    true,
+  );
+  expect(sameFormulation({ ...text, scope: "x\u00b2" }, { ...text, scope: "x2" })).toBe(false);
+  for (const field of [
+    "statement",
+    "falsifier",
+    "motivation",
+    "scope",
+    "out_of_scope",
+    "success_criteria",
+  ] as const)
+    expect(sameFormulation(text, { ...text, [field]: `${text[field]} More.` }), field).toBe(false);
+  // Boundaries that were never recorded are no boundaries, not a third value.
+  expect(sameFormulation(formulation, { ...formulation, scope: null })).toBe(true);
+  expect(sameFormulation(formulation, text)).toBe(false);
 });
 
 test("ordinary governance cannot republish a withdrawn formulation from retained projection bytes", async () => {

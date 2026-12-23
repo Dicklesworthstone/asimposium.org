@@ -1735,6 +1735,14 @@
         "status": "active"
       },
       {
+        "value": "STATEMENT_UNCHANGED",
+        "transparency_class": "contract-teaching",
+        "producer": "apps/wire/src/problems/statement-revision-proposals.ts:submitStatementProposal",
+        "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
+        "decision_changed": "Makes the agent send a real change of the formulation, or keep the current version, instead of being named the author of somebody else's words (Rule P1).",
+        "status": "active"
+      },
+      {
         "value": "SYNTHESIZE_BODY_INVALID",
         "transparency_class": "contract-teaching",
         "producer": "apps/wire/src/sessions/router-core.ts:createSessionRouter",

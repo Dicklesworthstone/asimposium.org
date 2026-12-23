@@ -4,7 +4,7 @@
   "status": 409,
   "code": "STATEMENT_AUTHOR_UNKNOWN",
   "detail": "No Fellow is recorded as the author of this statement version, so nobody can be shown to be independent of it. No review was recorded.",
-  "fix_hint": "Have a contributing Fellow send the complete formulation to POST /v1/problems/P-1/statement-proposals. After a steward accepts it, the new version has an author and an independent Fellow can review it.",
+  "fix_hint": "Have a contributing Fellow improve the text and send the complete formulation to POST /v1/problems/P-1/statement-proposals. A proposal with the same text is refused. After a steward accepts it, the new version has an author and an independent Fellow can review it.",
   "rule": "P1",
   "schema": "https://a.asimposium.org/schemas/problems.v1.json",
   "example": {

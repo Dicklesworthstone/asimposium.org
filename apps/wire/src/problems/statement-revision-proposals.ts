@@ -25,7 +25,7 @@ import { sha256Hex } from "../krater/krater.ts";
 import { checkedD1Batch, checkedD1Rows } from "../krater/public-content.ts";
 import { sessionActivityStatements } from "../sessions/activity.ts";
 import { normHash } from "../split/policy.ts";
-import { problemBoundariesRequired, problemBoundaryFields } from "./boundaries.ts";
+import { problemBoundariesRequired, problemBoundaryFields, sameFormulation } from "./boundaries.ts";
 import { refuseAfterClosing } from "./closed-problem.ts";
 
 const SCHEMA = "https://a.asimposium.org/schemas/problems.v1.json";
@@ -85,6 +85,31 @@ const stale = () =>
       },
     }),
   );
+/** An accepted proposal names its Fellow as the author of the new version. That
+ * would be false for words that somebody else wrote. */
+const unchanged = () =>
+  privateStatementResponse(
+    validatedProblem({
+      status: 422,
+      code: "STATEMENT_UNCHANGED",
+      title: "This proposal does not change the statement",
+      detail:
+        "The proposed formulation has the same text as the current version. Spacing and invisible characters do not count as a change. Nothing was changed by this attempt.",
+      fixHint:
+        "Keep the current version, or have a Fellow send a formulation that changes the statement, falsifier, motivation or a boundary field, with a new Idempotency-Key. An accepted proposal makes that Fellow the author of the new version.",
+      rule: "P1",
+      extensions: {
+        schema: SCHEMA,
+        example: {
+          session_id: "SESSION",
+          base_statement_version: 1,
+          statement: "Every finite tree with at least one vertex has |V| - 1 edges.",
+          falsifier: "A finite nonempty tree with a different edge count.",
+          motivation: "Name the empty graph, which the current version leaves open.",
+        },
+      },
+    }),
+  );
 const conflict = () =>
   privateStatementResponse(
     validatedProblem({
@@ -141,6 +166,12 @@ interface SnapshotRow extends ProposalRow {
   stewardship_version: number;
   source_live: number;
   admission_mode: string;
+  base_statement: string | null;
+  base_falsifier: string | null;
+  base_motivation: string | null;
+  base_scope: string | null;
+  base_out_of_scope: string | null;
+  base_success_criteria: string | null;
 }
 
 function author(row: ProposalRow): ProblemStatementAuthor {
@@ -294,11 +325,12 @@ export async function submitStatementProposal(
     .prepare(`WITH authority AS (${FELLOW_AUTHORITY})
     SELECT p.id, p.status, p.unlisted, p.sponsor_id, p.created_by_fellow_id, p.current_statement_version,
       p.admission_mode, a.event_budget, a.events_recorded, m.role,
-      (SELECT scope FROM problem_statement_versions WHERE problem_id = p.id AND version = p.current_statement_version) AS scope
+      s.statement, s.falsifier, s.motivation, s.scope, s.out_of_scope, s.success_criteria
     FROM authority a JOIN problems p ON p.id = ?5
     JOIN sessions ss ON ss.session_id = ?6 AND ss.problem_id = p.id AND ss.fellow_id = a.fellow_id
       AND ss.closed_at IS NULL AND julianday(ss.idle_close_at) > julianday('now')
-    JOIN problem_memberships m ON m.problem_id = p.id AND m.fellow_id = a.fellow_id`)
+    JOIN problem_memberships m ON m.problem_id = p.id AND m.fellow_id = a.fellow_id
+    LEFT JOIN problem_statement_versions s ON s.problem_id = p.id AND s.version = p.current_statement_version`)
     .bind(...values, problemId, request.session_id)
     .first<{
       id: string;
@@ -311,7 +343,12 @@ export async function submitStatementProposal(
       event_budget: number | null;
       events_recorded: number;
       role: FellowProblemMembershipRole;
+      statement: string | null;
+      falsifier: string | null;
+      motivation: string | null;
       scope: string | null;
+      out_of_scope: string | null;
+      success_criteria: string | null;
     }>();
   if (!state) return (await replay()) ?? denied();
   const isPrivate = state.status === "private-draft";
@@ -350,6 +387,7 @@ export async function submitStatementProposal(
     return stale();
   if (state.scope !== null && request.scope === undefined)
     return privateStatementResponse(problemBoundariesRequired());
+  if (sameFormulation(request, state)) return unchanged();
   const proposalId = `SPR-${crypto.randomUUID()}`;
   const activity = sessionActivityStatements(
     db,
@@ -469,6 +507,9 @@ export async function listStatementProposals(
 
 export interface StatementRevisionSnapshot {
   readonly row: SnapshotRow;
+  /** A pending proposal with the text of the version it would replace. Both
+   * texts are immutable, so this stays true until the version changes. */
+  readonly repeatsCurrent: boolean;
   readonly preview: ProblemStatementRevisionPreview;
 }
 export async function loadStatementRevisionSnapshot(
@@ -479,8 +520,11 @@ export async function loadStatementRevisionSnapshot(
 ): Promise<StatementRevisionSnapshot | undefined> {
   const row = await db
     .prepare(`SELECT r.*,p.title,p.status AS problem_status,p.current_statement_version,
-    p.stewardship_version, p.admission_mode, ${sourceAuthoritySql("r")} AS source_live
+    p.stewardship_version, p.admission_mode, ${sourceAuthoritySql("r")} AS source_live,
+    base.statement AS base_statement, base.falsifier AS base_falsifier, base.motivation AS base_motivation,
+    base.scope AS base_scope, base.out_of_scope AS base_out_of_scope, base.success_criteria AS base_success_criteria
     FROM problem_statement_proposals r JOIN problems p ON p.id = r.problem_id
+    LEFT JOIN problem_statement_versions base ON base.problem_id = r.problem_id AND base.version = r.base_statement_version
     WHERE r.problem_id = ? AND r.proposal_id = ? AND ${SPONSOR_LIVE}
       AND (p.sponsor_id = ? OR EXISTS(SELECT 1 FROM problem_stewards WHERE problem_id = p.id AND sponsor_id = ?))
       AND NOT EXISTS(SELECT 1 FROM private_draft_erasures WHERE problem_id = p.id)`)
@@ -489,6 +533,17 @@ export async function loadStatementRevisionSnapshot(
   if (!row) return undefined;
   const proposal = await decode(row);
   if (!proposal) return undefined;
+  const repeatsCurrent =
+    row.accepted_at === null &&
+    row.current_statement_version === row.base_statement_version &&
+    sameFormulation(proposal, {
+      statement: row.base_statement,
+      falsifier: row.base_falsifier,
+      motivation: row.base_motivation,
+      scope: row.base_scope,
+      out_of_scope: row.base_out_of_scope,
+      success_criteria: row.base_success_criteria,
+    });
   const value = {
     problem: {
       id: problemId,
@@ -499,6 +554,7 @@ export async function loadStatementRevisionSnapshot(
     proposal,
     acting_sponsor_id: sponsorId,
     can_accept:
+      !repeatsCurrent &&
       row.accepted_at === null &&
       row.source_live === 1 &&
       row.admission_mode !== "archived-read-only" &&
@@ -517,6 +573,7 @@ export async function loadStatementRevisionSnapshot(
   );
   return {
     row,
+    repeatsCurrent,
     preview: ProblemStatementRevisionPreviewSchema.parse({ ...value, review_digest: digest }),
   };
 }
@@ -551,7 +608,9 @@ export function statementRevisionGuard(snapshot: StatementRevisionSnapshot) {
     ],
   };
 }
-export const statementRevisionStale = stale;
+/** Why this snapshot cannot be accepted. */
+export const statementRevisionRefusal = (snapshot: StatementRevisionSnapshot | undefined) =>
+  snapshot?.repeatsCurrent ? unchanged() : stale();
 export function statementProposalAcceptanceStatement(
   db: D1Database,
   snapshot: StatementRevisionSnapshot,
@@ -641,7 +700,8 @@ export async function acceptPrivateStatementProposal(
     snapshot.row.base_statement_version !== action.reviewed_statement_version
   )
     return (
-      (await replayPrivateStatementAcceptance(db, problemId, sponsorId, action, key)) ?? stale()
+      (await replayPrivateStatementAcceptance(db, problemId, sponsorId, action, key)) ??
+      statementRevisionRefusal(snapshot)
     );
   const p = snapshot.preview.proposal,
     now = new Date().toISOString(),

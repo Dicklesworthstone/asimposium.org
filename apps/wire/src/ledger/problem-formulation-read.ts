@@ -46,23 +46,86 @@ export interface PublishedProblemFormulation {
   };
 }
 
-/** The sponsor who published this text by an unchanged fork. It did not write
- * the text but chose it, so its Fellows are not independent either. Only a text
- * that came with its problem has an author without a session. */
-export async function forkingSponsorOf(
-  db: D1Database,
-  source: PublishedProblemFormulation,
-): Promise<string | undefined> {
-  if (source.scientific_author?.session_id !== null) return undefined;
-  const fork = await db
-    .prepare("SELECT forked_by_sponsor_id FROM problem_forks WHERE problem_id = ?")
-    .bind(source.problem.id)
-    .first<{ forked_by_sponsor_id: string }>();
-  return fork?.forked_by_sponsor_id;
+/** Everyone who had a part in the text of a statement. */
+export interface StatementWriters {
+  readonly fellows: ReadonlySet<string>;
+  readonly sponsors: ReadonlySet<string>;
 }
 
-/** Whether this Fellow may judge the text (rule P1). Undefined when no author
- * is recorded, because independence cannot be judged then. */
+// A fork continues the text that its parent had at parent_cursor, so what the
+// parent's writers did later is not part of it. A version that never became
+// public has no event, and an event keeps the sponsor its author had then, so
+// both places are read. The proposal that opened a problem stores its Fellow on
+// the problem and not on the version.
+const STATEMENT_WRITERS_SQL = `WITH RECURSIVE lineage(problem_id, through, hop) AS (
+  SELECT ?1, NULL, 0
+  UNION ALL
+  SELECT f.parent_problem_id, f.parent_cursor, lineage.hop + 1
+  FROM lineage JOIN problem_forks f ON f.problem_id = lineage.problem_id
+  WHERE lineage.hop < 64
+), published AS (
+  SELECT e.id, e.problem_id, e.object_version
+  FROM lineage JOIN events e ON e.problem_id = lineage.problem_id
+    AND e.object_kind = 'problem' AND e.object_id = e.problem_id
+    AND e.type IN ('problem.admitted', 'problem.statement-revised')
+    AND (lineage.through IS NULL OR e.seq <= lineage.through)
+)
+SELECT json_extract(s.scientific_author_json, '$.fellow_id') AS fellow_id,
+  json_extract(s.scientific_author_json, '$.sponsor_id') AS sponsor_id, 0 AS assumed
+FROM lineage JOIN problem_statement_versions s ON s.problem_id = lineage.problem_id
+WHERE s.scientific_author_json IS NOT NULL
+  AND (lineage.through IS NULL OR s.version <= (
+    SELECT MAX(object_version) FROM published WHERE problem_id = lineage.problem_id))
+UNION
+SELECT json_extract(c.payload_json, '$.scientific_author.fellow_id'),
+  json_extract(c.payload_json, '$.scientific_author.sponsor_id'), 0
+FROM published JOIN event_content c ON c.event_id = published.id
+WHERE json_extract(c.payload_json, '$.scientific_author.fellow_id') IS NOT NULL
+UNION
+SELECT p.created_by_fellow_id, f.sponsor_id, 1
+FROM lineage JOIN problems p ON p.id = lineage.problem_id
+LEFT JOIN enrollment_fellows f ON f.fellow_id = p.created_by_fellow_id
+WHERE p.created_by_fellow_id IS NOT NULL
+UNION
+SELECT NULL, f.forked_by_sponsor_id, 0
+FROM lineage JOIN problem_forks f ON f.problem_id = lineage.problem_id`;
+
+/** The recorded authors of every version of this statement and of the text it
+ * was forked from, and each sponsor who made one of those forks: it wrote the
+ * changed text, or chose the unchanged one. */
+export async function readStatementWriters(
+  db: D1Database,
+  problemId: string,
+): Promise<StatementWriters> {
+  const rows = checkedD1Rows(
+    await db
+      .prepare(STATEMENT_WRITERS_SQL)
+      .bind(problemId)
+      .all<{ fellow_id: string | null; sponsor_id: string | null; assumed: number }>(),
+  );
+  const fellows = new Set<string>();
+  const sponsors = new Set<string>();
+  const known = new Set<string | null>();
+  // The sponsor of today is only a stand-in, for a Fellow whose sponsor at the
+  // time of writing was never recorded.
+  for (const row of rows.toSorted((one, other) => one.assumed - other.assumed)) {
+    if (row.fellow_id !== null) fellows.add(row.fellow_id);
+    if (row.sponsor_id === null || (row.assumed === 1 && known.has(row.fellow_id))) continue;
+    sponsors.add(row.sponsor_id);
+    known.add(row.fellow_id);
+  }
+  return { fellows, sponsors };
+}
+
+export const wroteStatement = (
+  writers: StatementWriters,
+  reader: { readonly fellowId: string; readonly sponsorId: string },
+): boolean => writers.fellows.has(reader.fellowId) || writers.sponsors.has(reader.sponsorId);
+
+/** Whether this Fellow may judge the text (rule P1): authors cannot review their
+ * own objects, and a small change by somebody else does not make the words of an
+ * earlier version somebody else's. Undefined when the current version has no
+ * recorded author, because independence cannot be judged then. */
 export async function independentOfFormulation(
   db: D1Database,
   source: PublishedProblemFormulation,
@@ -71,7 +134,7 @@ export async function independentOfFormulation(
   if (source.source_sponsor_id === undefined) return undefined;
   if (reader.fellowId === source.source_fellow_id || reader.sponsorId === source.source_sponsor_id)
     return false;
-  return reader.sponsorId !== (await forkingSponsorOf(db, source));
+  return !wroteStatement(await readStatementWriters(db, source.problem.id), reader);
 }
 
 export interface FormulationRow extends CitationContentRow {

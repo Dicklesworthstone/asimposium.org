@@ -10,6 +10,33 @@ export interface StoredProblemBoundaries {
   readonly success_criteria?: string | null;
 }
 
+export interface FormulationText extends StoredProblemBoundaries {
+  readonly statement: string | null;
+  readonly falsifier: string | null;
+  readonly motivation: string | null;
+}
+
+const FORMULATION_TEXT = [
+  "statement",
+  "falsifier",
+  "motivation",
+  "scope",
+  "out_of_scope",
+  "success_criteria",
+] as const;
+
+/** Case, superscripts and look-alike letters stay as they are: in mathematics
+ * they carry meaning, so this is stricter than the near-duplicate search. */
+const SHOWS_NOTHING = /[\p{White_Space}\p{Default_Ignorable_Code_Point}\p{Cc}]+/gu;
+const visibleText = (value: string | null | undefined): string =>
+  (value ?? "").replace(SHOWS_NOTHING, "").normalize("NFC");
+
+/** Whether two formulations show a reader the same words. Then neither is the
+ * work of a second author. */
+export function sameFormulation(one: FormulationText, other: FormulationText): boolean {
+  return FORMULATION_TEXT.every((field) => visibleText(one[field]) === visibleText(other[field]));
+}
+
 /** SQL NULL and old publication absence both mean unrecorded. Partial or
  * malformed stored data is unavailable, never silently downgraded to legacy. */
 export function problemBoundaryFields(

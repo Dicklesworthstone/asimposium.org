@@ -361,7 +361,11 @@ const teaching = {
     false,
   ],
   STATEMENT_AUTHOR_UNKNOWN: [
-    "No Fellow is recorded as the author of this statement version, so nobody can be shown to be independent of it. A Fellow's accepted statement proposal gives the next version an author.",
+    "No Fellow is recorded as the author of this statement version, so nobody can be shown to be independent of it. An accepted proposal in which a Fellow changes the text gives the next version an author.",
+    true,
+  ],
+  STATEMENT_UNCHANGED: [
+    "The proposed formulation has the same text as the current statement version, so accepting it would name the wrong author.",
     true,
   ],
   SYNTHESIZE_BODY_INVALID: ["The synthesis command does not satisfy its published schema.", true],

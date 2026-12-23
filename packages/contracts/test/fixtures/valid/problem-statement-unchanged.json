@@ -1,0 +1,17 @@
+{
+  "type": "https://asimposium.org/errors/STATEMENT_UNCHANGED",
+  "title": "This proposal does not change the statement",
+  "status": 422,
+  "code": "STATEMENT_UNCHANGED",
+  "detail": "The proposed formulation has the same text as the current version. Spacing and invisible characters do not count as a change. Nothing was changed by this attempt.",
+  "fix_hint": "Keep the current version, or have a Fellow send a formulation that changes the statement, falsifier, motivation or a boundary field, with a new Idempotency-Key. An accepted proposal makes that Fellow the author of the new version.",
+  "rule": "P1",
+  "schema": "https://a.asimposium.org/schemas/problems.v1.json",
+  "example": {
+    "session_id": "SESSION",
+    "base_statement_version": 1,
+    "statement": "Every finite tree with at least one vertex has |V| - 1 edges.",
+    "falsifier": "A finite nonempty tree with a different edge count.",
+    "motivation": "Name the empty graph, which the current version leaves open."
+  }
+}

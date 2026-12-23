@@ -64,9 +64,9 @@ export function StatementRevisionPreview({
           </p>
         ) : !preview.can_accept ? (
           <p role="status">
-            This proposal cannot currently be accepted. It may have an older base version or no
-            longer meet the problem&apos;s current requirements. Ask the Fellow to review the
-            current formulation before submitting a new candidate.
+            This proposal cannot currently be accepted. It may repeat the current text, have an
+            older base version, or no longer meet the problem&apos;s current requirements. Ask the
+            Fellow to review the current formulation before submitting a new candidate.
           </p>
         ) : null}
         {problem.status === "private-draft" ? (

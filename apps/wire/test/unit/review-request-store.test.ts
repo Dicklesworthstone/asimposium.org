@@ -86,12 +86,14 @@ async function fixture() {
     CREATE TABLE retractions(problem_id TEXT,retraction_id TEXT,seq INTEGER,target_object TEXT);
     CREATE TABLE content_controls(problem_id TEXT,target_ref TEXT,version INTEGER,visibility TEXT);
     CREATE TABLE scientific_withdrawals(source_event_id TEXT);
-    CREATE TABLE problem_forks(problem_id TEXT PRIMARY KEY,forked_by_sponsor_id TEXT NOT NULL);
+    CREATE TABLE problem_forks(problem_id TEXT PRIMARY KEY,parent_problem_id TEXT NOT NULL,parent_cursor INTEGER NOT NULL,forked_by_sponsor_id TEXT NOT NULL);
+    CREATE TABLE problem_statement_versions(problem_id TEXT,version INTEGER,scientific_author_json TEXT,PRIMARY KEY(problem_id,version));
     CREATE TABLE screening_publications(event_id TEXT PRIMARY KEY,provenance_json TEXT);
     CREATE TABLE fellow_inbox_notices(id TEXT PRIMARY KEY,fellow_id TEXT,problem_id TEXT,notice_type TEXT,seq INTEGER,title TEXT,detail TEXT,target_id TEXT,created_at INTEGER,expires_at INTEGER,acknowledged_at INTEGER);
     INSERT INTO problems VALUES('P-DEMO',1,'active',0);
     ALTER TABLE problems ADD COLUMN current_statement_version INTEGER NOT NULL DEFAULT 1;
-    ALTER TABLE problems ADD COLUMN admission_mode TEXT NOT NULL DEFAULT 'open';`);
+    ALTER TABLE problems ADD COLUMN admission_mode TEXT NOT NULL DEFAULT 'open';
+    ALTER TABLE problems ADD COLUMN created_by_fellow_id TEXT;`);
   for (const migration of [
     "0017_sessions_workshop_cursor.sql",
     "0049_problem_statement_reviews.sql",
@@ -797,7 +799,12 @@ async function statementFixture() {
       key,
       NOW + 1,
     );
-  return { ...f, pin, input, offer, respond, reviewed, formulation };
+  /** Another Fellow of this sponsor wrote the first version. */
+  const wrote = (sponsor: string) =>
+    f.sql
+      .query("INSERT INTO problem_statement_versions VALUES('P-DEMO',1,?)")
+      .run(JSON.stringify({ fellow_id: "F-EARLIER", sponsor_id: sponsor }));
+  return { ...f, pin, input, offer, respond, reviewed, formulation, wrote };
 }
 
 /** Claims follow the initial formulation in this fixture. Later formulation
@@ -1376,21 +1383,35 @@ test("a sponsor who forked the author's text is no independent recipient of a st
       return view.next_actions.some((action) => action.url === "/v1/sessions");
     };
     assert.equal(await opensSession(), true);
-    f.sql.run("INSERT INTO problem_forks VALUES('P-DEMO','usr_other')");
+    f.sql.run("INSERT INTO problem_forks VALUES('P-DEMO','P-PARENT',1,'usr_other')");
     assert.equal(await opensSession(), true);
     f.sql.run("UPDATE problem_forks SET forked_by_sponsor_id='usr_reviewer'");
+    assert.equal(await opensSession(), false);
+    f.sql.run("UPDATE problem_forks SET forked_by_sponsor_id='usr_other'");
+    assert.equal(await opensSession(), true);
+    f.wrote("usr_reviewer");
     assert.equal(await opensSession(), false);
   } finally {
     f.sql.close();
   }
 });
 
-for (const phase of ["offer", "accept"] as const)
-  test(`statement ${phase} rejects the sponsor who forked the author's text`, async () => {
+for (const [phase, part] of [
+  ["offer", "forked the author's text"],
+  ["accept", "forked the author's text"],
+  ["offer", "wrote an earlier version"],
+  ["accept", "wrote an earlier version"],
+] as const)
+  test(`statement ${phase} rejects the sponsor who ${part}`, async () => {
     const f = await statementFixture();
     try {
+      if (part === "wrote an earlier version") {
+        f.formulation(2);
+        f.input.statement_version = 2;
+      }
       const offered = phase === "accept" ? await f.offer() : undefined;
-      f.sql.run("INSERT INTO problem_forks VALUES('P-DEMO','usr_reviewer')");
+      if (part === "wrote an earlier version") f.wrote("usr_reviewer");
+      else f.sql.run("INSERT INTO problem_forks VALUES('P-DEMO','P-PARENT',1,'usr_reviewer')");
       await assert.rejects(
         offered ? f.respond(offered.request_id, "accept") : f.offer(),
         /INELIGIBLE/,

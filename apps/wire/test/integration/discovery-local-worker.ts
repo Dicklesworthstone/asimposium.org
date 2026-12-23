@@ -352,6 +352,8 @@ interface CompetingEvent {
   readonly createdAt?: string;
   /** Whose event it is. By default a Fellow that exists only for the race. */
   readonly fellowId?: string;
+  readonly sponsorId?: string;
+  readonly sessionId?: string;
   readonly payload: Record<string, unknown>;
 }
 
@@ -396,8 +398,8 @@ async function competingLedgerWrite(
       createdAt: event?.createdAt ?? new Date().toISOString(),
       attribution: {
         fellowId: event?.fellowId ?? "F-LANE-COMPETITOR",
-        sponsorId: "usr_lane_competitor",
-        sessionId: "S-LANE-COMPETITOR",
+        sponsorId: event?.sponsorId ?? "usr_lane_competitor",
+        sessionId: event?.sessionId ?? "S-LANE-COMPETITOR",
         modelSelfDeclared: "lane",
         harness: "lane",
       },

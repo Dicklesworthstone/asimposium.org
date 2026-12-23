@@ -23,6 +23,8 @@ import {
   independentOfFormulation,
   readPublishedProblemFormulation,
   readPublishedProblemGovernance,
+  readStatementWriters,
+  wroteStatement,
 } from "../../src/ledger/problem-formulation-read.ts";
 import {
   applyPrivateProblemAccessAction,
@@ -1447,6 +1449,78 @@ for (const [field, changed] of Object.entries({
     ).toBeUndefined();
     expect((await diffProjections(f.db, id)).drift).toEqual([]);
   });
+
+test("a fork that only spaces the text differently keeps its author (ejsx.91)", async () => {
+  const f = await fixture();
+  const { problem: source, author } = await publishAuthoredParent(f);
+  const respaced = {
+    ...BOUNDARIES,
+    statement: ` ${source.statement.replace(" ", "\n\u200B ")}`,
+    scope: `${BOUNDARIES.scope}\u00A0`,
+  };
+  const id = await forkAs(f, FORKER, respaced, "respaced");
+  expect(JSON.parse(storedAuthor(f, id) ?? "null")).toEqual({ ...author, session_id: null });
+  expect(lineageProblem(f, id).created_by_fellow_id).toBe(author.fellow_id);
+});
+
+test("whoever wrote or forked an earlier text is not independent of what grew out of it (ejsx.91)", async () => {
+  const f = await fixture();
+  const { author } = await publishAuthoredParent(f);
+  const id = await forkAs(
+    f,
+    FORKER,
+    { statement: "A different statement.", ...BOUNDARIES },
+    "lineage-changed",
+  );
+  expect((await publishAs(f, FORKER, id)).status).toBe(200);
+  // What the parent's writers do after the fork is not part of the forked text.
+  f.sql
+    .query(
+      `INSERT INTO problem_statement_versions(problem_id,version,statement,norm_hash,falsifier,
+        motivation,scope,out_of_scope,success_criteria,steward_accepted_by,created_at,scientific_author_json)
+      SELECT problem_id,version+1,statement,norm_hash,falsifier,motivation,scope,out_of_scope,
+        success_criteria,steward_accepted_by,created_at,?
+      FROM problem_statement_versions WHERE problem_id=? ORDER BY version DESC LIMIT 1`,
+    )
+    .run(JSON.stringify({ fellow_id: "F-LATER", sponsor_id: "usr_later" }), PROBLEM);
+  // An outside Fellow writes the next version of the fork.
+  const next = f.sql
+    .query("SELECT * FROM problem_statement_versions WHERE problem_id=? AND version=1")
+    .get(id) as Record<string, string>;
+  f.sql
+    .query(
+      `INSERT INTO problem_statement_versions(problem_id,version,statement,norm_hash,falsifier,
+        motivation,scope,out_of_scope,success_criteria,steward_accepted_by,created_at,scientific_author_json)
+      VALUES(?,2,?,?,?,?,?,?,?,?,?,?)`,
+    )
+    .run(
+      id,
+      `${next.statement} In one word more.`,
+      next.norm_hash as string,
+      next.falsifier as string,
+      next.motivation as string,
+      next.scope as string,
+      next.out_of_scope as string,
+      next.success_criteria as string,
+      FORKER,
+      next.created_at as string,
+      JSON.stringify({ fellow_id: "F-OUTSIDE", sponsor_id: "usr_outside" }),
+    );
+  const writers = await readStatementWriters(f.db, id);
+  for (const fellow of [author.fellow_id, "F-OUTSIDE"])
+    expect(wroteStatement(writers, { fellowId: fellow, sponsorId: "usr_third" })).toBe(true);
+  for (const sponsorId of [author.sponsor_id, FORKER, "usr_outside"])
+    expect(wroteStatement(writers, { fellowId: "F-THIRD", sponsorId })).toBe(true);
+  for (const reader of [
+    { fellowId: "F-THIRD", sponsorId: "usr_third" },
+    { fellowId: "F-LATER", sponsorId: "usr_later" },
+  ])
+    expect(wroteStatement(writers, reader)).toBe(false);
+  // On the parent itself the later version counts, and the fork does not.
+  const parent = await readStatementWriters(f.db, PROBLEM);
+  expect(parent.sponsors.has("usr_later")).toBe(true);
+  expect(parent.sponsors.has(FORKER)).toBe(false);
+});
 
 test("what follows a changed fork names no Fellow for that text either", async () => {
   const f = await fixture();

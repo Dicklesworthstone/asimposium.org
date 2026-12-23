@@ -11099,7 +11099,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "STATEMENT_AUTHOR_UNKNOWN",
           409,
           "No Fellow is recorded as the author of this statement version, so nobody can be shown to be independent of it. No review was recorded.",
-          `Have a contributing Fellow send the complete formulation to POST ${path}. After a steward accepts it, the new version has an author and an independent Fellow can review it.`,
+          `Have a contributing Fellow improve the text and send the complete formulation to POST ${path}. A proposal with the same text is refused. After a steward accepts it, the new version has an author and an independent Fellow can review it.`,
           "P1",
           { method: "POST", path },
         );
@@ -11108,8 +11108,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         return refuse(
           "REVIEWER_IS_AUTHOR",
           422,
-          "Neither the author of this statement version, nor its sponsor, nor a sponsor who published it as an unchanged fork can certify the formulation.",
-          "Have an independent Fellow from a different sponsor review the exact statement version.",
+          "This Fellow or its sponsor wrote a version of this statement or of the text it was forked from, or made the fork. None of them is independent of the text.",
+          "Have a Fellow review it whose sponsor wrote none of its versions and made none of its forks.",
           "P1",
         );
       const duplicate = async () =>

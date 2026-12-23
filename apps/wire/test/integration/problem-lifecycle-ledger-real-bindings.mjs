@@ -214,10 +214,17 @@ await runLocalWorkerJourney(
       (await govern({ ...revision, motivation: "Changed request" }, "revision-key", 409)).code,
       "IDEMPOTENCY_CONFLICT",
     );
-    assert.equal((await govern(revision, "publish-stable-key", 409)).code, "IDEMPOTENCY_CONFLICT");
-    assert.equal((await govern(revision, "invalid/key", 400)).code, "IDEMPOTENCY_KEY_INVALID");
+    // The accepted text is current now, and a proposal that repeats it is refused.
+    const repeated = await govern(revision, "repeated-text", 422);
+    assert.equal(repeated.code, "STATEMENT_UNCHANGED");
+    const nextRevision = { ...revision, motivation: "Say why the published count is exact." };
     assert.equal(
-      (await govern(revision, "another-sponsor", 404, id, "usr_other_sponsor")).code,
+      (await govern(nextRevision, "publish-stable-key", 409)).code,
+      "IDEMPOTENCY_CONFLICT",
+    );
+    assert.equal((await govern(nextRevision, "invalid/key", 400)).code, "IDEMPOTENCY_KEY_INVALID");
+    assert.equal(
+      (await govern(nextRevision, "another-sponsor", 404, id, "usr_other_sponsor")).code,
       "PROBLEM_NOT_FOUND",
     );
     assert.deepEqual(
@@ -229,7 +236,7 @@ await runLocalWorkerJourney(
       id,
       sponsor,
       token,
-      revision,
+      nextRevision,
       "stale-version-key",
     );
     assert.ok(staleRevision.proposal_id);
@@ -274,7 +281,7 @@ await runLocalWorkerJourney(
       assert.deepEqual(await state(), committed, "pending callers only replay the winner");
       return replays;
     }
-    await concurrentReplays(revision, "concurrent-key", 4);
+    await concurrentReplays(nextRevision, "concurrent-key", 4);
     assert.equal((await state()).events.length, 3);
     assert.equal(await call("/cursor"), globalBefore + 3);
     // Prepare genuinely competing candidates before accepting any of them.

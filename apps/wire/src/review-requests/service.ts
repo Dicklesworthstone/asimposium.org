@@ -12,6 +12,7 @@ import {
 import type { D1Database } from "@cloudflare/workers-types";
 import { authorizeFellowWrite, type FellowCredentialBinding } from "../enrollment/service.ts";
 import { hiddenByContentControlSql } from "../krater/public-content.ts";
+import { wroteStatement } from "../ledger/problem-formulation-read.ts";
 import { reviewRequestReadAccessSql } from "./access.ts";
 import { type ReviewMatch, ReviewMatchNotFoundError } from "./matching.ts";
 import { matchReviewRecipient } from "./matching-service.ts";
@@ -37,6 +38,7 @@ import {
   requestTargetIdentity,
 } from "./store.ts";
 import {
+  type ReviewRequestTarget,
   readCompletionReview,
   readReviewRequestTarget,
   readStatementCompletionReview,
@@ -165,6 +167,12 @@ export async function authorizeRequest(
     throw new ReviewProblemClosedError(row.status);
   return row;
 }
+const wroteTarget = (
+  target: ReviewRequestTarget,
+  reader: { readonly fellowId: string; readonly sponsorId: string },
+): boolean =>
+  target.statement_writers !== undefined && wroteStatement(target.statement_writers, reader);
+
 export async function createReviewRequest(
   db: D1Database,
   protector: ReplayProtector,
@@ -207,7 +215,7 @@ export async function createReviewRequest(
         !reviewer ||
         reviewer.sponsor_id === actor.sponsorId ||
         reviewer.sponsor_id === target.author_sponsor_id ||
-        reviewer.sponsor_id === target.forking_sponsor_id
+        wroteTarget(target, { fellowId: input.reviewer_id, sponsorId: reviewer.sponsor_id })
       ) {
         throw new ReviewRequestError("INELIGIBLE");
       }
@@ -315,7 +323,7 @@ export async function respondReviewRequest(
         target.pin.digest !== identity.digest ||
         actor.sponsorId !== row.reviewer_sponsor_id ||
         actor.sponsorId === row.author_sponsor_id ||
-        actor.sponsorId === target.forking_sponsor_id
+        wroteTarget(target, actor)
       )
         throw new ReviewRequestError("INELIGIBLE");
       cursor = target.cursor;
@@ -480,7 +488,7 @@ export async function reviewRequestView(
         current.pin.digest === identity.digest &&
         current.author_id === receipt.author_id &&
         current.author_sponsor_id === row.author_sponsor_id &&
-        current.forking_sponsor_id !== detail.actor.sponsorId
+        !wroteTarget(current, detail.actor)
       ) {
         const body = SessionOpenRequestSchema.parse({
           problem_id: receipt.problem_id,
