@@ -1,10 +1,15 @@
 # D1 migration boundary
 
-This directory is the sole home for numbered D1 SQL migrations (`0001`–`0194`, strictly monotonic
+This directory is the sole home for numbered D1 SQL migrations (`0001`–`0195`, strictly monotonic
 lexicographic order — check `ls db/migrations/*.sql` for the complete list, as the narrative notes
 below highlight selected migrations rather than enumerating every historical file). The sequence now
 carries the enrollment, Krater, session/ledger, outbox, and chain-integrity schema
-through `0194_content_removal_passages.sql`.
+through `0195_expired_mail_text_indexes.sql`.
+
+Migration `0195_expired_mail_text_indexes.sql` adds two partial indexes for the five-minute retention
+sweep of mail (`asimposiumorg-rc1222-epic-ejsx.102`). A message that failed or was cancelled keeps its
+row and loses its text after 30 days; the index leaves such a row out, so no run reads it again. The
+previous Worker runs on this schema, and the order of a release does not matter.
 
 Migration `0194_content_removal_passages.sql` narrows the text removal of `0191` to the removed words
 (`asimposiumorg-r8l`). A private draft of the same author and sponsor loses these words and keeps the

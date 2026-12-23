@@ -152,6 +152,7 @@ export interface ExpireSecurityRecordsResult {
   readonly expiredDeliveredEmails: number;
   readonly expiredFellowClaimAttempts: number;
   readonly expiredSessionWriteReplays: number;
+  readonly expiredUndeliveredEmailTexts: number;
 }
 
 /**
@@ -172,18 +173,42 @@ export const DEVICE_START_SWEEP_WINDOW_MS = 15 * 60 * 1_000;
  */
 export const FELLOW_CLAIM_SWEEP_WINDOW_MS = 60 * 60 * 1_000;
 
-/** The most delivered email rows that one run of the sweep removes. */
-export const DELIVERED_EMAIL_SWEEP_LIMIT = 1_000;
+/** The most email rows of each kind, delivered and not delivered, that one run of the sweep takes. */
+export const EMAIL_SWEEP_LIMIT = 1_000;
 
 /**
- * Post-delivery retention window for `transactional_email_outbox` rows
- * (email/transactional-email.ts `DELIVERED_EMAIL_RETENTION_MS`; a unit test
- * pins the two equal). Delivered rows retain subject and rendered bodies only
- * for bounded operational audit and are purged automatically on the scheduled
- * security sweep even if outbound email delivery is later disabled
- * (`asimposiumorg-ohui`).
+ * How long `transactional_email_outbox` keeps the text of a message after its end: delivered,
+ * failed for good, or cancelled (email/transactional-email.ts `EMAIL_TEXT_RETENTION_MS`; a unit
+ * test pins the two equal). The text stays only for bounded operational audit. The scheduled
+ * security sweep removes it even if outbound email delivery is later disabled
+ * (`asimposiumorg-ohui`, `asimposiumorg-rc1222-epic-ejsx.102`).
  */
-export const DELIVERED_EMAIL_SWEEP_WINDOW_MS = 30 * 24 * 60 * 60 * 1_000;
+export const EMAIL_TEXT_SWEEP_WINDOW_MS = 30 * 24 * 60 * 60 * 1_000;
+
+/** What stands in an undelivered message in place of its text and links after that time. The
+ * partial index of migration 0195 names the same words. */
+export const EXPIRED_EMAIL_TEXT = "[removed after 30 days]";
+
+/** Binds: the cutoff, the limit. A delivered message goes whole, the oldest first. */
+export const DELIVERED_EMAIL_SWEEP_SQL = `DELETE FROM transactional_email_outbox WHERE rowid IN (
+  SELECT rowid FROM transactional_email_outbox
+   WHERE state = 'delivered'
+     AND delivered_at IS NOT NULL
+     AND delivered_at < ?
+   ORDER BY delivered_at LIMIT ?)`;
+
+/** Binds: the cutoff, the limit. An undelivered message keeps its state, times and reason: they
+ * explain why nobody received it, and its key keeps the same notice from being queued again. */
+export const UNDELIVERED_EMAIL_TEXT_SWEEP_SQL = `UPDATE transactional_email_outbox
+  SET subject = '${EXPIRED_EMAIL_TEXT}', text_body = '${EXPIRED_EMAIL_TEXT}',
+      html_body = '${EXPIRED_EMAIL_TEXT}', action_url = '${EXPIRED_EMAIL_TEXT}',
+      list_unsubscribe_url = NULL
+  WHERE rowid IN (
+    SELECT rowid FROM transactional_email_outbox
+     WHERE state IN ('dead_letter', 'suppressed_unsubscribed')
+       AND subject <> '${EXPIRED_EMAIL_TEXT}'
+       AND updated_at < ?
+     ORDER BY updated_at LIMIT ?)`;
 
 /**
  * Computes the canonical SHA-256 digest of a retention-control record.
@@ -980,22 +1005,22 @@ export async function expireSecurityRecords(
   options?: {
     readonly nowMs?: number;
     readonly lookupMaxAgeMs?: number;
-    readonly deliveredEmailMaxAgeMs?: number;
+    readonly emailTextMaxAgeMs?: number;
   },
 ): Promise<ExpireSecurityRecordsResult> {
   const nowMs = options?.nowMs ?? Date.now();
   const lookupMaxAge = options?.lookupMaxAgeMs ?? 24 * 60 * 60 * 1000;
   const lookupThreshold = nowMs - lookupMaxAge;
-  const deliveredEmailMaxAge = options?.deliveredEmailMaxAgeMs ?? DELIVERED_EMAIL_SWEEP_WINDOW_MS;
-  if (!Number.isFinite(deliveredEmailMaxAge) || deliveredEmailMaxAge < 0) {
+  const emailTextMaxAge = options?.emailTextMaxAgeMs ?? EMAIL_TEXT_SWEEP_WINDOW_MS;
+  if (!Number.isFinite(emailTextMaxAge) || emailTextMaxAge < 0) {
     throw new RetentionError(
       "RETENTION_WINDOW_INVALID",
-      "deliveredEmailMaxAgeMs must be a non-negative finite number",
+      "emailTextMaxAgeMs must be a non-negative finite number",
     );
   }
   // Clamp at epoch 0 so canonical 4-digit UTC ISO-8601 lexicographical ordering
   // holds even when tests pass small synthetic timestamps.
-  const deliveredEmailCutoffIso = new Date(Math.max(0, nowMs - deliveredEmailMaxAge)).toISOString();
+  const emailCutoffIso = new Date(Math.max(0, nowMs - emailTextMaxAge)).toISOString();
 
   // auth_envelope_nonces stores epoch SECONDS (auth/nonce.ts validEpochSecond);
   // comparing it with milliseconds would delete every live nonce and reopen
@@ -1018,19 +1043,10 @@ export async function expireSecurityRecords(
       .bind(nowMs - DEVICE_START_SWEEP_WINDOW_MS),
     // Delivered transactional email outbox rows carry subject and rendered
     // bodies; sweep rows strictly older than the 30-day retention window
-    // without touching pending, dead_letter, deferred, or spend counters
+    // without touching pending or deferred rows or spend counters
     // (asimposiumorg-ohui). The oldest go first, and what one run leaves the
     // next one takes, five minutes later.
-    db
-      .prepare(
-        `DELETE FROM transactional_email_outbox WHERE rowid IN (
-           SELECT rowid FROM transactional_email_outbox
-            WHERE state = 'delivered'
-              AND delivered_at IS NOT NULL
-              AND delivered_at < ?
-            ORDER BY delivered_at LIMIT ?)`,
-      )
-      .bind(deliveredEmailCutoffIso, DELIVERED_EMAIL_SWEEP_LIMIT),
+    db.prepare(DELIVERED_EMAIL_SWEEP_SQL).bind(emailCutoffIso, EMAIL_SWEEP_LIMIT),
     // Same predicate as the inline prune in enrollment/d1-store.ts (strictly
     // before the 1-hour window start), appended last so prior indexes never shift
     // (asimposiumorg-irg / 0187_fellow_claim_rate_limit.sql).
@@ -1046,6 +1062,8 @@ export async function expireSecurityRecords(
            SELECT rowid FROM session_write_replays WHERE expires_at <= ? LIMIT 1000)`,
       )
       .bind(nowSeconds - 24 * 60 * 60),
+    // A message that failed or was cancelled keeps its text for the same 30 days. Its row stays.
+    db.prepare(UNDELIVERED_EMAIL_TEXT_SWEEP_SQL).bind(emailCutoffIso, EMAIL_SWEEP_LIMIT),
     // enrollment_proposals is append-only (0011 enrollment_proposals_no_delete):
     // a DELETE here aborts the whole batch on real D1, so no nonce is ever
     // swept. Dead proposals stay as the sponsor's decision history.
@@ -1063,6 +1081,7 @@ export async function expireSecurityRecords(
     expiredDeliveredEmails: (results[8]?.meta?.changes as number) ?? 0,
     expiredFellowClaimAttempts: (results[9]?.meta?.changes as number) ?? 0,
     expiredSessionWriteReplays: (results[10]?.meta?.changes as number) ?? 0,
+    expiredUndeliveredEmailTexts: (results[11]?.meta?.changes as number) ?? 0,
   };
 }
 

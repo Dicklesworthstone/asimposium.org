@@ -9,6 +9,11 @@ import {
   prepareEnqueueTransactionalEmail,
   renderTransactionalEmail,
 } from "../../src/email/transactional-email.ts";
+import {
+  DELIVERED_EMAIL_SWEEP_SQL,
+  EXPIRED_EMAIL_TEXT,
+  UNDELIVERED_EMAIL_TEXT_SWEEP_SQL,
+} from "../../src/krater/retention.ts";
 import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 
 const started = performance.now();
@@ -636,6 +641,78 @@ try {
         (await env.DB.prepare("SELECT SUM(sent_count) AS n FROM email_spend_counters").first()).n,
         4,
       );
+
+      // A message that nobody received loses its text after the same thirty days. The row stays
+      // with its reason. One that still waits keeps its text, however old it is.
+      const stored = (id) =>
+        env.DB.prepare("SELECT * FROM transactional_email_outbox WHERE causal_event_id = ?")
+          .bind(id)
+          .first();
+      const daysAgo = (days) => new Date(Date.now() - days * 86400000).toISOString();
+      const copyDigest = (id, state, at, nextRetryAt) =>
+        env.DB.prepare(
+          `INSERT INTO transactional_email_outbox (idempotency_key, causal_event_id, sponsor_id,
+             recipient_hash, email_class, subject, text_body, html_body, action_url,
+             list_unsubscribe_url, state, next_retry_at, created_at, updated_at)
+           SELECT ?1, ?1, sponsor_id, recipient_hash, email_class, subject, text_body, html_body,
+             action_url, list_unsubscribe_url, ?2, ?4, ?3, ?3
+             FROM transactional_email_outbox WHERE causal_event_id = ?5`,
+        )
+          .bind(id, state, at, nextRetryAt, ref)
+          .run();
+      const almost = 30 - 1 / 24;
+      await copyDigest("digest-almost", "suppressed_unsubscribed", daysAgo(almost), daysAgo(40));
+      await copyDigest("digest-waiting", "pending", daysAgo(400), daysAgo(-1));
+      for (const [id, days] of [
+        [stale, 31],
+        [ref, 31],
+        [poisoned, almost],
+      ])
+        await env.DB.prepare(
+          "UPDATE transactional_email_outbox SET updated_at = ? WHERE causal_event_id = ?",
+        )
+          .bind(daysAgo(days), id)
+          .run();
+      const kept = [poisoned, "digest-almost", "digest-waiting", accepted];
+      const before = new Map();
+      for (const id of [stale, ref, ...kept]) before.set(id, await stored(id));
+      assert.equal(before.get(stale).state, "dead_letter");
+      assert.equal(before.get(ref).state, "suppressed_unsubscribed");
+      assert.equal((await worker.scheduled({ cron: "*/5 * * * *" })).outcome, "ok");
+      for (const id of [stale, ref]) {
+        const cleared = {
+          ...before.get(id),
+          subject: EXPIRED_EMAIL_TEXT,
+          text_body: EXPIRED_EMAIL_TEXT,
+          html_body: EXPIRED_EMAIL_TEXT,
+          action_url: EXPIRED_EMAIL_TEXT,
+          list_unsubscribe_url: null,
+        };
+        assert.ok(
+          JSON.stringify(await stored(id)) === JSON.stringify(cleared),
+          `${before.get(id).state}: only the text and the links may go`,
+        );
+      }
+      for (const [index, id] of kept.entries())
+        assert.ok(
+          JSON.stringify(await stored(id)) === JSON.stringify(before.get(id)),
+          `the sweep changed kept message ${index}`,
+        );
+      assert.equal(receipts.length, 7, "the sweep sent a message");
+      for (const [sql, index] of [
+        [DELIVERED_EMAIL_SWEEP_SQL, "idx_transactional_email_delivered"],
+        [UNDELIVERED_EMAIL_TEXT_SWEEP_SQL, "idx_transactional_email_undelivered_text"],
+      ]) {
+        const plan = (
+          await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(daysAgo(30), 1000).all()
+        ).results.map((step) => step.detail);
+        assert.ok(
+          plan.some((step) => step.includes(index)),
+          plan.join("; "),
+        );
+        assert.ok(!plan.some((step) => step.includes("SCAN")), plan.join("; "));
+      }
+      deliveries.undelivered_texts_cleared = 2;
       const observedLogs = workerLogs();
       assert.ok(observedLogs.length > 0, "Worker log observation missing");
       const logs = JSON.stringify(observedLogs);

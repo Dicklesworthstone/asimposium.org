@@ -4,8 +4,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { D1Database, R2Bucket } from "@cloudflare/workers-types";
 import {
-  DELIVERED_EMAIL_RETENTION_DAYS,
-  DELIVERED_EMAIL_RETENTION_MS,
+  EMAIL_TEXT_RETENTION_DAYS,
+  EMAIL_TEXT_RETENTION_MS,
 } from "../../src/email/transactional-email.ts";
 import { D1EnrollmentStore } from "../../src/enrollment/d1-store.ts";
 import {
@@ -35,11 +35,13 @@ import {
   applyDeletionJournal,
   computeRetentionControlDigest,
   createRetentionControlRecord,
-  DELIVERED_EMAIL_SWEEP_LIMIT,
-  DELIVERED_EMAIL_SWEEP_WINDOW_MS,
+  DELIVERED_EMAIL_SWEEP_SQL,
   DEVICE_START_SWEEP_WINDOW_MS,
   deletionJournalObjectKey,
   deletionSafeRestore,
+  EMAIL_SWEEP_LIMIT,
+  EMAIL_TEXT_SWEEP_WINDOW_MS,
+  EXPIRED_EMAIL_TEXT,
   expireSecurityRecords,
   FELLOW_CLAIM_SWEEP_WINDOW_MS,
   fetchLatestDeletionJournal,
@@ -52,6 +54,7 @@ import {
   readDeletionJournalRecords,
   serializeDeletionJournal,
   sponsorAccountDeletionStatements,
+  UNDELIVERED_EMAIL_TEXT_SWEEP_SQL,
   validateScratchTarget,
   verifyRetentionControlRecord,
 } from "../../src/krater/retention.ts";
@@ -693,7 +696,7 @@ describe("W2.8 Retention enforcement and deletion-safe restore", () => {
     test("one run of the sweep removes a bounded number of delivered emails, the oldest first (ohui)", async () => {
       const { sqlite, db } = freshDb();
       const nowMs = Date.parse("2026-11-28T18:00:00.000Z");
-      const due = DELIVERED_EMAIL_SWEEP_LIMIT + 2;
+      const due = EMAIL_SWEEP_LIMIT + 2;
       const old = new Date(nowMs - 40 * 24 * 60 * 60 * 1_000).toISOString();
       const oldest = new Date(nowMs - 50 * 24 * 60 * 60 * 1_000).toISOString();
       // The two oldest are written last, so the order of writing does not decide.
@@ -715,7 +718,7 @@ describe("W2.8 Retention enforcement and deletion-safe restore", () => {
           )
           .get(oldest);
       expect((await expireSecurityRecords(db, { nowMs })).expiredDeliveredEmails).toBe(
-        DELIVERED_EMAIL_SWEEP_LIMIT,
+        EMAIL_SWEEP_LIMIT,
       );
       expect(left()).toEqual({ rows: 2, oldest: 0 });
       expect((await expireSecurityRecords(db, { nowMs })).expiredDeliveredEmails).toBe(2);
@@ -726,7 +729,7 @@ describe("W2.8 Retention enforcement and deletion-safe restore", () => {
     test("sweeps delivered transactional email rows older than 30 days while keeping boundary, recent, non-delivered rows, and spend counters (ohui)", async () => {
       const { sqlite, db } = freshDb();
       const nowMs = Date.parse("2026-11-28T18:00:00.000Z");
-      const cutoffMs = nowMs - DELIVERED_EMAIL_SWEEP_WINDOW_MS;
+      const cutoffMs = nowMs - EMAIL_TEXT_SWEEP_WINDOW_MS;
       const staleDeliveredAt = new Date(cutoffMs - 1).toISOString();
       const boundaryDeliveredAt = new Date(cutoffMs).toISOString();
       const freshDeliveredAt = new Date(nowMs - 1_000).toISOString();
@@ -856,17 +859,127 @@ describe("W2.8 Retention enforcement and deletion-safe restore", () => {
       ).toEqual({ sent_count: 42 });
 
       // Invalid negative/NaN override fails closed without touching rows.
+      await expect(expireSecurityRecords(db, { nowMs, emailTextMaxAgeMs: -1 })).rejects.toThrow(
+        "RETENTION_WINDOW_INVALID",
+      );
       await expect(
-        expireSecurityRecords(db, { nowMs, deliveredEmailMaxAgeMs: -1 }),
-      ).rejects.toThrow("RETENTION_WINDOW_INVALID");
-      await expect(
-        expireSecurityRecords(db, { nowMs, deliveredEmailMaxAgeMs: Number.NaN }),
+        expireSecurityRecords(db, { nowMs, emailTextMaxAgeMs: Number.NaN }),
       ).rejects.toThrow("RETENTION_WINDOW_INVALID");
     });
 
-    test("the delivered-email sweep window matches the OPS.7 retention constant", () => {
-      expect(DELIVERED_EMAIL_SWEEP_WINDOW_MS).toBe(DELIVERED_EMAIL_RETENTION_MS);
-      expect(DELIVERED_EMAIL_RETENTION_DAYS).toBe(30);
+    /** One message per row: its state, and when it reached that state. */
+    function queueMail(
+      sqlite: Database,
+      rows: readonly { readonly key: string; readonly state: string; readonly at: number }[],
+    ) {
+      const insert = sqlite.query(
+        `INSERT INTO transactional_email_outbox (
+           idempotency_key, sponsor_id, recipient_hash, email_class, subject, text_body, html_body,
+           action_url, list_unsubscribe_url, state, attempts, next_retry_at, last_error_code,
+           created_at, updated_at, dead_lettered_at)
+         VALUES (?1, 'usr_mail', ?2, 'opt_in_digest', 'Subject ' || ?1, 'Body ' || ?1, '<p>' || ?1,
+           'https://asimposium.org/console?ref=' || ?1, 'https://asimposium.org/stop?ref=' || ?1,
+           ?3, 5, ?4, 'PROVIDER_HTTP_503', ?4, ?4, CASE WHEN ?3 = 'dead_letter' THEN ?4 END)`,
+      );
+      for (const { key, state, at } of rows)
+        insert.run(key, "f".repeat(64), state, new Date(at).toISOString());
+    }
+    const mail = (sqlite: Database) =>
+      sqlite.query("SELECT * FROM transactional_email_outbox ORDER BY idempotency_key").all() as {
+        readonly idempotency_key: string;
+      }[];
+
+    for (const state of ["dead_letter", "suppressed_unsubscribed"])
+      test(`a ${state} message loses its text after 30 days and keeps its reason (ejsx.102)`, async () => {
+        const { sqlite, db } = freshDb();
+        const nowMs = Date.parse("2026-11-28T18:00:00.000Z");
+        const cutoff = nowMs - EMAIL_TEXT_SWEEP_WINDOW_MS;
+        queueMail(sqlite, [
+          { key: "due", state, at: cutoff - 1 },
+          { key: "last-moment", state, at: cutoff },
+          { key: "new", state, at: nowMs - 1_000 },
+          { key: "waits", state: "pending", at: nowMs - 400 * 24 * 60 * 60 * 1_000 },
+          {
+            key: "waits-for-budget",
+            state: "deferred_spend_cap",
+            at: nowMs - 400 * 24 * 60 * 60 * 1_000,
+          },
+        ]);
+        const before = mail(sqlite);
+        const first = await expireSecurityRecords(db, { nowMs });
+        expect(first.expiredUndeliveredEmailTexts).toBe(1);
+        expect(first.expiredDeliveredEmails).toBe(0);
+        const swept = before.map((row) =>
+          row.idempotency_key === "due"
+            ? {
+                ...row,
+                subject: EXPIRED_EMAIL_TEXT,
+                text_body: EXPIRED_EMAIL_TEXT,
+                html_body: EXPIRED_EMAIL_TEXT,
+                action_url: EXPIRED_EMAIL_TEXT,
+                list_unsubscribe_url: null,
+              }
+            : row,
+        );
+        expect(mail(sqlite)).toEqual(swept);
+        // A cleared row is not taken again, however old it gets.
+        expect((await expireSecurityRecords(db, { nowMs })).expiredUndeliveredEmailTexts).toBe(0);
+        expect(mail(sqlite)).toEqual(swept);
+      });
+
+    test("one run clears a bounded number of undelivered messages, the oldest first (ejsx.102)", async () => {
+      const { sqlite, db } = freshDb();
+      const nowMs = Date.parse("2026-11-28T18:00:00.000Z");
+      const day = 24 * 60 * 60 * 1_000;
+      queueMail(
+        sqlite,
+        Array.from({ length: EMAIL_SWEEP_LIMIT + 2 }, (_, i) => ({
+          key: `mail-${i}`,
+          state: i % 2 === 0 ? "dead_letter" : "suppressed_unsubscribed",
+          // The two oldest are written last, so the order of writing does not decide.
+          at: nowMs - (i >= EMAIL_SWEEP_LIMIT ? 50 : 40) * day,
+        })),
+      );
+      const left = () =>
+        sqlite
+          .query(
+            "SELECT COUNT(*) AS rows, SUM(updated_at < ?1) AS oldest FROM transactional_email_outbox WHERE subject <> ?2",
+          )
+          .get(new Date(nowMs - 45 * day).toISOString(), EXPIRED_EMAIL_TEXT);
+      const cleared = async () =>
+        (await expireSecurityRecords(db, { nowMs })).expiredUndeliveredEmailTexts;
+      expect(await cleared()).toBe(EMAIL_SWEEP_LIMIT);
+      expect(left()).toEqual({ rows: 2, oldest: 0 });
+      expect(await cleared()).toBe(2);
+      expect(await cleared()).toBe(0);
+      expect(mail(sqlite)).toHaveLength(EMAIL_SWEEP_LIMIT + 2);
+    });
+
+    test("the sweep finds due mail through its indexes, not by reading every row (ejsx.102)", () => {
+      const { sqlite } = freshDb();
+      for (const [sql, index] of [
+        [
+          DELIVERED_EMAIL_SWEEP_SQL,
+          "idx_transactional_email_delivered (state=? AND delivered_at>? AND delivered_at<?)",
+        ],
+        [
+          UNDELIVERED_EMAIL_TEXT_SWEEP_SQL,
+          "idx_transactional_email_undelivered_text (state=? AND updated_at<?)",
+        ],
+      ] as const) {
+        const plan = (
+          sqlite.query(`EXPLAIN QUERY PLAN ${sql}`).all("2026-10-29T18:00:00.000Z", 1) as {
+            detail: string;
+          }[]
+        ).map((step) => step.detail);
+        expect(plan.some((step) => step.includes(index))).toBe(true);
+        expect(plan.filter((step) => step.includes("SCAN"))).toEqual([]);
+      }
+    });
+
+    test("the mail sweep window matches the OPS.7 retention constant", () => {
+      expect(EMAIL_TEXT_SWEEP_WINDOW_MS).toBe(EMAIL_TEXT_RETENTION_MS);
+      expect(EMAIL_TEXT_RETENTION_DAYS).toBe(30);
     });
   });
 

@@ -268,6 +268,26 @@ describe("W12.4c & W12.4d Legal Claims-vs-Behavior & Data-Processor Audit", () =
         if (!/DELETE FROM transactional_email_outbox[\s\S]*state = 'delivered'/.test(retentionTs)) {
           issues.push("retention.ts missing scheduled purge for delivered email outbox rows");
         }
+        if (
+          !/UPDATE transactional_email_outbox[\s\S]*state IN \('dead_letter', 'suppressed_unsubscribed'\)/.test(
+            retentionTs,
+          )
+        ) {
+          issues.push("retention.ts missing scheduled removal of undelivered email text");
+        }
+        if (!/undelivered[\s\S]*?30\s*days?/i.test(resendPosture)) {
+          issues.push("resend posture omits the 30-day limit for undelivered email text");
+        }
+        if (!/undelivered[\s\S]*?30\s*days?/i.test(resend.deletion_route ?? "")) {
+          issues.push("resend deletion_route omits the 30-day limit for undelivered email text");
+        }
+        if (
+          !/could\s+not\s+be\s+delivered,\s+or\s+you\s+unsubscribed[\s\S]*?removed\s+30\s+days/i.test(
+            privacyText,
+          )
+        ) {
+          issues.push("privacy.md omits the 30-day limit for undelivered email text");
+        }
         if (!/30\s*days?\s+after\s+delivery/i.test(privacyText)) {
           issues.push("privacy.md omits 30-day post-delivery purge disclosure");
         }
@@ -365,6 +385,12 @@ describe("W12.4c & W12.4d Legal Claims-vs-Behavior & Data-Processor Audit", () =
     expect(auditRegistryHonesty(registry, plantedStalePrivacy)).toContain(
       "privacy.md omits 30-day post-delivery purge disclosure",
     );
+
+    const plantedDeliveredOnly = privacyMd.replace("are removed 30 days\nafter that", "are kept");
+    expect(plantedDeliveredOnly).not.toBe(privacyMd);
+    expect(auditRegistryHonesty(registry, plantedDeliveredOnly)).toEqual([
+      "privacy.md omits the 30-day limit for undelivered email text",
+    ]);
   });
 
   test("W12.4d static runtime egress & third-party asset audit: zero remote <script>/<link> CDN loads and closed external egress host allowlist", () => {

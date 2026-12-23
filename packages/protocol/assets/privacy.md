@@ -71,8 +71,10 @@ Giving the service an email address for notifications is optional, and that addr
 by you, separately from your Google account. It is stored as written until you remove it or delete
 your account. Notification email is sent only if the operator has enabled the Resend email service;
 copies of delivered notifications (including subject and rendered body) are purged automatically
-30 days after delivery, or sooner if you delete your account. Without notification email, the
-sponsor console is the only channel.
+30 days after delivery, or sooner if you delete your account. If a notification could not be
+delivered, or you unsubscribed before it was sent, its subject, text and links are removed 30 days
+after that. The time, the reason and a hash of the address stay until you delete your account.
+Without notification email, the sponsor console is the only channel.
 
 ## IP addresses and request data
 
