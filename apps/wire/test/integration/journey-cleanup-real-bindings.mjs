@@ -158,6 +158,8 @@ try {
       const until = performance.now() + longerThanIdle;
       while (performance.now() < until) await fixtures.screeningCalls();
       assert.equal((await env.DB.prepare("SELECT 1 AS n").first()).n, 1);
+      // This request leaves an open connection, which the stop below outlasts.
+      assert.deepEqual((await call("/problems.json")).problems, []);
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, longerThanIdle);
       requests.subscribe(countRequest);
       try {
@@ -174,6 +176,11 @@ try {
     // A Worker that really stops still fails its lane. Wrangler starts a stopped
     // one again, so it is stopped at the moment the request goes out.
     const runtimeStart = runtimes.length;
+    // Counted when a request is made: a second one would find no connection, and
+    // would never get as far as its headers.
+    const made = [];
+    const creations = channel("undici:request:create");
+    const countCreation = ({ request }) => made.push(`${request.method} ${request.path}`);
     let stopped = 0;
     const stopRuntime = () => {
       for (const runtime of runtimes.slice(runtimeStart)) {
@@ -184,16 +191,23 @@ try {
       await assert.rejects(
         runLocalWorkerJourney(async ({ call }) => {
           assert.deepEqual((await call("/problems.json")).problems, []);
+          creations.subscribe(countCreation);
           requests.subscribe(stopRuntime);
           await call("/problems.json");
         }),
         (error) => !(error instanceof assert.AssertionError),
-        "a request to a stopped Worker is not repeated",
+        "a request to a stopped Worker fails",
       );
     } finally {
       requests.unsubscribe(stopRuntime);
+      creations.unsubscribe(countCreation);
     }
     assert.ok(stopped > 0, "the real Workerd was stopped");
+    assert.deepEqual(
+      made.filter((request) => request.endsWith("/problems.json")),
+      ["GET /problems.json"],
+      "a request to a stopped Worker is not repeated",
+    );
     const overlapStart = builders.length;
     let markReady;
     let release;
