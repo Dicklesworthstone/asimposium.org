@@ -29,13 +29,19 @@ export const DATABASE_BACKUP_LIMITS = {
   bytes: 8 * 1024 * 1024,
   statements: 16000,
 } as const;
+/** One tick copies files one after another until it has runObjects of them or runBytes, and
+ * the next tick goes on. A restore asks twice for every file, and one Worker call may make
+ * 1,000 storage requests, hence the 400. */
 export const DATABASE_CAS_BACKUP_LIMITS = {
   references: 1024,
-  objects: 8,
+  objects: 400,
   objectBytes: 20 * 1024 * 1024,
-  bytes: 32 * 1024 * 1024,
-  manifestBytes: 16 * 1024,
+  runObjects: 25,
+  runBytes: 64 * 1024 * 1024,
+  manifestBytes: 64 * 1024,
 } as const;
+/** An operator is told when a night's copy uses this share of a limit. Nothing fails yet. */
+export const DATABASE_BACKUP_WARNING_SHARE = 0.5;
 const schemaQuery = `SELECT type, name, tbl_name, sql FROM sqlite_schema
   WHERE sql IS NOT NULL AND name NOT GLOB 'sqlite_*' AND name NOT GLOB '_cf_*'
   ORDER BY type, name LIMIT 2001`;
@@ -371,12 +377,44 @@ export async function captureDatabaseSql(db: D1Database) {
     throw new Error("DATABASE_BACKUP_SIZE_LIMIT");
   return {
     sql,
+    nearLimits: nearDatabaseBackupLimits({
+      largest: data.map(({ table }, index) => {
+        const row = result[index + 2]?.results[0] as { n: number; size?: number } | undefined;
+        return { name: table.name, rows: row?.n ?? 0, bytes: row?.size ?? 0 };
+      }),
+      bytes: utf8.encode(sql).byteLength,
+      statements: statements.length,
+      files: casInventory.status === "complete" ? casInventory.hashes.length : null,
+    }),
     statementBytes: statements.map((s) => utf8.encode(`${s}\n`).byteLength),
     tables: counts,
     rebuiltFts: rebuilt,
     schemaSha256: await sha256Hex(canonicalJson(schema)),
     casInventory,
   };
+}
+
+/** The limits of which this copy uses half or more, so that an operator hears of it while
+ * every night is still complete. Table names are those of the public migrations. The number
+ * of tables is not among them: it grows with a migration and not with the site. */
+export function nearDatabaseBackupLimits(copy: {
+  readonly largest: readonly { name: string; rows: number; bytes: number }[];
+  readonly bytes: number;
+  readonly statements: number;
+  readonly files: number | null;
+}): string[] {
+  const near = (used: number, limit: number) => used >= limit * DATABASE_BACKUP_WARNING_SHARE;
+  return [
+    ...copy.largest.flatMap(({ name, rows, bytes: size }) => [
+      ...(near(rows, DATABASE_BACKUP_LIMITS.rowsPerTable) ? [`rows of ${name}`] : []),
+      ...(near(size, DATABASE_BACKUP_LIMITS.tableBytes) ? [`bytes of ${name}`] : []),
+    ]),
+    ...(near(copy.bytes, DATABASE_BACKUP_LIMITS.bytes) ? ["bytes"] : []),
+    ...(near(copy.statements, DATABASE_BACKUP_LIMITS.statements) ? ["statements"] : []),
+    ...(copy.files === null || near(copy.files, DATABASE_CAS_BACKUP_LIMITS.objects)
+      ? ["files"]
+      : []),
+  ];
 }
 
 /** Verify before exposing executable SQL. Keys come from an independent trust
@@ -563,19 +601,12 @@ async function privateDestination(
     throw new Error("DATABASE_BACKUP_PRIVATE_DESTINATION_UNVERIFIED");
 }
 
-async function casBody(
-  bucket: R2Bucket,
-  key: string,
-  hash: string,
-  remaining: number,
-  size?: number,
-) {
+async function casBody(bucket: R2Bucket, key: string, hash: string, size?: number) {
   const object = await bucket.get(key);
   if (!object) throw new Error("DATABASE_CAS_BODY_MISSING");
   if (
     object.size <= 0 ||
     object.size > DATABASE_CAS_BACKUP_LIMITS.objectBytes ||
-    object.size > remaining ||
     (size !== undefined && object.size !== size)
   ) {
     await object.body.cancel();
@@ -601,20 +632,49 @@ async function verifyCasManifest(
     metadata.sql_sha256 !== sql.sql_sha256 ||
     metadata.created_at !== sql.created_at ||
     canonicalJson(metadata.objects.map((object) => object.sha256)) !==
-      canonicalJson(sql.cas_inventory.hashes) ||
-    metadata.objects.reduce((total, object) => total + object.bytes, 0) >
-      DATABASE_CAS_BACKUP_LIMITS.bytes
+      canonicalJson(sql.cas_inventory.hashes)
   )
     throw new Error("DATABASE_CAS_MANIFEST_MISMATCH");
   return metadata;
 }
 
+/** The size of a stored copy after its bytes were checked, or null when there is none. R2
+ * checked them itself when it keeps the SHA-256 of the upload; otherwise they are read. */
+async function verifiedCopy(bucket: R2Bucket, key: string, hash: string) {
+  const head = await bucket.head(key);
+  if (!head) return null;
+  if (
+    !head.checksums.sha256 ||
+    hex(head.checksums.sha256) !== hash ||
+    head.size <= 0 ||
+    head.size > DATABASE_CAS_BACKUP_LIMITS.objectBytes
+  )
+    return (await casBody(bucket, key, hash)).byteLength;
+  return head.size;
+}
+
+/** What one tick may still copy. */
+function copyBudget() {
+  let files = 0;
+  let copied = 0;
+  return {
+    left: () =>
+      files < DATABASE_CAS_BACKUP_LIMITS.runObjects && copied < DATABASE_CAS_BACKUP_LIMITS.runBytes,
+    spend: (size: number) => {
+      files++;
+      copied += size;
+    },
+  };
+}
+
+/** Copy the files that the signed SQL snapshot names. The companion manifest is written
+ * when all of them are there; until then a tick reports how many are. */
 async function archiveDatabaseCas(
   bucket: R2Bucket,
   sql: Metadata,
   signing: NonNullable<Awaited<ReturnType<typeof checkpointSigningKey>>>,
   keys: readonly CheckpointVerifyKey[],
-) {
+): Promise<{ readonly cas_objects: number; readonly cas_total: number }> {
   if (sql.cas_inventory.status !== "complete")
     throw new Error("DATABASE_CAS_INVENTORY_UNAVAILABLE");
   if (sql.cas_inventory.hashes.length > DATABASE_CAS_BACKUP_LIMITS.objects)
@@ -639,28 +699,31 @@ async function archiveDatabaseCas(
           casArchiveKey(sql.sql_key, object.sha256),
           object.sha256,
           object.bytes,
-          object.bytes,
         );
     }
-    return metadata.objects.length;
+    return { cas_objects: metadata.objects.length, cas_total: metadata.objects.length };
   }
   const objects: { sha256: string; bytes: number }[] = [];
-  let remaining = DATABASE_CAS_BACKUP_LIMITS.bytes as number;
+  const budget = copyBudget();
   for (const hash of sql.cas_inventory.hashes) {
     const archiveKey = casArchiveKey(sql.sql_key, hash);
-    const partial = await bucket.head(archiveKey);
-    const body = await casBody(bucket, partial ? archiveKey : privateCasKey(hash), hash, remaining);
-    if (!partial) {
+    let size = await verifiedCopy(bucket, archiveKey, hash);
+    if (size === null) {
+      if (!budget.left()) continue;
+      const body = await casBody(bucket, privateCasKey(hash), hash);
+      size = body.byteLength;
+      budget.spend(size);
       await bucket.put(archiveKey, body, {
         sha256: hash,
         onlyIf: { etagDoesNotMatch: "*" },
         httpMetadata: { contentType: "application/octet-stream", cacheControl: "no-store" },
       });
+      await casBody(bucket, archiveKey, hash, size);
     }
-    await casBody(bucket, archiveKey, hash, remaining, body.byteLength);
-    remaining -= body.byteLength;
-    objects.push({ sha256: hash, bytes: body.byteLength });
+    objects.push({ sha256: hash, bytes: size });
   }
+  const total = sql.cas_inventory.hashes.length;
+  if (objects.length < total) return { cas_objects: objects.length, cas_total: total };
   const metadata = CasMetadataSchema.parse({
     format: "asimposium.database-cas-backup.v1",
     source: sql.source,
@@ -679,12 +742,14 @@ async function archiveDatabaseCas(
   if (!readback || readback.size > DATABASE_CAS_BACKUP_LIMITS.manifestBytes)
     throw new Error("DATABASE_CAS_MANIFEST_INVALID");
   await verifyCasManifest(await readback.json(), sql, keys);
-  return objects.length;
+  return { cas_objects: total, cas_total: total };
 }
 
 /** Recover only signed snapshot bodies into a separately marked private R2.
  * No live source CAS is consulted. Keep the target quarantined: current rights,
- * deletion replay and provider/service cutover remain separate requirements. */
+ * deletion replay and provider/service cutover remain separate requirements.
+ * One call copies as many files as one tick of the backup. While the status is
+ * `cas-partial`, call it again with the same input: it goes on with the rest. */
 export async function restoreDatabaseCasBackup(options: {
   readonly archive: R2Bucket;
   readonly target: R2Bucket;
@@ -714,6 +779,7 @@ export async function restoreDatabaseCasBackup(options: {
   );
   // Preflight all heads before copying. Actual bytes are verified again on read;
   // a later race/error leaves only private, quarantined partial objects.
+  const missing: typeof metadata.objects = [];
   for (const object of metadata.objects) {
     const source = await options.archive.head(casArchiveKey(sql.sql_key, object.sha256));
     const target = await options.target.head(privateCasKey(object.sha256));
@@ -729,7 +795,6 @@ export async function restoreDatabaseCasBackup(options: {
         casArchiveKey(sql.sql_key, object.sha256),
         object.sha256,
         object.bytes,
-        object.bytes,
       );
     if (
       target &&
@@ -738,22 +803,22 @@ export async function restoreDatabaseCasBackup(options: {
     )
       throw new Error("DATABASE_CAS_TARGET_CONFLICT");
     if (target && !target.checksums.sha256)
-      await casBody(
-        options.target,
-        privateCasKey(object.sha256),
-        object.sha256,
-        object.bytes,
-        object.bytes,
-      );
+      await casBody(options.target, privateCasKey(object.sha256), object.sha256, object.bytes);
+    if (!target) missing.push(object);
   }
-  let remaining = DATABASE_CAS_BACKUP_LIMITS.bytes as number;
+  const budget = copyBudget();
   let written = 0;
-  for (const object of metadata.objects) {
+  let left = 0;
+  for (const object of missing) {
+    if (!budget.left()) {
+      left++;
+      continue;
+    }
+    budget.spend(object.bytes);
     const body = await casBody(
       options.archive,
       casArchiveKey(sql.sql_key, object.sha256),
       object.sha256,
-      remaining,
       object.bytes,
     );
     const stored = await options.target.put(privateCasKey(object.sha256), body, {
@@ -762,22 +827,16 @@ export async function restoreDatabaseCasBackup(options: {
       httpMetadata: { contentType: "application/octet-stream", cacheControl: "no-store" },
     });
     if (stored) written++;
-    await casBody(
-      options.target,
-      privateCasKey(object.sha256),
-      object.sha256,
-      remaining,
-      object.bytes,
-    );
-    remaining -= body.byteLength;
+    await casBody(options.target, privateCasKey(object.sha256), object.sha256, object.bytes);
   }
   return {
-    status: "cas-restored" as const,
+    status: left === 0 ? ("cas-restored" as const) : ("cas-partial" as const),
     serviceReady: false as const,
     snapshotSha256: sql.sql_sha256,
     objects: metadata.objects.length,
     written,
-    bytes: DATABASE_CAS_BACKUP_LIMITS.bytes - remaining,
+    left,
+    bytes: metadata.objects.reduce((total, object) => total + object.bytes, 0),
   };
 }
 
@@ -851,7 +910,8 @@ export async function runDatabaseBackup(env: BackupEnv, now = Date.now()) {
       status: "complete" as const,
       bytes: manifest.bytes,
       tables: manifest.tables.length,
-      cas_objects: await archiveDatabaseCas(env.ARTIFACTS, manifest, signing, keys),
+      near_limits: null,
+      ...(await archiveDatabaseCas(env.ARTIFACTS, manifest, signing, keys)),
     };
   }
   const leaseObject = await env.ARTIFACTS.get(DATABASE_BACKUP_LEASE_KEY);
@@ -913,6 +973,7 @@ export async function runDatabaseBackup(env: BackupEnv, now = Date.now()) {
     status: "written" as const,
     bytes: metadata.bytes,
     tables: metadata.tables.length,
-    cas_objects: await archiveDatabaseCas(env.ARTIFACTS, metadata, signing, keys),
+    near_limits: snapshot.nearLimits,
+    ...(await archiveDatabaseCas(env.ARTIFACTS, metadata, signing, keys)),
   };
 }

@@ -705,6 +705,7 @@ export class KraterOutboxDrainer {
         // One unresolved failure is sufficient. Reobserving a failed daily
         // receipt on successive ticks does not count as more failed nights.
         consecutive_backup_failures: backup ? (failed.length > 0 ? 1 : 0) : null,
+        backup_limits_near: backup ? (sample.limits_near ?? null) : null,
         quarantine_backlog_count: backup ? null : (sample.backlog ?? null),
         outbox_oldest_age_seconds:
           backup || sample.age.ageMs === null ? null : sample.age.ageMs / 1000,

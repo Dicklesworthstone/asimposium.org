@@ -488,7 +488,8 @@ export function telemetryRevision(raw: string | undefined): string {
 }
 
 // -----------------------------------------------------------------------------
-// Launch Alerting (Fable §13.3 / OPS.4: 6 mandatory launch alerts)
+// Launch Alerting (Fable §13.3 / OPS.4: 6 mandatory launch alerts, and one that
+// says a backup limit is half used while every backup is still complete)
 // -----------------------------------------------------------------------------
 
 export type LaunchAlertId =
@@ -497,7 +498,8 @@ export type LaunchAlertId =
   | "ALERT_QUARANTINE_BACKLOG"
   | "ALERT_OUTBOX_OLDEST_AGE"
   | "ALERT_D1_STORAGE_CEILING"
-  | "ALERT_BACKUP_FAILURE";
+  | "ALERT_BACKUP_FAILURE"
+  | "ALERT_BACKUP_LIMIT_NEAR";
 
 export interface LaunchAlertDefinition {
   readonly id: LaunchAlertId;
@@ -568,6 +570,16 @@ export const LAUNCH_ALERT_DEFINITIONS: readonly LaunchAlertDefinition[] = [
     decision_changed:
       "Re-run nightly-ledger-backup manually and verify R2/checkpoint health before G1/G2.",
   },
+  {
+    id: "ALERT_BACKUP_LIMIT_NEAR",
+    severity: "high",
+    threshold_description:
+      "The nightly database copy uses at least half of one of its fixed limits",
+    runbook_path: "docs/runbooks/nightly-ledger-backups.md",
+    dedupe_window_seconds: 7 * 86_400,
+    consumer: "backup operator",
+    decision_changed: "Raise the limit or split the copy before a night fails.",
+  },
 ];
 
 export interface LaunchAlertMetricsSnapshot {
@@ -580,6 +592,7 @@ export interface LaunchAlertMetricsSnapshot {
   readonly outbox_oldest_age_seconds: number | null;
   readonly d1_storage_pct: number | null;
   readonly consecutive_backup_failures: number | null;
+  readonly backup_limits_near?: number | null;
   readonly correlation_request_id?: string | null;
   readonly correlation_outbox_id?: string | null;
 }
@@ -615,8 +628,10 @@ export const BackupObservationSchema = z.strictObject({
   ledger: backupOutcome,
   database: backupOutcome,
   journal: backupOutcome,
+  // Known once a day, on the tick that copied the database. Every other tick says nothing.
+  limits_near: z.number().int().nonnegative().nullable().default(null),
 });
-export type BackupObservation = z.infer<typeof BackupObservationSchema>;
+export type BackupObservation = z.input<typeof BackupObservationSchema>;
 const backupJobs = ["ledger", "database", "journal"] as const;
 type BackupJob = (typeof backupJobs)[number];
 
@@ -679,6 +694,9 @@ function extractAlertObservation(
         breached: m.consecutive_backup_failures >= 1,
         value: m.consecutive_backup_failures,
       };
+    case "ALERT_BACKUP_LIMIT_NEAR":
+      if (m.backup_limits_near === undefined || m.backup_limits_near === null) return null;
+      return { breached: m.backup_limits_near >= 1, value: m.backup_limits_near };
   }
 }
 
@@ -718,6 +736,7 @@ export class LaunchAlertEvaluator {
     assertMetric("outbox_oldest_age_seconds", snapshot.outbox_oldest_age_seconds, false);
     assertMetric("d1_storage_pct", snapshot.d1_storage_pct, false);
     assertMetric("consecutive_backup_failures", snapshot.consecutive_backup_failures);
+    assertMetric("backup_limits_near", snapshot.backup_limits_near ?? null);
 
     const notifications: AlertTransitionEvent[] = [];
     const deduped: LaunchAlertId[] = [];

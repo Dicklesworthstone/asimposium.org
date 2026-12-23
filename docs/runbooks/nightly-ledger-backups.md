@@ -40,6 +40,13 @@ budget; excess state is an explicit failed backup, never a truncated success.
 These limits require a later scalable recovery path before a larger database
 can rely on this producer.
 
+`ALERT_BACKUP_LIMIT_NEAR` fires on the night when a complete SQL copy uses half of
+one of these limits, or half of the 400 stored files below. The number of tables is
+left out, because it grows with a migration and not with the site. `near_limits` in
+that night's first `nightly-database-backup` log line names each one, for example
+`rows of events`. Nothing has failed yet: raise the limit, or split the copy, before
+the other half is used. The alert ends with the first night below half of every limit.
+
 The current checkpoint signing key must have an independently configured public
 pin. The private SQL object is created conditionally, read back and verified
 before the signed completion manifest is created. A ten-minute conditional lease
@@ -191,8 +198,11 @@ reason; SQL remains valid, but no body completion can be produced. References
 are never silently truncated. Earlier version-1 receipts are historical proof
 of the earlier source, not acceptance of this format.
 
-After SQL completion, the same cron archives at most eight distinct referenced
-objects, at most 20 MiB each and 32 MiB combined. Size checks precede allocation;
+After SQL completion, the same cron archives the distinct referenced objects, at
+most 400 of them and at most 20 MiB each. One tick copies files until it has copied
+25 of them or 64 MiB, and the next tick goes on with the rest. Until all are there,
+the log line says how many of how many (`cas_objects`, `cas_total`), no `.cas.json`
+exists, and the night does not count as complete. Size checks precede allocation;
 copies are serial. Each object is digest-verified, created conditionally and
 actually read back. The separately signed `.cas.json` binds the source origin,
 SQL key and digest, and exact ordered object hashes and sizes. Its publication
@@ -223,6 +233,10 @@ const bodies = await restoreDatabaseCasBackup({
 });
 // bodies.status === "cas-restored"; bodies.serviceReady === false.
 ```
+
+One call copies as many files as one tick of the backup. While `bodies.status` is
+`cas-partial`, call it again with the same input: it checks what is there and goes
+on with the rest. `bodies.left` says how many files are still missing.
 
 Prepare the scratch marker with the existing `--prepare-destination` command,
 using a fresh exclusive file and independently verified private bucket. Its

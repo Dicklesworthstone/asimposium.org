@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
+import { nearDatabaseBackupLimits } from "../../src/krater/database-backup.ts";
 import {
   assertObservabilityBoundary,
   BackupObservationSchema,
@@ -242,8 +243,8 @@ describe("OPS.4 Observability: correlation, pre-egress scrubbing, launch alerts,
     ).toThrow(/ALERT_SNAPSHOT_INVALID_METRIC:request_count/);
   });
 
-  test("all 6 launch alerts fire on threshold breach, dedupe inside window, recover cleanly, and link to real existing runbooks", () => {
-    expect(LAUNCH_ALERT_DEFINITIONS.length).toBe(6);
+  test("all 7 launch alerts fire on threshold breach, dedupe inside window, recover cleanly, and link to real existing runbooks", () => {
+    expect(LAUNCH_ALERT_DEFINITIONS.length).toBe(7);
     for (const def of LAUNCH_ALERT_DEFINITIONS) {
       expect(existsSync(resolve(REPO_ROOT, def.runbook_path)), `missing ${def.runbook_path}`).toBe(
         true,
@@ -255,7 +256,7 @@ describe("OPS.4 Observability: correlation, pre-egress scrubbing, launch alerts,
     const evaluator = new LaunchAlertEvaluator();
     const t0 = 1_763_760_000_000;
 
-    // 1. All 6 breach simultaneously -> all 6 fire with correlation IDs.
+    // 1. All 7 breach simultaneously -> all 7 fire with correlation IDs.
     const fired = evaluator.evaluate({
       observed_at_ms: t0,
       request_count: 100,
@@ -265,14 +266,15 @@ describe("OPS.4 Observability: correlation, pre-egress scrubbing, launch alerts,
       outbox_oldest_age_seconds: 450,
       d1_storage_pct: 68,
       consecutive_backup_failures: 1,
+      backup_limits_near: 2,
       correlation_request_id: "req-alert-001",
       correlation_outbox_id: "OB-DELAYED-1",
     });
-    expect(fired.notifications.length).toBe(6);
+    expect(fired.notifications.length).toBe(7);
     expect(fired.notifications.every((n) => n.state === "firing")).toBe(true);
-    expect(fired.active_alerts.length).toBe(6);
+    expect(fired.active_alerts.length).toBe(7);
 
-    // 2. 10 seconds later, still breached -> all 6 are deduped (0 duplicate pages!).
+    // 2. 10 seconds later, still breached -> all 7 are deduped (0 duplicate pages!).
     const dup = evaluator.evaluate({
       observed_at_ms: t0 + 10_000,
       request_count: 100,
@@ -282,11 +284,26 @@ describe("OPS.4 Observability: correlation, pre-egress scrubbing, launch alerts,
       outbox_oldest_age_seconds: 460,
       d1_storage_pct: 69,
       consecutive_backup_failures: 1,
+      backup_limits_near: 2,
     });
     expect(dup.notifications.length).toBe(0);
-    expect(dup.deduped.length).toBe(6);
+    expect(dup.deduped.length).toBe(7);
 
-    // 3. Metrics return to healthy -> all 6 emit clean recovery transitions.
+    // A tick that copied nothing does not know the limits, and settles nothing.
+    const silent = evaluator.evaluate({
+      observed_at_ms: t0 + 20_000,
+      request_count: null,
+      error_5xx_count: null,
+      post_revocation_acceptances: null,
+      quarantine_backlog_count: null,
+      outbox_oldest_age_seconds: null,
+      d1_storage_pct: null,
+      consecutive_backup_failures: null,
+    });
+    expect(silent.notifications).toEqual([]);
+    expect(silent.active_alerts).toContain("ALERT_BACKUP_LIMIT_NEAR");
+
+    // 3. Metrics return to healthy -> all 7 emit clean recovery transitions.
     const recovered = evaluator.evaluate({
       observed_at_ms: t0 + 60_000,
       request_count: 100,
@@ -296,8 +313,9 @@ describe("OPS.4 Observability: correlation, pre-egress scrubbing, launch alerts,
       outbox_oldest_age_seconds: 12,
       d1_storage_pct: 32,
       consecutive_backup_failures: 0,
+      backup_limits_near: 0,
     });
-    expect(recovered.notifications.length).toBe(6);
+    expect(recovered.notifications.length).toBe(7);
     expect(recovered.notifications.every((n) => n.state === "recovered")).toBe(true);
     expect(recovered.active_alerts).toEqual([]);
   });
@@ -346,6 +364,29 @@ describe("OPS.4 Observability: correlation, pre-egress scrubbing, launch alerts,
       },
     ]);
     expect(resumed.evaluate({ ...first, observed_at_ms: 11_500 }).active_alerts).toEqual([]);
+  });
+
+  test("a backup names every limit of which it uses half, and none before", () => {
+    const small = {
+      largest: [{ name: "events", rows: 999, bytes: 512 * 1024 - 1 }],
+      bytes: 4 * 1024 * 1024 - 1,
+      statements: 7_999,
+      files: 199,
+    };
+    expect(nearDatabaseBackupLimits(small)).toEqual([]);
+    expect(
+      nearDatabaseBackupLimits({
+        largest: [
+          { name: "events", rows: 1_000, bytes: 0 },
+          { name: "event_content", rows: 0, bytes: 512 * 1024 },
+        ],
+        bytes: 4 * 1024 * 1024,
+        statements: 8_000,
+        files: 200,
+      }),
+    ).toEqual(["rows of events", "bytes of event_content", "bytes", "statements", "files"]);
+    // A list of files that could not be read is no evidence of room.
+    expect(nearDatabaseBackupLimits({ ...small, files: null })).toEqual(["files"]);
   });
 
   test("each failing backup job needs its own verified recovery", () => {

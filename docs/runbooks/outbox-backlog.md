@@ -60,7 +60,7 @@ Missing or invalid timestamps and clock skew emit `KRATER_QUEUE_AGE_UNAVAILABLE`
 
 Run `bash scripts/e2e-observability.sh --target local` for an isolated replay of a delivered search job. It checks deduplication, a future timestamp, recovery and search index consistency without contacting a paging service. It delays a public and a private room retry, then verifies that each queue recovers separately. The same run checks that 20 pending Fellow cases plus one sponsor case fire `ALERT_QUARANTINE_BACKLOG` and that returning to 20 clears it.
 
-For `ALERT_BACKUP_FAILURE`, inspect `unresolved_backups` and follow the [backup runbook](nightly-ledger-backups.md). Each affected job must report a verified completion. A disabled job or one still waiting for a lease cannot clear its earlier failure. The local rehearsal exercises missing and mismatched ledger receipts in private R2.
+For `ALERT_BACKUP_FAILURE`, inspect `unresolved_backups` and follow the [backup runbook](nightly-ledger-backups.md). Each affected job must report a verified completion. A disabled job or one still waiting for a lease cannot clear its earlier failure. The local rehearsal exercises missing and mismatched ledger receipts in private R2. `ALERT_BACKUP_LIMIT_NEAR` is a warning about room, not a failure: the same runbook says which limit it means.
 
 1. Publish a claim in local Workerd/D1 with outbox drain paused; confirm the ledger commit succeeds (`seq` increments) while `outbox.state = 'pending'`.
 2. Trigger the `KraterOutboxDrainer` alarm and confirm `outbox.state` transitions to `'delivered'` with `delivered_at` populated and `/search` returns the claim.

@@ -184,6 +184,11 @@ export default {
     }
     // Only normalized outcomes cross the binding. A failed backup must still
     // fail the cron even when alert delivery itself is unavailable.
+    // A night is complete when its files are copied too, which can take several ticks.
+    const nearLimits =
+      databaseBackup.status === "fulfilled" && "near_limits" in databaseBackup.value
+        ? databaseBackup.value.near_limits
+        : null;
     const backupObservation: BackupObservation = {
       observed_at_ms: tickStarted,
       ledger:
@@ -197,16 +202,19 @@ export default {
       database:
         databaseBackup.status === "rejected"
           ? "failed"
-          : databaseBackup.value.status === "complete" || databaseBackup.value.status === "written"
+          : "cas_total" in databaseBackup.value &&
+              databaseBackup.value.cas_objects === databaseBackup.value.cas_total
             ? "complete"
             : "unknown",
       journal:
         journal.status === "rejected" ? "failed" : journal.value.enabled ? "complete" : "unknown",
+      limits_near: nearLimits === null ? null : nearLimits.length,
     };
     if (
       backupObservation.ledger !== "unknown" ||
       backupObservation.database !== "unknown" ||
-      backupObservation.journal !== "unknown"
+      backupObservation.journal !== "unknown" ||
+      nearLimits !== null
     ) {
       const response = await requestKraterOutbox(env, backupObservation, 5_000).catch(() => null);
       if (!response?.ok) console.warn("KRATER_BACKUP_OBSERVATION_UNAVAILABLE");

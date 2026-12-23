@@ -29,6 +29,7 @@ import {
 import {
   CHECKPOINT_KEY_ID,
   CHECKPOINT_PUBLIC_KEY_HEX,
+  opsRecords,
   runLocalWorkerJourney,
 } from "./problem-lifecycle-real-bindings.mjs";
 
@@ -335,6 +336,11 @@ try {
           "CREATE TABLE z_database_backup_sequence (id INTEGER PRIMARY KEY AUTOINCREMENT)",
         ),
         env.DB.prepare("INSERT INTO z_database_backup_sequence (id) VALUES (50)"),
+        // Half of the rows that one table may have: complete, and an operator hears of it.
+        env.DB.prepare("CREATE TABLE database_backup_half_full (id INTEGER PRIMARY KEY)"),
+        env.DB.prepare(
+          "INSERT INTO database_backup_half_full WITH RECURSIVE n(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM n WHERE id < 1000) SELECT id FROM n",
+        ),
         env.DB.prepare(
           "UPDATE sqlite_sequence SET seq = 7 WHERE name = 'z_database_backup_sequence'",
         ),
@@ -359,6 +365,21 @@ try {
         firstScheduled.outcome,
         "ok",
         "production scheduled entrypoint creates the first SQL backup",
+      );
+      const limitAlerts = opsRecords(workerLogs(), "launch-alert").filter(
+        (entry) => entry.alert_id === "ALERT_BACKUP_LIMIT_NEAR",
+      );
+      assert.deepEqual(
+        limitAlerts.map((entry) => [entry.state, entry.observed_value]),
+        [["firing", 1]],
+        "the cron reports a half-used limit while the backup is complete",
+      );
+      const backupLogs = workerLogs()
+        .filter((entry) => entry.message.includes('"stage":"nightly-database-backup"'))
+        .map((entry) => JSON.parse(entry.message));
+      assert.deepEqual(
+        backupLogs.map((entry) => [entry.status, entry.near_limits]),
+        [["written", ["rows of database_backup_half_full"]]],
       );
       const completed = (await env.ARTIFACTS.list({ prefix: "backups/sql/" })).objects.filter(
         (object) => object.key.endsWith("/complete.json"),
@@ -1469,13 +1490,106 @@ try {
         onlyIf: { etagDoesNotMatch: "*" },
       });
       await casRefusal(/DATABASE_CAS_DIGEST_INVALID/);
-      for (let index = 0; index < 8; index++) {
-        await env.DB.prepare("INSERT INTO database_backup_cas_probe VALUES (?, ?)")
-          .bind(index + 2, `sha256:${hash(`synthetic cap reference ${index}`)}`)
-          .run();
+      // More files than one tick copies (ejsx.31). Every tick says how many are there, and
+      // only the last one writes the companion that a restore asks for.
+      const probe = async (hashes) => {
+        await env.DB.prepare("DELETE FROM database_backup_cas_probe").run();
+        for (let offset = 0; offset < hashes.length; offset += 100) {
+          await env.DB.batch(
+            hashes
+              .slice(offset, offset + 100)
+              .map((value, index) =>
+                env.DB.prepare("INSERT INTO database_backup_cas_probe VALUES (?, ?)").bind(
+                  offset + index + 1,
+                  `sha256:${value}`,
+                ),
+              ),
+          );
+        }
+      };
+      const privateFiles = async (bodies) => {
+        const hashes = [];
+        for (const body of bodies) {
+          const bodyHash = hash(body);
+          await env.ARTIFACTS.put(`cas/sha256/${bodyHash}`, body, {
+            onlyIf: { etagDoesNotMatch: "*" },
+          });
+          hashes.push(bodyHash);
+        }
+        return hashes;
+      };
+      const archivedOverTicks = async (added) => {
+        await probe(added);
+        const instant = caseDay;
+        caseDay += 24 * 60 * 60 * 1000;
+        const day = `backups/sql/${new Date(instant).toISOString().slice(0, 10)}/complete.json`;
+        const wanted = [...expectedHashes, ...added].sort();
+        const ticks = [];
+        for (;;) {
+          assert.ok(ticks.length < 5, "a few ticks archive every file");
+          const tick = await fixtures.databaseBackupTick(instant + ticks.length);
+          ticks.push(tick);
+          assert.equal(tick.cas_total, wanted.length);
+          const metadata = await (await env.ARTIFACTS.get(day)).json();
+          const companion = await env.ARTIFACTS.get(databaseCasManifestKey(metadata.sql_key));
+          if (tick.cas_objects < tick.cas_total) {
+            assert.equal(companion, null, "an incomplete copy never looks complete");
+            continue;
+          }
+          const files = await companion.json();
+          assert.deepEqual(
+            files.objects.map((object) => object.sha256),
+            wanted,
+          );
+          assert.equal(ticks[0].status, "written");
+          assert.ok(ticks.length > 1 && ticks.at(-1).cas_objects > ticks[0].cas_objects);
+          const text = await (await env.ARTIFACTS.get(metadata.sql_key)).text();
+          return { ticks, metadata, text, files };
+        }
+      };
+      const many = await archivedOverTicks(
+        await privateFiles(
+          Array.from({ length: 30 }, (_, index) =>
+            new TextEncoder().encode(`One of thirty small files, number ${index}.\n`),
+          ),
+        ),
+      );
+      assert.equal(many.ticks[0].cas_objects, DATABASE_CAS_BACKUP_LIMITS.runObjects);
+      const secondMarker = crypto.getRandomValues(new Uint8Array(32));
+      const secondPin = hash(secondMarker);
+      await scratchEnv.ARTIFACTS.put(
+        `backups/control/database-destinations/${secondPin}.bin`,
+        secondMarker,
+        { onlyIf: { etagDoesNotMatch: "*" } },
+      );
+      const manyBodies = {
+        ...restoreBodies,
+        archive: env.ARTIFACTS,
+        destinationSha256: secondPin,
+        manifest: many.metadata,
+        sql: many.text,
+        casManifest: many.files,
+      };
+      const half = await restoreDatabaseCasBackup(manyBodies);
+      assert.deepEqual(
+        [half.status, half.written, half.left],
+        ["cas-partial", DATABASE_CAS_BACKUP_LIMITS.runObjects, 5],
+        "the three files of the first restore are there already",
+      );
+      const whole = await restoreDatabaseCasBackup(manyBodies);
+      assert.deepEqual([whole.status, whole.written, whole.left], ["cas-restored", 5, 0]);
+      for (const object of many.files.objects) {
+        const restored = await scratchEnv.ARTIFACTS.get(`cas/sha256/${object.sha256}`);
+        assert.equal(hash(new Uint8Array(await restored.arrayBuffer())), object.sha256);
       }
+      await probe(
+        Array.from({ length: DATABASE_CAS_BACKUP_LIMITS.objects + 1 }, (_, index) =>
+          hash(`synthetic cap reference ${index}`),
+        ),
+      );
       await casRefusal(/DATABASE_CAS_OBJECT_LIMIT/);
-      await env.DB.prepare("UPDATE database_backup_cas_probe SET cas_hash = NULL").run();
+      await probe([]);
+      await env.DB.prepare("INSERT INTO database_backup_cas_probe VALUES (1, NULL)").run();
       const oversized = new Uint8Array(DATABASE_CAS_BACKUP_LIMITS.objectBytes + 1).fill(65);
       const oversizedHash = hash(oversized);
       await env.ARTIFACTS.put(`cas/sha256/${oversizedHash}`, oversized, {
@@ -1485,25 +1599,13 @@ try {
         .bind(`sha256:${oversizedHash}`)
         .run();
       await casRefusal(/DATABASE_CAS_SIZE_INVALID/);
-      // Two individually valid17MiB bodies exceed the fixed32MiB aggregate.
-      const aggregateHashes = [];
-      for (const value of [66, 67]) {
-        const body = new Uint8Array(17 * 1024 * 1024).fill(value);
-        const bodyHash = hash(body);
-        await env.ARTIFACTS.put(`cas/sha256/${bodyHash}`, body, {
-          onlyIf: { etagDoesNotMatch: "*" },
-        });
-        aggregateHashes.push(bodyHash);
-      }
-      await env.DB.batch(
-        aggregateHashes.map((bodyHash, index) =>
-          env.DB.prepare("UPDATE database_backup_cas_probe SET cas_hash = ? WHERE id = ?").bind(
-            `sha256:${bodyHash}`,
-            index + 1,
-          ),
+      // Five valid files of 17 MiB are more than one tick reads.
+      const large = await archivedOverTicks(
+        await privateFiles(
+          [66, 67, 68, 69, 70].map((value) => new Uint8Array(17 * 1024 * 1024).fill(value)),
         ),
       );
-      await casRefusal(/DATABASE_CAS_SIZE_INVALID/);
+      assert.ok(large.ticks[0].cas_total - large.ticks[0].cas_objects >= 1);
       await env.DB.prepare(
         "UPDATE database_backup_cas_probe SET cas_hash = 'sha256:malformed' WHERE id = 1",
       ).run();
