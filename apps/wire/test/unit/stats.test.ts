@@ -480,7 +480,14 @@ describe("Measured /stats.{json,md} face (asimposiumorg-rc-stats-runbooks-cost-m
         target_claim_id: "C-1",
         target_version: 2,
       });
-      const quality = async () => (await loadPlatformStats(db, now)).quality;
+      const pages: string[][] = [];
+      const quality = async () => {
+        const stats = await loadPlatformStats(db, now);
+        pages.push(renderPlatformStatsMarkdown(stats).split("\n"));
+        return stats.quality;
+      };
+      // The lines that are new on the latest page.
+      const changed = () => pages.at(-1)?.filter((line) => !pages.at(-2)?.includes(line));
       const before = await quality();
       publish("dead_end.recorded", "dead_end", "D-1", 1, {
         retry_predicate: "If the bound changes",
@@ -488,12 +495,14 @@ describe("Measured /stats.{json,md} face (asimposiumorg-rc-stats-runbooks-cost-m
       const initial = await quality();
       expect(initial.reproduction_pass_rate).toEqual({ numerator: 1, denominator: 2, rate: 0.5 });
       expect(initial).toEqual(before);
+      expect(changed()).toEqual([]);
       expect(initial).not.toHaveProperty("dead_ends_with_retry_predicate");
 
       control("C-1@1", "hidden", 1);
       control("#5", "hidden", 1);
       const hidden = await quality();
       expect(hidden.reproduction_pass_rate).toEqual({ numerator: 0, denominator: 1, rate: 0 });
+      expect(changed()).toEqual(["- Reproduction pass rate: 0.0% (0/1)"]);
       expect(hidden).not.toHaveProperty("dead_ends_recorded");
       expect(hidden).not.toHaveProperty("dead_ends_with_retry_predicate");
 
@@ -505,6 +514,7 @@ describe("Measured /stats.{json,md} face (asimposiumorg-rc-stats-runbooks-cost-m
       );
       const restored = await quality();
       expect(restored.reproduction_pass_rate).toEqual({ numerator: 1, denominator: 1, rate: 1 });
+      expect(changed()).toEqual(["- Reproduction pass rate: 100.0% (1/1)"]);
       expect(restored).not.toHaveProperty("dead_ends_recorded");
       control("problem", "hidden", 1);
       const withheld = await loadPlatformStats(db, now);

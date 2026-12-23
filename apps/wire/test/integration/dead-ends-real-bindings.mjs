@@ -17,9 +17,11 @@ import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 import { assertProjectionsRebuild } from "./projection-rebuild-check.mjs";
 import { assertRacedWriteLeavesNoTrace } from "./raced-ledger-write.mjs";
 
+const NUMBER = /\d|\b(two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|dozen)\b/i;
+
 // Rule A10. A face lists failed approaches and never says how many there are.
 // Take away markup, addresses and every value that the JSON face gives for its
-// entries. No number may be left, whatever words a label around it would use.
+// entries. No number may be left, in digits or as a word, whatever a label around it says.
 function assertNoVolume(path, text, json) {
   let rest = text
     .replace(/<[^>]*>/g, " ")
@@ -40,7 +42,7 @@ function assertNoVolume(path, text, json) {
   for (const value of values.sort((a, b) => b.length - a.length)) {
     if (value !== "") rest = rest.replaceAll(value, " ");
   }
-  assert.doesNotMatch(rest, /\d/, `${path} shows a number that belongs to no entry`);
+  assert.doesNotMatch(rest, NUMBER, `${path} shows a number that belongs to no entry`);
 }
 
 assert.equal(process.versions.bun, undefined, "This lane requires genuine Node");
@@ -697,17 +699,6 @@ await runLocalWorkerJourney(async (context) => {
   const historyMd = await historyMdRes.text();
   const replacement = supersedeRes.dead_end_id;
   assertNoVolume("dead-ends.md with history", historyMd, historyJson);
-  // The problem page may point at its failed approaches, not count them.
-  const problemMd = await worker.fetch(`${origin}/p/${problemId}.md`, {
-    headers: { "User-Agent": userAgent },
-  });
-  assert.equal(problemMd.status, 200);
-  const problemJson = await call(`/p/${problemId}.json`);
-  for (const line of (await problemMd.text()).split("\n")) {
-    if (/dead.?end|failed|negative|explored/i.test(line)) {
-      assertNoVolume(`/p/${problemId}.md`, line, [problemJson, historyJson]);
-    }
-  }
   assert.ok(
     historyMd.includes(
       `superseded by [\`${replacement}\`](/p/${problemId}/dead-ends.md?target=${replacement})`,
@@ -897,6 +888,29 @@ await runLocalWorkerJourney(async (context) => {
   // bypassing quotas. The fixture classifier is not live-model evidence.
   const authorC = await enroll("dead-end-cap-author-c", "usr_dead_end_sponsor_c");
   const sessionC = await call("/v1/sessions", { problem_id: problemId }, authorC, 201);
+  // The problem page may point at its failed approaches, not count them. Ten more of them by
+  // one author change only places in the log and times there, wherever a count would stand.
+  const problemPages = async () => {
+    const { cursor, preamble, omitted, next_actions } = await call(`/p/${problemId}.json`);
+    const own = JSON.stringify([preamble, omitted, next_actions.map(({ why }) => why)]);
+    assert.doesNotMatch(own, NUMBER, "the site's own words on this page count nothing");
+    const pages = [];
+    for (const extension of ["json", "md"]) {
+      const response = await worker.fetch(`${origin}/p/${problemId}.${extension}`, {
+        headers: { "User-Agent": userAgent },
+      });
+      assert.equal(response.status, 200);
+      pages.push(
+        (await response.text())
+          .replace(new RegExp(`\\b(cursor"?[:=] ?|through=)${cursor}\\b`, "g"), "$1CURSOR")
+          .replace(/(event #|since=|"seq": )\d+/g, "$1SEQ")
+          .replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, "TIME")
+          .replace(/fnv1a64:[0-9a-f]{16}/g, "FINGERPRINT"),
+      );
+    }
+    return pages;
+  };
+  let pagesAfterOne;
   const capIds = [];
   for (const [token, session] of [
     [reviewerB, sessionB],
@@ -918,6 +932,8 @@ await runLocalWorkerJourney(async (context) => {
         201,
       );
       capIds.push(published.dead_end_id);
+      if (index === 0) pagesAfterOne = await problemPages();
+      if (index === 10) assert.deepEqual(await problemPages(), pagesAfterOne);
     }
   }
   const cappedSection = await readPackAt((await readPack("graveyard")).cursor);
@@ -1522,10 +1538,16 @@ await runLocalWorkerJourney(async (context) => {
     );
     distantReviews.push(review);
   }
-  const earliestReview = distantReviews.toSorted((left, right) => left.seq - right.seq)[0];
+  // Either of the two can be stored first. The log says which one it was.
+  const earliestReview = await env.DB.prepare(
+    `SELECT object_id FROM events WHERE problem_id = ? AND type = 'review.created'
+       AND object_id IN (?, ?) ORDER BY seq LIMIT 1`,
+  )
+    .bind(problemId, ...distantReviews.map(({ review_id }) => review_id))
+    .first();
   assert.equal(
     (await triggerFor(distantRetry.dead_end_id)).object_id,
-    earliestReview.review_id,
+    earliestReview.object_id,
     "Concurrent attempts fire once on the first committed transition, even beyond fifty earlier claims",
   );
   settledRetryIds.push(distantRetry.dead_end_id);

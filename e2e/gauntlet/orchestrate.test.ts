@@ -228,6 +228,101 @@ describe("the gauntlet orchestrator", () => {
     expect(existsSync(marker)).toBe(false);
   });
 
+  test("the live command writes its own revision into the preflight record, or stops without one", async () => {
+    const directory = mkdtempSync(resolve(tmpdir(), "gauntlet-evaluator-revision-"));
+    const requests: string[] = [];
+    // Nothing here can be read, so the preflight blocks before any harness or approval.
+    const target = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (request) => {
+        requests.push(new URL(request.url).pathname);
+        return new Response("unavailable", { status: 503 });
+      },
+    });
+    const urlsFile = resolve(directory, "join-urls");
+    writeFileSync(
+      urlsFile,
+      Array.from({ length: 10 }, (_, index) =>
+        JSON.stringify({
+          join_url: `${target.url.origin}/join/ASIMP-EN-${String(index).padStart(10, "0")}#v1.fixture-secret-${index}`,
+          problem_id: "P-STG-1",
+          sponsor_id: "usr_stage",
+          harness: index < 4 ? "claude-code" : index < 8 ? "codex" : "gemini",
+        }),
+      ).join("\n"),
+    );
+    // The harness programs must exist and are never started. The check of the Gemini sandbox
+    // needs a prepared host, so its answer is given here; gemini-sandbox.test.ts has the real one.
+    const started = resolve(directory, "started");
+    for (const name of ["claude", "codex"])
+      writeFileSync(resolve(directory, name), `#!/bin/sh\nprintf started > '${started}'\n`, {
+        mode: 0o700,
+      });
+    const preload = resolve(directory, "sandbox.ts");
+    writeFileSync(
+      preload,
+      `Bun.plugin({ name: "sandbox", setup: (build) => build.onLoad({ filter: /gemini-sandbox\\.mjs$/ }, async ({ path }) => ({
+  loader: "js",
+  contents: (await Bun.file(path).text()).replace(
+    "export function geminiSandboxStartupProblem(source = process.env) {", "$& return null;"),
+})) });\n`,
+    );
+    const revision = "0123456789abcdef0123456789abcdef01234567";
+    const run = async (git: string) => {
+      writeFileSync(resolve(directory, "git"), `#!/bin/sh\n${git}\n`, { mode: 0o700 });
+      const child = Bun.spawn(
+        [process.execPath, "--preload", preload, resolve(import.meta.dir, "run-gauntlet.ts")],
+        {
+          cwd: resolve(import.meta.dir, "../.."),
+          env: {
+            PATH: `${directory}:/usr/bin:/bin`,
+            ASIMPOSIUM_STAGING_AGENT_BASE_URL: target.url.origin,
+            GAUNTLET_ALLOW_LOOPBACK: "1",
+            GAUNTLET_EXTERNAL_SPONSOR_APPROVAL: "1",
+            GAUNTLET_JOIN_URLS_FILE: urlsFile,
+            GAUNTLET_RUN_ID: "revision-unit",
+          },
+          stdout: "pipe",
+          stderr: "pipe",
+          timeout: 20_000,
+        },
+      );
+      const [stdout, stderr, status] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      expect([status, stderr]).toEqual([78, ""]);
+      const lines = stdout.trimEnd().split("\n");
+      expect(lines).toHaveLength(1);
+      return JSON.parse(lines[0] ?? "");
+    };
+    try {
+      const record = await run(`[ "$*" = "rev-parse HEAD" ] && echo ${revision}`);
+      expect(record).toMatchObject({
+        status: "blocked",
+        code: "GAUNTLET_STAGING_CLAIM_OPPORTUNITIES",
+        reasons: { unknown: 10 },
+        binding: {
+          run_id: "revision-unit",
+          evaluator_revision: revision,
+          environment: "rehearsal",
+        },
+      });
+      expect(Date.parse(record.binding.recorded_at)).toBeGreaterThan(0);
+      expect(requests).toContain("/p/P-STG-1.json");
+      expect(requests).toContain("/protocol.md");
+      expect(await run("exit 128")).toEqual({
+        status: "blocked",
+        code: "GAUNTLET_EVALUATOR_REVISION_UNAVAILABLE",
+      });
+      expect(existsSync(started)).toBe(false);
+    } finally {
+      target.stop(true);
+    }
+  });
+
   test("the staging shell keeps the direct runner's token-accounting diagnosis", () => {
     const directory = mkdtempSync(resolve(tmpdir(), "gauntlet-staging-dispatch-"));
     const origin = "https://gauntlet-staging.invalid";

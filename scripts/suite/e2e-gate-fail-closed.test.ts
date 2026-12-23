@@ -1,6 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseUnambiguousJson } from "@asimposium/contracts";
 
@@ -218,8 +226,45 @@ describe("e2e suites declare an honest proof level", () => {
     expect(SHIM.test(planted)).toBe(true);
   });
 
-  test("all 24 in-process or pure suites are mapped and wired gates invoke the named real lane (luqx)", () => {
+  test("all 24 in-process or pure suites are mapped, and each entry script runs and obeys its real lane (luqx)", () => {
     const repoRoot = resolve(import.meta.dir, "../..");
+    // Stand-ins that come first on the PATH. A real lane is written down and ends as told; any
+    // other Node program is run. What the script does with bun counts as passed.
+    const scratch = mkdtempSync(join(tmpdir(), "asimposium-entry-scripts-"));
+    const bin = join(scratch, "bin");
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, "node"),
+      [
+        "#!/usr/bin/env bash",
+        'case "$1" in',
+        "  apps/wire/test/integration/* | e2e/playwright/*)",
+        '    printf "%s\\n" "$1" >>"$STAND_IN_CALLS"',
+        '    exit "$STAND_IN_EXIT"',
+        "    ;;",
+        "esac",
+        'PATH="$STAND_IN_PATH" exec node "$@"',
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    writeFileSync(join(bin, "bun"), "#!/usr/bin/env bash\nexit 0\n", { mode: 0o755 });
+    const runWithLane = (entrypoint: string, laneExit: 0 | 1) => {
+      const calls = join(scratch, `${entrypoint.replaceAll("/", "-")}-${laneExit}.txt`);
+      writeFileSync(calls, "");
+      const { status, signal } = spawnSync("bash", [join(repoRoot, entrypoint)], {
+        cwd: repoRoot,
+        env: {
+          PATH: `${bin}:${process.env.PATH}`,
+          HOME: process.env.HOME,
+          STAND_IN_CALLS: calls,
+          STAND_IN_EXIT: String(laneExit),
+          STAND_IN_PATH: process.env.PATH,
+        },
+        timeout: 30_000,
+      });
+      return { status, signal, lanes: readFileSync(calls, "utf8").split("\n") };
+    };
     const mappingDoc = JSON.parse(
       readFileSync(join(suiteDir, "e2e-gate-mapping.json"), "utf8"),
     ) as {
@@ -250,15 +295,20 @@ describe("e2e suites declare an honest proof level", () => {
       expect(existsSync(lanePath), `missing real lane ${entry.authoritative_real_lane}`).toBe(true);
 
       if (entry.wired_in_entrypoint) {
-        const scriptBody = readFileSync(entrypointPath, "utf8");
-        expect(
-          invokesRealLane(scriptBody, entry.authoritative_real_lane),
-          `${entry.entrypoint} must invoke ${entry.authoritative_real_lane}`,
-        ).toBe(true);
-        expect(SKIP_IF_MISSING.test(scriptBody)).toBe(false);
+        expect(SKIP_IF_MISSING.test(readFileSync(entrypointPath, "utf8"))).toBe(false);
+        // The local part of the capsule gate can pass, and the hosted part stays blocked.
+        const passed = entry.entrypoint === "scripts/e2e-enrollment-capsule.sh" ? 78 : 0;
+        for (const laneExit of [0, 1] as const) {
+          const run = runWithLane(entry.entrypoint, laneExit);
+          const label = `${entry.entrypoint} when its lane ends with ${laneExit}`;
+          expect(run.lanes, label).toContain(entry.authoritative_real_lane);
+          expect(run.signal, label).toBeNull();
+          if (laneExit === 0) expect(run.status, label).toBe(passed);
+          else expect([0, 78], label).not.toContain(run.status);
+        }
       } else {
         expect(entry.honest_classification).toBe("unit-only-browser-proof-in-agora-local-lane");
       }
     }
-  });
+  }, 180_000);
 });

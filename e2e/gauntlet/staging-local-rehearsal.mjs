@@ -1,5 +1,6 @@
 /** Real Workerd rehearsal of the staging observer; no model/OAuth/hosted G-C claim. */
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import {
   HypothesisResponseSchema,
   PromoteResponseSchema,
@@ -226,6 +227,19 @@ async function rehearseCohort() {
     await target.close();
   }
 }
+
+// An export of a revision has no Git data; then the record says that it does not know.
+const revision = spawnSync("git", ["rev-parse", "HEAD"], {
+  cwd: import.meta.dirname,
+  encoding: "utf8",
+}).stdout?.trim();
+console.log(
+  JSON.stringify({
+    mode: "rehearsal",
+    evaluator_revision: /^[0-9a-f]{40}$/.test(revision ?? "") ? revision : null,
+    environment: "local",
+  }),
+);
 
 const target = await startLocalTarget({ injectPromoteRefusal: false });
 try {

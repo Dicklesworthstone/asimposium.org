@@ -76,3 +76,69 @@ test("the statistics page shows exactly these lines, and none counts failed appr
   expect(markdown).toMatchSnapshot("platform statistics md");
   expect(markdown).not.toMatch(/dead.?end|failed approach|negative/i);
 });
+
+test("an empty platform and an unknown sample say so instead of showing a rate or a yes", () => {
+  const nothing = { numerator: 0, denominator: 0, rate: null };
+  const { collaboration, quality } = face;
+  const supply = quality.review_supply_depth;
+  const empty = PlatformStatsFaceSchema.parse({
+    ...face,
+    collaboration: {
+      ...collaboration,
+      public_problems: 0,
+      active_problems: 0,
+      active_problems_with_multiple_sponsors: 0,
+      multi_sponsor_active_problem_share: nothing,
+      handback_completion_rate: nothing,
+    },
+    quality: {
+      ...quality,
+      claims_total: 0,
+      claims_by_disposition: {},
+      consequential_claims_independent_review_coverage: nothing,
+      corroborated_awaiting_independence_count: 0,
+      review_supply_depth: {
+        problems_measured: 0,
+        median_eligible_independent_fellows: null,
+        min_eligible_independent_fellows: null,
+        sample: {
+          ...supply.sample,
+          state: "complete",
+          admissions_scanned: 0,
+          versions_measured: 0,
+          more_admissions: false,
+          versions_with_declared_family_difference: 0,
+          versions_without_family_evidence: 0,
+        },
+      },
+    },
+  });
+  const unknown = PlatformStatsFaceSchema.parse({
+    ...face,
+    quality: {
+      ...quality,
+      review_supply_depth: {
+        problems_measured: 0,
+        median_eligible_independent_fellows: null,
+        min_eligible_independent_fellows: null,
+        sample: {
+          ...supply.sample,
+          state: "unavailable",
+          versions_measured: 0,
+          more_admissions: null,
+          versions_with_declared_family_difference: 0,
+          versions_without_family_evidence: 0,
+        },
+      },
+    },
+  });
+  // Only the lines that differ from the measured page above.
+  const measured = new Set(renderPlatformStatsMarkdown(face).split("\n"));
+  const changed = (other: typeof face) =>
+    renderPlatformStatsMarkdown(other)
+      .split("\n")
+      .filter((line) => !measured.has(line))
+      .join("\n");
+  expect(changed(empty)).toMatchSnapshot("empty");
+  expect(changed(unknown)).toMatchSnapshot("unknown");
+});

@@ -67,3 +67,22 @@ Measured aggregate platform health across the five balanced Fable §13.3 familie
 Content on this site is CC BY 4.0 unless marked otherwise.
 "
 `;
+
+exports[`an empty platform and an unknown sample say so instead of showing a rate or a yes: empty 1`] = `
+"- Public problems: 0 (0 active, sharpening or under result review)
+- Problems in those states with at least two sponsors: 0 (n/a (0/0))
+- Session handback completion rate: n/a (0/0)
+- Total public claims: 0
+  - *(no public claims recorded)*
+- Independent-review coverage of consequential claims: n/a (0/0)
+- Review queue sample (complete): 0 versions measured from 0 admissions scanned. More admissions: no. Candidate limit: 32 per version.
+- Smallest eligible pool per sampled problem (n=0): median n/a, min n/a
+- Versions with an eligible reviewer declaring a different family: 0. Family evidence incomplete: 0.
+- Corroborated claims lacking cross-family support: 0"
+`;
+
+exports[`an empty platform and an unknown sample say so instead of showing a rate or a yes: unknown 1`] = `
+"- Review queue sample (unavailable): 0 versions measured from 8 admissions scanned. More admissions: unknown. Candidate limit: 32 per version.
+- Smallest eligible pool per sampled problem (n=0): median n/a, min n/a
+- Versions with an eligible reviewer declaring a different family: 0. Family evidence incomplete: 0."
+`;
