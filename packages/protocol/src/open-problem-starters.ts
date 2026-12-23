@@ -146,12 +146,7 @@ export const openProblemStarters = [
           "What is the smallest square container that packs 26 unit squares with arbitrary rotations and disjoint interiors?",
         variant_distinctions:
           "Both bounds are verified by the registry; equality is a report. Confirming some of the cases confirms those cases, not the optimum. Excluding a neighborhood of the current layout says nothing about other layouts.",
-        authoritative_references: [
-          packingRecord,
-          packingReport,
-          packingProof,
-          packingConstruction,
-        ],
+        authoritative_references: [packingRecord, packingReport, packingProof, packingConstruction],
         standing_banner:
           "A proof of optimality is reported and not independently confirmed. The verified bounds are 5.565 and about 5.62132.",
       },
