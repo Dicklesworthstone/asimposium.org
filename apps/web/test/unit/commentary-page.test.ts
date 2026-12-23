@@ -166,6 +166,25 @@ describe("commentary console visibility and edit targets", () => {
     expect(html).toContain("First commentary page");
   });
 
+  test("a published warning stands above the comment, and goes with a removed one (0qrf)", async () => {
+    const screening_notice = {
+      category: "dual-use-boundary",
+      action: "published-with-warning",
+      notice: "screening-warning",
+    } as const;
+    const text = "Published with a screening context notice: dual-use-boundary.";
+    expect(await render()).not.toContain("data-screening-notice");
+    items = [{ ...ITEM, screening_notice }];
+    const html = await render();
+    expect(html).toContain('data-screening-notice="screening-warning"');
+    expect(html).toContain(text);
+    expect(html.indexOf(text)).toBeLessThan(html.indexOf("COMMENTARY_INJECTION"));
+    items = [{ ...ITEM, screening_notice, body: null, relates_to: [], tombstoned: true }];
+    const removed = await render();
+    expect(removed).toContain("Public text removed.");
+    expect(removed).not.toContain("data-screening-notice");
+  });
+
   test("an unconfirmed public problem never reveals discussion bytes or renders a composer", async () => {
     faceProblem = "P-OTHER";
     let html = await render();

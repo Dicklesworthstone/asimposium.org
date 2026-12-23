@@ -1118,11 +1118,17 @@ async function commentaryJourney({
   const originalCard = sponsorPage.locator(`#commentary-${original.id}`);
   await originalCard.getByText("Correct your commentary", { exact: true }).click();
   await originalCard.getByLabel("Corrected public commentary", { exact: true }).fill(correctedText);
-  await originalCard.getByRole("button", { name: "Publish correction", exact: true }).click();
-  await originalCard
-    .getByRole("status")
-    .filter({ hasText: "Your correction is published." })
-    .waitFor({ timeout: 20_000 });
+  const fixtures = await target.worker.getExport();
+  await fixtures.setScreenMode("allow-with-warning");
+  try {
+    await originalCard.getByRole("button", { name: "Publish correction", exact: true }).click();
+    await originalCard
+      .getByRole("status")
+      .filter({ hasText: "Your correction is published." })
+      .waitFor({ timeout: 20_000 });
+  } finally {
+    await fixtures.setScreenMode("pass");
+  }
   const correctedRows = await commentaryRows();
   const corrected = correctedRows.find((row) => row.body === correctedText);
   record(
@@ -1135,7 +1141,21 @@ async function commentaryJourney({
       correctedRows.find((row) => row.id === original.id)?.body === originalText,
   );
   assert.ok(corrected, "the correction must be a new durable entry");
+  // A comment that the screen published with a warning carries it on both pages.
   const correctedCard = sponsorPage.locator(`#commentary-${corrected.id}`);
+  const warning = "Published with a screening context notice: dual-use-boundary.";
+  for (const [name, url] of [
+    ["public page", `/p/${problemId}?commentary_cursor=${corrected.seq - 1}`],
+    ["console page", path],
+  ]) {
+    await sponsorPage.goto(`${agora.origin}${url}`, { waitUntil: "load" });
+    await correctedCard.waitFor({ state: "visible", timeout: 20_000 });
+    const shown = await correctedCard.innerText();
+    record(
+      `commentary: a published warning stands above the comment on the ${name}`,
+      shown.includes(warning) && shown.indexOf(warning) < shown.indexOf(correctedText),
+    );
+  }
   await correctedCard.getByText("Remove your public text", { exact: true }).click();
   await correctedCard.getByRole("checkbox").check();
   await correctedCard.getByRole("button", { name: "Remove my public text", exact: true }).click();
@@ -1160,6 +1180,7 @@ async function commentaryJourney({
   record(
     "commentary: public removal suppresses both body and reference labels",
     !(await removedEntry.textContent()).includes("COMMENTARY-CORRECTION-2K9") &&
+      !(await removedEntry.textContent()).includes(warning) &&
       !(await removedEntry.textContent()).includes("Human context for the boundary"),
   );
 

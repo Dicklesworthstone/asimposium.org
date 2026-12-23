@@ -2295,6 +2295,11 @@ describe("ProblemPage Server Component", () => {
           superseded_by_commentary_id: null,
           tombstoned: false,
           tombstone_reason: null,
+          screening_notice: {
+            category: "harassment",
+            action: "published-with-warning",
+            notice: "screening-warning",
+          },
           created_at: "2026-09-20T12:00:00.000Z",
           updated_at: "2026-09-20T12:00:00.000Z",
         },
@@ -2387,6 +2392,12 @@ describe("ProblemPage Server Component", () => {
     expect(html).toContain("/p/P-SP4D/commentary.json");
     expect(html).toContain('href="/console/commentary/P-SP4D#compose-commentary"');
     expect(html).toContain('id="commentary-COMM-0123456789abcdef"');
+    // Its own notice stands above it; the citation below has another category.
+    const commentNotice = "Published with a screening context notice: harassment.";
+    expect(html).toContain(commentNotice);
+    expect(html.indexOf(commentNotice)).toBeLessThan(
+      html.indexOf("Initial observations on operator continuity bounds."),
+    );
 
     // Literature & citations section
     expect(html).toContain("Literature and citations");

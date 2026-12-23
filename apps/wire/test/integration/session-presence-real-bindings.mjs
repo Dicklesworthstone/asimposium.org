@@ -20,6 +20,9 @@ export async function sessionPresenceJourney({
   operatorCall,
   env,
   fixtures,
+  worker,
+  origin,
+  userAgent,
 }) {
   const sponsorA = "usr_presence_sponsor_a";
   const sponsorB = "usr_presence_sponsor_b";
@@ -452,6 +455,9 @@ export async function sessionPresenceJourney({
     "presence-challenge-held",
   );
   assert.equal(held.code, "SCREENING_HOLD");
+  // The screen reads the words that would be published, not a stand-in (0qrf).
+  const screenedText = async () => JSON.parse((await fixtures.lastScreening()).statement);
+  assert.equal((await screenedText()).reason, challengeBody.reason);
   assert.deepEqual(await challengeSnapshot(), beforeChallenge);
   assert.equal(await fixtures.screeningCalls(), beforeChallengeScreens + 1);
 
@@ -557,10 +563,18 @@ export async function sessionPresenceJourney({
     "POST",
     "/v1/sponsors/leases/release",
     "lease.release",
-    { problem_id: problemId, object: protectedLease.lease_id },
+    {
+      problem_id: problemId,
+      object: protectedLease.lease_id,
+      reason: "The holder has stopped, so another Fellow may take the boundary check.",
+    },
     200,
   );
   assert.equal(sponsorReleasedChallenge.status, "released");
+  assert.equal(
+    (await screenedText()).reason,
+    "The holder has stopped, so another Fellow may take the boundary check.",
+  );
   assert.deepEqual(
     await warnings(fellowBToken, protectedLease.lease_id),
     [],
@@ -1135,7 +1149,21 @@ export async function sessionPresenceJourney({
     )
       .bind(reviewProblem)
       .first();
-  for (const [name, path, body, success] of [
+  const deleteLease = async (path, body, token, expected, key) => {
+    const response = await worker.fetch(`${origin}${path}`, {
+      method: "DELETE",
+      headers: {
+        "User-Agent": userAgent,
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+        "idempotency-key": key,
+      },
+      body: JSON.stringify(body),
+    });
+    assert.equal(response.status, expected, path);
+    return response.json();
+  };
+  for (const [name, path, body, success, send = call] of [
     [
       "question-lease",
       `${reviewBase}/questions/${reviewQuestion.question_id}/lease`,
@@ -1159,12 +1187,20 @@ export async function sessionPresenceJourney({
       { reason: "Both finite calculations are ready for review." },
       200,
     ],
+    [
+      "fellow-release-by-delete",
+      `${reviewBase}/leases/${reviewQuestion.question_id}`,
+      { reason: "The first finite calculation goes to another Fellow." },
+      200,
+      deleteLease,
+    ],
   ]) {
     const key = `lease-review-${name}`;
     const before = await reviewedEffects();
     await fixtures.setScreenMode("quarantine");
-    const first = await call(path, body, reviewToken, 202, key);
-    const retried = await call(path, body, reviewToken, 202, key);
+    const first = await send(path, body, reviewToken, 202, key);
+    const screened = await screenedText();
+    const retried = await send(path, body, reviewToken, 202, key);
     assert.match(first.case_id, /^QC-/);
     assert.equal(retried.case_id, first.case_id, `${name} must reopen the exact case`);
     assert.deepEqual(await reviewedEffects(), { seq: before.seq, cases: before.cases + 1 });
@@ -1174,7 +1210,7 @@ export async function sessionPresenceJourney({
       decision: "release",
       reason: "Reviewed the scoped arithmetic coordination request.",
     });
-    const published = await call(path, body, reviewToken, success, key);
+    const published = await send(path, body, reviewToken, success, key);
     const committed = await env.DB.prepare(
       `SELECT e.created_at, c.payload_json, s.provenance_json FROM events e
        JOIN event_content c ON c.event_id = e.id
@@ -1184,15 +1220,19 @@ export async function sessionPresenceJourney({
       .bind(reviewProblem, before.seq + 1)
       .first();
     assert.equal(JSON.parse(committed.provenance_json).review_case_id, first.case_id);
+    const payload = JSON.parse(committed.payload_json);
+    for (const field of ["objective", "deliverable", "reason"]) {
+      assert.equal(screened[field], body[field], `${name}: the screen reads the ${field}`);
+      assert.equal(payload[field], body[field], `${name}: the event keeps the ${field}`);
+    }
     if (body.ttl_seconds !== undefined) {
-      const payload = JSON.parse(committed.payload_json);
       assert.equal(
         Date.parse(payload.leased_until) - Date.parse(committed.created_at),
         body.ttl_seconds * 1000,
         name,
       );
     }
-    assert.deepEqual(await call(path, body, reviewToken, 200, key), published);
+    assert.deepEqual(await send(path, body, reviewToken, 200, key), published);
     assert.deepEqual(await reviewedEffects(), { seq: before.seq + 1, cases: before.cases + 1 });
     assert.equal(await fixtures.screeningCalls(), beforeApprovalScreens);
   }

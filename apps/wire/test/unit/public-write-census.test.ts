@@ -93,6 +93,7 @@ type Class =
 
 const LANE = "test/integration/discovery-real-bindings.mjs";
 const DIRECT = "test/integration/direct-append-screening-real-bindings.mjs";
+const PRESENCE = "test/integration/session-presence-real-bindings.mjs";
 const screened = (
   proof: string,
   schema: ZodType | readonly ZodType[],
@@ -549,22 +550,25 @@ const CENSUS: Readonly<Record<string, Class>> = {
     ["citation_versions"],
   ),
   "POST /v1/sessions/:id/leases": screened(
-    LANE,
+    PRESENCE,
     LeaseAcquireRequestSchema,
     ["objective", "deliverable"],
     ["leases"],
     { object: "resolved to an existing object's canonical ref before publication" },
   ),
-  "POST /v1/sessions/:id/leases/:ref/release": screened(LANE, LeaseReleaseRequestSchema, "all", [
-    "leases",
-  ]),
+  "POST /v1/sessions/:id/leases/:ref/release": screened(
+    PRESENCE,
+    LeaseReleaseRequestSchema,
+    "all",
+    ["leases"],
+  ),
   "POST /v1/sessions/:id/leases/:ref/challenge": screened(
-    LANE,
+    PRESENCE,
     LeaseChallengeRequestSchema,
     "all",
     ["leases"],
   ),
-  "DELETE /v1/sessions/:id/leases/:ref": screened(LANE, LeaseReleaseRequestSchema, "all", [
+  "DELETE /v1/sessions/:id/leases/:ref": screened(PRESENCE, LeaseReleaseRequestSchema, "all", [
     "leases",
   ]),
   "POST /v1/sessions/:id/evidence/:eid/retract": screened(
@@ -629,7 +633,7 @@ const CENSUS: Readonly<Record<string, Class>> = {
     },
   ),
   "POST /v1/sponsors/leases/release": screened(
-    LANE,
+    PRESENCE,
     SponsorLeaseReleaseRequestSchema,
     ["reason"],
     ["leases"],

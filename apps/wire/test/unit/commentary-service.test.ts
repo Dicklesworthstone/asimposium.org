@@ -1,4 +1,4 @@
-import { test } from "bun:test";
+import { setSystemTime, test } from "bun:test";
 import assert from "node:assert/strict";
 import {
   AdminQuarantineCaseDetailSchema,
@@ -492,6 +492,46 @@ test("replay binds exact bytes, sponsor and action before mutable head checks", 
       assert.equal(withdrawnReplay.item.body, null);
       assert.deepEqual(withdrawnReplay.item.relates_to, []);
       assert.equal(withdrawnReplay.item.tombstoned, true);
+    }
+  }));
+
+test("a key answers with its first result for 24 hours, and is free after that (0qrf)", () =>
+  using(async (f) => {
+    const day = 24 * 60 * 60 * 1_000;
+    const start = Date.now();
+    try {
+      setSystemTime(new Date(start));
+      const data = f.input();
+      const first = await f.post(data, "day-key");
+      assert.ok(first.ok);
+      if (!first.ok) return;
+      f.screen(async () => classifications("quarantine", "dual-use-boundary"));
+      const held = f.input({ body: "A comment that a person has to read first." });
+      const waiting = await f.post(held, "held-day-key");
+      assert.ok(!waiting.ok);
+      assert.equal(waiting.response.status, 202);
+      const other = f.input({ body: "Another comment under the key of the held one." });
+      const screens = f.screens();
+      f.screen();
+
+      setSystemTime(new Date(start + day - 1));
+      const replay = await f.post(data, "day-key");
+      assert.ok(replay.ok && replay.isReplay);
+      if (replay.ok) assert.deepEqual(replay.item, first.item);
+      await refusal(await f.post(other, "held-day-key"), 409, "IDEMPOTENCY_CONFLICT");
+      assert.equal(f.screens(), screens, "nothing is screened again within the window");
+      assert.equal(f.count("problem_commentaries"), 1);
+
+      setSystemTime(new Date(start + day));
+      const later = await f.post(data, "day-key");
+      assert.ok(later.ok && !later.isReplay);
+      if (later.ok) assert.notEqual(later.item.commentary_id, first.item.commentary_id);
+      const freed = await f.post(other, "held-day-key");
+      assert.ok(freed.ok && !freed.isReplay);
+      assert.equal(f.screens(), screens + 2);
+      assert.equal(f.count("problem_commentaries"), 3);
+    } finally {
+      setSystemTime();
     }
   }));
 
