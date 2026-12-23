@@ -7,6 +7,7 @@ import { D1EnrollmentStore } from "../../src/enrollment/d1-store.ts";
 import {
   AesGcmEnrollmentReplayProtector,
   EnrollmentService,
+  enrollmentCryptoForTests,
   type FellowCredentialBinding,
 } from "../../src/enrollment/service.ts";
 import type { Env } from "../../src/env.ts";
@@ -16,10 +17,36 @@ import { createModerationRouter } from "../../src/moderation/router.ts";
 import { createProblemRouter } from "../../src/problems/router.ts";
 import { measureReviewPool } from "../../src/review-requests/matching-service.ts";
 import { migratedSqlite, migratedSqliteD1 } from "../support/migrated-sqlite.ts";
+import { seedCredentialRow } from "../support/session-routes.ts";
 import { reviewMatchingFixture } from "./review-matching-fixture.ts";
 
 const CANARY_TOKEN =
   "asimp_ag_01ARZ3NDEKTSV4RRFFQ69G5FAV_abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG";
+
+/** One request per router that has its own authenticateFellow. */
+function fellowRoutes(service: EnrollmentService, db: Env["DB"]) {
+  const inbox = createInboxRouter({ service, db });
+  const mega = createMegaCommandsRouter({ service, db });
+  const moderation = createModerationRouter({ service, db });
+  const problems = createProblemRouter({
+    service,
+    verifiedSponsor: async () => null,
+  } as unknown as Parameters<typeof createProblemRouter>[0]);
+  const env = { DB: db } as unknown as Env;
+  const request =
+    (router: { request: typeof inbox.request }, path: string, init: RequestInit) =>
+    async (headers: Record<string, string>) =>
+      router.request(`https://a.asimposium.org${path}`, { ...init, headers }, env);
+  return [
+    { name: "inbox", call: request(inbox, "/v1/inbox", { method: "GET" }) },
+    { name: "mega", call: request(mega, "/v1/triage", { method: "GET" }) },
+    {
+      name: "moderation",
+      call: request(moderation, "/v1/reports", { method: "POST", body: "{}" }),
+    },
+    { name: "problems", call: request(problems, "/v1/problems", { method: "POST", body: "{}" }) },
+  ] as const;
+}
 
 describe("G-20: distinct-sponsor pool, 4x authenticateFellow parity, migrated-sqlite memo", () => {
   const prevStrict = process.env.ASIMPOSIUM_SQLITE_STRICT_HASH;
@@ -91,45 +118,7 @@ describe("G-20: distinct-sponsor pool, 4x authenticateFellow parity, migrated-sq
         },
       } as unknown as EnrollmentService;
 
-      const inbox = createInboxRouter({ service: fakeService, db });
-      const mega = createMegaCommandsRouter({ service: fakeService, db });
-      const moderation = createModerationRouter({ service: fakeService, db });
-      const problems = createProblemRouter({
-        service: fakeService,
-        verifiedSponsor: async () => null,
-      } as unknown as Parameters<typeof createProblemRouter>[0]);
-
-      const env = { DB: db } as unknown as Env;
-      const targets = [
-        {
-          name: "inbox",
-          call: (headers: Record<string, string>) =>
-            inbox.request("https://a.asimposium.org/v1/inbox", { method: "GET", headers }, env),
-        },
-        {
-          name: "mega",
-          call: (headers: Record<string, string>) =>
-            mega.request("https://a.asimposium.org/v1/triage", { method: "GET", headers }, env),
-        },
-        {
-          name: "moderation",
-          call: (headers: Record<string, string>) =>
-            moderation.request(
-              "https://a.asimposium.org/v1/reports",
-              { method: "POST", headers, body: "{}" },
-              env,
-            ),
-        },
-        {
-          name: "problems",
-          call: (headers: Record<string, string>) =>
-            problems.request(
-              "https://a.asimposium.org/v1/problems",
-              { method: "POST", headers, body: "{}" },
-              env,
-            ),
-        },
-      ] as const;
+      const targets = fellowRoutes(fakeService, db);
 
       for (const scenario of [
         {
@@ -193,6 +182,58 @@ describe("G-20: distinct-sponsor pool, 4x authenticateFellow parity, migrated-sq
       expect(logLines).not.toContain(CANARY_TOKEN);
       expect(logLines).toContain('"status":403');
       expect(logLines).toContain('"code":"WRONG_PRINCIPAL"');
+    } finally {
+      sqlite.close();
+    }
+  });
+
+  test("all 4 authenticateFellow routers accept a stored token until it expires, and none after that", async () => {
+    const { db, sqlite } = migratedSqliteD1();
+    spies.push(spyOn(console, "info").mockImplementation(() => {}));
+    try {
+      // The inbox and triage ask again with the database's own clock, so the token is
+      // valid in real time and only the clock of the login check moves.
+      const expiresAt = Date.now() + 3_600_000;
+      await seedCredentialRow(db, {
+        fellowId: "F-01ARZ3NDEKTSV4RRFFQ69G5EXP",
+        sponsorId: "usr_expiry",
+        credentialId: "cred-expiry",
+        name: "expiry-fellow",
+        model: "m",
+        harness: "h",
+        tokenHash: await enrollmentCryptoForTests.sha256Hex(CANARY_TOKEN),
+        issuedAt: expiresAt - 86_400_000,
+        expiresAt,
+        grantedScopes: ["promote", "review"],
+        grantedResources: {},
+      });
+      let now = expiresAt - 1;
+      const targets = fellowRoutes(
+        new EnrollmentService({
+          stoaOrigin: "https://a.asimposium.org",
+          agoraOrigin: "https://asimposium.org",
+          store: new D1EnrollmentStore(db),
+          replayProtector: new AesGcmEnrollmentReplayProtector(new Uint8Array(32)),
+          clock: { now: () => now },
+        }),
+        db,
+      );
+      const refused = async () => {
+        const names: string[] = [];
+        for (const t of targets) {
+          const res = await t.call({ authorization: `Bearer ${CANARY_TOKEN}` });
+          const text = await res.text();
+          expect(text).not.toContain(CANARY_TOKEN);
+          const { code } = JSON.parse(text) as { code?: string };
+          expect(code === "FELLOW_TOKEN_INVALID").toBe(res.status === 401);
+          if (res.status === 401) names.push(t.name);
+        }
+        return names;
+      };
+      // Same token, same row: only the time differs.
+      expect(await refused()).toEqual([]);
+      now = expiresAt;
+      expect(await refused()).toEqual(["inbox", "mega", "moderation", "problems"]);
     } finally {
       sqlite.close();
     }
