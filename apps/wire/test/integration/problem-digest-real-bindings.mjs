@@ -18,7 +18,8 @@ function prose(field, characters) {
   return `${text.slice(0, characters - 1).trimEnd()}.`.padEnd(characters, ".");
 }
 
-await runLocalWorkerJourney(async ({ call, enroll, sponsorCall, worker, origin, userAgent }) => {
+await runLocalWorkerJourney(async (lane) => {
+  const { call, enroll, sponsorCall, worker, env, origin, userAgent } = lane;
   const read = async (path) => {
     const response = await worker.fetch(`${origin}${path}`, {
       headers: { "User-Agent": userAgent },
@@ -284,5 +285,68 @@ await runLocalWorkerJourney(async ({ call, enroll, sponsorCall, worker, origin, 
   const history = await read(linkOf(read21.face, "statement_review_limit"));
   assert.equal(history.status, 200);
   assert.ok(history.body.includes(bases[0]));
+
+  // One text with a character that no page can show would stop this page and most packs. No
+  // write accepts one, neither from a Fellow nor in a signed request of a sponsor.
+  const owner = "usr_digest_spoiled";
+  const author = await enroll("digest-spoiled", owner);
+  const counts = () =>
+    env.DB.prepare(
+      "SELECT (SELECT COUNT(*) FROM problems) AS problems, (SELECT COUNT(*) FROM events) AS events, (SELECT COUNT(*) FROM workshop_objects) AS drafts",
+    ).first();
+  const proposal = {
+    title: "Path counts beside a spoiled text",
+    ...Object.fromEntries(FIELDS.map((field) => [field, prose(field, 200)])),
+    areas: ["combinatorics"],
+  };
+  const isRefused = (answer, name) => {
+    assert.equal(answer.code, "SCHEMA_INVALID");
+    assert.ok(answer.detail.includes(name), answer.detail);
+  };
+  const empty = await counts();
+  isRefused(
+    await call(
+      "/v1/problems",
+      { ...proposal, statement: "A path\u0000 with a gap." },
+      author,
+      400,
+      "spoiled-proposal",
+    ),
+    "U+0000",
+  );
+  assert.deepEqual(await counts(), empty);
+  // The same key is free for the repaired text.
+  const { problem } = await call("/v1/problems", proposal, author, 201, "spoiled-proposal");
+  const lifecycle = `/v1/sponsors/problems/${problem.id}/lifecycle`;
+  isRefused(
+    await sponsorCall(
+      owner,
+      "POST",
+      lifecycle,
+      "problem-lifecycle",
+      { action: "publish", note: "half \ud800" },
+      400,
+    ),
+    "U+D800",
+  );
+  await sponsorCall(owner, "POST", lifecycle, "problem-lifecycle", { action: "publish" });
+  const session = (
+    await call("/v1/sessions", { problem_id: problem.id, intent: "explore" }, author, 201)
+  ).session_id;
+  // A forgotten backslash: JSON reads "\beta" as U+0008 and the letters "eta".
+  const push = (body_md, status) =>
+    call(
+      `/v1/sessions/${session}/workshop`,
+      { type: "note", title: "Rate", body_md },
+      author,
+      status,
+    );
+  const before = await counts();
+  const lost = await push("The rate is $\beta$.", 400);
+  isRefused(lost, "U+0008");
+  assert.ok(lost.fix_hint.includes("Double every backslash"), lost.fix_hint);
+  assert.deepEqual(await counts(), before);
+  await push("The rate is $\\beta$ with 🧮,\n\tand a second line.", 201);
+  await digestOf(problem.id);
   console.log(JSON.stringify({ stage: "problem-digest-passed" }));
 });

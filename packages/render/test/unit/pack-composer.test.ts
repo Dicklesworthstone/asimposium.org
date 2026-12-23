@@ -10,6 +10,8 @@ import {
   type Projection,
   prepareProjection,
   renderAllFaces,
+  renderProjection,
+  unservableBody,
 } from "../../src/index.ts";
 import { MAX_BODY_CODE_POINTS } from "../../src/prepare.ts";
 
@@ -85,21 +87,63 @@ function errorCode(fn: () => unknown): string | undefined {
   return undefined;
 }
 
-function normalizationsDuring<T>(callback: () => T): { readonly value: T; readonly calls: number } {
+function normalizationsDuring<T>(callback: () => T): {
+  readonly value: T;
+  readonly calls: number;
+  /** Length of the longest text that was normalized. */
+  readonly longest: number;
+} {
   const originalNormalize = String.prototype.normalize;
   let calls = 0;
+  let longest = 0;
   String.prototype.normalize = function (
     this: string,
     ...args: Parameters<typeof originalNormalize>
   ): string {
     calls += 1;
+    longest = Math.max(longest, this.length);
     return originalNormalize.call(this, ...args);
   };
   try {
-    return { value: callback(), calls };
+    return { value: callback(), calls, longest };
   } finally {
     String.prototype.normalize = originalNormalize;
   }
+}
+
+/** The same oversized text from a Fellow and from this program. The first is
+ * left out and named beside the others; the second is a fault. Neither is
+ * normalized, and nothing of it is repeated. */
+function expectOversizedBodyHandled(id: string, body: string, marker: string): void {
+  const composed = normalizationsDuring(() =>
+    composePack(input({ candidates: [candidate("C-ok", 0, 1), candidate(id, 1, 1, { body })] })),
+  );
+  expect(composed.value.items.map((item) => item.id)).toEqual(["C-ok"]);
+  expect(composed.value.omitted).toContainEqual({
+    reason: "item_too_large",
+    detail: `${id}: the text is longer than one item may be, and it is not cut.`,
+  });
+  expect(composed.value.canonical_json).not.toContain(marker);
+  expect(composed.longest).toBeLessThan(marker.length + 1_000);
+
+  let refusal: unknown;
+  const system = normalizationsDuring(() => {
+    try {
+      composePack(
+        input({
+          candidates: [candidate("PD-1", 0, 1, { body, scope: "system", untrusted: false })],
+        }),
+      );
+    } catch (error) {
+      refusal = error;
+    }
+  });
+  expect((refusal as { code?: string } | undefined)?.code).toBe("INVALID_CANDIDATE");
+  expect((refusal as Error | undefined)?.message).toBe(
+    `candidate body exceeds the renderer's ${MAX_BODY_CODE_POINTS}-code-point limit`,
+  );
+  // Without the early gate, neutralizeUntrustedBody makes this counter nonzero.
+  expect(system.calls).toBe(0);
 }
 
 describe("Fable §7.3 budget buckets", () => {
@@ -711,24 +755,7 @@ describe("hostile and malformed composer inputs", () => {
   test("enforces the raw candidate bound before the normalizing whole-item fixed point", () => {
     const marker = "CANDIDATE-BODY-MUST-NOT-REFLECT";
     const body = marker + "x".repeat(MAX_BODY_CODE_POINTS + 1 - marker.length);
-    let refusal: unknown;
-
-    const observed = normalizationsDuring(() => {
-      try {
-        composePack(input({ candidates: [candidate("C-too-large", 0, 1, { body })] }));
-      } catch (error) {
-        refusal = error;
-      }
-    });
-
-    expect((refusal as { code?: string } | undefined)?.code).toBe("INVALID_CANDIDATE");
-    expect((refusal as Error | undefined)?.message).toBe(
-      `candidate body exceeds the renderer's ${MAX_BODY_CODE_POINTS}-code-point limit`,
-    );
-    expect((refusal as Error | undefined)?.message).not.toContain(marker);
-    // Without the early gate, wholeItemTokenUpperBound calls
-    // neutralizeUntrustedBody and this counter is nonzero.
-    expect(observed.calls).toBe(0);
+    expectOversizedBodyHandled("C-too-large", body, marker);
   });
 
   test("accepts exactly 20,000 astral candidate code points and reaches normal composition", () => {
@@ -779,45 +806,86 @@ describe("hostile and malformed composer inputs", () => {
       marker + expandingScalar.repeat(MAX_BODY_CODE_POINTS + 1 - Array.from(marker).length);
     expect(Array.from(overCap)).toHaveLength(MAX_BODY_CODE_POINTS + 1);
     expect(overCap.normalize("NFKD").length).toBeGreaterThan(overCap.length);
-    let refusal: unknown;
-
-    const rejected = normalizationsDuring(() => {
-      try {
-        composePack(
-          input({ candidates: [candidate("C-nfkd-too-large", 0, 1, { body: overCap })] }),
-        );
-      } catch (error) {
-        refusal = error;
-      }
-    });
-
-    expect((refusal as { code?: string } | undefined)?.code).toBe("INVALID_CANDIDATE");
-    expect((refusal as Error | undefined)?.message).toBe(
-      `candidate body exceeds the renderer's ${MAX_BODY_CODE_POINTS}-code-point limit`,
-    );
-    expect((refusal as Error | undefined)?.message).not.toContain(marker);
-    expect((refusal as Error | undefined)?.message).not.toContain(expandingScalar);
-    // Moving the raw cap after neutralizeUntrustedBody makes this nonzero.
-    expect(rejected.calls).toBe(0);
+    expectOversizedBodyHandled("C-nfkd-too-large", overCap, marker);
   });
 
-  test("refuses a multi-megabyte candidate without normalizing or reflecting it", () => {
+  test("leaves out a multi-megabyte candidate without normalizing or reflecting it", () => {
     const marker = "VERY-LARGE-CANDIDATE-MUST-NOT-REFLECT-";
     const body = marker.repeat(Math.ceil(5_000_000 / marker.length));
-    let refusal: unknown;
+    expectOversizedBodyHandled("C-very-large", body, marker);
+  });
 
-    const observed = normalizationsDuring(() => {
-      try {
-        composePack(input({ candidates: [candidate("C-very-large", 0, 1, { body })] }));
-      } catch (error) {
-        refusal = error;
-      }
+  test("one text that no face can show takes nothing else down", () => {
+    const opener = "<!--asimp-->";
+    const candidates = [
+      candidate("C-1", 0, 1),
+      candidate("C-nul", 1, 1, { body: "a path\0 with a gap" }),
+      candidate("C-half", 2, 1, { body: "a path \ud83d with half a sign" }),
+      candidate("C-grows", 3, 1, { body: opener.repeat(1_500) }),
+      candidate("C-2", 4, 1),
+    ];
+    expect(candidates.map((item) => unservableBody(item.body))).toEqual([
+      undefined,
+      "item_not_displayable",
+      "item_not_displayable",
+      "item_too_large",
+      undefined,
+    ]);
+    const pack = composePack(input({ candidates, action_candidates: [] }));
+    expect(pack.items.map((item) => item.id)).toEqual(["C-1", "C-2"]);
+    expect(pack.omitted).toEqual([
+      {
+        reason: "item_not_displayable",
+        detail: "C-nul, C-half: the text holds a character that no page can show.",
+      },
+      {
+        reason: "item_too_large",
+        detail: "C-grows: the text is longer than one item may be, and it is not cut.",
+      },
+    ]);
+    // The pack that is left renders in every format.
+    for (const format of ["json", "md"] as const)
+      expect(renderProjection(composedPackToProjection(pack), format).body).toContain("C-2");
+  });
+
+  test("a pack that is composed again states each omission once, with the right reason", () => {
+    const given = input({
+      candidates: [candidate("C-1", 0, 1), candidate("C-nul", 1, 1, { body: "\0" })],
+      action_candidates: [],
     });
+    const first = composePack(given);
+    // What the session route does: every absent item is noted as one that did not fit.
+    const lost = given.candidates
+      .filter(({ id }) => !first.items.some((item) => item.id === id))
+      .map(({ id }) => ({ reason: "budget_exceeded", detail: id }));
+    expect(lost).toHaveLength(1);
+    const other = { reason: "budget_exceeded", detail: "C-9" };
+    const again = composePack({ ...given, omitted: [...first.omitted, ...lost, other] });
+    expect(again.omitted).toHaveLength(first.omitted.length + 1);
+    expect(again.omitted).toEqual(expect.arrayContaining([...first.omitted, other]));
+  });
 
-    expect((refusal as { code?: string } | undefined)?.code).toBe("INVALID_CANDIDATE");
-    expect((refusal as Error | undefined)?.message).not.toContain(marker);
-    expect((refusal as Error | undefined)?.message.length).toBeLessThan(128);
-    expect(observed.calls).toBe(0);
+  test("many such texts are counted, and one the reader may not see is not named", () => {
+    const broken = Array.from({ length: 40 }, (_, index) =>
+      candidate(`C-${index + 1}`, index, 1, { body: "\0" }),
+    );
+    const hidden = candidate("W-secret", 50, 1, {
+      kind: "workshop-note",
+      scope: "workshop",
+      requires: ["workshop:admin"],
+      body: "\0",
+    });
+    const pack = composePack(input({ candidates: [...broken, hidden], action_candidates: [] }));
+    expect(pack.items).toEqual([]);
+    expect(pack.omitted).toEqual([
+      {
+        reason: "item_not_displayable",
+        detail:
+          "C-1, C-2, C-3, C-4, C-5 and 35 more: the text holds a character that no page can show.",
+      },
+      { reason: "item_permission_filtered" },
+    ]);
+    expect(pack.canonical_json).not.toContain("W-secret");
   });
 
   test("retains the prepared-body ceiling when neutralization expands a raw boundary body", () => {
@@ -1131,19 +1199,18 @@ describe("hostile and malformed composer inputs", () => {
 // pack face can answer with one typed problem instead of an untyped 500 from
 // RenderContractError escaping the token-accounting fixed point.
 describe("the composer surfaces renderer grammar defects as its own typed error", () => {
-  test("refuses a body that fits raw but exceeds the ceiling after neutralization", () => {
+  test("refuses a system body that fits raw but exceeds the ceiling after neutralization", () => {
     // '<!--asimp-->' is 12 raw code points and neutralizes to 15 (the `<`
     // becomes the 4-character `&lt;` replacement), so 6,900 repetitions sit
     // just under the raw ceiling while expanding past it once prepared.
     const opener = "<!--asimp-->";
     const body = opener.repeat(1_500);
     expect(Array.from(body).length).toBeLessThanOrEqual(MAX_BODY_CODE_POINTS);
-    expect(
-      errorCode(() => composePack(input({ candidates: [candidate("C-1", 0, 1, { body })] }))),
-    ).toBe("INVALID_CANDIDATE");
+    const system = candidate("PD-1", 0, 1, { body, scope: "system", untrusted: false });
+    expect(errorCode(() => composePack(input({ candidates: [system] })))).toBe("INVALID_CANDIDATE");
     let message: string | undefined;
     try {
-      composePack(input({ candidates: [candidate("C-1", 0, 1, { body })] }));
+      composePack(input({ candidates: [system] }));
     } catch (error) {
       if (error instanceof Error) message = error.message;
     }

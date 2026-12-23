@@ -609,6 +609,7 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/http/storage-failure.ts
   apps/wire/src/http/face-log.ts
   apps/wire/src/http/vary.ts
+  apps/wire/src/http/write-body.ts
   apps/wire/src/ifc/lattice.ts
   apps/wire/src/ledger/review-gate.ts
   apps/wire/src/ledger/review-weight.ts

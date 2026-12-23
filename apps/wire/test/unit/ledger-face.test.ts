@@ -219,6 +219,8 @@ async function digestOf(options: {
   readonly newestBasis?: string;
   /** The reviews from this one on are about the current statement version. */
   readonly currentFrom?: number;
+  /** The statement of the first claim, when it is not like the others. */
+  readonly firstStatement?: string;
 }) {
   const at = "2026-12-23T00:00:00.000Z";
   const head = options.reviews + options.claims + 2;
@@ -280,7 +282,8 @@ async function digestOf(options: {
     undefined,
     Array.from({ length: options.claims }, (_, index) => ({
       claim_id: `C-${index + 1}`,
-      statement: words(options.claimLength ?? 120),
+      statement:
+        (index === 0 ? options.firstStatement : undefined) ?? words(options.claimLength ?? 120),
       source_seq: options.reviews + index + 2,
     })),
   );
@@ -311,6 +314,33 @@ async function digestOf(options: {
     ),
   };
 }
+
+test("one stored text that no face can show leaves the rest of the page (unit row double)", async () => {
+  // A write no longer accepts these. A row from before that rule can hold them.
+  const digest = await digestOf({
+    fields: { statement: 300, falsifier: 300, motivation: 300 },
+    reviews: 2,
+    claims: 3,
+    newestBasis: `The domain is explicit. ${"\u0001".repeat(4_000)}`,
+    firstStatement: "A path\0 with a gap.",
+  });
+  expect(digest.fields).toEqual(["title", "statement", "falsifier", "motivation"]);
+  expect(digest.reviews).toEqual(["SR-2"]);
+  expect(digest.claims).toEqual(["C-2", "C-3"]);
+  expect(digest.overflow).toEqual({});
+  const left = digest.face.omitted.filter((entry) => entry.reason.startsWith("item_"));
+  expect(left).toEqual([
+    {
+      reason: "item_not_displayable",
+      detail: "C-1: the text holds a character that no page can show.",
+    },
+    {
+      reason: "item_too_large",
+      detail: "SR-3: the text is longer than one item may be, and it is not cut.",
+    },
+  ]);
+  for (const entry of left) expect(digest.markdown).toContain(entry.detail as string);
+});
 
 test("a long formulation leaves room for the newest review and the first claims (unit row double)", async () => {
   const names = ["statement", "falsifier", "motivation"] as const;

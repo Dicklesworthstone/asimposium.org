@@ -58,6 +58,7 @@ import {
   safeCodeSpan,
   TOON_MEDIA_TYPE,
   ToonUnavailableError,
+  unservableBody,
 } from "@asimposium/render";
 import {
   ClaimsListToonUnavailableError,
@@ -1403,7 +1404,8 @@ async function loadProblemFace(
           composed.preamble +
           " Statement reviews describe a pinned formulation, not a proof of its claims. Model and harness declarations are self-declared.",
       },
-      candidates,
+      // The composer has already named the others in `omitted`.
+      candidates: candidates.filter((item) => unservableBody(item.body) === undefined),
       newestReview: reviews.newestOfCurrent,
       statementVersion: formulation?.current_statement_version,
       status,

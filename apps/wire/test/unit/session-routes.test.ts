@@ -14778,7 +14778,7 @@ describe("session protocol routes", () => {
     // selection uses its separate bounded D1 batch (the adapter records run).
   }, 20000);
 
-  test("PLANTED: createApp refuses a corrupt oversized claim without reflecting it", async () => {
+  test("PLANTED: createApp leaves out a corrupt oversized claim, says so and does not reflect it", async () => {
     const { db, enrollmentStore, token } = await fixture();
     const app = createApp({ createEnrollmentStore: () => enrollmentStore });
     const env = {
@@ -14832,16 +14832,24 @@ describe("session protocol routes", () => {
     ).toEqual({ size: 20_001 });
     await db.prepare("UPDATE problems SET public_seq = 1 WHERE id = 'P-4DSP'").run();
 
-    const refusal = await callMounted(
+    // The claim is named as left out, and the rest of the pack still arrives.
+    const pack = await callMounted(
       `/v1/sessions/${session.session_id}/pack?profile=working&max_tokens=8000`,
     );
-    const text = await refusal.text();
-    expect(refusal.status).toBe(500);
-    expect(refusal.headers.get("cache-control")).toBe("private, no-store");
-    expect(ProblemDocumentSchema.parse(JSON.parse(text))).toMatchObject({
-      code: "INTERNAL_ERROR",
-      status: 500,
-    });
+    const text = await pack.text();
+    expect(pack.status, text).toBe(200);
+    expect(pack.headers.get("cache-control")).toBe("private, no-store");
+    const { items, omitted } = JSON.parse(text) as {
+      items: { id: string }[];
+      omitted: { reason: string; detail?: string }[];
+    };
+    expect(items.length).toBeGreaterThan(0);
+    expect(items.map(({ id }) => id).filter((id) => id.includes("C-oversized"))).toEqual([]);
+    expect(
+      omitted.filter(
+        ({ reason, detail }) => reason === "item_too_large" && detail?.includes("C-oversized"),
+      ),
+    ).toHaveLength(1);
     expect(text).not.toContain(marker);
     expect(text).not.toMatch(/20[,_]?00[01]/);
     // Same load-sensitivity rationale as the pack-face budget above; the

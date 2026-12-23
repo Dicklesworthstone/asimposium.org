@@ -103,6 +103,8 @@ export {
   type PackComposerInput,
   type PackMembership,
   type PackViewer,
+  type UnservableReason,
+  unservableBody,
 } from "./pack-composer.ts";
 export {
   ITEM_ID_PATTERN,

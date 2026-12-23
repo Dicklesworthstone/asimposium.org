@@ -189,6 +189,8 @@ interface CanonicalPack extends PackContents {
 interface ValidatedCandidate {
   readonly value: PackCandidate;
   readonly requires: readonly string[];
+  /** Set for a submitted text that no face can show; the item is left out. */
+  readonly unservable: UnservableReason | undefined;
 }
 
 interface ValidatedAction {
@@ -248,7 +250,13 @@ function assertScalarText(value: unknown, field: string): string {
   return value;
 }
 
+/** Why no face can show a text: it is longer than the renderer's limit, or it
+ * holds a character that the faces would show differently. */
+export type UnservableReason = "item_too_large" | "item_not_displayable";
+
 /**
+ * What keeps a candidate body from standing in a face, if anything.
+ *
  * Candidate bodies enter the whole-item fixed point below, which neutralizes
  * and serializes them before deciding whether they fit the token bucket. Keep
  * the renderer's body ceiling at this first read so an oversized candidate
@@ -259,41 +267,63 @@ function assertScalarText(value: unknown, field: string): string {
  * by the accepted 20,000-code-point input. Both use scalar semantics, so an
  * astral character counts once in each check.
  */
-function assertCandidateBody(value: unknown, field: string): string {
-  if (typeof value !== "string" || value.length === 0) {
-    return refuse("INVALID_INPUT", `${field} must be a non-empty string`);
-  }
+function bodyDefect(
+  value: string,
+  field: string,
+):
+  | {
+      readonly reason: UnservableReason;
+      readonly code: PackComposerErrorCode;
+      readonly message: string;
+    }
+  | undefined {
   if (codePointCountThroughLimit(value, MAX_BODY_CODE_POINTS) > MAX_BODY_CODE_POINTS) {
-    return refuse(
-      "INVALID_CANDIDATE",
-      `candidate body exceeds the renderer's ${MAX_BODY_CODE_POINTS}-code-point limit`,
-    );
+    return {
+      reason: "item_too_large",
+      code: "INVALID_CANDIDATE",
+      message: `candidate body exceeds the renderer's ${MAX_BODY_CODE_POINTS}-code-point limit`,
+    };
   }
   const offset = firstUnpairedUtf16SurrogateOffset(value);
   if (offset !== undefined) {
-    return refuse("INVALID_INPUT", `${field} contains an unpaired UTF-16 surrogate at ${offset}`);
+    return {
+      reason: "item_not_displayable",
+      code: "INVALID_INPUT",
+      message: `${field} contains an unpaired UTF-16 surrogate at ${offset}`,
+    };
   }
   // U+0000 is refused by the renderer's scalar pass (INVALID_HEADER_VALUE).
-  // Refuse it here too so every candidate defect leaves as PackComposerError:
-  // a Worker adapter coded to this module's single error contract must not
-  // depend on which rule happens to trip first inside prepareProjection.
+  // Find it here too, so that no defect leaves as RenderContractError from
+  // inside prepareProjection.
   if (value.includes("\0")) {
-    return refuse("INVALID_CANDIDATE", `${field} contains U+0000`);
+    return {
+      reason: "item_not_displayable",
+      code: "INVALID_CANDIDATE",
+      message: `${field} contains U+0000`,
+    };
   }
   // prepareProjection re-checks the ceiling AFTER neutralization: a forged
   // control comment expands `<` to the 4-character `&lt;` replacement (+3 per
   // opener), so a raw body inside the raw limit can still exceed it once
-  // prepared. Run the same bounded scan here and refuse as PackComposerError;
-  // otherwise the fixed-point estimator dies on RenderContractError mid-compose
-  // and the mounted pack face answers with an untyped 500.
+  // prepared. Run the same bounded scan here; otherwise the fixed-point
+  // estimator dies on RenderContractError mid-compose and the mounted pack
+  // face answers with an untyped 500.
   const neutralized = neutralizeUntrustedBody(value);
   if (codePointCountThroughLimit(neutralized.text, MAX_BODY_CODE_POINTS) > MAX_BODY_CODE_POINTS) {
-    return refuse(
-      "INVALID_CANDIDATE",
-      `candidate body exceeds the renderer's ${MAX_BODY_CODE_POINTS}-code-point limit after renderer neutralization`,
-    );
+    return {
+      reason: "item_too_large",
+      code: "INVALID_CANDIDATE",
+      message: `candidate body exceeds the renderer's ${MAX_BODY_CODE_POINTS}-code-point limit after renderer neutralization`,
+    };
   }
-  return value;
+  return undefined;
+}
+
+/** Why a submitted text cannot stand in a face, or undefined when it can. The
+ * composer leaves such an item out and names it in `omitted`: a text that one
+ * author wrote must never take down the page or the pack of everybody else. */
+export function unservableBody(body: string): UnservableReason | undefined {
+  return bodyDefect(body, "body")?.reason;
 }
 
 function assertHeaderToken(value: unknown, field: string): string {
@@ -477,7 +507,13 @@ function assertCandidates(
         `candidates[${index}].why_included contains a backtick; write the inclusion reason as ordinary prose`,
       );
     }
-    const body = assertCandidateBody(candidate.body, `candidates[${index}].body`);
+    const body = candidate.body;
+    if (typeof body !== "string" || body.length === 0) {
+      return refuse("INVALID_INPUT", `candidates[${index}].body must be a non-empty string`);
+    }
+    const defect = bodyDefect(body, `candidates[${index}].body`);
+    // A system text is the program's own, so its defect is a fault to report.
+    if (defect !== undefined && !candidate.untrusted) refuse(defect.code, defect.message);
     if (!candidate.untrusted && hasAsimpControlComment(body)) {
       // Mirrors prepareProjection's TRUSTED_BODY_CONTAINS_CONTROL_MARKER: a
       // control comment in a trusted body is renderer-identity forgery.
@@ -534,6 +570,7 @@ function assertCandidates(
     candidates.push({
       value: validated,
       requires: assertOptionalPermissionList(candidate.requires, `candidates[${index}].requires`),
+      unservable: defect?.reason,
     });
   }
 
@@ -652,6 +689,16 @@ function isAuthorized(requires: readonly string[], permissions: ReadonlySet<stri
 
 function omission(reason: string, detail?: string): OmittedEntry {
   return detail === undefined ? { reason } : { reason, detail };
+}
+
+/** Names only the first few, so that many of them cannot use up the pack. */
+function unservableOmission(reason: UnservableReason, ids: readonly string[]): OmittedEntry {
+  const more = ids.length > 5 ? ` and ${ids.length - 5} more` : "";
+  const why =
+    reason === "item_too_large"
+      ? "the text is longer than one item may be, and it is not cut."
+      : "the text holds a character that no page can show.";
+  return omission(reason, `${ids.slice(0, 5).join(", ")}${more}: ${why}`);
 }
 
 function packProjection(pack: PackContents, tokensEstimate: number): Projection {
@@ -909,6 +956,7 @@ function composePackWithSelectionEstimator(
   // filtered using this empty set.
   const permissions = new Set(publicAudience ? [] : viewer.permissions);
   const visible: ValidatedCandidate[] = [];
+  const unservable = new Map<UnservableReason, string[]>();
   let itemPermissionExcluded = 0;
 
   for (const candidate of candidates) {
@@ -918,6 +966,12 @@ function composePackWithSelectionEstimator(
     }
     if (common.profile === "review" && candidate.value.scope === "workshop") {
       throw new IfcViolationError(candidate.value.id, "pack-composer:review-egress");
+    }
+    if (candidate.unservable !== undefined) {
+      const ids = unservable.get(candidate.unservable);
+      if (ids === undefined) unservable.set(candidate.unservable, [candidate.value.id]);
+      else ids.push(candidate.value.id);
+      continue;
     }
     visible.push(candidate);
   }
@@ -952,12 +1006,20 @@ function composePackWithSelectionEstimator(
       value.composed_section?.profile === common.profile ? [value.composed_section.name] : [],
     ),
   );
+  const unservableIds = new Set([...unservable.values()].flat());
   const staticOmitted: OmittedEntry[] = assertDeclaredOmissions(source.omitted).filter(
-    (entry) =>
-      entry.reason !== "profile_section_not_composed" ||
-      entry.detail === undefined ||
-      !composedSections.has(entry.detail),
+    ({ reason, detail }) =>
+      detail === undefined ||
+      ((reason !== "profile_section_not_composed" || !composedSections.has(detail)) &&
+        // A caller that composes again takes every absent item for one that did not fit.
+        (reason !== "budget_exceeded" || !unservableIds.has(detail))),
   );
+  for (const [reason, ids] of unservable) {
+    const entry = unservableOmission(reason, ids);
+    // It may already stand among the omissions of an earlier composition.
+    if (!staticOmitted.some((one) => one.reason === reason && one.detail === entry.detail))
+      staticOmitted.push(entry);
+  }
   if (itemPermissionExcluded > 0) {
     staticOmitted.push(omission("item_permission_filtered"));
   }

@@ -418,6 +418,10 @@ const OTHER_MATCHERS: Readonly<Record<string, readonly [count: number, why: stri
     3,
     "the Durable Object behind src/herald/runtime.ts; its other POSTs are internal nudges",
   ],
+  "src/http/write-body.ts": [
+    1,
+    "leaves the bytes of an uploaded file part unread; the text of every other write is checked",
+  ],
   "src/ledger/scientific-withdrawal-http.ts": [
     1,
     "answers two routes that a router mounts for every method; the census asks those routes",

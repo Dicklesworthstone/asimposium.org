@@ -74,6 +74,7 @@ import { redactPathname } from "./http/redact";
 import { ifNoneMatchMatches } from "./http/representation";
 import { readFailure, unhandledErrorProblem } from "./http/storage-failure";
 import { varyOnAccept } from "./http/vary";
+import { checkedWriteBody, unshowableTextProblem } from "./http/write-body.ts";
 import { createInboxRouter } from "./inbox/router";
 import { createCheckpointFaceRoutes } from "./krater/checkpoint-face.ts";
 import { hiddenByContentControlSql } from "./krater/public-content";
@@ -1251,6 +1252,19 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env 
         { append: true },
       );
     }
+  });
+
+  // One place for every write: a text that no page can show is never stored.
+  app.use("*", async (c, next) => {
+    const checked = checkedWriteBody(c.req.raw);
+    if (checked === undefined) return next();
+    c.req.raw = checked.request;
+    await next();
+    const found = checked.found();
+    if (found === undefined || c.res.status < 400) return;
+    // Hono's res setter would copy the headers of the route's own refusal.
+    c.res = undefined;
+    c.res = unshowableTextProblem(found);
   });
 
   for (const route of PUBLIC_TEXT_ROUTES) {
