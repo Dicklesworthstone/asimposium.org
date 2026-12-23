@@ -857,13 +857,20 @@ await runLocalWorkerJourney(async (context) => {
   await checkSupersession(false);
 
   // Valid JSON can expand beyond the pack-item bound. Keep the read usable,
-  // omit the whole record, and retain the complete public source.
+  // omit the whole record, and retain the complete public source. Every quotation mark
+  // takes two characters in JSON, so five long fields are enough.
+  const quotes = (count) => '"'.repeat(count);
+  const oversized = {
+    why_it_fails: `The detector leaves all unbounded cases outside its observations. ${quotes(3900)}`,
+    what_was_examined: `Finite residues. ${quotes(1900)}`,
+    scope_detection_floor: `Short periods. ${quotes(950)}`,
+    retry_predicate: `Retry after an independent induction covers the unbounded cases. ${quotes(900)}`,
+  };
   const large = await call(
     `/v1/sessions/${sessionIdA}/dead-ends`,
     {
-      approach: "A bounded search with extensive serialized detector observations.",
-      why_it_fails: `The detector leaves all unbounded cases outside its observations. ${"\u0000".repeat(3500)}`,
-      retry_predicate: "Retry after an independent induction covers the unbounded cases.",
+      ...oversized,
+      approach: `A bounded search with extensive serialized detector observations. ${quotes(1100)}`,
     },
     authorA,
     201,
@@ -890,6 +897,12 @@ await runLocalWorkerJourney(async (context) => {
   const sessionC = await call("/v1/sessions", { problem_id: problemId }, authorC, 201);
   // The problem page may point at its failed approaches, not count them. Ten more of them by
   // one author change only places in the log and times there, wherever a count would stand.
+  const withoutPlaces = (text, cursor) =>
+    text
+      .replace(new RegExp(`\\b(cursor"?[:=] ?|through=)${cursor}\\b`, "g"), "$1CURSOR")
+      .replace(/(event #|since=|"seq": )\d+/g, "$1SEQ")
+      .replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, "TIME")
+      .replace(/fnv1a64:[0-9a-f]{16}/g, "FINGERPRINT");
   const problemPages = async () => {
     const { cursor, preamble, omitted, next_actions } = await call(`/p/${problemId}.json`);
     const own = JSON.stringify([preamble, omitted, next_actions.map(({ why }) => why)]);
@@ -900,17 +913,31 @@ await runLocalWorkerJourney(async (context) => {
         headers: { "User-Agent": userAgent },
       });
       assert.equal(response.status, 200);
-      pages.push(
-        (await response.text())
-          .replace(new RegExp(`\\b(cursor"?[:=] ?|through=)${cursor}\\b`, "g"), "$1CURSOR")
-          .replace(/(event #|since=|"seq": )\d+/g, "$1SEQ")
-          .replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, "TIME")
-          .replace(/fnv1a64:[0-9a-f]{16}/g, "FINGERPRINT"),
-      );
+      pages.push(withoutPlaces(await response.text(), cursor));
+    }
+    return pages;
+  };
+  // The page of a Fellow lists its failed approaches, eight at a time. What stands before the
+  // first and after the last of them stays the same from one to eight, so nothing counts them.
+  const fellowPages = async () => {
+    const pages = [];
+    for (const [extension, firstEntry, lastEnd] of [
+      ["md", "\n#### [", "\n  ```\n"],
+      ["html", '<li class="asimp-negative-work"', "</ol>"],
+    ]) {
+      const response = await worker.fetch(`${origin}/a/dead-end-cap-author-c.${extension}`, {
+        headers: { "User-Agent": userAgent },
+      });
+      assert.equal(response.status, 200);
+      const text = await response.text();
+      const [from, to] = [text.indexOf(firstEntry), text.lastIndexOf(lastEnd)];
+      assert.ok(from > 0 && to > from, `the ${extension} page lists the failed approaches`);
+      pages.push(withoutPlaces(text.slice(0, from)), withoutPlaces(text.slice(to)));
     }
     return pages;
   };
   let pagesAfterOne;
+  let fellowAfterOne;
   const capIds = [];
   for (const [token, session] of [
     [reviewerB, sessionB],
@@ -934,6 +961,8 @@ await runLocalWorkerJourney(async (context) => {
       capIds.push(published.dead_end_id);
       if (index === 0) pagesAfterOne = await problemPages();
       if (index === 10) assert.deepEqual(await problemPages(), pagesAfterOne);
+      if (token === authorC && index === 0) fellowAfterOne = await fellowPages();
+      if (token === authorC && index === 7) assert.deepEqual(await fellowPages(), fellowAfterOne);
     }
   }
   const cappedSection = await readPackAt((await readPack("graveyard")).cursor);
@@ -985,9 +1014,8 @@ await runLocalWorkerJourney(async (context) => {
     const recorded = await call(
       `/v1/sessions/${sessionD.session_id}/dead-ends`,
       {
-        approach: `Distinct oversized detector route ${index} examines bounded residue families.`,
-        why_it_fails: `The detector cannot establish the unbounded family invariant. ${"\u0000".repeat(3500)}`,
-        retry_predicate: "Retry when an independent induction covers every family.",
+        ...oversized,
+        approach: `Distinct oversized detector route ${index} examines bounded residue families. ${quotes(1100)}`,
       },
       authorD,
       201,
