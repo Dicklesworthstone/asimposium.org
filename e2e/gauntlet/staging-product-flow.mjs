@@ -1208,6 +1208,23 @@ export async function inspectClaimOpportunity(origin, problem, allowLoopback = f
   }
 }
 
+// Which protocol text the target served during this run, or null when it could
+// not be read. A record without it cannot be compared with another run.
+async function readProtocolDigest(origin) {
+  try {
+    const response = await fetch(`${origin}/protocol.md`, {
+      headers: { accept: "text/markdown", "user-agent": USER_AGENT },
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) return null;
+    const body = Buffer.from(await response.arrayBuffer());
+    return createHash("sha256").update(body).digest("hex");
+  } catch {
+    return null;
+  }
+}
+
 // Invitations are already fixed to a single problem. Both a first claim and
 // a replacement consume the one available move there. An earlier unmetered
 // harness can consume it too. No credit for hypothetical future withdrawals.
@@ -1247,6 +1264,9 @@ export function assessClaimOpportunities(entries, observations) {
 /**
  * Execute a full staging Cold-Agent Gauntlet cohort (default 10 attempts across >= 3 harnesses).
  * Every attempt verdict comes strictly from `gauntletVerdict` over proxy + anonymous public facts.
+ *
+ * A rehearsal can pass its own `harnessAgent` together with its own `startupProblem`. It then goes
+ * through every check of a live cohort and starts no model.
  */
 export async function runStagingCohort({
   targetOrigin,
@@ -1257,8 +1277,10 @@ export async function runStagingCohort({
   prepareEnrollmentApproval,
   runner,
   harnessAgent = runHarnessAgent,
+  startupProblem = harnessStartupProblem,
   emit = () => {},
 }) {
+  const startedAt = performance.now();
   const originCheck = validateStagingAgentOrigin(targetOrigin, { allowLoopback });
   if (!originCheck.ok) {
     return {
@@ -1273,10 +1295,14 @@ export async function runStagingCohort({
   const upstreamOrigin = originCheck.origin;
   const results = [];
   const attempts = [];
-  const launchesRealHarnesses = harnessAgent === runHarnessAgent && typeof runner !== "function";
+  const checksLiveCohort =
+    typeof runner !== "function" &&
+    (harnessAgent === runHarnessAgent || startupProblem !== harnessStartupProblem);
   const harnesses = new Set(entries.map((entry) => entry.harness));
+  const opportunities = new Map();
+  let protocolDigest = null;
 
-  if (launchesRealHarnesses) {
+  if (checksLiveCohort) {
     const issues = [];
     const supportedHarnesses = new Set(HARNESS_ADAPTERS.map((adapter) => adapter.harness));
     if (entries.length !== GAUNTLET_REQUIRED_ATTEMPTS) issues.push("attempt_count");
@@ -1313,9 +1339,9 @@ export async function runStagingCohort({
   }
 
   const approve = prepareEnrollmentApproval ? await prepareEnrollmentApproval() : approveEnrollment;
-  if (launchesRealHarnesses) {
+  if (checksLiveCohort) {
     const prerequisites = [...harnesses].flatMap((harness) => {
-      const reason = harnessStartupProblem(harness);
+      const reason = startupProblem(harness);
       return reason === null ? [] : [{ harness, reason }];
     });
     if (prerequisites.length > 0) {
@@ -1323,21 +1349,22 @@ export async function runStagingCohort({
       emit({ status: "blocked", code, prerequisites });
       return { ok: false, exitCode: 78, code, results, scorecard: null, attempts };
     }
-    const observations = new Map();
     for (const { problemId } of entries) {
-      if (!observations.has(problemId))
-        observations.set(
+      if (!opportunities.has(problemId))
+        opportunities.set(
           problemId,
           await inspectClaimOpportunity(upstreamOrigin, problemId, allowLoopback),
         );
     }
-    const preflight = assessClaimOpportunities(entries, observations);
+    protocolDigest = await readProtocolDigest(upstreamOrigin);
+    const preflight = assessClaimOpportunities(entries, opportunities);
     const code = "GAUNTLET_STAGING_CLAIM_OPPORTUNITIES";
-    emit({ code, ...preflight });
+    emit({ code, protocol_digest: protocolDigest, ...preflight });
     if (preflight.status === "blocked")
       return { ok: false, exitCode: 78, code, results, scorecard: null, attempts };
   }
   for (const entry of entries) {
+    const attemptStartedAt = performance.now();
     const proxy = await startStagingRecordingProxy({
       upstreamOrigin,
       enrollmentId: entry.enrollmentId,
@@ -1474,6 +1501,8 @@ export async function runStagingCohort({
       attempt_index: entry.attemptIndex,
       harness: entry.harness,
       problem_id: entry.problemId,
+      opportunity: opportunities.get(entry.problemId)?.state ?? null,
+      duration_ms: Math.round(performance.now() - attemptStartedAt),
       completed,
       offered_move_followed: offeredMoveFollowed,
       tokens_used: tokensUsed,
@@ -1505,6 +1534,8 @@ export async function runStagingCohort({
     completed: scorecard.completed,
     harnesses: scorecard.harnesses,
     median_tokens: scorecard.medianTokens,
+    protocol_digest: protocolDigest,
+    duration_ms: Math.round(performance.now() - startedAt),
     passed: scorecard.passed,
   };
   emit(summary);

@@ -4,6 +4,7 @@ import {
   HypothesisResponseSchema,
   PromoteResponseSchema,
 } from "../../packages/contracts/src/sessions.ts";
+import { supportsFirstPromotionAccounting } from "./harness-agent.mjs";
 import {
   approvePending,
   enrollSetupFellow,
@@ -20,13 +21,11 @@ import {
   runStagingCohort,
 } from "./staging-product-flow.mjs";
 
-async function seedWithdrawnClaim(target, problemId, index) {
-  const { token } = await enrollSetupFellow(
-    target,
-    `${SPONSOR}_withdrawn${index}`,
-    `gauntlet-withdrawn-${index}`,
-    ["promote"],
-  );
+// Another sponsor's Fellow publishes a claim and leaves it open.
+async function publishSetupClaim(target, problemId, label) {
+  const { token } = await enrollSetupFellow(target, `${SPONSOR}_${label}`, `gauntlet-${label}`, [
+    "promote",
+  ]);
   const session = await fellowPost(
     target,
     "/v1/sessions",
@@ -58,7 +57,11 @@ async function seedWithdrawnClaim(target, problemId, index) {
     token,
   );
   assert.equal(promoted.status, 201, `replacement setup publish ${promoted.body.code ?? ""}`);
-  const { claim_id } = PromoteResponseSchema.parse(promoted.body);
+  return { ...PromoteResponseSchema.parse(promoted.body), path, token };
+}
+
+async function seedWithdrawnClaim(target, problemId, index) {
+  const { claim_id, path, token } = await publishSetupClaim(target, problemId, `withdrawn${index}`);
   const withdrawal = await fellowPost(
     target,
     `${path}/retract`,
@@ -70,6 +73,158 @@ async function seedWithdrawnClaim(target, problemId, index) {
   );
   assert.equal(withdrawal.status, 201, `replacement setup withdraw ${withdrawal.body.code ?? ""}`);
   return claim_id;
+}
+
+// Ten invitations through every check of a live cohort. Only the agent and its
+// token counter are replaced, so nothing here is evidence about a model.
+async function rehearseCohort() {
+  const target = await startLocalTarget({ injectPromoteRefusal: false });
+  try {
+    const REPLACED = 1; // Its board has one withdrawn claim.
+    const LOST = 5; // Its opportunity is taken after the preflight.
+    const DECLINED = 8; // It ignores the offered move.
+    const problems = [];
+    for (let index = 0; index < 10; index++) problems.push(await setUpProblem(target, index));
+    await seedWithdrawnClaim(target, problems[REPLACED], REPLACED);
+    const lines = [];
+    for (const [index, problemId] of problems.entries()) {
+      const sponsorId = `${SPONSOR}_cohort${index}`;
+      const minted = await mintEnrollment(target, ["promote", "review"], problemId, sponsorId);
+      lines.push(
+        JSON.stringify({
+          join_url: minted.join_url,
+          problem_id: problemId,
+          sponsor_id: sponsorId,
+          statement_version: 1,
+          harness: index < 4 ? "claude-code" : index < 8 ? "codex" : "gemini",
+        }),
+      );
+    }
+    const entries = parseJoinUrlsFile(lines.join("\n"));
+    assert.equal(new Set(entries.map((entry) => entry.enrollmentId)).size, 10);
+
+    const approvals = [];
+    const calls = [];
+    const ended = new Set();
+    const run = async (cohort) => {
+      const records = [];
+      const outcome = await runStagingCohort({
+        targetOrigin: target.origin,
+        allowLoopback: true,
+        entries: cohort,
+        startupProblem: () => null,
+        approveEnrollment: ({ enrollmentId, sponsorId, attemptIndex }) => {
+          approvals.push(attemptIndex);
+          return approvePending(target, enrollmentId, 30_000, sponsorId, () =>
+            ended.has(attemptIndex),
+          );
+        },
+        harnessAgent: async (harness, joinUrl, { firstPromotionAt }) => {
+          const enrollmentId = new URL(joinUrl).pathname.split("/").pop();
+          const index = entries.findIndex((entry) => entry.enrollmentId === enrollmentId);
+          calls.push(index);
+          try {
+            if (index === LOST) await publishSetupClaim(target, problems[index], "faster");
+            await runReferenceAgent(joinUrl, {
+              mode: index === DECLINED ? "complete" : "complete-typed",
+              name: `staging-cohort-${index}`,
+            });
+            const measured = supportsFirstPromotionAccounting(harness) && firstPromotionAt();
+            return { tokens: null, firstPromotionTokenUsage: measured ? { totalTokens: 1 } : null };
+          } finally {
+            ended.add(index);
+          }
+        },
+        emit: (record) => records.push(record),
+      });
+      return { outcome, records, preflight: records[0] };
+    };
+
+    // Neither a shared board nor one stale statement may use up an invitation.
+    // The second has eight usable metered attempts and is still not startable.
+    for (const [mode, cohort, possible, reasons] of [
+      [
+        "cohort-shared-board",
+        entries.map((entry) => ({ ...entry, problemId: problems[0] })),
+        1,
+        { first: 1, shared_opportunity: 9 },
+      ],
+      [
+        "cohort-stale-statement",
+        entries.map((entry, index) => (index === 9 ? { ...entry, statementVersion: 2 } : entry)),
+        8,
+        { first: 8, replacement: 1, stale_statement: 1 },
+      ],
+    ]) {
+      const { outcome, records, preflight } = await run(cohort);
+      assert.equal(records.length, 1, mode);
+      assert.equal(preflight.status, "blocked", mode);
+      assert.equal(preflight.potentially_scorable, possible, mode);
+      assert.deepEqual(preflight.reasons, reasons, mode);
+      assert.equal(outcome.code, "GAUNTLET_STAGING_CLAIM_OPPORTUNITIES", mode);
+      assert.equal(outcome.exitCode, 78, mode);
+      assert.deepEqual([outcome.attempts, approvals, calls], [[], [], []], mode);
+      console.log(JSON.stringify({ mode, ...preflight, exit: outcome.exitCode, checks: "pass" }));
+    }
+
+    // The same ten invitations, each on its own board.
+    const { outcome, records, preflight } = await run(entries);
+    assert.equal(preflight.status, "conditional");
+    assert.equal(preflight.potentially_scorable, 8);
+    assert.deepEqual(preflight.reasons, { first: 9, replacement: 1 });
+    const reader = await enrollSetupFellow(target, `${SPONSOR}_reader`, "gauntlet-reader", [
+      "review",
+    ]);
+    const hello = await fetch(`${target.origin}/v1/hello`, {
+      headers: { "user-agent": USER_AGENT, authorization: `Bearer ${reader.token}` },
+    });
+    assert.equal(preflight.protocol_digest, (await hello.json()).protocol_digest);
+
+    // Every invitation is used once, in order. A failed attempt stays failed.
+    const order = entries.map((entry) => entry.attemptIndex);
+    assert.deepEqual([calls, approvals], [order, order]);
+    assert.deepEqual(
+      outcome.attempts.map((attempt) => attempt.attempt_index),
+      order,
+    );
+    for (const [index, attempt] of outcome.attempts.entries()) {
+      const label = `cohort attempt ${index}: ${JSON.stringify(attempt)}`;
+      assert.equal(attempt.opportunity, index === REPLACED ? "replacement" : "first", label);
+      assert.ok(attempt.duration_ms > 0, label);
+      assert.equal(attempt.reached.includes("promoted_public"), index !== LOST, label);
+      assert.equal(
+        attempt.offered_move_followed,
+        index === LOST ? null : index !== DECLINED,
+        label,
+      );
+      assert.equal(attempt.completed, index < 8 && index !== LOST, label);
+    }
+    // Eight were possible, seven happened, and the two unmetered attempts do
+    // not make up for the lost one.
+    const scorecard = records.at(-1);
+    assert.equal(scorecard.completed, 7);
+    assert.equal(scorecard.code, "GAUNTLET_STAGING_FAILED");
+    assert.equal(scorecard.protocol_digest, preflight.protocol_digest);
+    assert.ok(scorecard.duration_ms > 0);
+    assert.equal(outcome.exitCode, 1);
+    const written = JSON.stringify(records);
+    for (const { secret, sponsorId, enrollmentId } of entries) {
+      for (const hidden of [secret, sponsorId, enrollmentId]) assert.ok(!written.includes(hidden));
+    }
+    console.log(
+      JSON.stringify({
+        mode: "cohort-ten-invitations",
+        ...preflight,
+        completed: scorecard.completed,
+        exit: outcome.exitCode,
+        duration_ms: scorecard.duration_ms,
+        checks: "pass",
+        model_tokens: "test-counter",
+      }),
+    );
+  } finally {
+    await target.close();
+  }
 }
 
 const target = await startLocalTarget({ injectPromoteRefusal: false });
@@ -299,3 +454,5 @@ try {
 } finally {
   await target.close();
 }
+
+await rehearseCohort();

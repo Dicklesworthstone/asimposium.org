@@ -129,12 +129,14 @@ export function fetchAnonymousPublicClaims(
   claimReferences?: readonly (string | PromotionReceipt)[],
   outerSignal?: AbortSignal,
 ): Promise<
-  Array<PromotionReceipt & {
-    readonly author_fellow_id: string;
-    readonly session_id: string;
-    readonly has_falsifier: boolean;
-    readonly conjecture_class: boolean;
-  }>
+  Array<
+    PromotionReceipt & {
+      readonly author_fellow_id: string;
+      readonly session_id: string;
+      readonly has_falsifier: boolean;
+      readonly conjecture_class: boolean;
+    }
+  >
 >;
 
 export function runStagingCohort(options: {
@@ -165,6 +167,8 @@ export function runStagingCohort(options: {
     readonly tokenUsage?: Readonly<Record<string, number | boolean | string>> | null;
     readonly firstPromotionTokenUsage?: { readonly totalTokens: number } | null;
   }>;
+  /** Why a harness cannot start here, or null. Supplied only by a rehearsal. */
+  readonly startupProblem?: (harness: string) => string | null;
   readonly emit?: (record: Record<string, unknown>) => void;
 }): Promise<{
   readonly ok: boolean;
@@ -176,7 +180,10 @@ export function runStagingCohort(options: {
 }>;
 
 export function planCohortRoster(
-  attempts: readonly { readonly attemptIndex: number; readonly eligibleProblems: readonly string[] }[],
+  attempts: readonly {
+    readonly attemptIndex: number;
+    readonly eligibleProblems: readonly string[];
+  }[],
   slotCapacities: Readonly<Record<string, number>>,
 ): {
   readonly assignments: readonly { readonly attemptIndex: number; readonly problemId: string }[];

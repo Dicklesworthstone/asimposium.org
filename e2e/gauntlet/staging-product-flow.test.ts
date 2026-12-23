@@ -18,6 +18,7 @@ import {
   fetchAnonymousPublicClaims,
   inspectClaimOpportunity,
   parseJoinUrlsFile,
+  planCohortRoster,
   runStagingCohort,
   startStagingRecordingProxy,
   validateStagingAgentOrigin,
@@ -1858,29 +1859,7 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
     }
   });
 
-  test("xxah: exhaustive 512-graph 3x3 static eligibility matching agrees with brute force, plus deterministic preflight retry", () => {
-    // Augmenting-path maximum bipartite matching for 3 attempts x 3 slots.
-    const maxMatching = (adj: readonly (readonly number[])[]): number => {
-      const matchSlot = [-1, -1, -1];
-      const augment = (attempt: number, visited: boolean[]): boolean => {
-        for (const slot of adj[attempt] ?? []) {
-          if (visited[slot]) continue;
-          visited[slot] = true;
-          const currentOwner = matchSlot[slot];
-          if (currentOwner === undefined || currentOwner === -1 || augment(currentOwner, visited)) {
-            matchSlot[slot] = attempt;
-            return true;
-          }
-        }
-        return false;
-      };
-      let matched = 0;
-      for (let attempt = 0; attempt < 3; attempt += 1) {
-        if (augment(attempt, [false, false, false])) matched += 1;
-      }
-      return matched;
-    };
-
+  test("xxah: the roster planner fills as many slots as an exhaustive search on all 512 3x3 graphs, plus deterministic preflight retry", () => {
     // Independent exhaustive brute-force assignment over all 4^3 = 64 partial injections.
     const bruteForceMax = (adj: readonly (readonly number[])[]): number => {
       let best = 0;
@@ -1899,6 +1878,15 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
     };
 
     // Check every single one of the 2^(3*3) = 512 static eligibility graphs.
+    const boards = ["P-A", "P-B", "P-C"] as const;
+    const plan = (adj: readonly (readonly number[])[]) =>
+      planCohortRoster(
+        adj.map((slots, attemptIndex) => ({
+          attemptIndex,
+          eligibleProblems: slots.map((slot) => boards[slot] ?? "P-UNKNOWN"),
+        })),
+        { "P-A": 1, "P-B": 1, "P-C": 1 },
+      );
     let graphsChecked = 0;
     for (let mask = 0; mask < 512; mask += 1) {
       const adj: number[][] = [[], [], []];
@@ -1909,14 +1897,23 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
           }
         }
       }
-      expect(maxMatching(adj)).toBe(bruteForceMax(adj));
+      const { assignments, unmatched } = plan(adj);
+      expect(assignments.length, `graph ${mask}`).toBe(bruteForceMax(adj));
+      // Each attempt appears once, on a board it may use, and no board twice.
+      expect(new Set(assignments.map((entry) => entry.problemId)).size).toBe(assignments.length);
+      for (const { attemptIndex, problemId } of assignments) {
+        expect(adj[attemptIndex]?.map((slot) => boards[slot])).toContain(problemId as "P-A");
+      }
+      expect(
+        [...assignments.map((entry) => entry.attemptIndex), ...unmatched].sort((a, b) => a - b),
+      ).toEqual([0, 1, 2]);
       graphsChecked += 1;
     }
     expect(graphsChecked).toBe(512);
 
     // Explicit witness: flexible attempt 0 eligible for {A=0, B=1} must take B so
     // A-only attempt 1 can use A (matching size 2, whereas naive greedy-on-A gets 1).
-    expect(maxMatching([[0, 1], [0], []])).toBe(2);
+    expect(plan([[0, 1], [0], []]).assignments).toHaveLength(2);
 
     // Deterministic preflight retry over the same frozen 4/4/2 assignment spends 0
     // model calls and produces exact [1, 8, 7] maxima for shared, independent, and
@@ -1946,6 +1943,107 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
     expect(assessClaimOpportunities(entries, cuts)).toEqual(
       assessClaimOpportunities(entries, cuts),
     );
+  });
+
+  test("xxah: a stale statement blocks a cohort whose counts would be enough", () => {
+    const entries = parseJoinUrlsFile(
+      Array.from({ length: 10 }, (_, index) =>
+        JSON.stringify({
+          join_url: `https://gauntlet-staging.invalid/join/ASIMP-EN-stale${index}#v1.private-fixture`,
+          sponsor_id: SPONSOR_ID,
+          problem_id: `P-STALE-${index}`,
+          statement_version: 1,
+          harness: index < 4 ? "claude-code" : index < 8 ? "codex" : "gemini",
+        }),
+      ).join("\n"),
+    );
+    const cuts = new Map<string, Awaited<ReturnType<typeof inspectClaimOpportunity>>>(
+      entries.map(({ problemId }) => [problemId, { state: "first" as const, version: 1 }]),
+    );
+    expect(assessClaimOpportunities(entries, cuts)).toMatchObject({
+      status: "conditional",
+      potentially_scorable: 8,
+    });
+    // The last attempt is not metered, so the eight that count are untouched.
+    cuts.set("P-STALE-9", { state: "first", version: 2 });
+    expect(assessClaimOpportunities(entries, cuts)).toMatchObject({
+      status: "blocked",
+      potentially_scorable: 8,
+      reasons: { first: 9, stale_statement: 1 },
+    });
+  });
+
+  test("xxah: a live cohort without a claim opportunity stops before any approval or agent", async () => {
+    // The target answers 404 for every problem, so no opportunity is proven.
+    const server = createServer((_req, res) => {
+      res.writeHead(404);
+      res.end();
+    });
+    const listening = once(server, "listening");
+    server.listen(0, "127.0.0.1");
+    await listening;
+    const targetOrigin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+    try {
+      const entries = parseJoinUrlsFile(
+        Array.from({ length: 10 }, (_, index) =>
+          JSON.stringify({
+            join_url: `${targetOrigin}/join/ASIMP-EN-stop${index}#v1.private-fixture`,
+            sponsor_id: SPONSOR_ID,
+            problem_id: `P-STOP-${index}`,
+            harness: index < 4 ? "claude-code" : index < 8 ? "codex" : "gemini",
+          }),
+        ).join("\n"),
+      );
+      const started: string[] = [];
+      const records: Record<string, unknown>[] = [];
+      const outcome = await runStagingCohort({
+        targetOrigin,
+        allowLoopback: true,
+        entries,
+        startupProblem: () => null,
+        approveEnrollment: async () => {
+          started.push("approval");
+        },
+        harnessAgent: async () => {
+          started.push("agent");
+          return { tokens: null };
+        },
+        emit: (record) => records.push(record),
+      });
+      expect(started).toEqual([]);
+      expect(outcome).toEqual({
+        ok: false,
+        exitCode: 78,
+        code: "GAUNTLET_STAGING_CLAIM_OPPORTUNITIES",
+        results: [],
+        scorecard: null,
+        attempts: [],
+      });
+      expect(records).toEqual([
+        expect.objectContaining({
+          code: "GAUNTLET_STAGING_CLAIM_OPPORTUNITIES",
+          status: "blocked",
+          potentially_scorable: 0,
+          protocol_digest: null,
+          reasons: { unknown: 10 },
+        }),
+      ]);
+      // The startup check of the rehearsal is a real gate too.
+      const unavailable = await runStagingCohort({
+        targetOrigin,
+        allowLoopback: true,
+        entries,
+        startupProblem: (harness) => (harness === "codex" ? "binary-unavailable" : null),
+        harnessAgent: async () => {
+          started.push("agent");
+          return { tokens: null };
+        },
+      });
+      expect(unavailable.code).toBe("GAUNTLET_STAGING_HARNESS_UNAVAILABLE");
+      expect(started).toEqual([]);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 
   test("c18i: unperturbed happy path vs injected-422 corrective path preserves close traffic and never subtracts overhead", async () => {
