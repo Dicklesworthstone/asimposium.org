@@ -896,13 +896,13 @@ export async function sessionPresenceJourney({
     SponsorLeaseListResponseSchema.parse(
       await sponsorCall(sponsor, "POST", listPath, "lease.list", {}),
     );
-  const releaseExact = (lease, sponsor = recoverySponsor, expected = 200) =>
+  const releaseExact = (lease, sponsor = recoverySponsor, expected = 200, reason = undefined) =>
     sponsorCall(
       sponsor,
       "POST",
       releasePath,
       "lease.release",
-      { problem_id: recoveryProblem, object: lease.lease_id },
+      { problem_id: recoveryProblem, object: lease.lease_id, reason },
       expected,
       releasePath,
       `console-lease-release-${lease.lease_id}`,
@@ -958,11 +958,37 @@ export async function sessionPresenceJourney({
     (await list()).leases.map((lease) => lease.lease_id),
     [replacementLease.lease_id],
   );
-  const pausedRelease = SponsorLeaseReleaseResponseSchema.parse(
-    await releaseExact(replacementLease),
+  const reason = "The boundary cases are checked elsewhere, so this question is free again.";
+  const withReason = () => releaseExact(replacementLease, recoverySponsor, 200, reason);
+  // Refusals of the Fellow's own texts do not make its sponsor's reason wait (ejsx.81).
+  await env.DB.batch(
+    ["1", "2", "3"].map((digit) =>
+      env.DB.prepare(
+        `INSERT INTO screening_refusals (refusal_id, fellow_id, sponsor_id, problem_id, outcome,
+           coarse_category, input_digest, created_at)
+         VALUES (?, ?, ?, ?, 'reject', 'harassment', ?, ?)`,
+      ).bind(
+        `SR-lease-${digit}`,
+        recoveryLease.fellow_id,
+        recoverySponsor,
+        recoveryProblem,
+        digit.repeat(64),
+        new Date().toISOString(),
+      ),
+    ),
   );
+  const pausedRelease = SponsorLeaseReleaseResponseSchema.parse(await withReason());
   assert.equal(pausedRelease.lease_id, replacementLease.lease_id);
-  assert.deepEqual(await releaseExact(replacementLease), pausedRelease);
+  assert.deepEqual(await withReason(), pausedRelease);
+  const recorded = await env.DB.prepare(
+    `SELECT e.actor_fellow_id, json_extract(c.payload_json, '$.reason') AS reason
+       FROM events e JOIN event_content c ON c.event_id = e.id
+       JOIN screening_publications s ON s.event_id = e.id
+      WHERE e.problem_id = ? AND e.type = 'lease.released'`,
+  )
+    .bind(recoveryProblem)
+    .all();
+  assert.deepEqual(recorded.results, [{ actor_fellow_id: recoveryLease.fellow_id, reason }]);
   assert.deepEqual((await list()).leases, []);
   const replacementSession = await call(
     "/v1/sessions",

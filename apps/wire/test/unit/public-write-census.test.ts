@@ -40,6 +40,7 @@ import {
 } from "@asimposium/contracts";
 import { PROBLEM_WRITE_KINDS, type ProblemWriteKind } from "@asimposium/contracts/closed-problems";
 import { Hono } from "hono";
+import ts from "typescript";
 import { type ZodType, z } from "zod";
 import { ArtifactPublicationRequestSchema } from "../../../../packages/contracts/src/artifact-publications.ts";
 import { ProtocolConflictRequestSchema } from "../../../../packages/contracts/src/directives.ts";
@@ -1613,6 +1614,177 @@ describe("P7 public-write census (kqz5)", async () => {
 
   test("every public write takes its commit-time checks from the one list (ejsx.81)", () => {
     expect(commitCheckProblems(shippedSources())).toEqual([]);
+  });
+
+  // The file is not enough: router-core.ts has many writers. So every single call
+  // that writes the ledger is asked, and every companion that a command carries.
+  const LEDGER_WRITES = new Set([
+    "writeClaim",
+    "writeClaimRevision",
+    "writeGapEvent",
+    "writeLedger",
+    "writeLedgerBatch",
+    "writeLedgerEvent",
+    "writeRelationDisputeEvent",
+    "writeRelationEvent",
+  ]);
+  const COMPANION = "atomicLedgerReplayCompanion";
+  /** Calls that take no list: `file | event type, or the function`, how many, and why. */
+  const WITHOUT_LIST: Readonly<Record<string, readonly [count: number, why: string]>> = {
+    "src/commentary/service.ts | commentary.tombstoned": [1, "takes a text away"],
+    "src/krater/artifact-publication-store.ts | artifact.publication-requested": [
+      1,
+      "publishes a file, with the record of the file's own check",
+    ],
+    "src/krater/worker.ts | writeClaim": [
+      2,
+      "the local S-2 spike; the deployed Worker does not import this file",
+    ],
+    "src/problems/dormancy.ts | problem.dormant": [1, "the site's own words"],
+    "src/sessions/router-core.ts | claim.reanchored": [1, "an id and two version numbers"],
+    "src/sessions/router-core.ts | question.answered": [1, "names the object that answers"],
+    "src/sessions/router-core.ts | writeLedgerEvent": [
+      1,
+      "a command of screenedSimpleCommand, whose companions are asked themselves",
+    ],
+    "src/sessions/router-core.ts | writeLedgerBatch": [
+      2,
+      "members are commands of screenedSimpleCommand, whose companions are asked themselves",
+    ],
+  };
+  /** Statements that write events beside those functions, or inside them. */
+  const EVENT_INSERTS: Readonly<Record<string, number>> = {
+    "src/krater/krater.ts": 6,
+    "src/krater/restore.ts": 1,
+    "src/krater/worker.ts": 2,
+  };
+
+  function ledgerWritesWithoutList(rel: string, text: string): string[] {
+    const calleeOf = (node: ts.CallExpression) =>
+      ts.isIdentifier(node.expression)
+        ? node.expression.text
+        : ts.isPropertyAccessExpression(node.expression)
+          ? node.expression.name.text
+          : "";
+    if (![...LEDGER_WRITES, COMPANION].some((name) => text.includes(`${name}(`))) return [];
+    const source = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true);
+    const without: string[] = [];
+    const visit = (node: ts.Node, inside: boolean): void => {
+      let within = inside;
+      if (ts.isCallExpression(node)) {
+        const callee = calleeOf(node);
+        const handsOn =
+          ts.isArrowFunction(node.parent) &&
+          ts.isPropertyAssignment(node.parent.parent) &&
+          node.parent.parent.name.getText() === "writeLedger";
+        if (LEDGER_WRITES.has(callee) && !handsOn) {
+          if (!takesList(node))
+            without.push(`${rel} | ${node.getText().match(EVENT_TYPE)?.[1] ?? callee}`);
+          within = true;
+        } else if (callee === COMPANION && !inside && !takesList(node))
+          without.push(`${rel} | ${COMPANION}`);
+      } else if (ts.isFunctionDeclaration(node) && node.name?.text === COMPANION) {
+        if (!takesList(node)) without.push(`${rel} | function ${COMPANION}`);
+      }
+      ts.forEachChild(node, (child) => visit(child, within));
+    };
+    const takesList = (part: ts.Node): boolean => {
+      let found = false;
+      const look = (node: ts.Node): void => {
+        if (found) return;
+        if (ts.isCallExpression(node)) {
+          const callee = calleeOf(node);
+          found =
+            /^(?:sponsorS|s)creeningPublicationStatements$/.test(callee) ||
+            (callee === COMPANION &&
+              node.arguments.some(
+                (argument) =>
+                  ts.isObjectLiteralExpression(argument) &&
+                  argument.properties.some((field) => field.name?.getText() === "screening"),
+              ));
+        }
+        if (!found) ts.forEachChild(node, look);
+      };
+      look(part);
+      return found;
+    };
+    visit(source, false);
+    return without;
+  }
+  const EVENT_TYPE = /\beventType:\s*"([^"]+)"/;
+
+  function ledgerWriteProblems(files: ReadonlyMap<string, string>): string[] {
+    const problems: string[] = [];
+    const found = new Map<string, number>();
+    for (const [rel, text] of files) {
+      const inserts = [...text.matchAll(/\bINTO\s+["`]?events\b/gi)].length;
+      if (inserts !== (EVENT_INSERTS[rel] ?? 0))
+        problems.push(`${rel}: ${inserts} statements write events`);
+      for (const call of ledgerWritesWithoutList(rel, text))
+        found.set(call, (found.get(call) ?? 0) + 1);
+    }
+    for (const call of new Set([...found.keys(), ...Object.keys(WITHOUT_LIST)])) {
+      const [count, known] = [found.get(call) ?? 0, WITHOUT_LIST[call]?.[0] ?? 0];
+      if (count !== known) problems.push(`${call}: ${count} without the list, known ${known}`);
+    }
+    return problems;
+  }
+
+  test("every single ledger write takes the list, or says why it needs none (ejsx.81)", () => {
+    expect(ledgerWriteProblems(shippedSources())).toEqual([]);
+  });
+
+  test("PLANTED: one more writer, or one that no longer takes the list, is found (ejsx.81)", () => {
+    const shipped = shippedSources();
+    const known = new Map<string, readonly string[]>();
+    /** What a change of one file adds to its calls without the list. */
+    const planted = (rel: string, change: (text: string) => string) => {
+      const before = shipped.get(rel) ?? "";
+      const after = change(before);
+      expect(after, rel).not.toBe(before);
+      const were = known.get(rel) ?? ledgerWritesWithoutList(rel, before);
+      known.set(rel, were);
+      const now = ledgerWritesWithoutList(rel, after);
+      for (const call of were) now.splice(now.indexOf(call), 1);
+      return now;
+    };
+    const writer = '\nawait writeLedgerEvent(db, { eventType: "problem.noted" }, plan, {}, {});';
+    for (const rel of [
+      "src/problems/access-actions.ts",
+      "src/problems/lifecycle-ledger.ts",
+      "src/problems/router.ts",
+      "src/sessions/router-core.ts",
+    ])
+      expect(planted(rel, (text) => text + writer)).toEqual([`${rel} | problem.noted`]);
+
+    // Each use of the list, one after the other.
+    const uses = [...shipped].flatMap(([rel, text]) =>
+      rel === "src/screening/ingress.ts"
+        ? []
+        : [...text.matchAll(/\b(?:sponsorS|s)creeningPublicationStatements\(/g)].map(
+            ({ index }) => [rel, index] as const,
+          ),
+    );
+    expect(uses.length).toBeGreaterThanOrEqual(10);
+    for (const [rel, index] of uses) {
+      const removed = planted(rel, (text) => `${text.slice(0, index)}no${text.slice(index)}`);
+      expect(removed, `${rel} at ${index}`).toHaveLength(1);
+    }
+    const core = "src/sessions/router-core.ts";
+    // A writer that no longer gives the shared companion what the screen said.
+    for (const [after, call] of [
+      ['eventType: "object.retracted"', "object.retracted"],
+      ["function screenedSimpleCommand(", COMPANION],
+    ] as const)
+      expect(
+        planted(core, (text) => {
+          const at = text.indexOf("          screening,\n", text.indexOf(after));
+          return text.slice(0, at) + text.slice(at).replace("          screening,\n", "");
+        }),
+      ).toEqual([`${core} | ${call}`]);
+    expect(
+      ledgerWriteProblems(new Map([["src/example.ts", "db.prepare(`INSERT INTO events (id)`)"]])),
+    ).toContain("src/example.ts: 1 statements write events");
   });
 
   test("PLANTED: a writer beside the one list of commit-time checks is found (ejsx.81)", () => {

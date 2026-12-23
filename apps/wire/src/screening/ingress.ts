@@ -171,7 +171,9 @@ export async function releasedPublicationProvenance(
 }
 
 /** Who signs the event: a Fellow in its session, or a sponsor. */
-type EventSigner = { readonly sessionId: string } | { readonly sponsorId: string };
+type EventSigner =
+  | { readonly fellowId: string; readonly sessionId: string }
+  | { readonly sponsorId: string };
 
 /**
  * In the same D1 batch as the event and replay election. An event written
@@ -192,7 +194,7 @@ function screeningProvenanceStatement(
     "sessionId" in signer
       ? ([
           "actor_fellow_id = ? AND actor_session_id = ?",
-          [screened.fellowId, signer.sessionId],
+          [signer.fellowId, signer.sessionId],
         ] as const)
       : (["actor_fellow_id IS NULL AND actor_sponsor_id = ?", [signer.sponsorId]] as const);
   return db
@@ -349,8 +351,10 @@ export function screeningPublicationStatements(
   eventId: string,
   sessionId: string,
   requestDigest: string,
+  /** The Fellow whose event it is, when the screened words are its sponsor's. */
+  fellowId: string = screened.fellowId,
 ) {
-  return publicationStatements(db, screened, eventId, { sessionId }, requestDigest);
+  return publicationStatements(db, screened, eventId, { fellowId, sessionId }, requestDigest);
 }
 
 /** For an event that a sponsor signs. The text can still be a Fellow's, as in a

@@ -304,6 +304,7 @@ interface ProblemRow {
 const SPONSOR_CONTEXT_ACTOR_PREFIX = "sponsor:";
 const SPONSOR_SCOPED_CANDIDATE_KINDS = new Set([
   "commentary",
+  "lease-release",
   "problem-lifecycle",
   "problem-proposal",
   "problem-statement-revision",
@@ -321,10 +322,12 @@ function actorScopePredicate(sponsorId: string | null): {
   readonly actorBinding: string;
 } {
   if (sponsorId !== null) {
+    // A sponsor's release of a lease names the Fellow whose lease it was. The words are the sponsor's.
+    const bySponsor =
+      "(e.actor_fellow_id IS NULL OR (e.type = 'lease.released' AND e.writer_credential_id = 'sponsor')) AND e.actor_sponsor_id = ?";
     return {
-      headWhere: "e.actor_fellow_id IS NULL AND e.actor_sponsor_id = ?",
-      historyWhere:
-        "e.actor_fellow_id IS NULL AND e.actor_sponsor_id = ? AND (e.object_kind <> 'commentary' OR (e.type IN ('commentary.posted', 'commentary.superseded') AND EXISTS (SELECT 1 FROM problem_commentaries pc WHERE pc.event_id = e.id AND pc.problem_id = e.problem_id AND pc.tombstoned = 0)))",
+      headWhere: bySponsor,
+      historyWhere: `${bySponsor} AND (e.object_kind <> 'commentary' OR (e.type IN ('commentary.posted', 'commentary.superseded') AND EXISTS (SELECT 1 FROM problem_commentaries pc WHERE pc.event_id = e.id AND pc.problem_id = e.problem_id AND pc.tombstoned = 0)))`,
       actorBinding: sponsorId,
     };
   }

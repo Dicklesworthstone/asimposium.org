@@ -299,6 +299,7 @@ import {
 import { synthesisMaterialEventSql } from "../ledger/synthesis-events.ts";
 import { isStatementReviewMove } from "../mega-commands/move-permissions.ts";
 import type { MegaCommandsMoveProvider } from "../mega-commands/provider";
+import { sponsorCaseActorId } from "../moderation/store.ts";
 import {
   buildOpsTelemetryRecord,
   prepareRedactedSinkEvent,
@@ -21384,7 +21385,9 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         },
         {
           problemId: lease.problem_id,
-          fellowId: lease.fellow_id,
+          // The sponsor wrote this reason: it neither counts against the Fellow
+          // nor waits because the Fellow's own writes wait.
+          fellowId: sponsorCaseActorId(verified.sponsorId),
           kind: "lease-release",
           statement: JSON.stringify(candidate),
           falsifier: null,
@@ -21479,6 +21482,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                     settlement.eventId,
                     lease.session_id,
                     digest,
+                    lease.fellow_id,
                   )
                 : []),
               ...(reservation

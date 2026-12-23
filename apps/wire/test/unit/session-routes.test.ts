@@ -115,7 +115,11 @@ import { readScientificDispositions } from "../../src/ledger/scientific-disposit
 import { createLedgerFaceRoutes } from "../../src/ledger-face.ts";
 import { createMegaCommandsRouter } from "../../src/mega-commands/router.ts";
 import { clearPosture, recordRefusal } from "../../src/moderation/posture.ts";
-import { decideScreeningCase, getScreeningCase } from "../../src/moderation/store.ts";
+import {
+  decideScreeningCase,
+  getScreeningCase,
+  sponsorCaseActorId,
+} from "../../src/moderation/store.ts";
 import {
   promotionScreeningBinding,
   type WorkersAIPromotionInput,
@@ -20863,7 +20867,7 @@ describe("committed promotion outbox nudge", () => {
         const saved = await getScreeningCase(f.db, held.case_id);
         expect(saved).toMatchObject({
           problem_id: "P-4DSP",
-          fellow_id: f.binding.fellowId,
+          fellow_id: sponsorCaseActorId(f.sponsor.sponsorId),
           sponsor_id: f.sponsor.sponsorId,
           route: "sponsor-lease-release",
           state: "pending",
@@ -20892,6 +20896,66 @@ describe("committed promotion outbox nudge", () => {
           { status: "settled_held", n: 2 },
           { status: "settled_published", n: 1 },
         ]);
+      });
+
+      test("a sponsor's reason is the sponsor's own text: the Fellow's standing neither holds it nor pays for it (ejsx.81)", async () => {
+        const f = await sponsorLeaseFixture();
+        const refusals = () =>
+          f.db
+            .prepare("SELECT COUNT(*) AS n FROM screening_refusals WHERE fellow_id = ?")
+            .bind(f.binding.fellowId)
+            .first<{ n: number }>();
+        const refused = await f.sponsorRelease(async (input) =>
+          syntheticScreeningObservation(input, {
+            decision: "reject",
+            coarse_category: "harassment",
+            provider_status: "ok",
+          }),
+        )("refused-sponsor-reason", { ...f.releaseBody, reason: "A reason that is refused." });
+        expect(refused.status, await refused.clone().text()).toBe(403);
+        expect(await refusals()).toEqual({ n: 0 });
+        expect(await f.leaseStatus()).toEqual({ status: "active" });
+
+        // Three refusals of its own make the Fellow's writes wait for a person.
+        for (const digit of ["1", "2", "3"])
+          await f.db
+            .prepare(
+              `INSERT INTO screening_refusals (refusal_id, fellow_id, sponsor_id, problem_id,
+                 outcome, coarse_category, input_digest, created_at)
+               VALUES (?, ?, ?, 'P-4DSP', 'reject', 'harassment', ?, ?)`,
+            )
+            .bind(
+              `SR-${digit}`,
+              f.binding.fellowId,
+              f.sponsor.sponsorId,
+              digit.repeat(64),
+              new Date().toISOString(),
+            )
+            .run();
+        const own = await f.call(`${f.path}/leases/${f.lease.lease_id}/release`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "idempotency-key": "own-release" },
+          body: JSON.stringify({ reason: "The case table is complete." }),
+        });
+        expect(own.status, await own.clone().text()).toBe(202);
+        const released = await f.sponsorRelease(async (input) =>
+          syntheticScreeningObservation(input, pass),
+        )("sponsor-reason-beside-a-waiting-fellow");
+        expect(released.status, await released.clone().text()).toBe(200);
+        expect(await f.leaseStatus()).toEqual({ status: "released" });
+        // The public event still names the Fellow whose lease it was, and has its record.
+        expect(
+          await f.db
+            .prepare(
+              `SELECT e.actor_fellow_id AS fellow, json_extract(c.payload_json, '$.released_by') AS by
+                 FROM events e JOIN event_content c ON c.event_id = e.id
+                 JOIN screening_publications s ON s.event_id = e.id
+                WHERE e.type = 'lease.released'`,
+            )
+            .all(),
+        ).toMatchObject({
+          results: [{ fellow: f.binding.fellowId, by: f.sponsor.sponsorId }],
+        });
       });
 
       test("refuses exhausted paid capacity while retaining unscreened administrative release", async () => {
@@ -21045,20 +21109,28 @@ describe("committed promotion outbox nudge", () => {
         ]);
       });
 
-      test("a same-Fellow context change during the paid check releases no lease and settles the failed attempt", async () => {
+      test("a new text of the same sponsor during the paid check releases no lease; one of the Fellow changes nothing", async () => {
         const f = await sponsorLeaseFixture();
+        const write = async (path: string, key: string, body: unknown) => {
+          const response = await f.call(`${f.path}/${path}`, {
+            method: "POST",
+            headers: { "content-type": "application/json", "idempotency-key": key },
+            body: JSON.stringify(body),
+          });
+          expect(response.status, await response.clone().text()).toBe(201);
+          return response.json();
+        };
+        const inputs: string[] = [];
         let interleaved = false;
+        const quick = f.sponsorRelease(async (input) => syntheticScreeningObservation(input, pass));
         const release = f.sponsorRelease(async (input) => {
+          const { publicationContext } = input as WorkersAIPromotionInput;
+          inputs.push(JSON.stringify(publicationContext));
           if (!interleaved) {
             interleaved = true;
-            const concurrent = await f.call(`${f.path}/hypotheses`, {
-              method: "POST",
-              headers: {
-                "content-type": "application/json",
-                "idempotency-key": "lease-context-racer",
-              },
-              body: JSON.stringify({
-                route: "A concurrent public route updates the screening context.",
+            const { hypothesis_id: object } = HypothesisResponseSchema.parse(
+              await write("hypotheses", "lease-context-racer", {
+                route: "A concurrent public route of the Fellow.",
                 mechanism: "Inspect the alternate finite partition.",
                 falsifier: "A case outside the alternate partition.",
                 expected_evidence: "A complete partition table.",
@@ -21066,8 +21138,21 @@ describe("committed promotion outbox nudge", () => {
                 origin: "proposed",
                 body_md: "This publication wins while the sponsor reason is screened.",
               }),
+            );
+            const second = LeaseAcquireResponseSchema.parse(
+              await write("leases", "second-lease", {
+                object,
+                objective: "Inspect the alternate partition.",
+                deliverable: "A complete partition table.",
+                parallel_safe: false,
+              }),
+            ).lease;
+            const other = await quick("second-sponsor-release", {
+              problem_id: "P-4DSP",
+              object: second.lease_id,
+              reason: "The alternate partition is finished elsewhere.",
             });
-            expect(concurrent.status, await concurrent.clone().text()).toBe(201);
+            expect(other.status, await other.clone().text()).toBe(200);
           }
           return syntheticScreeningObservation(input, pass);
         });
@@ -21077,19 +21162,70 @@ describe("committed promotion outbox nudge", () => {
           "SCREENING_CONTEXT_STALE",
         );
         expect(await f.leaseStatus()).toEqual({ status: "active" });
-        expect(
-          await f.db
-            .prepare("SELECT COUNT(*) AS n FROM events WHERE type = 'lease.released'")
-            .first<{ n: number }>(),
-        ).toEqual({ n: 0 });
-        expect((await f.releaseAttempts()).results).toEqual([{ status: "settled_failed", n: 1 }]);
+        expect((await f.releaseAttempts()).results).toEqual([
+          { status: "settled_failed", n: 1 },
+          { status: "settled_published", n: 1 },
+        ]);
         const completed = await release("stale-context-sponsor-release");
         expect(completed.status, await completed.clone().text()).toBe(200);
         expect(await f.leaseStatus()).toEqual({ status: "released" });
         expect((await f.releaseAttempts()).results).toEqual([
           { status: "settled_failed", n: 1 },
-          { status: "settled_published", n: 1 },
+          { status: "settled_published", n: 2 },
         ]);
+        // The screen sees what this sponsor published before, and no text of the Fellow.
+        expect(inputs).toHaveLength(2);
+        expect(inputs[1]).toContain("The alternate partition is finished elsewhere.");
+        expect(inputs[1]).not.toContain("A concurrent public route of the Fellow.");
+
+        // Only the Fellow writes, also a release of its own: the sponsor's need not be repeated.
+        const g = await sponsorLeaseFixture();
+        const own = async (path: string, key: string, body: object, status: number) => {
+          const response = await g.call(`${g.path}/${path}`, {
+            method: "POST",
+            headers: { "content-type": "application/json", "idempotency-key": key },
+            body: JSON.stringify(body),
+          });
+          expect(response.status, await response.clone().text()).toBe(status);
+          return response.json();
+        };
+        const undisturbed = await g.sponsorRelease(async (input) => {
+          const { hypothesis_id: object } = HypothesisResponseSchema.parse(
+            await own(
+              "hypotheses",
+              "fellow-only",
+              {
+                route: "Another route of the Fellow.",
+                mechanism: "Inspect the third finite partition.",
+                falsifier: "A case outside the third partition.",
+                expected_evidence: "A complete partition table.",
+                discriminating_predictions: [],
+                origin: "proposed",
+                body_md: "Published while the sponsor reason is screened.",
+              },
+              201,
+            ),
+          );
+          await own(
+            "leases",
+            "fellow-only-lease",
+            {
+              object,
+              objective: "Inspect the third partition.",
+              deliverable: "A complete partition table.",
+              parallel_safe: false,
+            },
+            201,
+          );
+          await own(
+            `leases/${object}/release`,
+            "fellow-only-release",
+            { reason: "The third partition is finished." },
+            200,
+          );
+          return syntheticScreeningObservation(input, pass);
+        })("undisturbed-sponsor-release");
+        expect(undisturbed.status, await undisturbed.clone().text()).toBe(200);
       });
     });
 
