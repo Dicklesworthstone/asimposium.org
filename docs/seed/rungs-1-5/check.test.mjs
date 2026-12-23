@@ -6,8 +6,10 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   candidateStatement,
+  givesOutcomeAway,
   isMinimum,
   matchesChallenge,
+  publishedFields,
   refutesCandidate,
   targetStatement,
 } from "./calibration.mjs";
@@ -67,6 +69,33 @@ test("Nat includes zero and two is the least prime", () => {
   assert.ok(isMinimum(minimum));
   assert.ok(!isMinimum({ ...minimum, n: 1 }));
   assert.ok(!isMinimum({ ...minimum, reason: "A larger prime exists." }));
+});
+
+test("no published text tells a participant how its exercise ends", () => {
+  const read = (name) => JSON.parse(readFileSync(resolve(here, name), "utf8"));
+  const { oracles } = read("oracles.json");
+  for (const dossier of read("manifest.json").dossiers) {
+    const { data } = oracles.find((oracle) => oracle.id === dossier.oracle_id);
+    const answers = [data.planted_candidate, data.planted_defect, data.decimal].filter(Boolean);
+    for (const field of publishedFields) {
+      const text = [dossier[field]].flat().join(" ");
+      assert.ok(text.length > 0, `${dossier.id} publishes no ${field}`);
+      assert.equal(givesOutcomeAway(text), false, `${dossier.id} ${field}`);
+      for (const answer of [...answers, dossier.oracle_id]) {
+        assert.ok(!text.includes(answer), `${dossier.id} ${field}`);
+      }
+    }
+  }
+  // Texts this set once published. Each of them gave its exercise away.
+  for (const text of [
+    "Calibration: unbounded primes with a planted inequality",
+    "Distinguish a correct claim from a nearly identical but false one.",
+    "An independent reviewer identifies the reversed inequality.",
+    "A finite false conjecture exercises explicit detection floors.",
+    "The Petersen-graph oracle is discovered.",
+  ]) {
+    assert.equal(givesOutcomeAway(text), true, text);
+  }
 });
 
 test("the census counts every labeled graph and rediscovers the constructed counterexample once", () => {

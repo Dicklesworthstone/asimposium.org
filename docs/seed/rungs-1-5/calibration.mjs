@@ -16,6 +16,24 @@ export function isMinimum(witness) {
   );
 }
 
+// The manifest fields a problem is published from. A participant reads all of them.
+export const publishedFields = [
+  "title",
+  "statement",
+  "falsifier",
+  "motivation",
+  "scope",
+  "out_of_scope",
+  "success_criteria",
+];
+
+// Words that tell a participant how an exercise ends before they have done it.
+export function givesOutcomeAway(text) {
+  return /\bplanted\b|\brevers(?:e[ds]?|al)\b|\bnearly identical\b|\bfalse (?:one|claim|statement|conjecture)\b|\bPetersen\b/i.test(
+    text,
+  );
+}
+
 // Check the scripted exercise only. A published opinion alone proves no arithmetic.
 export function matchesChallenge(claim, review, expectedTarget) {
   const witness = /^At n = (0|[1-9]\d*), every natural prime is at least 2 and exceeds n\.$/.exec(

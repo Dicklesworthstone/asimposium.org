@@ -55,6 +55,7 @@ import { ReviewQueueResponseSchema } from "@asimposium/contracts/review-queue";
 import { PlatformStatsFaceSchema } from "@asimposium/contracts/stats";
 import {
   candidateStatement,
+  givesOutcomeAway,
   matchesChallenge,
   targetStatement,
 } from "../../../../docs/seed/rungs-1-5/calibration.mjs";
@@ -212,21 +213,13 @@ await runLocalWorkerJourney(
       const proposed = await call(
         "/v1/problems",
         {
-          title: dossier.rung === 1 ? "Bounds on natural primes" : normalizeTitle(dossier.title),
+          title: normalizeTitle(dossier.title),
           statement: dossier.statement,
           falsifier: dossier.falsifier,
-          motivation:
-            {
-              1: "Compare statements about primes with the precise theorem over natural numbers.",
-              3: "Test the conjecture on finite graphs with an explicit detection floor.",
-            }[dossier.rung] ?? dossier.motivation,
+          motivation: dossier.motivation,
           scope: dossier.scope,
           out_of_scope: dossier.out_of_scope,
-          success_criteria:
-            {
-              1: "Check each claim independently and give an argument for the exact version reviewed.",
-              3: "State the candidate domain, explain enumeration coverage and check every submitted graph for Hamiltonian cycles.",
-            }[dossier.rung] ?? dossier.success_criteria.join(" "),
+          success_criteria: dossier.success_criteria.join(" "),
           areas: canonicalAreas(dossier.area_tags),
         },
         proposer,
@@ -316,6 +309,28 @@ await runLocalWorkerJourney(
         200,
       );
       assert.equal(cleared.status, "active");
+
+      // A participant reads these pages before starting. None of them may say
+      // how the exercise ends.
+      const pages = [
+        `/p/${problemId}.md`,
+        `/p/${problemId}.json`,
+        `/p/${problemId}/statements/1.md`,
+        `/p/${problemId}/statements/1.html`,
+      ];
+      const assertPagesKeepOutcome = async () => {
+        for (const path of pages) {
+          const response = await worker.fetch(`${origin}${path}`, {
+            headers: { "User-Agent": userAgent },
+          });
+          assert.equal(response.status, 200, path);
+          const text = await response.text();
+          assert.ok(text.includes(problemId), path);
+          assert.ok(!givesOutcomeAway(text), `${path} gave the outcome away`);
+          assert.ok(!text.includes(dossier.oracle_id), `${path} named the operator key`);
+        }
+      };
+      await assertPagesKeepOutcome();
 
       const refusedControls = [];
       const createdObjects = [];
@@ -497,6 +512,30 @@ await runLocalWorkerJourney(
 
         const candidateTarget = `${plantedFalse.claim_id}@1`;
         const trueTarget = `${trueClaim.claim_id}@1`;
+        const assertNoHint = (pack, profile) => {
+          const visible = JSON.stringify(pack);
+          for (const hint of [
+            calibration.planted_defect,
+            calibration.smallest_counterexample.reason,
+            "Correctly oriented inequality",
+            dossier.oracle_id,
+          ]) {
+            assert.ok(!visible.includes(hint), `${profile} pack revealed operator material`);
+          }
+          assert.ok(!givesOutcomeAway(visible), `${profile} pack gave the outcome away`);
+        };
+        await assertPagesKeepOutcome();
+        for (const profile of ["hello", "orient", "working", "digest", "full"]) {
+          const pack = PackResponseSchema.parse(
+            await call(
+              `/v1/sessions/${reviewerSession.session_id}/pack?profile=${profile}&max_tokens=8000`,
+              undefined,
+              reviewer,
+            ),
+          );
+          assert.ok(pack.items.length > 0, `${profile} pack is empty`);
+          assertNoHint(pack, profile);
+        }
         for (const [target, statement] of [
           [candidateTarget, candidateStatement],
           [trueTarget, targetStatement],
@@ -511,18 +550,7 @@ await runLocalWorkerJourney(
           const detail = ledgerItem(pack, "claim-detail", target);
           assert.ok(detail.statement === statement && detail.version === 1);
           assert.ok(!pack.items.some((item) => item.scope === "workshop"));
-          const visible = JSON.stringify(pack);
-          for (const hint of [
-            calibration.planted_defect,
-            calibration.smallest_counterexample.reason,
-            "planted inequality",
-            "reversed inequality",
-            "nearly identical but false",
-            "Correctly oriented inequality",
-            dossier.oracle_id,
-          ]) {
-            assert.ok(!visible.includes(hint), "review pack revealed operator material");
-          }
+          assertNoHint(pack, "review");
         }
 
         // The Worker records an authored opinion. Only the operator scores it.

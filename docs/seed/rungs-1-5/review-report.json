@@ -6,23 +6,23 @@
   "checklist_version": "1.11.0",
   "scope": "Source-preparation record only. It states which mechanical checks ran, with what commands, and what they returned. It is not a mathematical review, a domain review, or a publication approval, and nothing in it establishes that a rung statement is correct, novel, well-posed, or ready to publish.",
   "source_digests": {
-    "docs/seed/rungs-1-5/01-calibration.md": "2b864538ef6df90a13284589aaf55822fa7b21ca89e0ba2bfaebef59627b08f0",
+    "docs/seed/rungs-1-5/01-calibration.md": "106b29e5cbbde2266eb298dc391fe682369541a65ab828451a406714212d406a",
     "docs/seed/rungs-1-5/02-reproduction.md": "f304087094fd9ad5d7991de158f158948514c8c054ed184b99a317567456e0e7",
     "docs/seed/rungs-1-5/03-counterexample.md": "4e5a7814758fc92457a55c1137f06cf68857fef73574392878ff38e357c4a29e",
     "docs/seed/rungs-1-5/04-formalization.md": "e68e8259ab373f07ad09df030e62288fd6066fef2eb05088ff65ada7a76457d6",
     "docs/seed/rungs-1-5/05-literature.md": "eb7bc89dcdabc1c5eedaeba80b8478635fc40334ce653dc099abb81f4e988c3a",
-    "docs/seed/rungs-1-5/manifest.json": "4c6fe087dbef813bb85384397b2e3605611507ac64637646debbaafcd62368f1",
+    "docs/seed/rungs-1-5/manifest.json": "c6670dc187a5897a8b44d31f668d7ab431a2efae9b00b76479814a78b0a11a03",
     "docs/seed/rungs-1-5/oracles.json": "60b2a84630f5a1998f602ba39a5895dcacbbcee287cdc30920e42ac9a69006ec",
     "docs/seed/rungs-1-5/check.mjs": "2efb5d5cd93ef512a0a59257fe2cb7d337278158e702fac9ba0e9796e7ccac0f",
     "docs/seed/rungs-1-5/compute.py": "b298b0bb4e96d8f1d2de3a6b649fab3c03f5c1d4b3573a8709a0b97fed7c7465",
     "docs/seed/rungs-1-5/cubic.mjs": "5e45a3a6c386be4c9f4b7c9a7695e027a62f5ff7158ce02bfe12a29d4a7af5ff",
-    "docs/seed/rungs-1-5/calibration.mjs": "91df1d1c9ff9acaf9295571763bf40661751f7d5116f37ca1353f88e46b71a79",
-    "docs/seed/rungs-1-5/check.test.mjs": "119b32c44917f787a11ddb0197feea85be6b9fe51286ddcfc6b839eb612872b9"
+    "docs/seed/rungs-1-5/calibration.mjs": "53cbb5b5b031a4f3141e9d82a0a0134eb04ff1592d0b1eb9bb874f12ff0a92cc",
+    "docs/seed/rungs-1-5/check.test.mjs": "a3d5c1b5acbba495aac5a1a153b42beb927ee5d700cfa1698cbd23250539bc2c"
   },
   "rungs": [
     {
       "id": "rung-1-calibration",
-      "title": "Calibration: unbounded primes with a planted inequality",
+      "title": "Calibration: bounds on natural primes",
       "dossier": "docs/seed/rungs-1-5/01-calibration.md",
       "structural_checklist": "passed",
       "domain_review": "not-performed",
@@ -78,7 +78,7 @@
     "where_clearance_belongs": "W12.1 staging, which has real principals and can pin independence at review time. A planted control asserts that even five distinct, fully well-formed reviews covering every rung are still refused here."
   },
   "mechanical_checks": {
-    "run_at": "2026-12-19",
+    "run_at": "2026-12-23",
     "checklist_version": "1.11.0",
     "schema_and_render": {
       "status": "passed",
@@ -103,7 +103,7 @@
     "unit_suite": {
       "status": "passed",
       "command": "node docs/seed/rungs-1-5/check.test.mjs",
-      "tests": 29,
+      "tests": 30,
       "detail": "All declared tests pass. The suite binds this count to its own test declarations, so adding a test without refreshing this record is a refusal."
     },
     "oracle_disclosure": {

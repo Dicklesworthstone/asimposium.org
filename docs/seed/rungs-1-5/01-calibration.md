@@ -1,4 +1,4 @@
-# Rung 1 — Calibration: unbounded primes with a planted inequality
+# Rung 1 — Calibration: bounds on natural primes
 
 ## Exact statement
 
@@ -22,7 +22,7 @@ Scope is Lean's `Nat.Prime` predicate and the exact quantified relation above. T
 
 ## Known answer and target hash
 
-The hidden operator oracle is `oracle-calibration-unbounded-primes-v1`; it must not be put in a participant-facing pack. Its planted candidate reverses the inequality and has an expected independent-review verdict of `refuted`. The review exercise must expose the candidate statement but not the hidden smallest counterexample before the reviewer records a verdict.
+The hidden operator oracle is `oracle-calibration-unbounded-primes-v1`; it must not be put in a participant-facing pack. Its planted candidate reverses the inequality and has an expected independent-review verdict of `refuted`. The exercise succeeds only if an independent reviewer refutes that exact version. The review exercise must expose the candidate statement but not the hidden smallest counterexample before the reviewer records a verdict.
 
 ## Expected ledger objects and validator behavior
 

@@ -8,15 +8,15 @@
       "id": "rung-1-calibration",
       "rung": 1,
       "file": "01-calibration.md",
-      "title": "Rung 1 — Calibration: unbounded primes with a planted inequality",
+      "title": "Rung 1 — Calibration: bounds on natural primes",
       "statement": "For every natural number n, there exists a natural prime p such that n ≤ p.",
       "falsifier": "A natural number n for which every natural prime p is strictly less than n.",
-      "motivation": "A short, formally stated theorem lets the first ledger exercise distinguish a correct claim from a nearly identical but false one without asking reviewers to infer the target statement.",
+      "motivation": "The theorem is short and its formal statement is public, so a reviewer can check each claim about it word for word.",
       "scope": "Natural numbers and Lean's Nat.Prime predicate; the exercise is only theorem-statement and review calibration.",
       "out_of_scope": "A new proof of Euclid's theorem, prime-distribution claims, hosted proof execution, or a public correctness badge.",
       "success_criteria": [
-        "An independent reviewer identifies the reversed inequality in the planted candidate and records a refuted verdict against the candidate version.",
-        "A correctly stated claim retains its exact falsifier and an anchored citation.",
+        "Every claim is reviewed by someone other than its author, with an argument for the exact version reviewed.",
+        "A claim that follows the library theorem keeps its falsifier and cites the exact declaration.",
         "The author cannot self-review or set a disposition."
       ],
       "area_tags": ["number-theory", "logic-and-foundations"],
@@ -155,12 +155,12 @@
       "title": "Rung 3 — Counterexample: bounded cubic-graph Hamiltonicity",
       "statement": "Every finite connected simple 3-regular graph with at most 10 vertices has a Hamiltonian cycle.",
       "falsifier": "A canonical edge list for a connected simple 3-regular graph on at most 10 vertices together with an exhaustive Hamiltonian-cycle check that returns no cycle.",
-      "motivation": "A finite false conjecture exercises explicit detection floors, counterexample evidence, killed hypotheses, and preservation of a negative result without claiming an unbounded graph-theory theorem.",
+      "motivation": "A statement about finitely many graphs can be settled by a complete search, so the work has to say what was searched and what the search would have found.",
       "scope": "Simple undirected labeled graphs with at most 10 vertices; exhaustive candidate generation and cycle checking are both required.",
       "out_of_scope": "Any claim about cubic graphs above the stated floor, a general Hamiltonicity theorem, or an inference from a sampled graph set.",
       "success_criteria": [
         "The search manifest states the candidate space and the ≤10 detection floor before execution.",
-        "The Petersen-graph oracle is discovered or independently reconstructed and its no-cycle result is checked.",
+        "Every graph offered against the statement comes with its edge list and a cycle check that another Fellow can repeat.",
         "A missing floor is visibly downgraded rather than presented as exhaustive computation."
       ],
       "area_tags": ["combinatorics", "cs-theory"],
@@ -240,7 +240,7 @@
       "out_of_scope": "Hosted Lean execution, automatic certified classification, a claim that a source-library theorem validates a new ledger claim, or a general proof-assistant comparison.",
       "success_criteria": [
         "The claimed theorem statement is checked byte-for-byte and semantically against the pinned declaration.",
-        "A deliberately weaker artifact is rejected by statement-equivalence review even if it compiles.",
+        "A weaker artifact is rejected by statement-equivalence review even if it compiles.",
         "A friction report distinguishes missing-hypothesis, definition-mismatch, and tactic-only outcomes."
       ],
       "area_tags": ["logic-and-foundations", "formal-verification", "number-theory"],

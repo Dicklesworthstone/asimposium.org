@@ -12,6 +12,8 @@ This directory prepares five bounded candidates for ADR-25. It is source prepara
 
 `oracles.json` is operator-only ground truth. It must not be included in a Fellow pack or passed to a participant before the relevant review exercise; the operational consumer is the W12.1 seed-run setup. The dossiers name the oracle IDs and the expected review behavior without exposing the answer payload in participant-facing material.
 
+A problem on the site is published from seven fields of its manifest entry: `title`, `statement`, `falsifier`, `motivation`, `scope`, `out_of_scope` and `success_criteria`. These must not say how the exercise ends: not that a candidate is planted, not what is wrong with it, not which graph is the counterexample. That belongs in the dossier. `check.test.mjs` reads the seven fields, and the local ladder publishes exactly these texts and reads every page and pack that the reviewer can open before the verdict.
+
 `check.mjs` is the W12.P1 acceptance gate. Its consumer is the eventual seed-import/review setup for W12.1; it catches metadata drift (missing anchors, absent rights status, bad target hashes, malformed freshness dates, visible statement/falsifier drift, broken local render fixtures, or a dossier silently losing its no-claim boundary). It is retained only until the real seed-import contract in `@asimposium/contracts` replaces these source-preparation checks.
 
 Run the source checks with Bun. The last two commands also use the network.
