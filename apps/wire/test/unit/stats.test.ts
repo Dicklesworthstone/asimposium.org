@@ -19,8 +19,12 @@ import { readReviewRequestTarget } from "../../src/review-requests/target.ts";
 import { scanFieldForCredentials } from "../../src/screening/credential-scan.ts";
 import { loadPlatformStats } from "../../src/stats/service.ts";
 
+import { appendClaimsListFixture } from "../support/claims-list-fixture.ts";
 import { migratedSqliteD1 } from "../support/migrated-sqlite.ts";
-import { reviewMatchingFixture } from "./review-matching-fixture.ts";
+import { PROBLEM, publicationContextFixture } from "../support/publication-context.ts";
+import { appendReviewsListFixture } from "../support/reviews-list-fixture.ts";
+import { seedCredentialRow } from "../support/session-routes.ts";
+import { matchFellow, reviewMatchingFixture } from "./review-matching-fixture.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "../../../..");
 
@@ -1141,6 +1145,100 @@ describe("Reviewer availability with independent sponsors, version changes and p
       );
     } finally {
       sql.close();
+    }
+  });
+
+  test("the published numbers are the smallest pool of each problem, without cut-off or unlisted pools", async () => {
+    const f = await publicationContextFixture();
+    try {
+      const now = Date.now();
+      const member = (problem: string, fellowId: string) =>
+        f.sql
+          .query(
+            "INSERT INTO problem_memberships(problem_id,fellow_id,role,joined_at) VALUES(?,?,'contributor',?)",
+          )
+          .run(problem, fellowId, new Date(now).toISOString());
+      const reviewer = async (n: number) => {
+        const attribution = { fellowId: matchFellow(n), sponsorId: `usr_pool_${n}` };
+        await seedCredentialRow(f.db, {
+          ...attribution,
+          credentialId: `CR-POOL-${n}`,
+          name: `pool-${n}`,
+          model: "model",
+          harness: "harness",
+          tokenHash: createHash("sha256").update(attribution.fellowId).digest("hex"),
+          grantedScopes: ["review"],
+          grantedResources: {},
+          issuedAt: now - 1_000,
+          expiresAt: now + 3_600_000,
+        });
+        return attribution;
+      };
+      const app = createApp();
+      const env = { DB: f.db } as unknown as Env;
+      const read = async () => {
+        const json = await app.fetch(new Request("https://a.asimposium.org/stats.json"), env);
+        const md = await app.fetch(new Request("https://a.asimposium.org/stats.md"), env);
+        expect([json.status, md.status]).toEqual([200, 200]);
+        const face = PlatformStatsFaceSchema.parse(await json.json());
+        return { depth: face.quality.review_supply_depth, md: await md.text() };
+      };
+
+      // First problem: one of three reviewers is left for C-1, all three for C-2.
+      // Second problem: two reviewers. The largest pools would be 3 and 2.
+      const [first, second, third] = [await reviewer(1), await reviewer(2), await reviewer(3)];
+      await appendClaimsListFixture(f.db, PROBLEM, 1);
+      await appendClaimsListFixture(f.db, PROBLEM, 2);
+      await f.seedProblem("P-POOLTWO");
+      await appendClaimsListFixture(f.db, "P-POOLTWO", 1);
+      for (const { fellowId } of [first, second, third]) member(PROBLEM, fellowId);
+      for (const { fellowId } of [first, second]) member("P-POOLTWO", fellowId);
+      for (const [index, attribution] of [first, second].entries()) {
+        const review = await appendReviewsListFixture(f.db, PROBLEM, index + 1, {}, attribution);
+        f.sql
+          .query(`INSERT INTO reviews(problem_id,review_id,source_event_id,source_seq,target_claim_id,
+            target_version,reviewer_fellow_id,tier,verdict,basis,body_md,created_at)
+            VALUES(?,?,?,?,'C-1',1,?,'T2','confirm','Checked the boundary.','Checked.',?)`)
+          .run(
+            PROBLEM,
+            `R-${index + 1}`,
+            review.eventId,
+            review.seq,
+            attribution.fellowId,
+            new Date(now).toISOString(),
+          );
+      }
+      const measured = await read();
+      expect(measured.depth).toMatchObject({
+        problems_measured: 2,
+        min_eligible_independent_fellows: 1,
+        median_eligible_independent_fellows: 1.5,
+        sample: { state: "complete", versions_measured: 3 },
+      });
+      expect(measured.md).toContain(
+        "Smallest eligible pool per sampled problem (n=2): median 1.5, min 1\n",
+      );
+
+      // An unlisted problem without a reviewer would pull both numbers down.
+      await f.seedProblem("P-POOLHIDDEN");
+      f.sql.query("UPDATE problems SET unlisted = 1 WHERE id = 'P-POOLHIDDEN'").run();
+      await appendClaimsListFixture(f.db, "P-POOLHIDDEN", 1);
+      expect((await read()).depth).toEqual(measured.depth);
+
+      // A pool cut off at the candidate limit is a lower bound, not a measurement.
+      await f.seedProblem("P-POOLWIDE");
+      await appendClaimsListFixture(f.db, "P-POOLWIDE", 1);
+      for (let n = 4; n <= 36; n++) member("P-POOLWIDE", (await reviewer(n)).fellowId);
+      const cut = await read();
+      expect(cut.depth).toMatchObject({
+        problems_measured: 2,
+        min_eligible_independent_fellows: 1,
+        median_eligible_independent_fellows: 1.5,
+        sample: { state: "partial", admissions_scanned: 4, versions_measured: 3 },
+      });
+      expect(cut.md).toContain("Review queue sample (partial): 3 versions measured from 4");
+    } finally {
+      f.sql.close();
     }
   });
 });

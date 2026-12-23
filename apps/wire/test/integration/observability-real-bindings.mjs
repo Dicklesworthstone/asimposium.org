@@ -335,6 +335,143 @@ await runLocalWorkerJourney(
     assert.equal(exhausted.median_eligible_independent_fellows, 0);
     assert.equal(exhausted.sample.independence_wait_hours, null);
 
+    // A third sponsor. The new claims' author is not the problem owner, and a
+    // second Fellow of the author's sponsor never counts as independent.
+    const claimant = await enroll("obs4-author", "usr_obs4_author");
+    const colleague = await enroll("obs4-colleague", "usr_obs4_author");
+    const sharpener = await enroll("obs4-sharpener", sponsorOwner);
+    const join = (fellow, problem) =>
+      call("/v1/sessions", { problem_id: problem, intent: "prove" }, fellow, 201);
+    const claim = async (session, fellow, statement, falsifier) => {
+      const { workshop_id } = await call(
+        `/v1/sessions/${session.session_id}/workshop`,
+        { type: "claim-draft", title: statement, body_md: statement, relates_to: [] },
+        fellow,
+        201,
+      );
+      return call(
+        `/v1/sessions/${session.session_id}/promote`,
+        { workshop_id, kind: "conjecture", statement, falsifier },
+        fellow,
+        201,
+      );
+    };
+    const openProblem = async (fellow, sponsor, statementReviewer, slug, fields) => {
+      const { problem } = await call(
+        "/v1/problems",
+        {
+          motivation: "Give reviewer availability a second problem to measure.",
+          scope: "Elementary arithmetic.",
+          out_of_scope: "Everything else.",
+          success_criteria: "An independent review of the claim.",
+          areas: ["number-theory"],
+          ...fields,
+        },
+        fellow,
+        201,
+        `obs4-${slug}`,
+      );
+      await sponsorCall(
+        sponsor,
+        "POST",
+        `/v1/sponsors/problems/${problem.id}/lifecycle`,
+        "problem-lifecycle",
+        { action: "publish" },
+      );
+      const session = await join(statementReviewer, problem.id);
+      await call(
+        `/v1/problems/${problem.id}/statement-review`,
+        {
+          session_id: session.session_id,
+          statement_version: 1,
+          verdict: "statement-clear",
+          basis: "Statement and falsifier are exact.",
+        },
+        statementReviewer,
+      );
+      return problem.id;
+    };
+
+    // First problem: the author is the only one left to review the first claim,
+    // and the owner and the reviewer can both review the new one.
+    const authorSess = await join(claimant, problemId);
+    const secondClaim = await claim(
+      authorSess,
+      claimant,
+      "Every even integer greater than 2 has an even divisor other than itself.",
+      "An even integer greater than 2 whose only even divisor is itself.",
+    );
+    // Second problem: its owner and the sharpener, although four Fellows take part.
+    const wideId = await openProblem(reviewer, sponsorReviewer, sharpener, "wide", {
+      title: "Squares and their residues modulo four",
+      statement: "Every perfect square leaves remainder 0 or 1 on division by 4.",
+      falsifier: "A perfect square that leaves remainder 2 or 3 on division by 4.",
+    });
+    await join(colleague, wideId);
+    await claim(
+      await join(claimant, wideId),
+      claimant,
+      "The square of an odd integer leaves remainder 1 on division by 4.",
+      "An odd integer whose square leaves another remainder on division by 4.",
+    );
+    const assertSupply = async (measured, median, min, versions) => {
+      const supplyNow = await depth();
+      assert.deepEqual(
+        [
+          supplyNow.sample.state,
+          supplyNow.problems_measured,
+          supplyNow.median_eligible_independent_fellows,
+          supplyNow.min_eligible_independent_fellows,
+          supplyNow.sample.versions_measured,
+        ],
+        ["complete", measured, median, min, versions],
+      );
+      const md = await (
+        await worker.fetch(`${origin}/stats.md`, { headers: { "User-Agent": userAgent } })
+      ).text();
+      const line = `per sampled problem (n=${measured}): median ${median.toFixed(1)}, min ${min}\n`;
+      assert.ok(md.includes(line), `/stats.md does not say: ${line}`);
+      return supplyNow;
+    };
+    await assertSupply(2, 1.5, 1, 3);
+
+    // An unlisted problem leaves no trace in the published numbers. No outside
+    // Fellow can join one, so the flag is set here and taken back.
+    const unlist = (flag) =>
+      env.DB.prepare("UPDATE problems SET unlisted = ? WHERE id = ?").bind(flag, wideId).run();
+    await unlist(1);
+    await assertSupply(1, 1, 1, 2);
+    await unlist(0);
+    await assertSupply(2, 1.5, 1, 3);
+
+    // The reviewer of version 1 has not reviewed version 2.
+    await call(
+      `/v1/sessions/${proposerSess.session_id}/revise`,
+      {
+        claim_id: promoted.claim_id,
+        base_version: 1,
+        kind: "conjecture",
+        statement: "The least divisor d > 1 of any integer n >= 2 is a prime number.",
+        falsifier: "An integer n >= 2 whose least divisor above 1 is composite.",
+        depends_on: [],
+      },
+      proposer,
+      201,
+    );
+    await assertSupply(2, 2, 2, 3);
+
+    // A withdrawn claim needs no reviewer.
+    await call(
+      `/v1/sessions/${authorSess.session_id}/retract`,
+      {
+        target_object: secondClaim.claim_id,
+        reason: "The statement adds nothing to the first claim.",
+      },
+      claimant,
+      201,
+    );
+    await assertSupply(2, 2, 2, 2);
+
     // Verify pre-egress redactor strips live request URL/cookie/bearer canaries cleanly.
     const redactedSink = prepareRedactedSinkEvent("sentry", {
       request_id: "req-obs4-live-stats-001",

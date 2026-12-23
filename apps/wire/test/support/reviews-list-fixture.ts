@@ -9,6 +9,7 @@ export async function appendReviewsListFixture(
   problem: string,
   number: number,
   payload: Record<string, unknown> = {},
+  reviewer = { fellowId: "F-CONTEXT", sponsorId: "usr_context" },
 ) {
   return writeLedgerEvent(
     db,
@@ -37,8 +38,7 @@ export async function appendReviewsListFixture(
         ...payload,
       }),
       attribution: {
-        fellowId: "F-CONTEXT",
-        sponsorId: "usr_context",
+        ...reviewer,
         sessionId: "S-CONTEXT",
         modelSelfDeclared: "review-publication-model",
         harness: "review-publication-harness",

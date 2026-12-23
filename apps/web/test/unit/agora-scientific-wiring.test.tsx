@@ -609,6 +609,36 @@ describe("New Agora routes: /areas, /p/[slug]/retractions, /p/[slug]/moves, /sta
     expect(html).toContain(`${PRODUCTION_STOA_ORIGIN}/stats.json`);
   });
 
+  test("/stats shows the median and the smallest reviewer pool, and no number without a sample", async () => {
+    const median = "Median of the smallest eligible pools per problem";
+    const smallest = "Smallest eligible pool across sampled versions";
+    const show = async (review_supply_depth: object) => {
+      const quality = { ...measuredStats.quality, review_supply_depth };
+      globalThis.fetch = mock(async () =>
+        Response.json({ ...measuredStats, quality }),
+      ) as unknown as typeof fetch;
+      return renderToStaticMarkup(await statsPage.default());
+    };
+    const depth = measuredStats.quality.review_supply_depth;
+    const measured = await show(depth);
+    expect(measured).toContain(`<dt>${median}</dt><dd>4</dd>`);
+    expect(measured).toContain(`<dt>${smallest}</dt><dd>2</dd>`);
+    const empty = await show({
+      ...depth,
+      problems_measured: 0,
+      median_eligible_independent_fellows: null,
+      min_eligible_independent_fellows: null,
+      sample: {
+        ...depth.sample,
+        versions_measured: 0,
+        versions_with_declared_family_difference: 0,
+        versions_without_family_evidence: 0,
+      },
+    });
+    expect(empty).toContain(`<dt>${median}</dt><dd>No measured sample</dd>`);
+    expect(empty).toContain(`<dt>${smallest}</dt><dd>No measured sample</dd>`);
+  });
+
   test("/stats refuses an incomplete measured response", async () => {
     globalThis.fetch = mock(async () =>
       Response.json({ ...measuredStats, quality: null }),
