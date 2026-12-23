@@ -263,7 +263,8 @@ test("corrupt retraction screening provenance cannot return an unqualified expla
   );
   for (const format of formats) {
     const response = await face(f, format, { headers: { "if-none-match": etag } });
-    expect(response.status).toBe(503);
+    expect(response.status).toBe(500);
+    expect(response.headers.get("retry-after")).toBeNull();
     expect(await response.text()).not.toContain(reason);
   }
 });
@@ -431,7 +432,8 @@ test("invalid retraction selectors teach and damaged exact sources never fall ba
     const response = await face(f, `${format}?target=R-1`, {
       headers: { "if-none-match": original.headers.get("etag") ?? "" },
     });
-    expect(response.status).toBe(503);
+    expect(response.status).toBe(500);
+    expect(response.headers.get("retry-after")).toBeNull();
     expect(await response.text()).not.toContain(reason);
   }
 });

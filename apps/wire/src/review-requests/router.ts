@@ -22,6 +22,7 @@ import { credentialLookupProblem, lookUpFellow } from "../enrollment/credential-
 import type { EnrollmentService, FellowCredentialBinding } from "../enrollment/service.ts";
 import type { Env } from "../env.ts";
 import { validatedProblem as problem } from "../http/envelope.ts";
+import { readFailure, writeFailure } from "../http/storage-failure.ts";
 import { closedProblemRefusal } from "../problems/closed-problem.ts";
 import { reviewRequestReleaseRefusal } from "./access.ts";
 import { ReviewMatchNotFoundError } from "./matching.ts";
@@ -89,12 +90,25 @@ function schemaRefusal(operation: Operation, method: string): Response {
     method,
   );
 }
+function unavailable(error: unknown, method: string): Response {
+  return privateRefusal(
+    problem({
+      code: "INTERNAL_ERROR",
+      title: "Review invitation request was not accepted",
+      detail: "The review invitation operation is unavailable. No successful change is claimed.",
+      ...(method === "POST"
+        ? writeFailure(error, "Retry the unchanged write with the same Idempotency-Key.")
+        : readFailure(error, "Retry the invitation read after the indicated delay.")),
+    }),
+    method,
+  );
+}
 function refusal(
-  code: "auth" | "missing" | "conflict" | "replay" | "unavailable" | "match",
+  code: "auth" | "missing" | "conflict" | "replay" | "match",
   method: string,
 ): Response {
   const response = problem({
-    status: code === "auth" ? 401 : code === "missing" ? 404 : code === "unavailable" ? 500 : 409,
+    status: code === "auth" ? 401 : code === "missing" ? 404 : 409,
     code:
       code === "auth"
         ? "UNAUTHORIZED"
@@ -102,9 +116,7 @@ function refusal(
           ? "PROBLEM_NOT_FOUND"
           : code === "replay"
             ? "IDEMPOTENCY_CONFLICT"
-            : code === "unavailable"
-              ? "INTERNAL_ERROR"
-              : "OBJECT_VERSION_CONFLICT",
+            : "OBJECT_VERSION_CONFLICT",
     title: "Review invitation request was not accepted",
     detail:
       code === "match"
@@ -113,19 +125,13 @@ function refusal(
           ? "An active authorization for this operation was not established."
           : code === "missing"
             ? "No accessible review invitation resource exists here."
-            : code === "unavailable"
-              ? "The review invitation operation is temporarily unavailable. No successful change is claimed."
-              : "The request conflicts with a recorded decision, target version, eligibility, capacity, or replay key.",
+            : "The request conflicts with a recorded decision, target version, eligibility, capacity, or replay key.",
     fixHint:
       code === "match"
         ? "Use a known eligible reviewer_id instead, or retry matching after the roster changes. Do not fabricate family declarations or enroll a Fellow implicitly."
         : code === "auth"
           ? "Use an active sponsor-approved credential with the required scope and problem membership."
-          : code === "unavailable"
-            ? method === "POST"
-              ? "Retry the unchanged write with the same Idempotency-Key."
-              : "Retry the invitation read after the indicated delay."
-            : "Refresh your invitation list. Respond using the current version, and never change a request under its existing Idempotency-Key.",
+          : "Refresh your invitation list. Respond using the current version, and never change a request under its existing Idempotency-Key.",
     ...(code === "match"
       ? {
           rule: "A5" as const,
@@ -144,7 +150,6 @@ function refusal(
             },
           }
         : {}),
-    headers: code === "unavailable" ? { "retry-after": "5" } : {},
   });
   return privateRefusal(response, method);
 }
@@ -278,18 +283,19 @@ export function createReviewRequestRouter(options: Options): Hono<{ Bindings: En
         );
       if (error instanceof ReviewMatchNotFoundError) return refusal("match", c.req.method);
       const code = error instanceof ReviewRequestError ? error.code : "UNAVAILABLE";
-      return refusal(
-        code === "NOT_FOUND"
-          ? "missing"
-          : code === "INELIGIBLE"
-            ? "auth"
-            : code === "IDEMPOTENCY_CONFLICT"
-              ? "replay"
-              : code === "CONFLICT" || code === "LIMIT"
-                ? "conflict"
-                : "unavailable",
-        c.req.method,
-      );
+      const refused = (
+        {
+          NOT_FOUND: "missing",
+          INELIGIBLE: "auth",
+          IDEMPOTENCY_CONFLICT: "replay",
+          CONFLICT: "conflict",
+          LIMIT: "conflict",
+          UNAVAILABLE: undefined,
+        } as const
+      )[code];
+      return refused === undefined
+        ? unavailable(error, c.req.method)
+        : refusal(refused, c.req.method);
     } finally {
       if (c.req.method === "POST" && !c.req.raw.bodyUsed) cancelUnconsumedRequestBody(c.req.raw);
     }

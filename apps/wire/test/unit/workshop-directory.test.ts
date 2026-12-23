@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import type { D1Database } from "@cloudflare/workers-types";
+import { PassingReadError } from "../../src/http/passing-read.ts";
 import {
   readWorkshopDirectory,
   WORKSHOP_DIRECTORY_SQL,
@@ -170,8 +171,9 @@ test("directory page and lookahead are revalidated after source, ownership, vers
     f.add(10);
     f.add(20);
     f.afterPage(() => f.sql.query(mutation).run(object(20)));
+    // The same request can succeed at once, so this is a passing failure.
     await expect(readWorkshopDirectory(f.db, scope, { limit: 1 })).rejects.toBeInstanceOf(
-      WorkshopDirectoryUnavailable,
+      PassingReadError,
     );
   }
   const erased = fixture();
@@ -180,7 +182,7 @@ test("directory page and lookahead are revalidated after source, ownership, vers
     erased.sql.query("INSERT INTO private_draft_erasures VALUES(?)").run(scope.problemId),
   );
   await expect(readWorkshopDirectory(erased.db, scope, {})).rejects.toBeInstanceOf(
-    WorkshopDirectoryUnavailable,
+    PassingReadError,
   );
 });
 

@@ -135,15 +135,19 @@ test("current controls precede conditional revalidation at every target granular
 
 test("the exact public producer, event cut, payload digest and strict record all bind reads", async () => {
   const f = await fixture();
+  const damaged = async () => {
+    const response = await f.read();
+    expect([response.status, response.headers.get("retry-after")]).toEqual([500, null]);
+  };
   f.sql.exec("UPDATE event_content SET payload_json='{}'");
-  expect((await f.read()).status).toBe(503);
+  await damaged();
   await f.replacePayload({ ...f.payload, directive_id: `DIR-${"b".repeat(32)}` });
-  expect((await f.read()).status).toBe(503);
+  await damaged();
   await f.replacePayload({ ...f.payload, conflict_id: `PC-${"c".repeat(32)}` });
-  expect((await f.read()).status).toBe(503);
+  await damaged();
   await f.replacePayload(f.payload);
   f.sql.exec("UPDATE events SET actor_fellow_id=NULL");
-  expect((await f.read()).status).toBe(503);
+  await damaged();
   f.sql.exec("UPDATE events SET actor_fellow_id='fellow-alpha',type='private.directive'");
   expect((await f.read()).status).toBe(404);
   f.sql.exec(

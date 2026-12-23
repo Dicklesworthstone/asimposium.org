@@ -11,6 +11,7 @@ import type { Env } from "../env.ts";
 import { registerWorkshopRoom, workshopRoomSchemaReady } from "../herald/outbox.ts";
 import { liveWorkshopRoomHead, mintWorkshopRoomTicket } from "../herald/room-ticket.ts";
 import { validatedProblem } from "../http/envelope.ts";
+import { readFailure } from "../http/storage-failure.ts";
 import type { SessionRouterOptions } from "./router-core.ts";
 import { sponsorWorkshopNotFound } from "./sponsor-workshop-access.ts";
 
@@ -23,15 +24,32 @@ function privateNoStore(response: Response): Response {
   return response;
 }
 
-function roomUnavailable(): Response {
+const ROOM_UNAVAILABLE = {
+  code: "ROOM_UNAVAILABLE",
+  title: "Live workshop room is unavailable",
+  detail:
+    "Live workshop room tickets cannot be minted right now. Same-origin workshop cursor polling remains available.",
+} as const;
+
+function roomUnavailable(error?: unknown): Response {
   return validatedProblem({
+    ...ROOM_UNAVAILABLE,
+    ...readFailure(
+      error,
+      "Fall back to GET /console/workshop/{fellow}/{problem}/cursor and retry shortly.",
+    ),
+  });
+}
+
+/** The binding, a migration, the public origin or the signing key is missing. */
+function roomNotConfigured(): Response {
+  return validatedProblem({
+    ...ROOM_UNAVAILABLE,
     status: 503,
-    code: "ROOM_UNAVAILABLE",
-    title: "Live workshop room is temporarily unavailable",
-    detail:
-      "Live workshop room tickets cannot be minted right now. Same-origin workshop cursor polling remains available.",
-    fixHint: "Fall back to GET /console/workshop/{fellow}/{problem}/cursor and retry shortly.",
-    headers: { "cache-control": "private, no-store", "retry-after": "5" },
+    fixHint:
+      "Keep using GET /console/workshop/{fellow}/{problem}/cursor. The room opens after the operator completes its configuration.",
+    headers: { "cache-control": "private, no-store" },
+    waitsForPerson: true,
   });
 }
 
@@ -56,7 +74,7 @@ export function createSponsorWorkshopRoomTicketRouter(
   options: Pick<SessionRouterOptions, "verifiedSponsor">,
 ): Hono<{ Bindings: Env }> {
   const app = new Hono<{ Bindings: Env }>();
-  app.onError(() => roomUnavailable());
+  app.onError((error) => roomUnavailable(error));
 
   app.post(ROUTE, async (c) => {
     let sponsorId: string;
@@ -77,8 +95,8 @@ export function createSponsorWorkshopRoomTicketRouter(
         return roomUnavailable();
       sponsorId = id;
       rawBody = new Uint8Array(bytes);
-    } catch {
-      return roomUnavailable();
+    } catch (error) {
+      return roomUnavailable(error);
     } finally {
       cancelUnconsumedRequestBody(c.req.raw);
     }
@@ -114,15 +132,15 @@ export function createSponsorWorkshopRoomTicketRouter(
     const head = await liveWorkshopRoomHead(c.env.DB, sponsorId, fellowId, problemId);
     if (head === null) return sponsorWorkshopNotFound();
 
-    if (!c.env.HERALD_ROOMS) return roomUnavailable();
-    if (!(await workshopRoomSchemaReady(c.env.DB))) return roomUnavailable();
+    if (!c.env.HERALD_ROOMS) return roomNotConfigured();
+    if (!(await workshopRoomSchemaReady(c.env.DB))) return roomNotConfigured();
     const roomUrl = wsRoomUrl(c.env.STOA_ORIGIN, fellowId, problemId);
-    if (roomUrl === null) return roomUnavailable();
+    if (roomUrl === null) return roomNotConfigured();
     const minted = await mintWorkshopRoomTicket(
       { sponsorId, fellowId, problemId },
       c.env.CHECKPOINT_SIGNING_KEY,
     );
-    if (minted === null) return roomUnavailable();
+    if (minted === null) return roomNotConfigured();
 
     // Register before the final authority read: a concurrent ownership change
     // either refuses this ticket or durably wakes the room it can open.

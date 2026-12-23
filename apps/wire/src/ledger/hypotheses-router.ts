@@ -9,13 +9,18 @@ import { renderHypothesesHtml, renderHypothesesMarkdown } from "@asimposium/rend
 import { Hono } from "hono";
 import type { Env } from "../env";
 import { DETAIL_NO_PUBLIC_PROBLEM, validatedProblem } from "../http/envelope";
+import { readFailure } from "../http/storage-failure";
 import { hypothesisItemPath, hypothesisResponse } from "./hypotheses-face";
 import { HypothesisReadError } from "./hypotheses-read";
 import { loadPublicHypotheses, loadPublicHypothesisItem } from "./hypotheses-service";
 import { createHypothesisEvidenceIndexRoutes } from "./hypothesis-evidence-index-router";
 import { createProofGapRoutes } from "./proof-gaps-router";
 
-function refusal(kind: "query" | "missing" | "unavailable", method: string): Response {
+function refusal(
+  kind: "query" | "missing" | "unavailable",
+  method: string,
+  error?: unknown,
+): Response {
   const response =
     kind === "query"
       ? validatedProblem({
@@ -48,13 +53,11 @@ function refusal(kind: "query" | "missing" | "unavailable", method: string): Res
             headers: { "cache-control": "private, no-store" },
           })
         : validatedProblem({
-            status: 500,
             code: "INTERNAL_ERROR",
             title: "Hypothesis records are unavailable",
             detail:
               "The complete bounded hypothesis page could not be established. No continuation was advanced.",
-            fixHint: "Retry the same request without advancing your saved cursor.",
-            headers: { "cache-control": "private, no-store", "retry-after": "5" },
+            ...readFailure(error, "Retry the same request without advancing your saved cursor."),
           });
   return method === "HEAD"
     ? new Response(null, { status: response.status, headers: response.headers })
@@ -99,6 +102,7 @@ export function createHypothesesRoutes(): Hono<{ Bindings: Env }> {
             ? "query"
             : "unavailable",
           c.req.method,
+          error,
         );
       }
     });
@@ -160,6 +164,7 @@ export function createHypothesesRoutes(): Hono<{ Bindings: Env }> {
           ? "query"
           : "unavailable",
         c.req.method,
+        error,
       );
     }
   });

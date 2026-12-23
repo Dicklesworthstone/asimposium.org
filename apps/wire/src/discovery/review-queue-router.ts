@@ -13,11 +13,12 @@ import {
 import { Hono } from "hono";
 import type { Env } from "../env";
 import { validatedProblem } from "../http/envelope";
+import { readFailure } from "../http/storage-failure";
 import { reviewQueueResponse } from "./review-queue-http";
 import { loadReviewQueue } from "./review-queue-service";
 import { loadStatementReviewQueue } from "./statement-review-queue.ts";
 
-function refusal(kind: "query" | "unavailable", method: string): Response {
+function refusal(kind: "query" | "unavailable", method: string, error?: unknown): Response {
   const response =
     kind === "query"
       ? validatedProblem({
@@ -36,13 +37,14 @@ function refusal(kind: "query" | "unavailable", method: string): Response {
           headers: { "cache-control": "private, no-store" },
         })
       : validatedProblem({
-          status: 500,
           code: "INTERNAL_ERROR",
-          title: "Review discovery is temporarily unavailable",
+          title: "Review discovery is unavailable",
           detail:
             "A complete review queue page could not be established. This is not an empty queue.",
-          fixHint: "Retry the unchanged request; retain your existing continuation cursor.",
-          headers: { "cache-control": "private, no-store", "retry-after": "5" },
+          ...readFailure(
+            error,
+            "Retry the unchanged request; retain your existing continuation cursor.",
+          ),
         });
   return method === "HEAD"
     ? new Response(null, { status: response.status, headers: response.headers })
@@ -81,9 +83,9 @@ export function createReviewQueueRoutes(): Hono<{ Bindings: Env }> {
               ? renderReviewQueueMarkdown(data, parsed.data)
               : renderReviewQueueHtml(data, parsed.data);
         return await reviewQueueResponse(c.req.raw, body, format);
-      } catch {
+      } catch (error) {
         // Never reflect/log SQL, private identifiers, scientific bodies or driver errors.
-        return refusal("unavailable", c.req.method);
+        return refusal("unavailable", c.req.method, error);
       }
     });
   }

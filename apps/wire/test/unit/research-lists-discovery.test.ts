@@ -89,7 +89,7 @@ test("the complete application mounts each directory before the legacy public ma
       const unavailable = await app.request(
         `https://a.asimposium.org/p/P-RESEARCH/${kind}.${format}`,
       );
-      expect(unavailable.status).toBe(503);
+      expect(unavailable.status).toBe(500);
       expect(ProblemDocumentSchema.parse(await unavailable.json()).code).not.toBe(
         "ROUTE_NOT_FOUND",
       );

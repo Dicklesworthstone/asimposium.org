@@ -13,7 +13,15 @@ import { HERALD_ROOM_SCHEMA_OBJECTS } from "../../src/herald/runtime.ts";
 
 // The controller tests inject a recording `refuse`; this builds every real
 // refusal so an envelope that violates the contract cannot hide behind the stub.
-const kinds: RoomRefusal[] = ["missing", "query", "auth", "upgrade", "capacity", "unavailable"];
+const kinds: RoomRefusal[] = [
+  "missing",
+  "query",
+  "auth",
+  "upgrade",
+  "capacity",
+  "unavailable",
+  "unconfigured",
+];
 
 describe("Herald room refusals are valid canonical problem documents", () => {
   for (const kind of kinds) {
@@ -39,6 +47,18 @@ describe("Herald room refusals are valid canonical problem documents", () => {
       ),
     );
     expect(codes).toEqual(["ROOM_UPGRADE_REQUIRED", "ROOM_CAPACITY_REACHED", "ROOM_UNAVAILABLE"]);
+  });
+  test("a room that is not set up is 503 without a waiting time, unlike one that failed", async () => {
+    for (const room of ["public", "sse", "workshop"] as const) {
+      const failed = roomRefusal("unavailable", "GET", room);
+      const absent = roomRefusal("unconfigured", "GET", room);
+      expect([failed.status, failed.headers.get("retry-after")]).toEqual([503, "5"]);
+      expect([absent.status, absent.headers.get("retry-after")]).toEqual([503, null]);
+      expect(ProblemDocumentSchema.parse(await absent.json())).toMatchObject({
+        code: "ROOM_UNAVAILABLE",
+        detail: expect.stringContaining("not set up on this deployment"),
+      });
+    }
   });
   test("the upgrade refusal advertises websocket", () => {
     expect(roomRefusal("upgrade", "GET").headers.get("upgrade")).toBe("websocket");

@@ -35,6 +35,7 @@ import type { EnrollmentService, FellowCredentialBinding } from "../enrollment/s
 import { fellowCanAccessPrivateProblem } from "../enrollment/service";
 import type { Env } from "../env";
 import { hiddenPublicFaceProblem, validatedProblem } from "../http/envelope";
+import { unhandledErrorProblem } from "../http/storage-failure";
 import { checkedD1Batch, checkedD1Rows } from "../krater/public-content";
 import { hardDeletePrivateDraft, RetentionError } from "../krater/retention";
 import {
@@ -171,18 +172,7 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
   );
   // This router is fetched as a nested app; its own error boundary runs
   // before the outer Worker's handler. Never return raw D1 exception text.
-  app.onError((err) => {
-    console.error("PROBLEM_ROUTER_ERROR:", err);
-    return validatedProblem({
-      status: 500,
-      code: "INTERNAL_ERROR",
-      title: "The Worker failed to handle this request",
-      detail: "An unexpected error occurred. Its details are not disclosed on this face.",
-      fixHint:
-        "Retry the request with the same Idempotency-Key. If it persists, report the route and time.",
-      headers: { "cache-control": "private, no-store" },
-    });
-  });
+  app.onError((error, c) => unhandledErrorProblem(error, c.req.raw));
 
   async function authenticateFellow(
     request: Request,

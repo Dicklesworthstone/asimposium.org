@@ -11,21 +11,24 @@ import {
 import { Hono } from "hono";
 import type { Env } from "../env";
 import { validatedProblem } from "../http/envelope";
+import { readFailure } from "../http/storage-failure";
 import { HypothesisReadError } from "./hypotheses-read";
 import { loadHypothesisEvidenceIndex } from "./hypotheses-service";
 import { hypothesisEvidenceIndexResponse } from "./hypothesis-evidence-index-face";
 
-function refusal(kind: "query" | "missing" | "unavailable", method: string): Response {
+function refusal(
+  kind: "query" | "missing" | "unavailable",
+  method: string,
+  error?: unknown,
+): Response {
   const response =
     kind === "unavailable"
       ? validatedProblem({
-          status: 500,
           code: "INTERNAL_ERROR",
           title: "The hypothesis evidence index is unavailable",
           detail:
             "A complete bounded index page could not be established. No continuation was advanced.",
-          fixHint: "Retry the same request without advancing your saved cursor.",
-          headers: { "cache-control": "private, no-store", "retry-after": "5" },
+          ...readFailure(error, "Retry the same request without advancing your saved cursor."),
         })
       : validatedProblem({
           status: kind === "query" ? 400 : 404,
@@ -99,6 +102,7 @@ export function createHypothesisEvidenceIndexRoutes(): Hono<{ Bindings: Env }> {
             ? "query"
             : "unavailable",
           c.req.method,
+          error,
         );
       }
     });

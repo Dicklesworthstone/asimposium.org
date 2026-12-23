@@ -26,6 +26,7 @@ import {
   validatedProblem as problem,
   validatedProblemCode,
 } from "../http/envelope.ts";
+import { readFailure, unhandledErrorProblem } from "../http/storage-failure.ts";
 import { InboxReadAuthorityError } from "../inbox/store.ts";
 import { readRosterRoleSuggestion } from "../problems/roster.ts";
 import { admitFellowRead, fellowReadBudgetHeaders } from "../sessions/read-quota.ts";
@@ -55,6 +56,8 @@ export function createMegaCommandsRouter(
   options: MegaCommandsRouterOptions,
 ): Hono<{ Bindings: Env }> {
   const app = new Hono<{ Bindings: Env }>();
+  // The Worker fetches this router as an app of its own, so its handler never sees these errors.
+  app.onError((error, c) => unhandledErrorProblem(error, c.req.raw));
   const movesProvider = options.movesProvider ?? new TruthfulProductionMovesProvider();
 
   async function authenticateFellow(request: Request): Promise<FellowCredentialBinding | Response> {
@@ -172,11 +175,10 @@ export function createMegaCommandsRouter(
       if (error instanceof CredentialLookupError) return credentialLookupProblem(error, c.req.raw);
       if (!(error instanceof InboxReadAuthorityError))
         return problem({
-          status: 503,
           code: "INTERNAL_ERROR",
           title: "Private discovery is unavailable",
           detail: "Current authority could not be confirmed for this private response.",
-          fixHint: "Retry the same request with a current Fellow credential.",
+          ...readFailure(error, "Retry the same request with a current Fellow credential."),
         });
       return problem({
         status: 401,
@@ -353,29 +355,38 @@ export function createMegaCommandsRouter(
     });
 
     const selectedRole = movesResult.viewerRole ?? role;
+    let roleSuggestion: Awaited<ReturnType<typeof readRosterRoleSuggestion>> = null;
+    let degradedReason = movesResult.degradedReason;
+    try {
+      roleSuggestion = await readRosterRoleSuggestion({
+        db,
+        problemId,
+        fellowId: auth.fellowId,
+        role: selectedRole,
+        cursor:
+          movesResult.degraded || auth.fellowStatus !== "active"
+            ? undefined
+            : movesResult.capturedCursor,
+        reviewOpportunity: [movesResult.primaryMove, ...movesResult.alternatives].some(
+          (move) => move?.move === "review" || move?.move === "add-refuter",
+        ),
+      });
+    } catch {
+      // The moves are complete and are shown. Without the reason, null would say that there is
+      // nothing to suggest.
+      degradedReason ??= "ROLE_SUGGESTION_UNAVAILABLE";
+    }
     const response: ProblemNextResponse = ProblemNextResponseSchema.parse({
       problem_id: problemId,
       viewer: {
         role: selectedRole,
         effective_permissions: movesResult.effectivePermissions ?? effectivePermissions,
-        role_suggestion: await readRosterRoleSuggestion({
-          db,
-          problemId,
-          fellowId: auth.fellowId,
-          role: selectedRole,
-          cursor:
-            movesResult.degraded || auth.fellowStatus !== "active"
-              ? undefined
-              : movesResult.capturedCursor,
-          reviewOpportunity: [movesResult.primaryMove, ...movesResult.alternatives].some(
-            (move) => move?.move === "review" || move?.move === "add-refuter",
-          ),
-        }),
+        role_suggestion: roleSuggestion,
       },
       primary_move: movesResult.primaryMove,
       alternatives: [...movesResult.alternatives],
-      degraded: movesResult.degraded,
-      ...(movesResult.degradedReason ? { degraded_reason: movesResult.degradedReason } : {}),
+      degraded: movesResult.degraded || degradedReason === "ROLE_SUGGESTION_UNAVAILABLE",
+      ...(degradedReason ? { degraded_reason: degradedReason } : {}),
       ...(movesResult.selectionBoundary
         ? { selection_boundary: movesResult.selectionBoundary }
         : {}),

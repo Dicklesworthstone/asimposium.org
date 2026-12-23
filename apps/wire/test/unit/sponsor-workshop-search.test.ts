@@ -351,12 +351,13 @@ test("a transferred lookahead and a deleted empty-search account cannot release 
   }
 });
 
-test("invalid persisted content is withheld with a generic retryable error", async () => {
+test("invalid persisted content is withheld with a generic error and no waiting time", async () => {
   const f = fixture();
   try {
     f.add(1, { version: 0 });
     const response = await f.request();
-    expect(response.status).toBe(503);
+    expect(response.status).toBe(500);
+    expect(response.headers.get("retry-after")).toBeNull();
     const raw = await response.text();
     expect(raw).not.toContain("PRIVATE_OWN_CANARY");
     expect(raw).not.toContain("Zod");

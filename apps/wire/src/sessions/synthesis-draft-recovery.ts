@@ -12,6 +12,7 @@ import {
   sessionSynthesisDraftPath,
 } from "@asimposium/contracts/syntheses";
 import type { D1Database } from "@cloudflare/workers-types";
+import { PassingReadError } from "../http/passing-read.ts";
 import { type DraftRow, parseDraftRow } from "../problems/synthesis-drafts.ts";
 
 interface RecoveryScope {
@@ -110,7 +111,7 @@ export async function readSynthesisDraftDirectory(
   // published rows must not produce stale private content or continuation.
   const current = await read();
   if (!current.success || JSON.stringify(current.results) !== JSON.stringify(rows.results))
-    throw new SynthesisDraftRecoveryUnavailable();
+    throw new PassingReadError("SYNTHESIS_DRAFTS_CHANGED");
   return response;
 }
 
@@ -136,6 +137,6 @@ export async function readSynthesisDraft(
     publication: publication(row),
   });
   if (JSON.stringify(await read()) !== JSON.stringify(row))
-    throw new SynthesisDraftRecoveryUnavailable();
+    throw new PassingReadError("SYNTHESIS_DRAFT_CHANGED");
   return response;
 }

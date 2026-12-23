@@ -12,6 +12,8 @@ import {
 import { cancelUnconsumedRequestBody } from "../auth/http.ts";
 import { lookUpFellow } from "../enrollment/credential-lookup.ts";
 import { validatedProblem } from "../http/envelope.ts";
+import { PassingReadError } from "../http/passing-read.ts";
+import { readFailure } from "../http/storage-failure.ts";
 import { closedProblemRefusal, refuseAfterClosing } from "../problems/closed-problem.ts";
 import { mergeLinks, withMergeNotice } from "../problems/merges-http.ts";
 import { readMergeNotice } from "../problems/merges-read.ts";
@@ -64,7 +66,7 @@ import { KraterProblemClosedError, writeLedgerEvent } from "./krater.ts";
 
 function originFor(env: ArtifactRuntimeEnv): string {
   const origin = artifactPublicationOrigin(env.STOA_ORIGIN);
-  if (origin === undefined) throw new PublicationHttpError("UNAVAILABLE");
+  if (origin === undefined) throw new PublicationHttpError("NOT_CONFIGURED");
   return origin;
 }
 async function mapped<T>(run: () => Promise<T>): Promise<T> {
@@ -75,14 +77,19 @@ async function mapped<T>(run: () => Promise<T>): Promise<T> {
     if (isArchivedProblemWriteError(error) || isProblemMembershipAdmissionError(error))
       throw new PublicationHttpError("DENIED");
     if (error instanceof ArtifactPublicationError) {
-      throw new PublicationHttpError(error.code === "NOT_ALLOWED" ? "DENIED" : error.code);
+      throw new PublicationHttpError(
+        error.code === "NOT_ALLOWED" ? "DENIED" : error.code,
+        undefined,
+        undefined,
+        error,
+      );
     }
     if (error instanceof ArtifactUploadError) {
       if (error.code === "NOT_FOUND" || error.code === "NOT_ALLOWED")
         throw new PublicationHttpError("NOT_FOUND");
       if (error.code === "CONTENT_REFUSED") throw new PublicationHttpError("DENIED");
     }
-    throw new PublicationHttpError("UNAVAILABLE");
+    throw new PublicationHttpError("UNAVAILABLE", undefined, undefined, error);
   }
 }
 
@@ -204,8 +211,9 @@ export function artifactPublicationOperations(env: ArtifactRuntimeEnv): Publicat
         // The shared owner-read gate rechecks grant, panic, lifecycle, membership
         // and problem visibility. Knowing an AP id is never private-read authority.
         await readArtifactManifest(env.DB, actor, job.upload_id, Date.now());
+        // The scheduled check of the stored file decides this again.
         if (job.state === "published" && !(await publicationStorageAvailable(env.DB, id)))
-          throw new PublicationHttpError("UNAVAILABLE");
+          throw new PassingReadError("ARTIFACT_STORAGE_NOT_CONFIRMED");
         return ArtifactPublicationStatusSchema.parse(publicationStatus(job));
       }),
     manifest: (problem, id) =>
@@ -258,6 +266,7 @@ export async function artifactPublicationFetch(
 ): Promise<Response> {
   const route = artifactPublicationRoute(new URL(request.url).pathname);
   if (route === undefined) return next();
+  let failure: unknown;
   try {
     const response = await handleArtifactPublicationHttp(
       request,
@@ -266,19 +275,24 @@ export async function artifactPublicationFetch(
     if (response && (route.kind === "manifest" || route.kind === "evidence"))
       return await withArtifactMergeNotice(request, response, route.problem, env);
     if (response) return response;
-  } catch {
-    /* Dependency failures never expose a private exception or binding. */
+  } catch (error) {
+    // Dependency failures never expose a private exception or binding.
+    failure = error;
   }
   cancelUnconsumedRequestBody(request);
+  const advice = "Retry the same operation later. Consult the operator if this persists.";
+  const reads = request.method === "GET" || request.method === "HEAD";
+  const read = readFailure(failure, advice);
+  const status = reads ? read.status : 503;
   const response = validatedProblem({
-    status: 503,
+    status,
     code: "INTERNAL_ERROR",
     title: "Artifact publication unavailable",
     detail: "The artifact publication operation could not be completed safely.",
-    fixHint: "Retry the same operation later. Consult the operator if this persists.",
+    fixHint: reads ? read.fixHint : advice,
     headers: {
       "cache-control": "private, no-store",
-      "retry-after": "30",
+      ...(status === 503 ? { "retry-after": "30" } : {}),
       "x-content-type-options": "nosniff",
     },
   });

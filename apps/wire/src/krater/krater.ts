@@ -459,8 +459,9 @@ function inputError(message: string): never {
   throw new KraterValidationError(message);
 }
 
-function readError(message: string): never {
-  throw new KraterReadError(message);
+/** The cause stays with the error: whether waiting helps depends on it (storage-failure.ts). */
+function readError(message: string, cause?: unknown): never {
+  throw new KraterReadError(message, { cause });
 }
 
 function isSafeNonnegativeInteger(value: unknown): value is number {
@@ -4371,7 +4372,7 @@ export async function readCursor(db: D1Database, problemId: string): Promise<num
     return requireStoredSequence(row.public_seq, "problem cursor", true);
   } catch (error) {
     if (error instanceof KraterProblemNotFoundError) throw error;
-    readError("cursor read could not be completed.");
+    readError("cursor read could not be completed.", error);
   }
 }
 

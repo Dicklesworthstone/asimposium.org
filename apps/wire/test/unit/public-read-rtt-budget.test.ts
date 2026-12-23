@@ -1124,8 +1124,9 @@ describe("public ledger D1 round-trip wave budgets (asimposiumorg-0fs.2)", () =>
           ENROLLMENT_REPLAY_KEY: "A".repeat(43),
         } as unknown as Env,
       );
-      expect(synth503.status).toBe(503);
-      expect(synth503.headers.get("retry-after")).toBe("5");
+      // The reader itself found no usable source. Nobody promises that waiting helps.
+      expect(synth503.status).toBe(500);
+      expect(synth503.headers.get("retry-after")).toBeNull();
       expect(synth503.headers.get("cache-control")).toBe("private, no-store");
 
       // 4. PLANTED: synchronous db.prepare() throw inside Promise.all rejects cleanly without

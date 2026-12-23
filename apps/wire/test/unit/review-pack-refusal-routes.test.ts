@@ -130,7 +130,7 @@ test("mounted empty review selection returns a valid teaching 400 without privat
   expect(f.state()).toEqual(before);
 });
 
-test("mounted selection validator failure returns an opaque retryable 503 and recovers", async () => {
+test("mounted selection validator failure returns an opaque 500 without a waiting time and recovers", async () => {
   const f = await mounted();
   const parse = PackResponseSchema.parse.bind(PackResponseSchema);
   let validatedQueueReads = 0;
@@ -149,15 +149,15 @@ test("mounted selection validator failure returns an opaque retryable 503 and re
     failure.mockRestore();
   }
   expect(validatedQueueReads).toBe(2);
-  expect(response.status, await response.clone().text()).toBe(503);
+  expect(response.status, await response.clone().text()).toBe(500);
   expect(response.headers.get("content-type")).toContain("application/problem+json");
   expect(response.headers.get("cache-control")).toBe("private, no-store");
-  expect(response.headers.get("retry-after")).toBe("5");
+  expect(response.headers.get("retry-after")).toBeNull();
   expect(response.headers.get("ratelimit-limit")).toBe("120");
   expect(response.headers.get("ratelimit-remaining")).toBe("119");
   const raw = await response.text();
   const problem = OpaqueProblemSchema.parse(JSON.parse(raw));
-  expect(problem).toMatchObject({ status: 503, code: "INTERNAL_ERROR" });
+  expect(problem).toMatchObject({ status: 500, code: "INTERNAL_ERROR" });
   expect(Object.keys(problem).sort()).toEqual([
     "code",
     "detail",

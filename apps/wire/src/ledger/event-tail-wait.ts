@@ -2,6 +2,7 @@ import {
   EVENT_TAIL_MAX_WAIT_SECONDS,
   type EventTailQuery,
 } from "../../../../packages/contracts/src/event-tail-model.ts";
+import { PassingReadError } from "../http/passing-read.ts";
 import {
   type EventTailDatabase,
   EventTailReadError,
@@ -115,7 +116,7 @@ function boundedRead<T>(
     };
     const timer = setTimeout(() => {
       cleanup();
-      reject(new EventTailReadError("EVENT_TAIL_UNAVAILABLE"));
+      reject(new PassingReadError("EVENT_TAIL_READ_TOOK_TOO_LONG"));
     }, milliseconds);
     signal.addEventListener("abort", onAbort, { once: true });
     Promise.resolve()
@@ -131,13 +132,7 @@ function boundedRead<T>(
         },
         (error: unknown) => {
           cleanup();
-          reject(
-            signal.aborted
-              ? eventWaitAborted()
-              : error instanceof EventTailReadError
-                ? error
-                : new EventTailReadError("EVENT_TAIL_UNAVAILABLE"),
-          );
+          reject(signal.aborted ? eventWaitAborted() : error);
         },
       );
   });

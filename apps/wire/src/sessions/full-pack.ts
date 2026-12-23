@@ -14,6 +14,7 @@ import {
   renderProjection,
 } from "@asimposium/render";
 import type { D1Database } from "@cloudflare/workers-types";
+import { PassingReadError } from "../http/passing-read.ts";
 import { readPublicEventTail } from "../ledger/event-tail-read.ts";
 import {
   type FullPackContentOmission,
@@ -68,7 +69,7 @@ export interface FullPackReadWitness {
   readonly rows: readonly unknown[];
 }
 
-export class FullPackSourceChangedError extends Error {
+export class FullPackSourceChangedError extends PassingReadError {
   constructor() {
     super("FULL_PACK_SOURCE_CHANGED");
     this.name = "FullPackSourceChangedError";

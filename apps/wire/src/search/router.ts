@@ -3,6 +3,7 @@ import { type Context, Hono } from "hono";
 import type { Env } from "../env";
 import { validatedProblem as problemDocument } from "../http/envelope";
 import { ifNoneMatchMatches, selectMediaFace } from "../http/representation";
+import { readFailure } from "../http/storage-failure";
 import { SearchContinuationError, searchDigest } from "./continuation";
 import { renderSearchMarkdown } from "./markdown";
 import { executeSearch, LEXICAL_SEARCH_UNAVAILABLE } from "./service";
@@ -180,12 +181,11 @@ export function createSearchRoutes(): Hono<{ Bindings: Env }> {
       // Required-source failures are neither no-match results nor cache validators.
       // Keep SQL details and the user's query out of this fixed recovery face.
       const response = problemDocument({
-        status: 503,
         code: "INTERNAL_ERROR",
-        title: "Search is temporarily unavailable",
-        detail: "The public search sources could not be read reliably.",
-        fixHint: "Retry this search later. Public ledger links may still be available.",
-        headers: { "cache-control": "no-store" },
+        title: "Search is unavailable",
+        detail:
+          "The public search sources could not be read reliably. Public ledger links may still be available.",
+        ...readFailure(error, "Retry this search later."),
       });
       return c.req.method === "HEAD"
         ? new Response(null, { status: response.status, headers: response.headers })

@@ -138,7 +138,7 @@ async function using(run: (f: ReturnType<typeof fixture>) => Promise<void>) {
   }
 }
 
-test("unavailable synthesis collection reads return the opaque retryable error contract", () =>
+test("a missing synthesis table gives the opaque error contract without a waiting time", () =>
   using(async (f) => {
     f.publish();
     f.sql.exec("ALTER TABLE events RENAME TO unavailable_events");
@@ -148,9 +148,9 @@ test("unavailable synthesis collection reads return the opaque retryable error c
           method,
           headers: { "if-none-match": "*" },
         });
-        assert.equal(response.status, 503);
+        assert.equal(response.status, 500);
         assert.equal(response.headers.get("cache-control"), "private, no-store");
-        assert.equal(response.headers.get("retry-after"), "5");
+        assert.equal(response.headers.get("retry-after"), null);
         if (method === "HEAD") assert.equal(await response.text(), "");
         else {
           const error = OpaqueProblemSchema.parse(await response.json());

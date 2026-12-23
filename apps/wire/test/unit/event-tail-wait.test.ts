@@ -323,13 +323,14 @@ describe("W7.3 bounded public event waiting on actual SQLite", () => {
     });
   }
 
-  test("unavailable binding errors are coarse and release admission", async () => {
+  test("a failed read keeps its cause for the answer and releases admission", async () => {
     const f = fixture();
     try {
       f.beforeQuery(async (q) => {
         if (q === EVENT_WAIT_HEAD_SELECT) throw new Error("PRIVATE-DRIVER-DIAGNOSTIC");
       });
-      await assert.rejects(() => f.run(), code("EVENT_TAIL_UNAVAILABLE"));
+      // The cause decides between 503 and 500. The route never shows its text.
+      await assert.rejects(() => f.run(), { message: "PRIVATE-DRIVER-DIAGNOSTIC" });
       const releases = Array.from({ length: 8 }, () => f.slots.acquire(f.db, "P-DEMO"));
       assert.ok(releases.every(Boolean));
       for (const release of releases) release?.();
@@ -405,7 +406,10 @@ describe("W7.3 bounded public event waiting on actual SQLite", () => {
             })
           : Promise.resolve(),
       );
-      await assert.rejects(() => f.run(), code("EVENT_TAIL_UNAVAILABLE"));
+      await assert.rejects(() => f.run(), {
+        name: "PassingReadError",
+        message: "EVENT_TAIL_READ_TOOK_TOO_LONG",
+      });
       assert.equal(f.queries.length, 2);
       rejectRead?.(new Error("PRIVATE-LATE-ERROR"));
       await flush();

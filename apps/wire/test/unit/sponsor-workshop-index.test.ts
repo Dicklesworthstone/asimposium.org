@@ -202,7 +202,8 @@ test("malformed persisted directory metadata fails closed with no SQL diagnostic
   try {
     f.add("fellow-a", "P-PRIVATE", 0);
     const response = await f.request();
-    expect(response.status).toBe(503);
+    expect(response.status).toBe(500);
+    expect(response.headers.get("retry-after")).toBeNull();
     expect(response.headers.get("cache-control")).toBe("private, no-store");
     const body = await response.text();
     expect(body).not.toContain("P-PRIVATE");

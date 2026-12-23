@@ -100,8 +100,9 @@ import {
 import { wrongPrincipalProblem } from "../auth/refusal.ts";
 import { readActiveDirectivePage } from "../directives/active-page.ts";
 import type { Env } from "../env.ts";
-import { HINT_BEARER_AUTH, validatedProblem } from "../http/envelope.ts";
+import { DEFAULT_RETRY_SECONDS, HINT_BEARER_AUTH, validatedProblem } from "../http/envelope.ts";
 import { ifNoneMatchMatches, selectMediaFace } from "../http/representation.ts";
+import { readFailure } from "../http/storage-failure.ts";
 import {
   confirmInboxReadAuthority,
   getInboxFeedbackSummary,
@@ -290,6 +291,7 @@ function problem(
   detail: string,
   fixHint: string,
   extensions: Record<string, unknown> = {},
+  { waitsForPerson = false }: { readonly waitsForPerson?: boolean } = {},
 ): Response {
   const document = ProblemDocumentSchema.parse({
     type: `https://asimposium.org/errors/${code}`,
@@ -305,6 +307,9 @@ function problem(
     headers: {
       "content-type": "application/problem+json; charset=utf-8",
       "cache-control": "private, no-store",
+      ...(status === 503 && !waitsForPerson
+        ? { "retry-after": String(DEFAULT_RETRY_SECONDS) }
+        : {}),
     },
   });
 }
@@ -966,7 +971,9 @@ function enrollmentOperationalFailure(error: unknown): Response | undefined {
   ) {
     return undefined;
   }
-  return enrollmentUnavailableResponse();
+  return error instanceof EnrollmentReplayConfigurationError
+    ? enrollmentNotConfiguredResponse()
+    : enrollmentUnavailableResponse();
 }
 
 function enrollmentUnavailableResponse(): Response {
@@ -976,6 +983,19 @@ function enrollmentUnavailableResponse(): Response {
     "Enrollment is temporarily unavailable",
     "The enrollment service could not complete this request safely.",
     "Retry later. For an authority-producing write, reuse its required original Idempotency-Key. Retry a read-only request normally.",
+  );
+}
+
+/** A key or the database is missing on this deployment. Which one is never said here. */
+function enrollmentNotConfiguredResponse(): Response {
+  return problem(
+    503,
+    "ENROLLMENT_UNAVAILABLE",
+    "Enrollment is not available on this deployment",
+    "The enrollment service could not complete this request safely.",
+    "Waiting will not help. Tell the operator the route and time of this answer. Keep the Idempotency-Key of a write and reuse it after the correction.",
+    {},
+    { waitsForPerson: true },
   );
 }
 
@@ -990,6 +1010,8 @@ function operatorControlUnavailableResponse(): Response {
     "Operator control is not available",
     "This operator control has no durable implementation yet, so nothing was applied or recorded.",
     "Do not treat this action as taken. Use the documented manual runbook until the control is implemented.",
+    {},
+    { waitsForPerson: true },
   );
 }
 
@@ -2759,7 +2781,7 @@ export function createEnrollmentRouter(options: EnrollmentRouterOptions): Hono<{
 
       const env = (c.env ?? {}) as Partial<Env>;
       const db = options.db ?? env.DB;
-      if (db === undefined) return enrollmentUnavailableResponse();
+      if (db === undefined) return enrollmentNotConfiguredResponse();
       await revalidateInboxAuthority({
         binding,
         revalidate: () => lookUpFellow(options.service, token ?? ""),
@@ -2904,6 +2926,8 @@ function operatorAuthUnavailableResponse(): Response {
     "Operator writes are not configured on this Worker",
     "This deployment cannot verify operator authorization safely.",
     "Configure the service-envelope verification keys and operator allowlist, then retry.",
+    {},
+    { waitsForPerson: true },
   );
 }
 
@@ -4392,7 +4416,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
     if (authenticated.principal.type !== "sponsor") {
       return enrollmentErrorResponse(new EnrollmentError("WRONG_PRINCIPAL"), c.req.raw);
     }
-    if (options.db === undefined) return enrollmentUnavailableResponse();
+    if (options.db === undefined) return enrollmentNotConfiguredResponse();
     try {
       const fellows = await sponsorPostures(options.db, authenticated.principal.sponsorId);
       return c.json(
@@ -4430,7 +4454,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
     if (authenticated.principal.type !== "sponsor") {
       return enrollmentErrorResponse(new EnrollmentError("WRONG_PRINCIPAL"), c.req.raw);
     }
-    if (options.db === undefined) return enrollmentUnavailableResponse();
+    if (options.db === undefined) return enrollmentNotConfiguredResponse();
     let parsed: ReturnType<typeof SponsorPostureClearRequestSchema.safeParse>;
     try {
       parsed = SponsorPostureClearRequestSchema.safeParse(verifiedJson(authenticated.rawBody));
@@ -4549,7 +4573,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
     if (authenticated.principal.type !== "sponsor") {
       return enrollmentErrorResponse(new EnrollmentError("WRONG_PRINCIPAL"), c.req.raw);
     }
-    if (options.db === undefined) return enrollmentUnavailableResponse();
+    if (options.db === undefined) return enrollmentNotConfiguredResponse();
     let raw: unknown;
     try {
       raw = verifiedJson(authenticated.rawBody);
@@ -5194,35 +5218,37 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
     } catch (error) {
       const changed = error instanceof AccountExportError && error.kind === "changed";
       const missing = error instanceof AccountExportError && error.kind === "missing";
+      const advice =
+        "Retry the same page shortly. If it remains unavailable, retain the response code and contact the operator without sharing private content.";
+      if (!changed && !missing) {
+        // The signed request is a POST, but it only reads.
+        const failure = readFailure(error, advice);
+        return validatedProblem({
+          code: "INTERNAL_ERROR",
+          title: "The private export is unavailable",
+          detail:
+            "A complete authorized page could not be read. No unavailable private body is replaced with an excerpt or empty record.",
+          ...failure,
+          headers: { ...failure.headers, "x-robots-tag": "noindex, nofollow" },
+        });
+      }
       return validatedProblem({
-        status: changed ? 409 : missing ? 403 : 503,
-        code: changed
-          ? "OBJECT_VERSION_CONFLICT"
-          : missing
-            ? "SPONSOR_ACCOUNT_DELETED"
-            : "INTERNAL_ERROR",
+        status: changed ? 409 : 403,
+        code: changed ? "OBJECT_VERSION_CONFLICT" : "SPONSOR_ACCOUNT_DELETED",
         title: changed ? "The account changed during export" : "The private export is unavailable",
         detail: changed
           ? "Account data or ownership changed. No mixed-generation export is claimed."
           : "A complete authorized page could not be read. No unavailable private body is replaced with an excerpt or empty record.",
         fixHint: changed
           ? "Discard the unfinished download and start again with {}. Pausing active Fellows can keep their work stable during export."
-          : "Retry the same page shortly. If it remains unavailable, retain the response code and contact the operator without sharing private content.",
-        ...(changed || missing
-          ? {
-              rule: "A5" as const,
-              extensions: {
-                schema: SPONSOR_DATA_EXPORT_SCHEMA_ID,
-                example: {},
-                ...(changed ? { suggested_action: "restart_export", refetch_url: route } : {}),
-              },
-            }
-          : {}),
-        headers: {
-          "cache-control": "private, no-store",
-          "x-robots-tag": "noindex, nofollow",
-          ...(changed || missing ? {} : { "retry-after": "5" }),
+          : advice,
+        rule: "A5",
+        extensions: {
+          schema: SPONSOR_DATA_EXPORT_SCHEMA_ID,
+          example: {},
+          ...(changed ? { suggested_action: "restart_export", refetch_url: route } : {}),
         },
+        headers: { "cache-control": "private, no-store", "x-robots-tag": "noindex, nofollow" },
       });
     }
   });

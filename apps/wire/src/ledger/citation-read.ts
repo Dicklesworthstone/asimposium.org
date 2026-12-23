@@ -23,8 +23,11 @@ import {
 export type CommittedCitationReadOptions = CitationsListQuery;
 
 export class CitationReadError extends Error {
-  constructor(readonly code: "CURSOR_INVALID" | "CONTENT_UNAVAILABLE") {
-    super(code);
+  constructor(
+    readonly code: "CURSOR_INVALID" | "CONTENT_UNAVAILABLE",
+    cause?: unknown,
+  ) {
+    super(code, { cause });
     this.name = "CitationReadError";
   }
 }
@@ -215,8 +218,8 @@ async function readBatch(db: D1Database, statements: D1PreparedStatement[]) {
     )
       throw new CitationReadError("CONTENT_UNAVAILABLE");
     return results;
-  } catch {
-    throw new CitationReadError("CONTENT_UNAVAILABLE");
+  } catch (error) {
+    throw new CitationReadError("CONTENT_UNAVAILABLE", error);
   }
 }
 

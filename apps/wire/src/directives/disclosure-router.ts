@@ -10,6 +10,7 @@ import { parseExactJsonBytes } from "../auth/http.ts";
 import type { Env } from "../env.ts";
 import { validatedProblem } from "../http/envelope.ts";
 import { ifNoneMatchMatches } from "../http/representation.ts";
+import { readFailure } from "../http/storage-failure.ts";
 import { sha256Hex } from "../krater/krater.ts";
 import {
   scanFieldsForCredentials,
@@ -49,8 +50,17 @@ function privateResponse(response: Response): Response {
   response.headers.set("x-content-type-options", "nosniff");
   return response;
 }
-function failure(error: unknown): Response {
+function failure(error: unknown, method: string): Response {
   const code = error instanceof DirectiveDisclosureError ? error.code : "unavailable";
+  if (code === "unavailable" && method !== "POST")
+    return privateResponse(
+      validatedProblem({
+        code: "INTERNAL_ERROR",
+        title: "Result disclosure is unavailable",
+        detail: "The requested disclosure could not be read safely.",
+        ...readFailure(error, "Repeat the same read. It changed nothing."),
+      }),
+    );
   const status =
     code === "not-found"
       ? 404
@@ -174,7 +184,7 @@ export function createDirectiveDisclosureRouter(
       );
       return privateResponse(result instanceof Response ? result : Response.json(result));
     } catch (error) {
-      return failure(error);
+      return failure(error, c.req.method);
     }
   });
 
@@ -235,7 +245,7 @@ export function createPublicDirectiveDisclosureRouter(): Hono<{ Bindings: Env }>
         headers,
       });
     } catch (error) {
-      return failure(error);
+      return failure(error, c.req.method);
     }
   });
   return app;

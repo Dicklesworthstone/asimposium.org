@@ -9,6 +9,7 @@ import { Hono } from "hono";
 import type { Env } from "../env.ts";
 import { STRICT_HTML_CSP, validatedProblem } from "../http/envelope.ts";
 import { ifNoneMatchMatches } from "../http/representation.ts";
+import { readFailure } from "../http/storage-failure.ts";
 import { EvidenceListReadError, loadEvidenceList } from "./evidence-list-read.ts";
 
 const MEDIA = {
@@ -17,7 +18,11 @@ const MEDIA = {
   html: "text/html; charset=utf-8",
 } as const;
 
-function refusal(method: string, kind: "query" | "not-found" | "unavailable"): Response {
+function refusal(
+  method: string,
+  kind: "query" | "not-found" | "unavailable",
+  error?: unknown,
+): Response {
   const response = validatedProblem({
     ...(kind === "query"
       ? {
@@ -37,12 +42,14 @@ function refusal(method: string, kind: "query" | "not-found" | "unavailable"): R
             fixHint: "Choose a readable problem from /problems.json.",
           }
         : {
-            status: 503,
             code: "INTERNAL_ERROR" as const,
-            title: "Evidence history is temporarily unavailable",
+            title: "Evidence history is unavailable",
             detail:
               "A complete bounded evidence page could not be verified. No continuation was advanced.",
-            fixHint: "Retry this unchanged request without advancing your saved cursor.",
+            ...readFailure(
+              error,
+              "Retry this unchanged request without advancing your saved cursor.",
+            ),
           }),
     ...(kind === "unavailable"
       ? {}
@@ -52,11 +59,8 @@ function refusal(method: string, kind: "query" | "not-found" | "unavailable"): R
             schema: `${RESEARCH_LISTS_SCHEMA_ID}#/properties/query`,
             example: { method: "GET", path: "/p/P-EXAMPLE/evidence.json" },
           },
+          headers: { "cache-control": "private, no-store" },
         }),
-    headers: {
-      "cache-control": "private, no-store",
-      ...(kind === "unavailable" ? { "retry-after": "5" } : {}),
-    },
   });
   return method === "HEAD"
     ? new Response(null, { status: response.status, headers: response.headers })
@@ -119,6 +123,7 @@ export function createEvidenceListRoutes(): Hono<{ Bindings: Env }> {
         return refusal(
           c.req.method,
           error instanceof EvidenceListReadError ? error.code : "unavailable",
+          error,
         );
       }
     });

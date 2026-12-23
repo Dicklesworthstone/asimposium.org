@@ -422,24 +422,29 @@ test("suspicious-review Fellows retain assigned reads without a proposal action"
 
 test("database failure never turns into an empty successful assignment list", async () => {
   const f = await fixture();
-  const broken = createFellowBriefRouter({
-    service: f.service,
-    db: {
-      prepare() {
-        throw new Error("PRIVATE-DB-DIAGNOSTIC");
+  for (const [message, status, wait] of [
+    ["D1_ERROR: Network connection lost. PRIVATE-DB-DIAGNOSTIC", 503, "5"],
+    ["PRIVATE-DB-DIAGNOSTIC", 500, null],
+  ] as const) {
+    const broken = createFellowBriefRouter({
+      service: f.service,
+      db: {
+        prepare() {
+          throw new Error(message);
+        },
+      } as unknown as Env["DB"],
+    });
+    const response = await broken.request(
+      `${ORIGIN}/v1/problem-briefs`,
+      {
+        headers: { authorization: `Bearer ${f.readerToken}` },
       },
-    } as unknown as Env["DB"],
-  });
-  const response = await broken.request(
-    `${ORIGIN}/v1/problem-briefs`,
-    {
-      headers: { authorization: `Bearer ${f.readerToken}` },
-    },
-    f.env,
-  );
-  expect(response.status).toBe(503);
-  expect(response.headers.get("cache-control")).toBe("private, no-store");
-  const body = await response.text();
-  expect(body).not.toContain("PRIVATE-DB-DIAGNOSTIC");
-  expect(body).not.toContain('"briefs":[]');
+      f.env,
+    );
+    expect([response.status, response.headers.get("retry-after")]).toEqual([status, wait]);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    const body = await response.text();
+    expect(body).not.toContain("PRIVATE-DB-DIAGNOSTIC");
+    expect(body).not.toContain('"briefs":[]');
+  }
 });

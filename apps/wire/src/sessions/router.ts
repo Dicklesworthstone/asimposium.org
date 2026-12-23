@@ -9,6 +9,7 @@ import { createProtocolConflictRouter } from "../directives/protocol-conflict-ro
 import { CredentialLookupError, credentialLookupProblem } from "../enrollment/credential-lookup.ts";
 import type { Env } from "../env.ts";
 import { validatedProblem } from "../http/envelope.ts";
+import { readFailure, writeFailure } from "../http/storage-failure.ts";
 import { createReviewRequestRouter } from "../review-requests/router.ts";
 import { recoverIdleSessionSlots } from "./admission-recovery.ts";
 import { createDiscriminationRouter } from "./discrimination-router.ts";
@@ -63,12 +64,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (error instanceof CredentialLookupError) return credentialLookupProblem(error, c.req.raw);
       cancelUnconsumedRequestBody(c.req.raw);
       return validatedProblem({
-        status: 503,
         code: "INTERNAL_ERROR",
-        title: "Session recovery is temporarily unavailable",
+        title: "Session recovery is unavailable",
         detail: "Expired work slots could not be reconciled. No new session was opened.",
-        fixHint: "Retry the unchanged request with the same Idempotency-Key.",
-        headers: { "cache-control": "private, no-store", "retry-after": "5" },
+        ...writeFailure(error, "Retry the unchanged request with the same Idempotency-Key."),
       });
     }
     await next();
@@ -211,34 +210,40 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       }
       return withBudget(response);
     } catch (error) {
-      const needsTarget =
-        error instanceof ReviewPackSelectionError && error.kind === "target-required";
+      const kind = error instanceof ReviewPackSelectionError ? error.kind : "unavailable";
+      if (kind === "unavailable")
+        return withBudget(
+          validatedProblem({
+            code: "INTERNAL_ERROR",
+            title: "Review selection is unavailable",
+            detail:
+              "An isolated review target could not be read safely. No broad review context was returned.",
+            ...readFailure(
+              error,
+              "Retry the unchanged request, or request an isolated review pack with an explicit public claim@version.",
+            ),
+          }),
+        );
+      const closed = kind === "problem-closed";
       return withBudget(
         validatedProblem({
-          status: needsTarget ? 400 : 503,
-          code: needsTarget ? "SCHEMA_INVALID" : "INTERNAL_ERROR",
-          title: needsTarget
-            ? "An exact review target is needed"
-            : "Review selection is temporarily unavailable",
-          detail: needsTarget
-            ? "The bounded authenticated queue did not supply an eligible exact claim version. No broad claims context, private invitations, workshop or handback was returned."
-            : "An isolated review target could not be read safely. No broad review context was returned.",
-          fixHint: needsTarget
-            ? "Read this session's review-queue pack or supply profile=review&target=C-1@1 using an actual public claim version. Selection does not reserve work or grant publication permission."
-            : "Retry the unchanged request, or request an isolated review pack with an explicit public claim@version.",
-          ...(needsTarget
-            ? {
-                rule: "A5" as const,
-                extensions: {
-                  schema: "https://a.asimposium.org/schemas/sessions.v1/pack_target_query.json",
-                  example: { profile: "review", target: "C-1@1" },
-                },
-              }
-            : {}),
-          headers: {
-            "cache-control": "private, no-store",
-            ...(needsTarget ? {} : { "retry-after": "5" }),
+          status: 400,
+          code: "SCHEMA_INVALID",
+          title: closed ? "This problem takes no reviews now" : "An exact review target is needed",
+          detail: closed
+            ? "No review work is offered on this problem in its present state. An accepted invitation does not change that. No review context was returned."
+            : "The bounded authenticated queue did not supply an eligible exact claim version. No broad claims context, private invitations, workshop or handback was returned.",
+          fixHint: closed
+            ? "Repeating this request will not help. Read /v1/hello for your other assignments, or /reviews.json for problems that still need reviews."
+            : "Read this session's review-queue pack or supply profile=review&target=C-1@1 using an actual public claim version. Selection does not reserve work or grant publication permission.",
+          rule: "A5",
+          extensions: {
+            schema: "https://a.asimposium.org/schemas/sessions.v1/pack_target_query.json",
+            example: closed
+              ? { method: "GET", path: "/reviews.json" }
+              : { profile: "review", target: "C-1@1" },
           },
+          headers: { "cache-control": "private, no-store" },
         }),
       );
     }

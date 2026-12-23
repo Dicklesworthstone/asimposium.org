@@ -259,12 +259,13 @@ test("corrupt normalization or resolution notices cannot become unqualified scie
         { headers: { "if-none-match": before.headers.get("etag") ?? "*" } },
         "?target=CF-1",
       );
-      expect(response.status).toBe(503);
+      expect(response.status).toBe(500);
+      expect(response.headers.get("retry-after")).toBeNull();
       expect(response.headers.get("cache-control")).toBe("private, no-store");
       expect(await response.text()).not.toContain(resolution);
     }
     const historical = await face(f, "json", undefined, `?target=CF-1&through=${admitted.seq}`);
-    expect(historical.status).toBe(corruptResolution ? 200 : 503);
+    expect(historical.status).toBe(corruptResolution ? 200 : 500);
   }
 });
 
@@ -718,16 +719,16 @@ test("exact missing and withheld conflicts never serve unrelated records or cach
   }
 });
 
-test("unavailable exact conflict sources use the opaque 503 contract", async () => {
+test("missing exact conflict sources use the opaque contract without a waiting time", async () => {
   const f = await fixture();
   const admitted = await publish(f, "CF-1");
   f.sql.query("DELETE FROM event_content WHERE event_id=?").run(admitted.eventId);
   for (const format of formats)
     for (const method of ["GET", "HEAD"]) {
       const response = await face(f, format, { method }, "?target=CF-1");
-      expect(response.status).toBe(503);
+      expect(response.status).toBe(500);
       expect(response.headers.get("cache-control")).toBe("private, no-store");
-      expect(response.headers.get("retry-after")).toBe("5");
+      expect(response.headers.get("retry-after")).toBeNull();
       if (method === "HEAD") expect(await response.text()).toBe("");
       else {
         const error = OpaqueProblemSchema.parse(await response.json());

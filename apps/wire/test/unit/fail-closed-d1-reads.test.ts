@@ -185,7 +185,7 @@ function seedVisibleProblem(
 }
 
 describe("Wave 32 fail-closed D1 row reads and moderation middleware", () => {
-  test("faceIsHidden fails closed with opaque 503 (no ETag, no-store) on GET, HEAD, and 304", async () => {
+  test("faceIsHidden fails closed with an opaque error (no ETag, no-store) on GET, HEAD, and 304", async () => {
     const { db, sqlite } = migratedSqliteD1();
     try {
       seedVisibleProblem(sqlite, "P-FAIL503");
@@ -199,7 +199,12 @@ describe("Wave 32 fail-closed D1 row reads and moderation middleware", () => {
       const etag = baseline.headers.get("etag");
       expect(etag).toBeTruthy();
 
-      const faults: Array<{ label: string; response: unknown }> = [
+      const faults: Array<{ label: string; response: unknown; status?: number }> = [
+        {
+          label: "lost connection",
+          response: new Error("D1_ERROR: Network connection lost."),
+          status: 503,
+        },
         { label: "success=false", response: { success: false, results: [], meta: {} } },
         { label: "empty results", response: { success: true, results: [], meta: {} } },
         {
@@ -215,6 +220,7 @@ describe("Wave 32 fail-closed D1 row reads and moderation middleware", () => {
       for (const fault of faults) {
         const faultyDb = interceptAll(db, (sql, _bindings, next) => {
           if (sql.includes("AS problem_hidden") && sql.includes("AS claim_hidden")) {
+            if (fault.response instanceof Error) return Promise.reject(fault.response);
             return Promise.resolve(fault.response as D1Result<unknown>);
           }
           return next();
@@ -229,9 +235,12 @@ describe("Wave 32 fail-closed D1 row reads and moderation middleware", () => {
           }),
         ]) {
           const res = await app.request(req, {}, makeEnv(faultyDb));
-          expect(res.status, `${fault.label} ${req.method}`).toBe(503);
+          expect(res.status, `${fault.label} ${req.method}`).toBe(fault.status ?? 500);
+          expect(res.headers.get("retry-after"), `${fault.label} wait`).toBe(
+            fault.status === 503 ? "5" : null,
+          );
           expect(res.headers.get("etag"), `${fault.label} etag`).toBeNull();
-          expect(res.headers.get("cache-control"), `${fault.label} cc`).toBe("no-store");
+          expect(res.headers.get("cache-control"), `${fault.label} cc`).toBe("private, no-store");
           if (req.method === "GET") {
             const body = (await res.json()) as { code: string };
             expect(body.code).toBe("INTERNAL_ERROR");
@@ -416,7 +425,7 @@ describe("Wave 32 fail-closed D1 row reads and moderation middleware", () => {
       makeEnv(failedAllDb()),
     );
     expect(res.status).toBe(500);
-    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.get("cache-control")).toBe("private, no-store");
   });
 
   test("commentary non-batch fallback throws on { success: false }", async () => {

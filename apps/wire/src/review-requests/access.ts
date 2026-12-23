@@ -44,7 +44,7 @@ export async function reviewRequestReleaseRefusal(
   binding: FellowCredentialBinding,
   problem: string,
   resource: "view" | "receipt",
-): Promise<"missing" | "auth" | "unavailable" | undefined> {
+): Promise<"missing" | "auth" | undefined> {
   const visible =
     resource === "receipt"
       ? "1"
@@ -59,5 +59,7 @@ export async function reviewRequestReleaseRefusal(
     .first<{ authorized: number; visible: number }>();
   if (row?.visible === 0) return "missing";
   if (row?.authorized === 0) return "auth";
-  return row?.authorized === 1 && row.visible === 1 ? undefined : "unavailable";
+  if (row?.authorized !== 1 || row.visible !== 1)
+    throw new Error("REVIEW_REQUEST_ACCESS_UNREADABLE");
+  return undefined;
 }

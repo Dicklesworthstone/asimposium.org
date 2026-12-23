@@ -34,7 +34,8 @@ function fixture() {
         },
         async first() {
           reads++;
-          if (reads === failureAt) throw new Error("PRIVATE_SQL_ERROR");
+          if (reads === failureAt)
+            throw new Error("D1_ERROR: Network connection lost. PRIVATE_SQL_ERROR");
           const row = sql.query(query).get(...bindings);
           const callback = afterSnapshot;
           afterSnapshot = undefined;
@@ -204,7 +205,9 @@ test("failed, corrupt or changed snapshots cannot masquerade as an empty or curr
           f.sql.exec(`UPDATE reports SET status='dismissed',resolved_at='${NOW}'`),
         );
       const response = await f.request();
-      expect(response.status).toBe(503);
+      expect([failure, response.status, response.headers.get("retry-after")]).toEqual(
+        failure === "corrupt" ? [failure, 500, null] : [failure, 503, "5"],
+      );
       const text = await response.text();
       expect(text).not.toContain("PRIVATE_");
       expect(text).not.toContain(reportId(1));

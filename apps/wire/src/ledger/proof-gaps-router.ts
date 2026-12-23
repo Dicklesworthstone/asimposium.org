@@ -4,11 +4,12 @@ import { renderProjection } from "@asimposium/render";
 import { Hono } from "hono";
 import type { Env } from "../env";
 import { HINT_RETRY_UNCHANGED_CURSOR, validatedProblem } from "../http/envelope";
+import { readFailure } from "../http/storage-failure";
 import { proofGapResponse, proofGapsProjection } from "./proof-gaps-face";
 import { ProofGapReadError } from "./proof-gaps-read";
 import { loadProofGaps } from "./proof-gaps-service";
 
-function refusal(kind: ProofGapReadError["code"], method: string): Response {
+function refusal(kind: ProofGapReadError["code"], method: string, error?: unknown): Response {
   const response = validatedProblem(
     kind === "query"
       ? {
@@ -41,12 +42,10 @@ function refusal(kind: ProofGapReadError["code"], method: string): Response {
             headers: { "cache-control": "private, no-store" },
           }
         : {
-            status: 500,
             code: "INTERNAL_ERROR",
             title: "Proof-gap history is unavailable",
             detail: "The bounded history could not be established. This is not an empty gap list.",
-            fixHint: HINT_RETRY_UNCHANGED_CURSOR,
-            headers: { "cache-control": "private, no-store", "retry-after": "5" },
+            ...readFailure(error, HINT_RETRY_UNCHANGED_CURSOR),
           },
   );
   return method === "HEAD"
@@ -81,6 +80,7 @@ export function createProofGapRoutes(): Hono<{ Bindings: Env }> {
         return refusal(
           error instanceof ProofGapReadError ? error.code : "unavailable",
           c.req.method,
+          error,
         );
       }
     });

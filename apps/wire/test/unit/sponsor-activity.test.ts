@@ -39,6 +39,7 @@ function fixture() {
   let reads = 0;
   let afterSnapshot: (() => void) | undefined;
   let failedRead: number | undefined;
+  let failure = "Network connection lost.";
   const db = {
     prepare(text: string) {
       let bindings: (string | number | null)[] = [];
@@ -49,7 +50,7 @@ function fixture() {
         },
         async first() {
           reads++;
-          if (reads === failedRead) throw new Error("PRIVATE_SQL_DIAGNOSTIC");
+          if (reads === failedRead) throw new Error(`D1_ERROR: ${failure} PRIVATE_SQL_DIAGNOSTIC`);
           const row = sql.query(text).get(...bindings);
           const hook = afterSnapshot;
           afterSnapshot = undefined;
@@ -98,8 +99,9 @@ function fixture() {
     onSnapshot(callback: () => void) {
       afterSnapshot = callback;
     },
-    failAt(read: number) {
+    failAt(read: number, message = failure) {
       failedRead = read;
+      failure = message;
     },
     problem(id: string, status = "active", fellow = SCOPE.fellow_id, title = "Finite boundary") {
       sql.query("INSERT INTO problems VALUES(?,?,?,0)").run(id, title, status);
@@ -516,7 +518,14 @@ test("both snapshot failures stay private and maximum safe public sequences rema
       f.problem("P-ALPHA");
       f.session(1, { handback: "PRIVATE_HANDBACK retained" });
       f.failAt(read);
-      await privateError(await f.request(), 503);
+      const interrupted = await f.request();
+      expect(interrupted.headers.get("retry-after")).toBe("5");
+      await privateError(interrupted, 503);
+      // The same request would fail again, so nothing asks the reader to wait.
+      f.failAt(f.reads + read, "no such column: handback");
+      const broken = await f.request();
+      expect(broken.headers.get("retry-after")).toBeNull();
+      await privateError(broken, 500);
     } finally {
       f.sql.close();
     }

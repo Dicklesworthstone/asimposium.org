@@ -1595,6 +1595,7 @@ test("HTTP artifact If-Range falls back safely and HEAD reports the complete ver
       () => new Response("Unexpected route fallthrough"),
     );
     assert.equal(unavailable.status, 503, "invalid runtime configuration remains unavailable");
+    assert.equal(unavailable.headers.get("retry-after"), null);
     assert.equal(await unavailable.text(), "");
     assert.equal(unavailable.headers.get("etag"), null);
     assert.equal(unavailable.headers.get("content-range"), null);
@@ -1626,7 +1627,9 @@ test("HTTP artifact range and conditional headers cannot bypass authority or who
     f.objects.set(`cas/sha256/${receipt.sha256}`, corrupted);
     for (const range of ["bytes=0-3", "bytes=999-"]) {
       const refused = await http(f).call(path, "GET", undefined, { ...headers, range });
-      assert.equal(refused.status, 503);
+      // Other bytes than the digest says stay other bytes.
+      assert.equal(refused.status, 500);
+      assert.equal(refused.headers.get("retry-after"), null);
       assert.equal(refused.headers.get("content-range"), null);
       assert.equal(refused.headers.get("etag"), null);
     }
@@ -2062,7 +2065,11 @@ test("disabled issuance and operational failures remain private and do not mint 
     const h = http(f);
     const { signing: _signing, ...withoutSigning } = h.options;
     const request = () => manifestRequest(JSON.stringify(h.manifest()));
-    assert.equal((await h.raw(request(), withoutSigning)).status, 503);
+    const disabled = await h.raw(request(), withoutSigning);
+    assert.equal(disabled.status, 503);
+    // Only the operator can change a setting. A waiting time would be a false promise.
+    assert.equal(disabled.headers.get("retry-after"), null);
+    assert.match(await disabled.text(), /Waiting will not help/);
     const response = await h.raw(request(), {
       ...h.options,
       authenticate: async () => {

@@ -14,6 +14,7 @@ import {
   ReviewListResponseSchema,
 } from "@asimposium/contracts/research-lists";
 import type { D1Database } from "@cloudflare/workers-types";
+import { PassingReadError } from "../http/passing-read.ts";
 import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
 import { publicationScreeningNotice } from "../screening/publication-notice.ts";
 import {
@@ -337,7 +338,7 @@ export async function loadReviewsList(
       // immediately before delivery, including conditional and HEAD replies.
       const current = await snapshot(head.cursor);
       if (current.head.unlisted !== head.unlisted || JSON.stringify(current.rows) !== captured)
-        throw new ReviewsListReadError("unavailable");
+        throw new PassingReadError("REVIEWS_LIST_CHANGED");
     },
   };
 }

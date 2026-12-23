@@ -1055,9 +1055,9 @@ describe("W5.8c / citations & source-provenance unit tests", () => {
               { method, headers: { "if-none-match": original.etag } },
               env,
             );
-            expect(response.status).toBe(503);
+            expect(response.status).toBe(500);
             expect(response.headers.get("cache-control")).toBe("private, no-store");
-            expect(response.headers.get("retry-after")).toBeTruthy();
+            expect(response.headers.get("retry-after")).toBeNull();
             expect(response.headers.get("etag")).toBeNull();
             const body = await response.text();
             if (method === "HEAD") expect(body).toBe("");

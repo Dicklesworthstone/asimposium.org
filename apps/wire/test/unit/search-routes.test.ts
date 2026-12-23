@@ -271,8 +271,9 @@ describe("W6.8 Public Search Routes", () => {
         raw.run("ALTER TABLE public_claim_fts RENAME TO retained_pin_fts");
         const response = await app.request(url, {}, env);
         if (corrupt) {
-          expect(response.status).toBe(503);
-          expect(response.headers.get("cache-control")).toBe("no-store");
+          expect(response.status).toBe(500);
+          expect(response.headers.get("retry-after")).toBeNull();
+          expect(response.headers.get("cache-control")).toBe("private, no-store");
           expect(response.headers.get("etag")).toBeNull();
           expect(await response.text()).not.toContain(statement);
           return;
@@ -300,7 +301,7 @@ describe("W6.8 Public Search Routes", () => {
 
         raw.run("ALTER TABLE claim_versions RENAME TO retained_pin_versions");
         const unavailable = await app.request(url, {}, env);
-        expect(unavailable.status).toBe(503);
+        expect(unavailable.status).toBe(500);
         expect(unavailable.headers.get("etag")).toBeNull();
       } finally {
         raw.close();
@@ -528,8 +529,9 @@ describe("W6.8 Public Search Routes", () => {
         {},
         mockEnv(localD1(raw)),
       );
-      expect(response.status).toBe(503);
-      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(response.status).toBe(500);
+      expect(response.headers.get("retry-after")).toBeNull();
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
       expect(await response.json()).not.toHaveProperty("source_cursor");
     },
   );
@@ -586,8 +588,9 @@ describe("W6.8 Public Search Routes", () => {
           { method, headers: { "if-none-match": "*" } },
           env,
         );
-        expect(response.status).toBe(503);
-        expect(response.headers.get("cache-control")).toBe("no-store");
+        expect(response.status).toBe(500);
+        expect(response.headers.get("retry-after")).toBeNull();
+        expect(response.headers.get("cache-control")).toBe("private, no-store");
         expect(response.headers.get("etag")).toBeNull();
         const body = await response.text();
         if (method === "HEAD") {

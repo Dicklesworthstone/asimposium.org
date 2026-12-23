@@ -3,7 +3,10 @@ import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { reviewQueueAfter } from "@asimposium/contracts/review-queue";
 import type { D1Database } from "@cloudflare/workers-types";
-import { readReviewAdmissions } from "../../src/discovery/review-queue-admissions";
+import {
+  ReviewQueueClosedError,
+  readReviewAdmissions,
+} from "../../src/discovery/review-queue-admissions";
 
 /** Real SQLite execution of the shared admission SQL. This is not a complete
  * D1/application or scientific-evaluator fixture. */
@@ -166,7 +169,7 @@ for (const posture of ["private-draft", "resolved", "retired", "archived", "unli
       if (posture === "unlisted")
         f.sqlite.query("UPDATE problems SET unlisted=1 WHERE id='P-DEMO'").run();
       else f.sqlite.query("UPDATE problems SET status=? WHERE id='P-DEMO'").run(posture);
-      await assert.rejects(f.read(1), /REVIEW_QUEUE_SNAPSHOT_UNAVAILABLE/);
+      await assert.rejects(f.read(1), ReviewQueueClosedError);
     } finally {
       f.sqlite.close();
     }
@@ -180,7 +183,7 @@ test("future and missing snapshots are not reported as empty scientific queues",
     await assert.rejects(f.read(2), /SNAPSHOT_UNAVAILABLE/);
     await assert.rejects(
       readReviewAdmissions(f.db, { problem: "P-MISSING" }, { problemId: "P-MISSING", through: 0 }),
-      /SNAPSHOT_UNAVAILABLE/,
+      ReviewQueueClosedError,
     );
   } finally {
     f.sqlite.close();

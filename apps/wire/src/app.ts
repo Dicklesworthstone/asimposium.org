@@ -72,6 +72,7 @@ import { logPublicFace } from "./http/face-log";
 import { handleHealth } from "./http/health";
 import { redactPathname } from "./http/redact";
 import { ifNoneMatchMatches } from "./http/representation";
+import { readFailure, unhandledErrorProblem } from "./http/storage-failure";
 import { varyOnAccept } from "./http/vary";
 import { createInboxRouter } from "./inbox/router";
 import { createCheckpointFaceRoutes } from "./krater/checkpoint-face.ts";
@@ -731,6 +732,7 @@ function stoaOriginUnavailable(): Response {
     title: "Enrollment is not configured on this Worker",
     detail: "The Stoa origin binding is missing or is not a trusted origin.",
     fixHint: "Set the Stoa origin for this environment and retry.",
+    waitsForPerson: true,
   });
 }
 
@@ -741,6 +743,7 @@ function agoraOriginUnavailable(): Response {
     title: "Enrollment is not configured on this Worker",
     detail: "The Agora origin binding is missing or is not a trusted origin.",
     fixHint: "Set the Agora origin for this environment and retry.",
+    waitsForPerson: true,
   });
 }
 
@@ -827,6 +830,7 @@ export function enrollmentStack(
         title: "Enrollment is not configured on this Worker",
         detail: "The enrollment replay binding is missing or malformed.",
         fixHint: "Set the enrollment replay key for this environment and retry.",
+        waitsForPerson: true,
       });
     }
     throw error;
@@ -843,6 +847,7 @@ export function enrollmentStack(
         title: "Sponsor writes are not configured on this Worker",
         detail: "This deployment has no service-envelope verification keyring.",
         fixHint: "Configure the service-envelope verification keys and retry.",
+        waitsForPerson: true,
       });
     }
     const result = await authenticateServiceEnvelopeRequest(request, {
@@ -877,6 +882,7 @@ export function enrollmentStack(
         detail: "This deployment cannot verify operator authorization safely.",
         fixHint:
           "Configure the service-envelope verification keys and operator allowlist, then retry.",
+        waitsForPerson: true,
       });
     }
     const result = await authenticateServiceEnvelopeRequest(request, {
@@ -1294,9 +1300,10 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env 
       refusal = problem({
         status: 503,
         code: "INTERNAL_ERROR",
-        title: "This face is temporarily unavailable",
+        title: "This face is unavailable",
         detail: "Its moderation state could not be verified, so it was not served.",
-        fixHint: "Retry later.",
+        fixHint: "Report the route and time. This deployment has no database binding.",
+        waitsForPerson: true,
       });
     } else {
       try {
@@ -1342,14 +1349,13 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env 
             return;
           }
         }
-      } catch {
+      } catch (error) {
         // Fail closed: a face whose moderation state cannot be read is not served.
         refusal = problem({
-          status: 503,
           code: "INTERNAL_ERROR",
-          title: "This face is temporarily unavailable",
+          title: "This face is unavailable",
           detail: "Its moderation state could not be read, so it was not served.",
-          fixHint: "Retry later.",
+          ...readFailure(error, "Repeat the same request after the stated time."),
         });
       }
     }
@@ -1506,16 +1512,15 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env 
   const statsUnavailableProblem = (
     routePath: "/stats.json" | "/stats.md",
     method: string,
+    error: unknown,
   ): Response => {
     console.error("[wire] stats load failed", { path: routePath, error: "unavailable" });
     const res = problem({
-      status: 503,
       code: "INTERNAL_ERROR",
-      title: "Platform statistics are temporarily unavailable",
+      title: "Platform statistics are unavailable",
       detail:
         "Platform statistics could not be read from storage. No fallback or placeholder figures are served.",
-      fixHint: "Retry shortly or inspect GET /capabilities and GET /problems.md.",
-      headers: { "cache-control": "private, no-store" },
+      ...readFailure(error, "Retry shortly or inspect GET /capabilities and GET /problems.md."),
     });
     return method === "HEAD"
       ? new Response(null, { status: res.status, headers: res.headers })
@@ -1537,8 +1542,8 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env 
           format: "json",
           cacheControl: "public, max-age=60, must-revalidate",
         });
-      } catch {
-        return statsUnavailableProblem("/stats.json", c.req.method);
+      } catch (error) {
+        return statsUnavailableProblem("/stats.json", c.req.method, error);
       }
     }
     return servePublicRepresentation(c.req.raw, {
@@ -1564,8 +1569,8 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env 
           format: "md",
           cacheControl: "public, max-age=60, must-revalidate",
         });
-      } catch {
-        return statsUnavailableProblem("/stats.md", c.req.method);
+      } catch (error) {
+        return statsUnavailableProblem("/stats.md", c.req.method, error);
       }
     }
     return servePublicRepresentation(c.req.raw, {
@@ -1955,20 +1960,7 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env 
     if (error instanceof KeyringConfigError) throw error;
     if (isArchivedProblemWriteError(error)) return archivedProblemWriteProblem();
     if (isProblemMembershipAdmissionError(error)) return problemMembershipAdmissionProblem();
-    // Server-side breadcrumb without the message: the never-log list (Fable
-    // §14.3) treats raw bodies and unredacted error text as unsafe until the
-    // observability pipeline that scrubs them exists.
-    console.error("[wire] unhandled error", {
-      path: redactPathname(new URL(c.req.url).pathname),
-      error: "unhandled",
-    });
-    return problem({
-      status: 500,
-      code: "INTERNAL_ERROR",
-      title: "The Worker failed to handle this request",
-      detail: "An unexpected error occurred. Its details are not disclosed on this face.",
-      fixHint: "Retry the request. If it persists, report the route and the time of the attempt.",
-    });
+    return unhandledErrorProblem(error, c.req.raw);
   });
 
   return app;

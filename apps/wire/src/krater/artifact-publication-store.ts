@@ -17,8 +17,8 @@ export const ARTIFACT_PUBLICATION_SCHEMA =
 export const PUBLICATION_ID = /^AP-[a-f0-9]{32}$/;
 export class ArtifactPublicationError extends Error {
   readonly code: "NOT_FOUND" | "NOT_ALLOWED" | "CONFLICT" | "UNAVAILABLE";
-  constructor(code: "NOT_FOUND" | "NOT_ALLOWED" | "CONFLICT" | "UNAVAILABLE") {
-    super(`ARTIFACT_PUBLICATION_${code}`);
+  constructor(code: "NOT_FOUND" | "NOT_ALLOWED" | "CONFLICT" | "UNAVAILABLE", cause?: unknown) {
+    super(`ARTIFACT_PUBLICATION_${code}`, { cause });
     this.code = code;
   }
 }

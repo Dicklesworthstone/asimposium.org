@@ -454,7 +454,15 @@ describe("createDb", () => {
     expect(response.status).toBe(500);
     expect(parsedBody).toMatchObject({ code: "INTERNAL_ERROR", status: 500 });
     expect(logged).toEqual([
-      ["[wire] unhandled error", { path: "/test-only/d1-failure", error: "unhandled" }],
+      [
+        JSON.stringify({
+          stage: "unhandled-error",
+          cause: "program",
+          method: "GET",
+          path: "/test-only/d1-failure",
+          status: 500,
+        }),
+      ],
     ]);
     for (const surface of [body, reflectedOwnGraph(logged)]) {
       expect(surface).not.toContain(EXECUTION_SQL_CANARY);

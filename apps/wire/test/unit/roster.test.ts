@@ -225,7 +225,8 @@ describe("W9.5 Writer slots + roster unit tests (asimposiumorg-1ar)", () => {
         throw new Error("private DB canary");
       },
     } as unknown as Env["DB"];
-    expect(await readRosterRoleSuggestion({ ...input, db: failing })).toBeNull();
+    // Null means "nothing to suggest". The router catches this and states the gap instead.
+    await expect(readRosterRoleSuggestion({ ...input, db: failing })).rejects.toThrow("canary");
   });
 
   describe("Pure role suggestions matrix (computeRoleSuggestion)", () => {

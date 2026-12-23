@@ -181,10 +181,13 @@ import { publicCursorResponse } from "../herald/public-cursor";
 import {
   HINT_BEARER_AUTH,
   SCHEMA_BASE,
+  type ValidatedProblemInput,
   validatedProblem,
   validatedProblemCode,
 } from "../http/envelope";
+import { PassingReadError } from "../http/passing-read";
 import { redactPathname } from "../http/redact";
+import { readFailure, unhandledErrorProblem, writeFailure } from "../http/storage-failure";
 import { IfcViolationError, ifcViolationResponse, stampIfcTag } from "../ifc/lattice.ts";
 import { planBatchCommit } from "../krater/batch";
 import { casKeyForHash, storeWorkshopBody, workshopBodyAddresses } from "../krater/cas";
@@ -1298,15 +1301,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       problemId: null,
     });
     if (unscreened !== undefined) return unscreened;
-    return validatedProblem({
-      status: 500,
-      code: "INTERNAL_ERROR",
-      title: "The Worker failed to handle this request",
-      detail: "An unexpected error occurred. Its details are not disclosed on this face.",
-      fixHint:
-        "Retry the request with the same Idempotency-Key. If it persists, report the route and time.",
-      headers: { "cache-control": "private, no-store" },
-    });
+    return unhandledErrorProblem(error, c.req.raw);
   });
   // What is left to do when a session-scoped write has failed, for every such route at once.
   type Writer = { readonly binding: { readonly fellowId: string } };
@@ -3165,12 +3160,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         return workshopNotFound();
       return privateNoStore(
         validatedProblem({
-          status: 503,
           code: "INTERNAL_ERROR",
           title: "The private workshop directory is unavailable",
           detail: "Current private metadata could not be read safely.",
-          fixHint: "Retry the same request without advancing its continuation.",
-          headers: { "retry-after": "5" },
+          ...readFailure(error, "Retry the same request without advancing its continuation."),
         }),
       );
     }
@@ -3336,11 +3329,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (error instanceof SessionProblemMissingError) return workshopNotFound();
       return privateNoStore(
         validatedProblem({
-          status: 500,
           code: "INTERNAL_ERROR",
           title: "The private workshop object is unavailable",
           detail: "The complete work product could not be read safely.",
-          fixHint: "Retry shortly. If this persists, report the time of the request.",
+          ...readFailure(error, "Retry shortly. If this persists, report the time of the request."),
         }),
       );
     }
@@ -3469,12 +3461,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         return synthesisDraftNotFound();
       return privateNoStore(
         validatedProblem({
-          status: 503,
           code: "INTERNAL_ERROR",
           title: "Private synthesis recovery is unavailable",
           detail: "The current private synthesis could not be read safely.",
-          fixHint: "Retry the same request without advancing its continuation.",
-          headers: { "retry-after": "5" },
+          ...readFailure(error, "Retry the same request without advancing its continuation."),
         }),
       );
     }
@@ -3526,7 +3516,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       const etag = `"${await sha256Text(body)}"`;
       const current = await authenticate(c.req.raw);
       if (!current.ok) return privateNoStore(current.response);
-      if (!(await result.recheck(current.binding))) throw new SessionDirectoryUnavailable();
+      if (!(await result.recheck(current.binding)))
+        throw new PassingReadError("SESSION_DIRECTORY_CHANGED");
       const headers = {
         "content-type": "application/json; charset=utf-8",
         "cache-control": "private, no-store",
@@ -3551,12 +3542,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         );
       return privateNoStore(
         validatedProblem({
-          status: 503,
           code: "INTERNAL_ERROR",
           title: "The private session directory is unavailable",
           detail: "Current session metadata and access could not be verified.",
-          fixHint: "Retry the same request without advancing its continuation.",
-          headers: { "retry-after": "5" },
+          ...readFailure(error, "Retry the same request without advancing its continuation."),
         }),
       );
     }
@@ -3714,15 +3703,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         ],
       });
       return c.json(body, 200, { "cache-control": "private, no-store" });
-    } catch {
+    } catch (error) {
       return privateNoStore(
         validatedProblem({
-          status: 500,
           code: "INTERNAL_ERROR",
           title: "Session status unavailable",
-          detail: "The session status could not be read safely.",
-          fixHint:
-            "Retry this authenticated GET. A failed status read does not mean the session is absent or closed.",
+          detail:
+            "The session status could not be read safely. That does not mean the session is absent or closed.",
+          ...readFailure(error, "Retry this authenticated GET."),
         }),
       );
     }
@@ -4633,24 +4621,25 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       };
       if (privatePack !== undefined) {
         let current = false;
+        let failure: unknown = new PassingReadError("PRIVATE_PACK_CHANGED");
         try {
           current = await privateProblemPackStillCurrent(
             privatePackInput,
             privatePack.sourceWitness,
           );
-        } catch {
+        } catch (error) {
           // A failed authority/source read must not release private bytes or
           // endorse an earlier cached response with a 304.
+          failure = error;
         }
         if (!current)
           return privateNoStore(
             validatedProblem({
-              status: 503,
               code: "INTERNAL_ERROR",
               title: "The private session context changed",
               detail:
                 "The current private formulation and access could not be confirmed. No private pack was returned.",
-              fixHint: "Refetch this same pack URL before continuing the session.",
+              ...readFailure(failure, "Refetch this same pack URL before continuing the session."),
             }),
           );
       }
@@ -4662,6 +4651,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       const currentAuth = await authenticate(c.req.raw);
       if (!currentAuth.ok) return privateNoStore(currentAuth.response);
       let problemStillCurrent = false;
+      let failure: unknown = new PassingReadError("SESSION_PACK_CHANGED");
       try {
         const currentSession = await packSessionOf(
           db,
@@ -4698,18 +4688,18 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           currentProblem.unlisted === packProblem?.unlisted &&
           currentProblem.admission_mode === packProblem?.admission_mode &&
           currentMembership === membership;
-      } catch {
+      } catch (error) {
         // An unavailable source cannot confirm the composed permissions.
+        failure = error;
       }
       if (!problemStillCurrent)
         return privateNoStore(
           validatedProblem({
-            status: 503,
             code: "INTERNAL_ERROR",
             title: "The session workspace changed",
             detail:
               "The current workspace and its write permissions could not be confirmed. No pack was returned.",
-            fixHint: "Refetch this same pack URL before continuing the session.",
+            ...readFailure(failure, "Refetch this same pack URL before continuing the session."),
           }),
         );
       const ifNoneMatch = c.req.header("if-none-match");
@@ -4996,13 +4986,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         }
         return privateNoStore(
           validatedProblem({
-            status: 503,
             code: "INTERNAL_ERROR",
             title: "The full pack is unavailable",
             detail:
               "This public-sequence page could not be composed safely. No continuation was advanced.",
-            fixHint:
+            ...readFailure(
+              error,
               "Retry this same URL. If it persists, report the route and time of the attempt.",
+            ),
           }),
         );
       }
@@ -5036,15 +5027,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         session.problem_id,
         protocolConflictAvailable && profile !== "digest" ? session.session_id : undefined,
       );
-    } catch {
+    } catch (error) {
       return privateNoStore(
         validatedProblem({
-          status: 503,
           code: "INTERNAL_ERROR",
           title: "Active sponsor instructions are unavailable",
           detail:
             "The current sponsor instructions could not be read. No contextual pack was issued.",
-          fixHint: "Retry this same pack URL before continuing the session.",
+          ...readFailure(error, "Retry this same pack URL before continuing the session."),
         }),
       );
     }
@@ -5104,14 +5094,13 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             }),
           );
         privatePack = section;
-      } catch {
+      } catch (error) {
         return privateNoStore(
           validatedProblem({
-            status: 503,
             code: "INTERNAL_ERROR",
             title: "The private session context is unavailable",
             detail: "The private formulation and retained work could not be read safely.",
-            fixHint: "Retry this same pack URL before continuing the session.",
+            ...readFailure(error, "Retry this same pack URL before continuing the session."),
           }),
         );
       }
@@ -20492,16 +20481,18 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         title: "Sponsor reads are not configured on this Worker",
         detail: "This deployment has no service-envelope verification keyring.",
         fixHint: "Configure the service-envelope verification keys and retry.",
+        waitsForPerson: true,
       }),
     );
-  const sponsorWorkshopUnavailable = (): Response =>
+  const sponsorWorkshopUnavailable = (
+    failure: Pick<ValidatedProblemInput, "status" | "fixHint" | "headers">,
+  ): Response =>
     privateNoStore(
       validatedProblem({
-        status: 500,
         code: "INTERNAL_ERROR",
         title: "The sponsor workshop is unavailable",
         detail: "The private workshop view could not be served safely.",
-        fixHint: "Retry shortly. If this persists, report the time of the request.",
+        ...failure,
       }),
     );
 
@@ -20972,7 +20963,9 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           .first())
       )
         return privateNoStore(writeRefusedProblem());
-      return sponsorWorkshopUnavailable();
+      return sponsorWorkshopUnavailable(
+        writeFailure(error, "Retry the unchanged request with the same Idempotency-Key."),
+      );
     }
   });
 
@@ -21138,9 +21131,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "content-length": String(body.byteLength),
         },
       });
-    } catch {
+    } catch (error) {
       // D1 diagnostics and malformed private rows never cross this response.
-      return sponsorWorkshopUnavailable();
+      return sponsorWorkshopUnavailable(
+        readFailure(error, "Retry shortly. If this persists, report the time of the request."),
+      );
     }
   });
 

@@ -21,6 +21,7 @@ import { type Context, Hono } from "hono";
 import type { Env } from "../env";
 import { validatedProblem as problemDocument } from "../http/envelope";
 import { ifNoneMatchMatches } from "../http/representation";
+import { readFailure } from "../http/storage-failure";
 import { loadAreaDetail, loadAreasIndex } from "./areas-service";
 import { createErrorDictionaryRoutes } from "./error-dictionary-router";
 import { loadFellowCard } from "./fellow-service";
@@ -388,26 +389,24 @@ export function createDiscoveryRoutes(): Hono<{ Bindings: Env }> {
       data = await loadHonorsRecord(c.env.DB, query.data);
     } catch (error) {
       if (!(error instanceof HonorsReadUnavailableError)) throw error;
+      const response = problemDocument({
+        code: "INTERNAL_ERROR",
+        title: "The Honors Record is unavailable",
+        detail: "This page could not be verified. No results or continuation were returned.",
+        ...readFailure(error, "Retry the same page shortly without advancing its continuation."),
+      });
       // The reason is a fixed sentence of the reader. The error behind it is named by
       // its kind only: the text of a database error can hold parts of a row.
       console.log(
         JSON.stringify({
           facility: "OPS.2a",
           stage: "honors-feed",
-          status: 503,
+          status: response.status,
           reason: error.message,
           cause: error.cause instanceof Error ? error.cause.name : null,
           elapsed_ms: Math.round(performance.now() - startedAt),
         }),
       );
-      const response = problemDocument({
-        status: 503,
-        code: "INTERNAL_ERROR",
-        title: "The Honors Record is temporarily unavailable",
-        detail: "This page could not be verified. No results or continuation were returned.",
-        fixHint: "Retry the same page shortly without advancing its continuation.",
-        headers: { "cache-control": "no-store", "retry-after": "5" },
-      });
       return c.req.method === "HEAD"
         ? new Response(null, { status: response.status, headers: response.headers })
         : response;

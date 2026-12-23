@@ -76,6 +76,13 @@ export function renderTriageMarkdown(response: TriageResponse): string {
   }
   lines.push("---", "");
   lines.push(`# Triage: Recommended Move for ${response.hello.fellow.name}`, "");
+  if (response.hello.degraded !== undefined)
+    lines.push(
+      "## Not read this time",
+      "",
+      `These parts could not be read: ${response.hello.degraded.join(", ")}. They are unknown, not empty. Read this page again before you rely on them.`,
+      "",
+    );
   if (response.hello.protocol_document !== undefined) {
     const protocol = response.hello.protocol_document;
     lines.push(

@@ -123,8 +123,8 @@ export async function heraldRoomFetch(
       return new Response(null, { status: 204, headers: cors });
     }
     try {
-      if (!env.HERALD_ROOMS) return reply(refuse("unavailable"));
-      if (!(await workshopRoomSchemaReady(env.DB))) return reply(refuse("unavailable"));
+      if (!env.HERALD_ROOMS) return reply(refuse("unconfigured"));
+      if (!(await workshopRoomSchemaReady(env.DB))) return reply(refuse("unconfigured"));
       const response = await env.HERALD_ROOMS.get(
         env.HERALD_ROOMS.idFromName(workshopRoomName(workshop.fellowId, workshop.problemId)),
       ).fetch(request);
@@ -137,10 +137,10 @@ export async function heraldRoomFetch(
   if (problem === undefined) return next();
   if (request.method !== "GET") return roomRefusal("upgrade", request.method);
   try {
-    if (!env.HERALD_ROOMS) return roomRefusal("unavailable", request.method);
+    if (!env.HERALD_ROOMS) return roomRefusal("unconfigured", request.method);
     if (!(await heraldRoomSchemaReady(env.DB))) {
       console.warn("HERALD_ROOM_SCHEMA_MISSING");
-      return roomRefusal("unavailable", request.method);
+      return roomRefusal("unconfigured", request.method);
     }
     return await env.HERALD_ROOMS.get(env.HERALD_ROOMS.idFromName(roomName(problem))).fetch(
       request,

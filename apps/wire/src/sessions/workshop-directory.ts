@@ -11,6 +11,7 @@ import {
   workshopRevisionPath,
 } from "@asimposium/contracts/workshop-directory";
 import type { D1Database } from "@cloudflare/workers-types";
+import { PassingReadError } from "../http/passing-read.ts";
 import { workshopRevisionSessionMatchesSql } from "./session-close-workshop.ts";
 
 interface DirectoryPosition {
@@ -153,7 +154,7 @@ export async function readWorkshopDirectory(
         AND (CASE WHEN ${sourceMatches} THEN r.created_at ELSE NULL END) IS json_extract(pin.value, '$.revision_created_at')`)
       .bind(scope.problemId, scope.fellowId, JSON.stringify(found))
       .first<{ matched: number }>();
-    if (current?.matched !== found.length) throw new WorkshopDirectoryUnavailable();
+    if (current?.matched !== found.length) throw new PassingReadError("WORKSHOP_DIRECTORY_CHANGED");
   }
   return response;
 }

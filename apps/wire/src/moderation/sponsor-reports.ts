@@ -16,6 +16,8 @@ import { cancelUnconsumedRequestBody, parseExactJsonBytes } from "../auth/http.t
 import type { DirectiveRouterOptions } from "../directives/router.ts";
 import type { Env } from "../env.ts";
 import { validatedProblem } from "../http/envelope.ts";
+import { PassingReadError } from "../http/passing-read.ts";
+import { readFailure } from "../http/storage-failure.ts";
 
 export const SPONSOR_REPORTS_ROUTE = "/v1/sponsors/reports/list";
 
@@ -80,7 +82,8 @@ export async function readSponsorReports(
   // Do not release a page after account deletion or changed resolution state.
   const current = await read();
   if (current === null) return undefined;
-  if (current.reports_json !== snapshot.reports_json) throw new Error("SPONSOR_REPORTS_CHANGED");
+  if (current.reports_json !== snapshot.reports_json)
+    throw new PassingReadError("SPONSOR_REPORTS_CHANGED");
   return response;
 }
 
@@ -91,15 +94,14 @@ function privateResponse(response: Response): Response {
   return response;
 }
 
-function unavailable(): Response {
+function unavailable(error?: unknown): Response {
   return privateResponse(
     validatedProblem({
-      status: 503,
       code: "INTERNAL_ERROR",
       title: "Report history could not be read",
-      detail: "A complete report history under current account authority could not be established.",
-      fixHint:
-        "Refresh the page to read your reports. Do not copy private report notes into diagnostics.",
+      detail:
+        "A complete report history under current account authority could not be established. Do not copy private report notes into diagnostics.",
+      ...readFailure(error, "Refresh the page to read your reports."),
     }),
   );
 }
@@ -108,7 +110,7 @@ export function createSponsorReportsRouter(
   options: Pick<DirectiveRouterOptions, "verifiedSponsor"> & { readonly db?: D1Database },
 ): Hono<{ Bindings: Env }> {
   const app = new Hono<{ Bindings: Env }>();
-  app.onError(() => unavailable());
+  app.onError((error) => unavailable(error));
   app.post(SPONSOR_REPORTS_ROUTE, async (c) => {
     let sponsorId: string;
     let rawBody: Uint8Array;

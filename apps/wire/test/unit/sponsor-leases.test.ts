@@ -315,7 +315,8 @@ test("invalid stored data fails closed instead of silently dropping a reservatio
     f.add(1);
     f.sql.query("UPDATE leases SET parallel_safe = 4").run();
     const response = await f.request();
-    expect(response.status).toBe(503);
+    expect(response.status).toBe(500);
+    expect(response.headers.get("retry-after")).toBeNull();
     expect(await response.text()).not.toContain("P-OWN");
   } finally {
     f.sql.close();

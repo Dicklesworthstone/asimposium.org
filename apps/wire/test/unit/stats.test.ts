@@ -570,21 +570,22 @@ describe("Measured /stats.{json,md} face (asimposiumorg-rc-stats-runbooks-cost-m
     expect(json.state).toBe("not_produced");
   });
 
-  test("SHOULD-FAIL CONTROL: returns 503 with private, no-store (never HTTP 200 v1 not_produced) when DB throws", async () => {
+  test("SHOULD-FAIL CONTROL: a failed read is an error with private, no-store (never HTTP 200 v1 not_produced)", async () => {
     const app = createApp();
-    const failingDb = {
-      prepare() {
-        throw new Error("D1_SECRET_CANARY_FAILURE");
-      },
-      batch() {
-        throw new Error("D1_SECRET_CANARY_FAILURE");
-      },
-    } as unknown as Env["DB"];
-    for (const path of ["/stats.json", "/stats.md"] as const) {
+    for (const [message, status, wait, path] of [
+      ["D1_ERROR: Network connection lost. D1_SECRET_CANARY_FAILURE", 503, "5", "/stats.json"],
+      ["D1_ERROR: Network connection lost. D1_SECRET_CANARY_FAILURE", 503, "5", "/stats.md"],
+      ["D1_SECRET_CANARY_FAILURE", 500, null, "/stats.json"],
+      ["D1_SECRET_CANARY_FAILURE", 500, null, "/stats.md"],
+    ] as const) {
+      const fail = () => {
+        throw new Error(message);
+      };
+      const failingDb = { prepare: fail, batch: fail } as unknown as Env["DB"];
       const res = await app.fetch(new Request(`https://a.asimposium.org${path}`), {
         DB: failingDb,
       } as Env);
-      expect(res.status).toBe(503);
+      expect([res.status, res.headers.get("retry-after")]).toEqual([status, wait]);
       expect(res.headers.get("cache-control")).toBe("private, no-store");
       const text = await res.text();
       expect(text).not.toContain("not_produced");

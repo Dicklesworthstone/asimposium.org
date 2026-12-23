@@ -17,6 +17,7 @@ import {
   PublicIntegrityNoticesResponseSchema,
 } from "@asimposium/contracts/integrity-cases";
 import type { D1Database } from "@cloudflare/workers-types";
+import { PassingReadError } from "../http/passing-read.ts";
 import {
   checkedD1Rows,
   eventContentHiddenSql,
@@ -396,7 +397,7 @@ export async function readPublicIntegrityNotices(
         JSON.stringify(current[0]!.results) !== snapshot ||
         JSON.stringify(current[1]!.results) !== bodySnapshot
       )
-        throw new Error("INTEGRITY_NOTICE_CHANGED");
+        throw new PassingReadError("INTEGRITY_NOTICE_CHANGED");
     },
   };
 }

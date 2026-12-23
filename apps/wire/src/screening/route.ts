@@ -214,6 +214,7 @@ function screeningUnavailable(): Response {
     title: "Screening is not configured on this Worker",
     detail: "This deployment does not carry the staging screening configuration.",
     fixHint: "Retry against the staging deployment that carries the screening configuration.",
+    waitsForPerson: true,
   });
 }
 
@@ -234,6 +235,7 @@ function oauthDryCheckUnavailable(): Response {
     detail: "Staging requires the operator's production OAuth attestation.",
     fixHint: "Apply the S-4 operator runbook to the staging deployment.",
     headers: { "cache-control": "private, no-store" },
+    waitsForPerson: true,
   });
 }
 

@@ -15,6 +15,7 @@ import {
   validatedProblem,
 } from "../http/envelope.ts";
 import { ifNoneMatchMatches } from "../http/representation.ts";
+import { readFailure } from "../http/storage-failure.ts";
 import {
   loadProblemRetractions,
   RetractionReadError,
@@ -28,7 +29,7 @@ const MEDIA = {
   html: "text/html; charset=utf-8",
 } as const;
 
-function refusal(method: string, kind: "query" | "not-found" | "unavailable") {
+function refusal(method: string, kind: "query" | "not-found" | "unavailable", error?: unknown) {
   const response = validatedProblem({
     ...(kind === "query"
       ? {
@@ -49,12 +50,11 @@ function refusal(method: string, kind: "query" | "not-found" | "unavailable") {
             fixHint: "Choose a public problem and a published retraction reference.",
           }
         : {
-            status: 503,
             code: "INTERNAL_ERROR" as const,
-            title: "Retraction source temporarily unavailable",
+            title: "Retraction source unavailable",
             detail:
               "The immutable correction could not be read and verified. This is not an empty history or evidence that the correction was undone.",
-            fixHint: HINT_RETRY_UNCHANGED_CURSOR,
+            ...readFailure(error, HINT_RETRY_UNCHANGED_CURSOR),
           }),
     ...(kind === "unavailable"
       ? {}
@@ -64,11 +64,8 @@ function refusal(method: string, kind: "query" | "not-found" | "unavailable") {
             schema: RETRACTIONS_SCHEMA_ID,
             example: { method: "GET", path: "/p/P-EXAMPLE/retractions.json?target=R-1" },
           },
+          headers: { "cache-control": "private, no-store" },
         }),
-    headers: {
-      "cache-control": "private, no-store",
-      ...(kind === "unavailable" ? { "retry-after": "5" } : {}),
-    },
   });
   return method === "HEAD"
     ? new Response(null, { status: response.status, headers: response.headers })
@@ -145,6 +142,7 @@ export async function handleRetractionsList(
       error instanceof RetractionReadError && error.code === "CURSOR_INVALID"
         ? "query"
         : "unavailable",
+      error,
     );
   }
 }

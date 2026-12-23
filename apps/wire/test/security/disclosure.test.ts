@@ -273,7 +273,15 @@ describe("the error handler does not leak thrown detail", () => {
     }
 
     expect(logged).toEqual([
-      ["[wire] unhandled error", { path: "/test-only/named", error: "unhandled" }],
+      [
+        JSON.stringify({
+          stage: "unhandled-error",
+          cause: "program",
+          method: "GET",
+          path: "/test-only/named",
+          status: 500,
+        }),
+      ],
     ]);
     expect(JSON.stringify(logged)).not.toContain(CANARY_TOKEN);
   });
@@ -300,7 +308,15 @@ describe("the error handler does not leak thrown detail", () => {
     }
 
     expect(logged).toEqual([
-      ["[wire] unhandled error", { path: "/test-only/<redacted>/boom", error: "unhandled" }],
+      [
+        JSON.stringify({
+          stage: "unhandled-error",
+          cause: "program",
+          method: "GET",
+          path: "/test-only/<redacted>/boom",
+          status: 500,
+        }),
+      ],
     ]);
     expect(JSON.stringify(logged)).not.toContain("simp_ag_x");
   });

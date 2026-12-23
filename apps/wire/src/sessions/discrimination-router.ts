@@ -7,6 +7,7 @@ import { Hono } from "hono";
 import { readBoundedRequestBody } from "../auth/http.ts";
 import type { Env } from "../env.ts";
 import { validatedProblem } from "../http/envelope.ts";
+import { writeFailure } from "../http/storage-failure.ts";
 import {
   type DiscriminationReceiptContext,
   withDiscriminationReadLinks,
@@ -53,17 +54,17 @@ export function createDiscriminationRouter(ledger: Hono<{ Bindings: Env }>) {
     } catch (error) {
       const invalid = error instanceof DiscriminationRequestError;
       return validatedProblem({
-        status: invalid ? 400 : 500,
         code: invalid ? "SCHEMA_INVALID" : "INTERNAL_ERROR",
         title: "The discriminating experiment was not accepted",
         detail: invalid
           ? "Supply one observed experiment with 2–8 distinct hypothesis targets and contrasting predictions. The request or expanded evidence batch exceeds its bounds or does not match the contract."
           : "The experiment batch outcome is unavailable. No successful receipt is claimed by this adapter.",
-        fixHint: invalid
-          ? "Read /schemas/discrimination.v1/discrimination_request.json. Include actual observations, per-route falsifiers and limitations. Retrospective or selection evidence is exploratory. Keep the input below 32 KiB and expanded batch below 256 KiB."
-          : "Retry the exact request with the same Idempotency-Key to recover the original batch receipt. Do not use a fresh key to recover an uncertain outcome.",
         ...(invalid
           ? {
+              status: 400,
+              fixHint:
+                "Read /schemas/discrimination.v1/discrimination_request.json. Include actual observations, per-route falsifiers and limitations. Retrospective or selection evidence is exploratory. Keep the input below 32 KiB and expanded batch below 256 KiB.",
+              headers: { "cache-control": "private, no-store" },
               rule: "A5" as const,
               extensions: {
                 schema: DISCRIMINATION_SCHEMA_ID,
@@ -99,11 +100,10 @@ export function createDiscriminationRouter(ledger: Hono<{ Bindings: Env }>) {
                 },
               },
             }
-          : {}),
-        headers: {
-          "cache-control": "private, no-store",
-          ...(invalid ? {} : { "retry-after": "5" }),
-        },
+          : writeFailure(
+              error,
+              "Retry the exact request with the same Idempotency-Key to recover the original batch receipt. Do not use a fresh key to recover an uncertain outcome.",
+            )),
       });
     }
   });

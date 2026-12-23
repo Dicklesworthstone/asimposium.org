@@ -7,6 +7,7 @@ import {
   parseNowPageCursor,
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
+import { PassingReadError } from "../http/passing-read.ts";
 import { sha256Hex } from "../krater/krater.ts";
 import { ScientificInputError } from "../ledger/scientific-checks.ts";
 import { ScientificReadBudgetExceededError } from "../ledger/scientific-disposition.ts";
@@ -69,9 +70,12 @@ export async function composeHonorsRecord(
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > HONORS_READ_TIMEOUT_MS)
     throw new Error("Invalid Honors read deadline");
   const deadline = performance.now() + timeoutMs;
+  const deadlineExpired = () =>
+    new HonorsReadUnavailableError("The Honors read deadline expired.", {
+      cause: new PassingReadError("HONORS_READ_TOOK_TOO_LONG"),
+    });
   const checkDeadline = () => {
-    if (performance.now() >= deadline)
-      throw new HonorsReadUnavailableError("The Honors read deadline expired.");
+    if (performance.now() >= deadline) throw deadlineExpired();
   };
   const bounded = async <T>(read: () => Promise<T>): Promise<T> => {
     checkDeadline();
@@ -81,10 +85,7 @@ export async function composeHonorsRecord(
       const result = await Promise.race([
         read(),
         new Promise<never>((_, reject) => {
-          timer = setTimeout(
-            () => reject(new HonorsReadUnavailableError("The Honors read deadline expired.")),
-            remaining,
-          );
+          timer = setTimeout(() => reject(deadlineExpired()), remaining);
         }),
       ]);
       checkDeadline();
@@ -268,6 +269,7 @@ export async function composeHonorsRecord(
     )
       throw new HonorsReadUnavailableError(
         "Honors sources changed before the page could be released.",
+        { cause: new PassingReadError("HONORS_SOURCES_CHANGED") },
       );
 
     console.log(

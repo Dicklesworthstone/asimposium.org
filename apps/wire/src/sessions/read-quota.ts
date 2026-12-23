@@ -1,6 +1,7 @@
 import type { RateLimitBudget } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import { validatedProblem } from "../http/envelope";
+import { readFailure } from "../http/storage-failure";
 
 export const FELLOW_READ_RATE_LIMIT = 120;
 export const FELLOW_READ_RATE_WINDOW_MS = 60_000;
@@ -132,17 +133,13 @@ export async function admitFellowRead(
       response.headers.set(name, value);
     response.headers.set("cache-control", "private, no-store");
     return response;
-  } catch {
-    const response = validatedProblem({
-      status: 503,
+  } catch (error) {
+    return validatedProblem({
       code: "INTERNAL_ERROR",
-      title: "Authenticated reads are temporarily unavailable",
-      detail: "The Fellow read budget could not be reserved safely.",
-      fixHint:
-        "Retry this read after a short delay. Public cursor and ledger reads remain available.",
+      title: "Authenticated reads are unavailable",
+      detail:
+        "The Fellow read budget could not be reserved safely. Public cursor and ledger reads remain available.",
+      ...readFailure(error, "Retry this read after a short delay."),
     });
-    response.headers.set("retry-after", "1");
-    response.headers.set("cache-control", "private, no-store");
-    return response;
   }
 }

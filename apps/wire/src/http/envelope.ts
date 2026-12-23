@@ -25,6 +25,9 @@ export const HINT_RETRY_UNCHANGED_CURSOR =
   "Retry the unchanged request without advancing your saved cursor.";
 export const DETAIL_NO_PUBLIC_PROBLEM = "No public problem is available at this identifier.";
 
+/** The wait that a 503 names when its route states no other. */
+export const DEFAULT_RETRY_SECONDS = 5;
+
 export interface NextAction {
   method: string;
   url: string;
@@ -69,6 +72,8 @@ export interface ProblemInput {
   /** Extra machine-readable fields (allowed lists, binding names, …). */
   extensions?: Record<string, unknown>;
   headers?: Record<string, string>;
+  /** This 503 ends only when a person changes something, so it names no waiting time. */
+  waitsForPerson?: boolean;
 }
 
 export interface ValidatedProblemInput extends Omit<ProblemInput, "code" | "rule"> {
@@ -106,6 +111,14 @@ function responseHeaders(
   if (!hasCacheControl && contentType === "application/problem+json; charset=utf-8") {
     headers.set("cache-control", "no-store");
   }
+  return headers;
+}
+
+/** Every 503 says how long to wait, unless waiting alone cannot help. */
+function problemHeaders(input: Omit<ProblemInput, "code" | "rule">): Headers {
+  const headers = responseHeaders("application/problem+json; charset=utf-8", input.headers);
+  if (input.status === 503 && !input.waitsForPerson && !headers.has("retry-after"))
+    headers.set("retry-after", String(DEFAULT_RETRY_SECONDS));
   return headers;
 }
 
@@ -180,7 +193,7 @@ export function success<T>(input: SuccessInput<T>): Response {
 }
 
 export function problem(input: ProblemInput): Response {
-  const headers = responseHeaders("application/problem+json; charset=utf-8", input.headers);
+  const headers = problemHeaders(input);
   return new Response(jsonBody(problemEnvelope(input)), {
     status: input.status,
     headers,
@@ -196,7 +209,7 @@ export function validatedProblemCode(response: Response): ProblemCode | undefine
 }
 
 export function validatedProblem(input: ValidatedProblemInput): Response {
-  const headers = responseHeaders("application/problem+json; charset=utf-8", input.headers);
+  const headers = problemHeaders(input);
   const response = new Response(jsonBody(validatedProblemEnvelope(input)), {
     status: input.status,
     headers,

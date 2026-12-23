@@ -1,6 +1,7 @@
 import type { ScreeningPublicationNotice } from "@asimposium/contracts";
 import { evidenceArtifactsPath } from "@asimposium/contracts/artifact-publications";
 import type { D1Database } from "@cloudflare/workers-types";
+import { PassingReadError } from "../http/passing-read.ts";
 import { publicationScreeningNotice } from "../screening/publication-notice.ts";
 import {
   livePublicationPin,
@@ -294,7 +295,10 @@ export async function readEvidenceArtifactsWithMetadata(
     );
     if (result !== undefined) return result;
   }
-  throw new ArtifactPublicationError("UNAVAILABLE");
+  throw new ArtifactPublicationError(
+    "UNAVAILABLE",
+    new PassingReadError("ARTIFACT_AVAILABILITY_CHANGED"),
+  );
 }
 
 /** Structured consumers receive the unchanged public body. The HTTP gateway

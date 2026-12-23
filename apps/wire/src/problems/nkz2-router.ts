@@ -148,6 +148,7 @@ export function createSynthesisDraftsAndExternalReviewsApp(
           title: "Synthesis draft listing is not configured",
           detail: "Sponsor authentication or storage is unavailable on this Worker.",
           fixHint: "Configure sponsor service-envelope verification and D1, then retry.",
+          waitsForPerson: true,
         }),
       );
     }
@@ -225,6 +226,7 @@ export function createSynthesisDraftsAndExternalReviewsApp(
           title: "Synthesis draft publication is not configured",
           detail: "Sponsor authentication or storage is unavailable on this Worker.",
           fixHint: "Configure sponsor service-envelope verification and D1, then retry.",
+          waitsForPerson: true,
         }),
       );
     }
@@ -329,6 +331,7 @@ export function createSynthesisDraftsAndExternalReviewsApp(
           title: "Operator external expert review reads are not configured",
           detail: "Operator authentication or storage is unavailable on this Worker.",
           fixHint: "Configure operator service-envelope verification and D1, then retry.",
+          waitsForPerson: true,
         }),
       );
     }
@@ -399,6 +402,7 @@ export function createSynthesisDraftsAndExternalReviewsApp(
           title: "Operator external expert review writes are not configured",
           detail: "Operator authentication or storage is unavailable on this Worker.",
           fixHint: "Configure operator service-envelope verification and D1, then retry.",
+          waitsForPerson: true,
         }),
       );
     }

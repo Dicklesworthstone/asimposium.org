@@ -22,6 +22,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { payloadDigest } from "../auth/canonical.ts";
 import { ACTIVE_DIRECTIVE_AUTHORITY_SQL } from "../directives/active-source.ts";
 import type { FellowCredentialBinding } from "../enrollment/service.ts";
+import { PassingReadError } from "../http/passing-read.ts";
 import { checkedD1Batch, checkedD1Rows } from "../krater/public-content.ts";
 import {
   FOLLOW_DELETE_SQL,
@@ -281,7 +282,7 @@ export async function getInboxFeedbackSummary(
     .first<{ unacknowledged_count: number; review_count: number; matched_reviews: number }>();
   if (!row) throw new InboxReadAuthorityError();
   if (row.review_count !== reviews.length || row.matched_reviews !== reviews.length)
-    throw new Error("INBOX_FEEDBACK_SOURCE_CHANGED");
+    throw new PassingReadError("INBOX_FEEDBACK_SOURCE_CHANGED");
   return {
     inbox: HelloInboxSummarySchema.parse({ unacknowledged_count: row.unacknowledged_count }),
     unread_reviews: reviews,
@@ -696,7 +697,7 @@ export async function getInboxNotices(
     current.unack < 0 ||
     current.matched !== rows.length
   )
-    throw new Error("INBOX_PAGE_CHANGED");
+    throw new PassingReadError("INBOX_PAGE_CHANGED");
   const unacknowledgedCount = current.unack;
 
   const omitted: string[] = [];

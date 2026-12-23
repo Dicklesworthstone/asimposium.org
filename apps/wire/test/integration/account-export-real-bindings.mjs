@@ -222,8 +222,9 @@ await runLocalWorkerJourney(async ({ call, enroll, fixtures, sponsorCall, env })
   const fresh = await read(owner);
   const casKey = `cas/sha256/${original.cas_hash.slice(7)}`;
   await env.ARTIFACTS.put(casKey, "digest-detached private bytes");
+  // Wrong bytes stay wrong, so the answer does not ask the sponsor to wait.
   assert.equal(
-    (await read(owner, { snapshot: fresh.snapshot, section: "workshop", after: 0 }, 503)).code,
+    (await read(owner, { snapshot: fresh.snapshot, section: "workshop", after: 0 }, 500)).code,
     "INTERNAL_ERROR",
   );
   await env.ARTIFACTS.put(casKey, fullBody);

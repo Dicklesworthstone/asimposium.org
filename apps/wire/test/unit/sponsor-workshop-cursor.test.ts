@@ -35,6 +35,7 @@ function fixture() {
   let reads = 0;
   let artifactAccesses = 0;
   let failRead: number | undefined;
+  let failure = "Network connection lost.";
   let afterCursor: (() => void) | undefined;
   const queries: string[] = [];
   const db = {
@@ -50,7 +51,7 @@ function fixture() {
           reads += 1;
           if (reads === failRead)
             throw new Error(
-              "PRIVATE_SQL_DIAGNOSTIC: workshop_objects contains PRIVATE_BODY_CANARY",
+              `D1_ERROR: ${failure} PRIVATE_SQL_DIAGNOSTIC: workshop_objects contains PRIVATE_BODY_CANARY`,
             );
           const row = sql.query(text).get(...bindings);
           if (text.includes("MAX(w.workshop_seq)")) {
@@ -117,8 +118,9 @@ function fixture() {
         .run(id, fellow, problem, seq, state);
       return id;
     },
-    failAt(read: number) {
+    failAt(read: number, message = failure) {
       failRead = read;
+      failure = message;
     },
     onCursorRead(callback: () => void) {
       afterCursor = callback;
@@ -319,7 +321,7 @@ test("authority changes after cursor capture produce the same private 404", asyn
   }
 });
 
-test("capture and final authority database failures return private 503s", async () => {
+test("capture and final authority database failures stay private; only one that can pass says wait", async () => {
   for (const failedRead of [1, 2]) {
     const f = fixture();
     try {
@@ -329,6 +331,10 @@ test("capture and final authority database failures return private 503s", async 
       expect(response.headers.get("retry-after")).toBe("5");
       await privateError(response, 503, "INTERNAL_ERROR");
       expect(f.reads).toBe(failedRead);
+      f.failAt(f.reads + failedRead, "no such column: state");
+      const broken = await f.request();
+      expect(broken.headers.get("retry-after")).toBeNull();
+      await privateError(broken, 500, "INTERNAL_ERROR");
       expect(f.artifactAccesses).toBe(0);
     } finally {
       f.sql.close();
@@ -342,8 +348,8 @@ test("unsafe sequences fail closed and the maximum safe cursor succeeds", async 
     try {
       f.add("fellow-a", "P-AAA", sequence);
       const response = await f.request();
-      expect(response.headers.get("retry-after")).toBe("5");
-      await privateError(response, 503, "INTERNAL_ERROR");
+      expect(response.headers.get("retry-after")).toBeNull();
+      await privateError(response, 500, "INTERNAL_ERROR");
       expect(f.artifactAccesses).toBe(0);
     } finally {
       f.sql.close();

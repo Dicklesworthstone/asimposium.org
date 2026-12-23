@@ -1,6 +1,7 @@
 import { REVIEW_QUEUE_NEED_TEXT, type ReviewQueueItem } from "@asimposium/contracts/review-queue";
 import type { PackCandidate } from "@asimposium/render";
 import type { D1Database } from "@cloudflare/workers-types";
+import { ReviewQueueClosedError } from "../discovery/review-queue-admissions";
 import {
   type LedgerMovesDependencies,
   loadLedgerMoves,
@@ -12,6 +13,19 @@ import type { LedgerPackSection } from "./ledger-pack";
 import type { ReviewInvitationPack } from "./review-invitation-pack";
 
 const ITEM_CHARACTERS = 18000;
+
+/** The problem is finished, archived, private or hidden: it offers no review work. */
+export const REVIEW_QUEUE_CLOSED = "review_queue_closed";
+/** Every reason of this pack that means "this part could not be read". Assigned work that is
+ * unread always blocks an automatic choice; an unread queue only when nothing else gave a target. */
+export const REVIEW_WORK_UNREADABLE = [
+  { reason: "review_queue_unavailable", blocks: "without-target" },
+  { reason: "review_assignment_unavailable", blocks: "always" },
+  { reason: "review_invitations_unavailable", blocks: "always" },
+] as const;
+type UnreadableReason = (typeof REVIEW_WORK_UNREADABLE)[number]["reason"];
+const unreadable = (reason: UnreadableReason, detail: string) => ({ reason, detail });
+
 export const REVIEW_QUEUE_PACK_BOUNDARY =
   "Review candidates use the canonical scientific queue and the same consequence, missing-check and age ordering as review recommendations in next/triage. Only other-sponsor, non-author versions not already reviewed by you are recommended. This is not a reservation or write permission; same-sponsor review remains possible through the ordinary review route, at its computed tier. The recorded tier belongs to existing reviews, not to you. Selection is bounded; unseen work may rank higher.";
 
@@ -116,6 +130,7 @@ export async function readCanonicalReviewQueuePack(
     };
   }
   const canonical = source;
+  let closed = false;
   let section: ReviewQueuePackSection = {
     candidates: [],
     omitted: [],
@@ -199,18 +214,24 @@ export async function readCanonicalReviewQueuePack(
         body: "No eligible independent-review candidate was returned within these bounded admissions at this cursor. Check omissions and private invitations; this is not a claim that no review work exists or that the science is complete.",
         why_included: "state only the observed reviewer-specific recommendation baseline",
       });
-  } catch {
+  } catch (error) {
+    closed = error instanceof ReviewQueueClosedError;
     // Discard every public prefix if a later page/history read disagrees. The
     // invitation reader is independently useful and retains its own boundary.
     section = {
       candidates: [],
       targets: [],
       omitted: [
-        {
-          reason: "review_queue_unavailable",
-          detail:
-            "Canonical scientific review selection is unavailable; retry this pack. No empty queue or review eligibility is inferred.",
-        },
+        closed
+          ? {
+              reason: REVIEW_QUEUE_CLOSED,
+              detail:
+                "This problem takes no reviews now, and an accepted invitation does not change that. Repeating this read will not help.",
+            }
+          : unreadable(
+              "review_queue_unavailable",
+              "Canonical scientific review selection is unavailable; retry this pack. No empty queue or review eligibility is inferred.",
+            ),
       ],
     };
   }
@@ -222,7 +243,7 @@ export async function readCanonicalReviewQueuePack(
     // ranking. The two current invitation pins may sit beyond the ordinary
     // admission window; verify them with the same exact-source queue and
     // reviewer eligibility instead of treating sampling as ineligibility.
-    for (const target of invitations.acceptedTargets?.slice(0, 2) ?? []) {
+    for (const target of closed ? [] : (invitations.acceptedTargets?.slice(0, 2) ?? [])) {
       const pin = /^(C-[0-9]{1,45})@([1-9][0-9]*)$/.exec(target);
       const claimId = pin?.[1];
       const version = Number(pin?.[2]);
@@ -268,22 +289,24 @@ export async function readCanonicalReviewQueuePack(
           break;
         }
       } catch {
-        section.omitted.push({
-          reason: "review_assignment_unavailable",
-          detail:
+        section.omitted.push(
+          unreadable(
+            "review_assignment_unavailable",
             "An accepted review target could not be checked against the canonical queue; retry. Acceptance grants neither review eligibility nor write permission.",
-        });
+          ),
+        );
         break;
       }
     }
     if (invitations.statementTargets?.length)
       section.statementTargets = invitations.statementTargets;
   } catch {
-    section.omitted.push({
-      reason: "review_invitations_unavailable",
-      detail:
+    section.omitted.push(
+      unreadable(
+        "review_invitations_unavailable",
         "Your private review invitations could not be read; retry. Public queue recommendations do not replace assigned work.",
-    });
+      ),
+    );
   }
   return section;
 }

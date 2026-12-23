@@ -37,7 +37,8 @@ async function areaDiscoveryJourney({
         headers: { "User-Agent": userAgent, ...(etag ? { "if-none-match": etag } : {}) },
       });
       if (response.status !== 503) return response;
-      assert.equal(response.headers.get("cache-control"), "no-store");
+      assert.equal(response.headers.get("cache-control"), "private, no-store");
+      assert.equal(response.headers.get("retry-after"), "5");
       assert.equal((await response.json()).code, "INTERNAL_ERROR");
       assert.ok(
         attempt < 16,

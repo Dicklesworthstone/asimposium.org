@@ -23,6 +23,8 @@ import { cancelUnconsumedRequestBody, parseExactJsonBytes } from "../auth/http.t
 import type { DirectiveRouterOptions } from "../directives/router.ts";
 import type { Env } from "../env.ts";
 import { validatedProblem } from "../http/envelope.ts";
+import { PassingReadError } from "../http/passing-read.ts";
+import { readFailure } from "../http/storage-failure.ts";
 import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
 import { isObjectLevelEvent } from "../mega-commands/materiality.ts";
 import { sessionCloseReasonSql } from "./idle.ts";
@@ -297,7 +299,7 @@ export async function readSponsorActivity(
     current.closed_sessions_json !== snapshot.closed_sessions_json ||
     current.assignments_json !== snapshot.assignments_json
   )
-    throw new Error("SPONSOR_ACTIVITY_CHANGED");
+    throw new PassingReadError("SPONSOR_ACTIVITY_CHANGED");
   return response;
 }
 
@@ -308,15 +310,14 @@ function privateResponse(response: Response): Response {
   return response;
 }
 
-function unavailable(): Response {
+function unavailable(error?: unknown): Response {
   return privateResponse(
     validatedProblem({
-      status: 503,
       code: "INTERNAL_ERROR",
       title: "Fellow work could not be read",
-      detail: "A complete work overview under current sponsorship could not be established.",
-      fixHint:
-        "Refresh this page to inspect current recorded work. Do not share private handback text in diagnostics.",
+      detail:
+        "A complete work overview under current sponsorship could not be established. Do not share private handback text in diagnostics.",
+      ...readFailure(error, "Refresh this page to inspect current recorded work."),
     }),
   );
 }
@@ -325,7 +326,7 @@ export function createSponsorActivityRouter(
   options: Pick<DirectiveRouterOptions, "verifiedSponsor"> & { readonly db?: D1Database },
 ): Hono<{ Bindings: Env }> {
   const app = new Hono<{ Bindings: Env }>();
-  app.onError(() => unavailable());
+  app.onError((error) => unavailable(error));
   app.post(SPONSOR_ACTIVITY_ROUTE, async (c) => {
     let sponsorId: string;
     let rawBody: Uint8Array;

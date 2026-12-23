@@ -183,7 +183,8 @@ test("HEAD never returns scientific bytes and anonymous discovery publishes thes
   ).toContain("/p/{id}/hypotheses.json");
 });
 
-for (const [name, result] of [
+for (const [name, result, status = 500] of [
+  ["lost connection", new Error("D1_ERROR: Network connection lost."), 503],
   ["failed D1 result", { success: false, results: [] }],
   [
     "failure carrying a clear-looking row",
@@ -208,7 +209,7 @@ for (const [name, result] of [
     "missing moderation table",
     new Error("D1_ERROR: no such table: content_controls: SQLITE_ERROR"),
   ],
-] as const) {
+] as [string, unknown, number?][]) {
   test(`public moderation recheck fails closed on ${name}, including conditional and HEAD reads`, async () => {
     const f = fixture();
     const path = "/p/P-DEMO/hypotheses.json";
@@ -223,8 +224,9 @@ for (const [name, result] of [
     for (const method of ["GET", "HEAD"]) {
       for (const headers of [new Headers(), new Headers({ "if-none-match": etag })]) {
         const response = await f.get(path, { method, headers });
-        expect(response.status).toBe(503);
-        expect(response.headers.get("cache-control")).toBe("no-store");
+        expect(response.status).toBe(status);
+        expect(response.headers.get("retry-after")).toBe(status === 503 ? "5" : null);
+        expect(response.headers.get("cache-control")).toBe("private, no-store");
         expect(response.headers.get("content-type")).toBe(
           "application/problem+json; charset=utf-8",
         );
@@ -234,7 +236,7 @@ for (const [name, result] of [
         expect(text).not.toContain("Published work product");
         expect(text).not.toContain("Distinct route");
         if (method === "HEAD") expect(text).toBe("");
-        else expect(JSON.parse(text)).toMatchObject({ code: "INTERNAL_ERROR", status: 503 });
+        else expect(JSON.parse(text)).toMatchObject({ code: "INTERNAL_ERROR", status });
       }
     }
   });
@@ -279,7 +281,7 @@ for (const [problemId, path] of [
       [{ success: true, results: [{ problem_hidden: 1, claim_hidden: 0 }] }, 403, "CONTENT_HIDDEN"],
       [
         { success: false, results: [{ problem_hidden: 0, claim_hidden: 0 }] },
-        503,
+        500,
         "INTERNAL_ERROR",
       ],
     ] as const) {
@@ -287,7 +289,7 @@ for (const [problemId, path] of [
       for (const method of ["GET", "HEAD"]) {
         const response = await f.get(path, { method, headers: { "if-none-match": etag } });
         expect(response.status).toBe(status);
-        expect(response.headers.get("cache-control")).toBe("no-store");
+        expect(response.headers.get("cache-control")).toContain("no-store");
         expect(response.headers.get("etag")).toBeNull();
         const body = await response.text();
         expect(body).not.toContain("Published work product");

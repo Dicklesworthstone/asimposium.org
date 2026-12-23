@@ -21,6 +21,7 @@ import {
 } from "../enrollment/service.ts";
 import type { Env } from "../env.ts";
 import { type ValidatedProblemInput, validatedProblem } from "../http/envelope.ts";
+import { readFailure } from "../http/storage-failure.ts";
 import { problemBoundaryFields, type StoredProblemBoundaries } from "./boundaries.ts";
 import { problemIntentAuthoritySql } from "./problem-intent-authority.ts";
 
@@ -237,11 +238,11 @@ export function createFellowBriefRouter(options: {
         if (error instanceof CredentialLookupError)
           return privateResponse(credentialLookupProblem(error, c.req.raw));
         return refusal({
-          status: 503,
           code: "INTERNAL_ERROR",
           title: "Assigned briefs unavailable",
-          detail: "The private assigned-brief read could not be completed safely.",
-          fixHint: "Retry the same read before assuming that no brief is assigned to you.",
+          detail:
+            "The private assigned-brief read could not be completed safely. Do not assume that no brief is assigned to you.",
+          ...readFailure(error, "Retry the same read."),
         });
       }
     });

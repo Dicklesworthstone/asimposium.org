@@ -4,6 +4,7 @@ import {
   ArtifactResumableProgressSchema,
 } from "@asimposium/contracts/artifact-uploads";
 import type { D1Database, R2Bucket } from "@cloudflare/workers-types";
+import { PassingReadError } from "../http/passing-read.ts";
 import { sessionActivityStatements } from "../sessions/activity.ts";
 import {
   type ArtifactEncoding,
@@ -36,8 +37,9 @@ export type ArtifactFailure =
   | "UNAVAILABLE";
 export class ArtifactUploadError extends Error {
   readonly code: ArtifactFailure;
-  constructor(code: ArtifactFailure) {
-    super(code);
+  /** The cause decides whether waiting can help. It is never shown and never logged. */
+  constructor(code: ArtifactFailure, cause?: unknown) {
+    super(code, { cause });
     this.name = "ArtifactUploadError";
     this.code = code;
   }
@@ -128,9 +130,11 @@ export const ARTIFACT_STORAGE_TIMEOUT_MS = 15_000;
 export const ARTIFACT_STAGING_RETRY_MS = 5 * 60 * 1000;
 const encode = (value: string) => new TextEncoder().encode(value);
 const id = () => `AU-${crypto.randomUUID().replaceAll("-", "")}`;
-const fail = (code: ArtifactFailure): never => {
-  throw new ArtifactUploadError(code);
+const fail = (code: ArtifactFailure, cause?: unknown): never => {
+  throw new ArtifactUploadError(code, cause);
 };
+const tookTooLong = () =>
+  new ArtifactUploadError("UNAVAILABLE", new PassingReadError("ARTIFACT_STORAGE_TOOK_TOO_LONG"));
 const casKey = (digest: string) => {
   if (!/^[a-f0-9]{64}$/.test(digest)) return fail("UNAVAILABLE");
   return `cas/sha256/${digest}`;
@@ -153,7 +157,7 @@ export function translateArtifactFailure(error: unknown): never {
   if (message.includes("ARTIFACT_RENEWAL_LIMIT")) return fail("RENEWAL_LIMIT");
   if (message.includes("ARTIFACT_AUTHORITY_CHANGED")) return fail("NOT_ALLOWED");
   if (message.includes("ARTIFACT_STATE_CONFLICT")) return fail("CONFLICT");
-  return fail("UNAVAILABLE");
+  return fail("UNAVAILABLE", error);
 }
 const translate = translateArtifactFailure;
 
@@ -531,7 +535,7 @@ async function readBytes(bucket: R2Bucket, key: string, expectedSize: number): P
   const timer = setTimeout(() => {
     expired = true;
     void reader?.cancel().catch(() => undefined);
-    rejectDeadline(new ArtifactUploadError("UNAVAILABLE"));
+    rejectDeadline(tookTooLong());
   }, ARTIFACT_STORAGE_TIMEOUT_MS);
   try {
     const pending = bucket.get(key);
@@ -589,10 +593,7 @@ async function putVerifiedBytes(
         },
       }),
       new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new ArtifactUploadError("UNAVAILABLE")),
-          ARTIFACT_STORAGE_TIMEOUT_MS,
-        );
+        timer = setTimeout(() => reject(tookTooLong()), ARTIFACT_STORAGE_TIMEOUT_MS);
       }),
     ]);
     if (written === null) {
@@ -601,8 +602,8 @@ async function putVerifiedBytes(
       try {
         const existing = await readBytes(bucket, key, bytes.length);
         if ((await artifactSha256(existing)) !== digest) return fail("UNAVAILABLE");
-      } catch {
-        return fail("UNAVAILABLE");
+      } catch (error) {
+        return fail("UNAVAILABLE", error);
       }
     }
   } finally {
@@ -1156,7 +1157,7 @@ export async function clearArtifactStaging(options: {
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
           deadlineExpired = true;
-          reject(new ArtifactUploadError("UNAVAILABLE"));
+          reject(tookTooLong());
         }, ARTIFACT_STORAGE_TIMEOUT_MS);
       }),
     ]);
@@ -1212,8 +1213,8 @@ export async function readVerifiedArtifact(
   let bytes: Uint8Array;
   try {
     bytes = await readBytes(bucket, casKey(manifest.sha256), manifest.size_bytes);
-  } catch {
-    return fail("UNAVAILABLE");
+  } catch (error) {
+    return fail("UNAVAILABLE", error);
   }
   if ((await artifactSha256(bytes)) !== manifest.sha256) return fail("UNAVAILABLE");
   await readArtifactManifest(db, actor, uploadId, clock());

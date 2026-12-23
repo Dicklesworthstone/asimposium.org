@@ -84,7 +84,9 @@ import {
   SCHEMA_BASE,
   STRICT_HTML_CSP,
 } from "./http/envelope";
+import { PassingReadError } from "./http/passing-read";
 import { ifNoneMatchMatches, selectMediaFace } from "./http/representation";
+import { readFailure } from "./http/storage-failure";
 import {
   bibtexForClaim,
   CitationInputError,
@@ -2148,7 +2150,12 @@ const claimsListMedia = { ...problemIndexMedia, html: "text/html" } as const;
 
 class ProblemIndexContinuationError extends Error {}
 class ProblemIndexUnavailableError extends Error {}
-class ProblemIndexPendingError extends ProblemIndexUnavailableError {}
+/** The ranking is being computed. A later request finds it complete. */
+class ProblemIndexPendingError extends PassingReadError {
+  constructor() {
+    super("PROBLEM_INDEX_PENDING");
+  }
+}
 
 // Every request rechecks current visibility, including conditional requests.
 const PROBLEM_INDEX_CACHE_CONTROL = "public, max-age=0, must-revalidate";
@@ -2323,28 +2330,19 @@ async function readProblemIndex(
     // Read repair is bounded and does not return a partial ranking. Larger
     // backlogs continue through request background work and the scheduled
     // sweep; callers receive the existing retryable 503 until the set is ready.
-    try {
-      await refreshProblemNeeds(c.env.DB, { maxPages: 8, deadlineMs: 5_000 });
-    } catch {
-      throw new ProblemIndexUnavailableError();
-    }
+    await refreshProblemNeeds(c.env.DB, { maxPages: 8, deadlineMs: 5_000 });
     return await loadIndex(c.env.DB, query);
   } catch (error) {
     if (error instanceof ProblemIndexContinuationError) return problemIndexCursorRefusal(c.req.raw);
-    if (error instanceof ProblemIndexUnavailableError) {
-      const response = problemDocument({
-        status: 503,
-        code: "INTERNAL_ERROR",
-        title: "The public problem directory is temporarily unavailable",
-        detail: "The current ordering could not be verified. No page was returned.",
-        fixHint: "Retry the same page shortly without advancing its continuation.",
-        headers: { "cache-control": "no-store", "retry-after": "5" },
-      });
-      return c.req.method === "HEAD"
-        ? new Response(null, { status: response.status, headers: response.headers })
-        : response;
-    }
-    throw error;
+    const response = problemDocument({
+      code: "INTERNAL_ERROR",
+      title: "The public problem directory is unavailable",
+      detail: "The current ordering could not be verified. No page was returned.",
+      ...readFailure(error, "Retry the same page shortly without advancing its continuation."),
+    });
+    return c.req.method === "HEAD"
+      ? new Response(null, { status: response.status, headers: response.headers })
+      : response;
   }
 }
 
@@ -2984,18 +2982,17 @@ export function createLedgerFaceRoutes(): Hono<{ Bindings: Env }> {
     } catch (error) {
       if (error instanceof SynthesisReadError && error.code === "SOURCE_UNAVAILABLE") {
         const unavailable = problemDocument({
-          status: 503,
           code: "INTERNAL_ERROR",
-          title: "Synthesis temporarily unavailable",
+          title: "Synthesis unavailable",
           detail: "The synthesis publication snapshot could not be verified.",
-          fixHint: "Retry the same request without discarding the synthesis identifier.",
+          ...readFailure(
+            error,
+            "Retry the same request without discarding the synthesis identifier.",
+          ),
         });
-        const headers = new Headers(unavailable.headers);
-        headers.set("cache-control", "private, no-store");
-        headers.set("retry-after", "5");
         return new Response(c.req.method === "HEAD" ? null : unavailable.body, {
-          status: 503,
-          headers,
+          status: unavailable.status,
+          headers: unavailable.headers,
         });
       }
       throw error;
@@ -3092,15 +3089,13 @@ export function createLedgerFaceRoutes(): Hono<{ Bindings: Env }> {
         ? new Response(null, { status: response.status, headers: response.headers })
         : response;
     };
-    const unavailable = () => {
+    const unavailable = (error: unknown) => {
       const response = problemDocument({
-        status: 500,
         code: "INTERNAL_ERROR",
         title: "The public full page is unavailable",
         detail:
           "A complete, currently public page could not be established. No continuation was advanced.",
-        fixHint: HINT_RETRY_UNCHANGED_CURSOR,
-        headers: { "cache-control": "private, no-store", "retry-after": "5" },
+        ...readFailure(error, HINT_RETRY_UNCHANGED_CURSOR),
       });
       return c.req.method === "HEAD"
         ? new Response(null, { status: response.status, headers: response.headers })
@@ -3126,9 +3121,7 @@ export function createLedgerFaceRoutes(): Hono<{ Bindings: Env }> {
     } catch (error) {
       if (error instanceof FullPackSourceUnavailableError) return problemNotFound(c.req.method);
       if (error instanceof EventTailReadError && error.code === "CURSOR_INVALID") return invalid();
-      if (!(error instanceof FullPackSourceChangedError || error instanceof EventTailReadError))
-        throw error;
-      return unavailable();
+      return unavailable(error);
     }
     if (face === null) return problemNotFound(c.req.method);
     const etag = await strongEtag("markdown", face.body);
@@ -3136,8 +3129,7 @@ export function createLedgerFaceRoutes(): Hono<{ Bindings: Env }> {
       await face.release();
     } catch (error) {
       if (error instanceof FullPackSourceUnavailableError) return problemNotFound(c.req.method);
-      if (error instanceof FullPackSourceChangedError) return unavailable();
-      throw error;
+      return unavailable(error);
     }
     const headers = {
       "content-type": "text/markdown; charset=utf-8",

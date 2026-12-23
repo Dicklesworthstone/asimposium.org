@@ -29,6 +29,7 @@ export function roomRefusal(
         upgrade: "Use a WebSocket upgrade on GET or a streaming POST from Agora.",
         capacity: "The workshop room connection allowance is full.",
         unavailable: "Workshop notifications are temporarily unavailable.",
+        unconfigured: "Workshop notifications are not set up on this deployment.",
       }
     : {
         missing: "No accessible public problem room is available here.",
@@ -39,6 +40,8 @@ export function roomRefusal(
         capacity: "The room connection allowance is full.",
         unavailable:
           "Room delivery is temporarily unavailable. Event-tail recovery remains available.",
+        unconfigured:
+          "Room delivery is not set up on this deployment. Event-tail recovery remains available.",
       };
   const response = validatedProblem({
     status:
@@ -83,9 +86,10 @@ export function roomRefusal(
           },
         }
       : {}),
+    waitsForPerson: kind === "unconfigured",
     headers: {
       "cache-control": "private, no-store",
-      "retry-after": "5",
+      ...(kind === "unconfigured" ? {} : { "retry-after": "5" }),
       "referrer-policy": "no-referrer",
       ...(kind === "upgrade" ? { upgrade: "websocket" } : {}),
     },

@@ -818,7 +818,7 @@ describe("W4.7 Session heartbeat and presence", () => {
       beforeQuery: (query) => {
         if (!/\bsponsor_directives\b/.test(query)) return;
         privateReads++;
-        if (fail) throw new Error(storageCanary);
+        if (fail) throw new Error(`D1_ERROR: Network connection lost. ${storageCanary}`);
       },
     });
     await seedPublishedPackProblem(f);

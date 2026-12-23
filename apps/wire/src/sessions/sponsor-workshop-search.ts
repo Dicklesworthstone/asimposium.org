@@ -14,6 +14,8 @@ import { Hono } from "hono";
 import { cancelUnconsumedRequestBody, parseExactJsonBytes } from "../auth/http.ts";
 import type { Env } from "../env.ts";
 import { validatedProblem } from "../http/envelope.ts";
+import { PassingReadError } from "../http/passing-read.ts";
+import { readFailure } from "../http/storage-failure.ts";
 import type { SessionRouterOptions } from "./router-core.ts";
 
 export const SPONSOR_WORKSHOP_SEARCH_ROUTE = "/v1/sponsors/workshops/search";
@@ -33,15 +35,16 @@ function privateNoStore(response: Response): Response {
   response.headers.set("x-robots-tag", "noindex, nofollow");
   return response;
 }
-const unavailable = () =>
+const unavailable = (error?: unknown) =>
   privateNoStore(
     validatedProblem({
-      status: 503,
       code: "INTERNAL_ERROR",
       title: "Private workshop search is unavailable",
       detail: "The complete search page could not be read under current ownership and draft state.",
-      fixHint:
+      ...readFailure(
+        error,
         "Retry the same search. If this persists, report the time without sharing private text.",
+      ),
     }),
   );
 const invalid = (status: 400 | 422) =>
@@ -66,7 +69,7 @@ export function createSponsorWorkshopSearchRouter(
   options: Pick<SessionRouterOptions, "verifiedSponsor">,
 ): Hono<{ Bindings: Env }> {
   const app = new Hono<{ Bindings: Env }>();
-  app.onError(() => unavailable());
+  app.onError((error) => unavailable(error));
   app.post(SPONSOR_WORKSHOP_SEARCH_ROUTE, async (c) => {
     let sponsorId: string;
     let rawBody: Uint8Array;
@@ -170,7 +173,8 @@ export function createSponsorWorkshopSearchRouter(
     )
       .bind(sponsorId, JSON.stringify(rows))
       .first<{ current: number }>();
-    if (!current || current.current !== rows.length) return unavailable();
+    if (!current || current.current !== rows.length)
+      return unavailable(new PassingReadError("WORKSHOP_SEARCH_CHANGED"));
     return new Response(bytes, {
       status: 200,
       headers: {

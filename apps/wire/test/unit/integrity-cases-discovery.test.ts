@@ -65,7 +65,7 @@ test("the full app routes public notices and all seven signed operations to thei
     const unavailable = await app.request(
       `https://a.asimposium.org/p/P-INTEGRITY/integrity.${format}`,
     );
-    expect(unavailable.status).toBe(503);
+    expect(unavailable.status).toBe(500);
     expect(ProblemDocumentSchema.parse(await unavailable.json()).code).not.toBe("ROUTE_NOT_FOUND");
   }
   for (const [principal, actions] of [

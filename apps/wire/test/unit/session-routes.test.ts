@@ -3005,7 +3005,7 @@ describe("mounted full ledger pack pagination", () => {
     const { call, db } = await fixture({
       beforeRead: async (read) => {
         if (failSourceRead && read.sql === EVENT_TAIL_SELECT)
-          throw new Error("FULL_PACK_STORAGE_FAILURE");
+          throw new Error("D1_ERROR: Network connection lost. FULL_PACK_STORAGE_FAILURE");
       },
     });
     const opened = await call("/v1/sessions", {
@@ -17733,7 +17733,7 @@ describe("committed promotion outbox nudge", () => {
       },
       beforeRead: async (read) => {
         if (unavailable && read.sql === WORKSHOP_DIRECTORY_SQL)
-          throw new Error("SQL_DIAGNOSTIC_CANARY");
+          throw new Error("D1_ERROR: Network connection lost. SQL_DIAGNOSTIC_CANARY");
       },
     });
     const opened = await f.call("/v1/sessions", {
@@ -17788,7 +17788,7 @@ describe("committed promotion outbox nudge", () => {
           unavailable &&
           [SYNTHESIS_DRAFT_DIRECTORY_SQL, SYNTHESIS_DRAFT_READ_SQL].includes(read.sql)
         )
-          throw new Error("PRIVATE_SYNTHESIS_SQL_CANARY");
+          throw new Error("D1_ERROR: Network connection lost. PRIVATE_SYNTHESIS_SQL_CANARY");
       },
     });
     const opened = await f.call("/v1/sessions", {

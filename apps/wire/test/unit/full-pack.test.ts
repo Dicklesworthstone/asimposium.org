@@ -160,7 +160,8 @@ describe("anonymous full Markdown pages", () => {
       expect(before.status).toBe(200);
       f.beforeRelease(() => f.control("C-1@1", "hidden"));
       const raced = await get("?through=1", { headers: { "If-None-Match": etag } });
-      expect(raced.status).toBe(500);
+      expect(raced.status).toBe(503);
+      expect(raced.headers.get("retry-after")).toBe("5");
       expect(await raced.text()).not.toContain("VISIBLE-CONTENT-CANARY");
       const hidden = await get("?through=1", { headers: { "If-None-Match": etag } });
       expect(hidden.status).toBe(200);
@@ -176,7 +177,8 @@ describe("anonymous full Markdown pages", () => {
           .run(JSON.stringify(claim("C-1", "ALTERED-BYTES-CANARY"))),
       );
       const changed = await get("?through=1");
-      expect(changed.status).toBe(500);
+      // The source changed while it was read. The same request can succeed the next time.
+      expect([changed.status, changed.headers.get("retry-after")]).toEqual([503, "5"]);
       expect(await changed.text()).not.toContain("VISIBLE-CONTENT-CANARY");
       f.beforeRelease(() => f.control("problem", "hidden"));
       expect((await get("?through=1")).status).toBe(404);
@@ -216,7 +218,8 @@ describe("anonymous full Markdown pages", () => {
       expect(body).not.toContain("problem_status");
       f.beforeRelease(() => f.control("#1", "hidden"));
       const raced = await get("?through=2");
-      expect(raced.status).toBe(500);
+      expect(raced.status).toBe(503);
+      expect(raced.headers.get("retry-after")).toBe("5");
       const withheld = await get("?through=2");
       expect(withheld.status).toBe(200);
       const withheldBody = await withheld.text();

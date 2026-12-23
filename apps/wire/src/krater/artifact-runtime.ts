@@ -7,7 +7,12 @@ import {
   enrollmentReplayProtectorFromBase64Url,
 } from "../enrollment/service.ts";
 import type { Env } from "../env.ts";
-import { artifactRoute, artifactUnavailable, handleArtifactHttp } from "./artifact-http.ts";
+import {
+  artifactRoute,
+  artifactsNotConfigured,
+  artifactUnavailable,
+  handleArtifactHttp,
+} from "./artifact-http.ts";
 import { artifactSigningForOrigin } from "./artifact-presign.ts";
 import type { ArtifactReplayCodec } from "./artifact-store.ts";
 
@@ -47,9 +52,17 @@ export async function artifactFetch(
   waitUntil?: (task: Promise<unknown>) => void,
 ): Promise<Response> {
   if (artifactRoute(new URL(request.url).pathname) === undefined) return next();
+  let settings: ReturnType<typeof authority>;
+  let signing: ReturnType<typeof artifactSigningForOrigin>;
   try {
-    const { service, codec } = authority(env);
-    const signing = artifactSigningForOrigin(env.ARTIFACT_UPLOAD_SIGNING, env.STOA_ORIGIN);
+    settings = authority(env);
+    signing = artifactSigningForOrigin(env.ARTIFACT_UPLOAD_SIGNING, env.STOA_ORIGIN);
+  } catch {
+    cancelUnconsumedRequestBody(request);
+    return artifactsNotConfigured(request.method);
+  }
+  const { service, codec } = settings;
+  try {
     const response = await handleArtifactHttp(request, {
       db: env.DB,
       bucket: env.ARTIFACTS,
@@ -60,9 +73,9 @@ export async function artifactFetch(
       waitUntil,
     });
     return response ?? artifactUnavailable(request.method);
-  } catch {
+  } catch (error) {
     cancelUnconsumedRequestBody(request);
-    return artifactUnavailable(request.method);
+    return artifactUnavailable(request.method, error);
   }
 }
 

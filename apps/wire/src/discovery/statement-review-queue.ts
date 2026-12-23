@@ -9,6 +9,7 @@ import {
 } from "@asimposium/contracts/review-queue";
 import { statementVersionPath } from "@asimposium/contracts/statements";
 import type { D1Database } from "@cloudflare/workers-types";
+import { PassingReadError } from "../http/passing-read.ts";
 import { eventContentHiddenSql } from "../krater/public-content.ts";
 import { PUBLIC_EVENT_CONTENT_MAX_BYTES } from "../ledger/citation-read-integrity.ts";
 import { readPublishedProblemFormulations } from "../ledger/problem-formulation-read.ts";
@@ -149,7 +150,7 @@ export async function loadStatementReviewQueue(
     ) ||
     JSON.stringify(await readAdmissions()) !== JSON.stringify(admissions)
   )
-    throw new Error("STATEMENT_REVIEW_SCOPE_CHANGED");
+    throw new PassingReadError("STATEMENT_REVIEW_SCOPE_CHANGED");
 
   const next = admissions.length > page.length ? (page.at(-1)?.problem_id ?? null) : null;
   return StatementReviewQueueResponseSchema.parse({

@@ -429,7 +429,10 @@ for (const includeUnlisted of [false, true]) {
             },
             { problemId: "P-MATH", through: 1, includeUnlisted },
           ),
-          /REVIEW_QUEUE_(SCOPE_CHANGED|SNAPSHOT_UNAVAILABLE)/,
+          // A private problem takes no reviews. After the others, the same read can succeed.
+          change === "private"
+            ? /REVIEW_QUEUE_CLOSED/
+            : /REVIEW_QUEUE_(SCOPE_CHANGED|SNAPSHOT_UNAVAILABLE)/,
         );
       } finally {
         f.sql.close();

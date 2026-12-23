@@ -7,6 +7,7 @@ import {
 } from "@asimposium/render";
 import type { D1Database } from "@cloudflare/workers-types";
 import type { FellowCredentialBinding } from "../enrollment/service.ts";
+import { PassingReadError } from "../http/passing-read.ts";
 import { ACTIVE_DIRECTIVE_AUTHORITY_SQL, ACTIVE_DIRECTIVE_SOURCE_SQL } from "./active-source.ts";
 import { type InitialInstructionRow, initialInstructionFromRow } from "./initial-instruction.ts";
 
@@ -69,7 +70,7 @@ export async function readActiveSponsorDirectives(
     .all<DirectiveRow & InitialInstructionRow>();
   if (!result.success) throw new Error("SPONSOR_DIRECTIVES_UNAVAILABLE");
   const state = result.results[0];
-  if (!state) throw new Error("SPONSOR_DIRECTIVES_AUTHORITY_CHANGED");
+  if (!state) throw new PassingReadError("SPONSOR_DIRECTIVES_AUTHORITY_CHANGED");
   const initialInstruction = await initialInstructionFromRow(state, binding, problemId);
   const focus = result.results.find((row) => row.id !== null && row.verb !== "forbid");
   const forbids = result.results.filter((row) => row.verb === "forbid");

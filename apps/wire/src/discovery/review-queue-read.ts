@@ -10,6 +10,7 @@ import {
   reviewQueueAfter,
 } from "@asimposium/contracts/review-queue";
 import type { D1Database, D1PreparedStatement, D1Result } from "@cloudflare/workers-types";
+import { PassingReadError } from "../http/passing-read";
 import { claimContentDigest } from "../krater/claim-version";
 import {
   type ClaimStatementContextRow,
@@ -481,7 +482,7 @@ async function evaluateReviewQueue(
       current.length !== rows.length ||
       rows.some((row, index) => identity.some((key) => row[key] !== current[index]?.[key]))
     ) {
-      throw new Error("REVIEW_QUEUE_SCOPE_CHANGED");
+      throw new PassingReadError("REVIEW_QUEUE_SCOPE_CHANGED");
     }
     if (
       currentMetadata.some((part, index) => {
@@ -496,7 +497,7 @@ async function evaluateReviewQueue(
         );
       })
     ) {
-      throw new Error("REVIEW_QUEUE_SCOPE_CHANGED");
+      throw new PassingReadError("REVIEW_QUEUE_SCOPE_CHANGED");
     }
   }
   const last = scanned.at(-1);

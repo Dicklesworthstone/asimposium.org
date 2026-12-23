@@ -361,5 +361,5 @@ export async function problemWithWork(options: LocalD1Options = {}) {
       body: { handback: "Everything is recorded, and nothing is left to do on this problem." },
     },
   ];
-  return { ...f, send, newWork, stays, mine, theirs, screened: () => screened };
+  return { ...f, peer, send, newWork, stays, mine, theirs, screened: () => screened };
 }

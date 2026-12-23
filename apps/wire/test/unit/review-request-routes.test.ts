@@ -236,7 +236,7 @@ for (const composed of [false, true]) {
     for (release of [null, {}, { authorized: 1 }, { visible: 1 }, new Error("unavailable")]) {
       const response = await send(root, { headers });
       expect(response.status).toBe(500);
-      expect(response.headers.get("retry-after")).toBe("5");
+      expect(response.headers.get("retry-after")).toBeNull();
       expect(response.headers.get("cache-control")).toBe("private, no-store");
       expect(await response.text()).not.toContain("Idempotency-Key");
     }

@@ -3312,8 +3312,10 @@ async function runDiscovery() {
               method,
               headers: { "User-Agent": userAgent, "if-none-match": previous.etag },
             });
-            assert.equal(response.status, 503, `${table}: ${method} ${path}`);
-            assert.equal(response.headers.get("cache-control"), "no-store");
+            // A missing table does not come back by waiting, so there is no Retry-After.
+            assert.equal(response.status, 500, `${table}: ${method} ${path}`);
+            assert.equal(response.headers.get("retry-after"), null);
+            assert.equal(response.headers.get("cache-control"), "private, no-store");
             assert.equal(response.headers.get("etag"), null);
             const body = await response.text();
             if (method === "HEAD") assert.equal(body, "");

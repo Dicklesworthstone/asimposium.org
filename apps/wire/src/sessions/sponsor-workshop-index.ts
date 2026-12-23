@@ -11,6 +11,8 @@ import { Hono } from "hono";
 import { cancelUnconsumedRequestBody, parseExactJsonBytes } from "../auth/http.ts";
 import type { Env } from "../env.ts";
 import { validatedProblem } from "../http/envelope.ts";
+import { PassingReadError } from "../http/passing-read.ts";
+import { readFailure } from "../http/storage-failure.ts";
 import type { SessionRouterOptions } from "./router-core.ts";
 
 const ROUTE = "/v1/sponsors/workshops";
@@ -22,14 +24,13 @@ function privateNoStore(response: Response): Response {
   return response;
 }
 
-const unavailable = () =>
+const unavailable = (error?: unknown) =>
   privateNoStore(
     validatedProblem({
-      status: 503,
       code: "INTERNAL_ERROR",
       title: "The workshop directory is unavailable",
       detail: "The complete private directory page could not be read safely.",
-      fixHint: "Retry shortly. If this persists, report the time of the request.",
+      ...readFailure(error, "Retry shortly. If this persists, report the time of the request."),
     }),
   );
 
@@ -39,7 +40,7 @@ export function createSponsorWorkshopIndexRouter(
   options: Pick<SessionRouterOptions, "verifiedSponsor">,
 ): Hono<{ Bindings: Env }> {
   const app = new Hono<{ Bindings: Env }>();
-  app.onError(() => unavailable());
+  app.onError((error) => unavailable(error));
 
   app.post(ROUTE, async (c) => {
     let sponsorId: string;
@@ -62,8 +63,8 @@ export function createSponsorWorkshopIndexRouter(
         return unavailable();
       sponsorId = id;
       rawBody = new Uint8Array(bytes);
-    } catch {
-      return unavailable();
+    } catch (error) {
+      return unavailable(error);
     } finally {
       cancelUnconsumedRequestBody(c.req.raw);
     }
@@ -159,7 +160,8 @@ export function createSponsorWorkshopIndexRouter(
     )
       .bind(...fellowIds, sponsorId)
       .first<{ owned: number }>();
-    if (!authority || authority.owned !== fellowIds.length) return unavailable();
+    if (!authority || authority.owned !== fellowIds.length)
+      return unavailable(new PassingReadError("SPONSOR_WORKSHOPS_CHANGED"));
 
     const body = new TextEncoder().encode(JSON.stringify(response));
     if (body.byteLength > SPONSOR_WORKSHOP_INDEX_MAX_RESPONSE_BYTES) return unavailable();

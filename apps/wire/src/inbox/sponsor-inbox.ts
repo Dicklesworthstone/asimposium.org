@@ -17,6 +17,8 @@ import { cancelUnconsumedRequestBody, parseExactJsonBytes } from "../auth/http.t
 import type { DirectiveRouterOptions } from "../directives/router.ts";
 import type { Env } from "../env.ts";
 import { validatedProblem } from "../http/envelope.ts";
+import { PassingReadError } from "../http/passing-read.ts";
+import { readFailure } from "../http/storage-failure.ts";
 import { UNEXPIRED_INBOX_NOTICE_SQL, VISIBLE_INBOX_NOTICE_SQL } from "./follow-access.ts";
 import {
   ledgerNoticeSourceColumnsSql,
@@ -197,7 +199,7 @@ export async function readSponsorInbox(
     current.matched !== rows.length ||
     current.invitation_payloads_json !== snapshot.invitation_payloads_json
   )
-    throw new Error("SPONSOR_INBOX_CHANGED");
+    throw new PassingReadError("SPONSOR_INBOX_CHANGED");
   const hasMore = rows.length > request.limit;
   const response = SponsorInboxResponseSchema.parse({
     schema: INBOX_SCHEMA_ID,
@@ -242,19 +244,24 @@ function refusal(status: number, code: ProblemCode, detail: string, fixHint: str
   );
 }
 
-const unavailable = () =>
-  refusal(
-    503,
-    "INTERNAL_ERROR",
-    "The complete inbox page could not be read under current sponsorship and visibility.",
-    "Retry the same request. If this persists, report the time without sharing private text.",
+const unavailable = (error?: unknown) =>
+  privateResponse(
+    validatedProblem({
+      code: "INTERNAL_ERROR",
+      title: "Fellow notices are unavailable",
+      detail: "The complete inbox page could not be read under current sponsorship and visibility.",
+      ...readFailure(
+        error,
+        "Retry the same request. If this persists, report the time without sharing private text.",
+      ),
+    }),
   );
 
 export function createSponsorInboxRouter(
   options: Pick<DirectiveRouterOptions, "verifiedSponsor"> & { readonly db?: D1Database },
 ): Hono<{ Bindings: Env }> {
   const app = new Hono<{ Bindings: Env }>();
-  app.onError(() => unavailable());
+  app.onError((error) => unavailable(error));
   app.post(SPONSOR_INBOX_ROUTE, async (c) => {
     let sponsorId: string;
     let rawBody: Uint8Array;

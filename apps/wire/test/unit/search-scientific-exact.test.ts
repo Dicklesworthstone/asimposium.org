@@ -1163,7 +1163,7 @@ describe("Public search exact scientific references", () => {
     expect(((await withCursor.json()) as { code?: string }).code).toBe("SEARCH_CURSOR_INVALID");
   });
 
-  test("fails closed with 503 on corrupt scientific source bytes instead of returning not found", async () => {
+  test("fails closed on corrupt scientific source bytes instead of returning not found", async () => {
     const sqlite = migratedSqlite();
     await seedProblemWithAllScientificKinds(sqlite, "P-BAD", {
       tamperTags: ["synth1", "l1v2", "cf1", "q1", "ret1", "de1"],
@@ -1184,8 +1184,9 @@ describe("Public search exact scientific references", () => {
         {},
         env,
       );
-      expect(res.status).toBe(503);
-      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(res.status).toBe(500);
+      expect(res.headers.get("retry-after")).toBeNull();
+      expect(res.headers.get("cache-control")).toBe("private, no-store");
       expect(((await res.json()) as { code?: string }).code).toBe("INTERNAL_ERROR");
     }
 

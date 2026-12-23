@@ -614,6 +614,20 @@ for (const [code, status] of [
     }
   });
 }
+test("a missing setting names its operator and promises no waiting time", async () => {
+  const f = fixture();
+  const missing = async () => {
+    throw new PublicationHttpError("NOT_CONFIGURED");
+  };
+  f.ops = { ...f.ops, publish: missing, retry: missing, manifest: missing };
+  for (const sent of [post(), retryPost(), request(manifestPath)]) {
+    const { result } = await response(sent, f);
+    assert.equal(result.status, 503);
+    assert.equal(result.headers.get("retry-after"), null);
+    assert.equal(result.headers.get("cache-control"), "private, no-store");
+    assert.match(await result.text(), /Waiting will not help/);
+  }
+});
 test("recovery dependency exceptions remain opaque and cannot fall through to publication", async () => {
   const f = fixture();
   f.ops = {

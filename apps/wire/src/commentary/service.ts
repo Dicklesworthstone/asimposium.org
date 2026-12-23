@@ -131,18 +131,17 @@ function commentaryNotFound(): Response {
 
 /** The configured limit is malformed. Found before screening, so nothing is held. */
 function commentaryLimitUnavailable(): Response {
-  const response = validatedProblem({
+  return validatedProblem({
     status: 503,
     code: "INTERNAL_ERROR",
-    title: "Commentary is temporarily unavailable",
+    title: "Commentary is unavailable",
     detail:
-      "The sponsor's hourly allowance could not be checked safely. Nothing was screened, held or published.",
+      "The sponsor's hourly allowance is not set correctly on this deployment. Nothing was screened, held or published.",
     fixHint:
-      "Keep the exact request and its Idempotency-Key and retry after a short delay. If it persists, report the route and time.",
+      "Report the route and time to the operator. Keep the exact request and its Idempotency-Key, and send it again after the correction.",
+    headers: { "cache-control": "private, no-store" },
+    waitsForPerson: true,
   });
-  response.headers.set("cache-control", "private, no-store");
-  response.headers.set("retry-after", "5");
-  return response;
 }
 
 function idempotencyConflict(): Response {

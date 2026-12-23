@@ -1,13 +1,22 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import type { D1Database } from "@cloudflare/workers-types";
+import { storageRetryAfter } from "../../src/http/storage-failure.ts";
 import {
   readSynthesisDraft,
   readSynthesisDraftDirectory,
   SYNTHESIS_DRAFT_DIRECTORY_SQL,
   SYNTHESIS_DRAFT_READ_SQL,
-  SynthesisDraftRecoveryUnavailable,
 } from "../../src/sessions/synthesis-draft-recovery.ts";
+
+/** A draft that changed while it was read: the same request can succeed the next time. */
+async function expectPassing(read: Promise<unknown>): Promise<void> {
+  const error = await read.then(
+    () => undefined,
+    (reason: unknown) => reason,
+  );
+  expect(storageRetryAfter(error)).toBe(5);
+}
 
 const scope = {
   sessionId: "S-00000000000000000000000002",
@@ -138,7 +147,7 @@ test("erasure, publication and ownership races fail closed before returning meta
         query === SYNTHESIS_DRAFT_DIRECTORY_SQL
           ? readSynthesisDraftDirectory(f.db, scope, {})
           : readSynthesisDraft(f.db, scope, "SYNTH-1");
-      await expect(result).rejects.toBeInstanceOf(SynthesisDraftRecoveryUnavailable);
+      await expectPassing(result);
     }
   }
   const f = fixture();
@@ -147,10 +156,26 @@ test("erasure, publication and ownership races fail closed before returning meta
     if (query === SYNTHESIS_DRAFT_READ_SQL)
       f.sql.exec("UPDATE synthesis_drafts SET body_md='RACED_PRIVATE_BODY'");
   });
-  await expect(readSynthesisDraft(f.db, scope, "SYNTH-1")).rejects.toBeInstanceOf(
-    SynthesisDraftRecoveryUnavailable,
-  );
+  await expectPassing(readSynthesisDraft(f.db, scope, "SYNTH-1"));
   f.sql.exec("INSERT INTO private_draft_erasures VALUES('P-4DSP')");
   expect((await readSynthesisDraftDirectory(f.db, scope, {})).items).toEqual([]);
   expect(await readSynthesisDraft(f.db, scope, "SYNTH-1")).toBeNull();
+});
+
+test("a damaged draft is not a passing error: waiting does not repair it", async () => {
+  const f = fixture();
+  f.add("SYNTH-1");
+  // Published, but without the event that publication always records.
+  f.sql.exec("UPDATE synthesis_drafts SET state='published'");
+  for (const read of [
+    readSynthesisDraftDirectory(f.db, scope, {}),
+    readSynthesisDraft(f.db, scope, "SYNTH-1"),
+  ]) {
+    const error = await read.then(
+      () => undefined,
+      (reason: unknown) => reason,
+    );
+    expect(error).toBeInstanceOf(Error);
+    expect(storageRetryAfter(error)).toBeUndefined();
+  }
 });

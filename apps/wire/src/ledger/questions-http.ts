@@ -15,6 +15,7 @@ import {
   validatedProblem,
 } from "../http/envelope.ts";
 import { ifNoneMatchMatches } from "../http/representation.ts";
+import { readFailure } from "../http/storage-failure.ts";
 import {
   loadProblemQuestions,
   QuestionReadError,
@@ -28,7 +29,7 @@ const MEDIA = {
   html: "text/html; charset=utf-8",
 } as const;
 
-function refusal(method: string, kind: "query" | "not-found" | "unavailable") {
+function refusal(method: string, kind: "query" | "not-found" | "unavailable", error?: unknown) {
   const response = validatedProblem({
     ...(kind === "query"
       ? {
@@ -49,12 +50,11 @@ function refusal(method: string, kind: "query" | "not-found" | "unavailable") {
             fixHint: "Choose a readable public problem and a published question reference.",
           }
         : {
-            status: 503,
             code: "INTERNAL_ERROR" as const,
-            title: "Question history temporarily unavailable",
+            title: "Question history unavailable",
             detail:
               "The requested publication or lifecycle snapshot could not be verified. This is not an empty collection.",
-            fixHint: HINT_RETRY_UNCHANGED_CURSOR,
+            ...readFailure(error, HINT_RETRY_UNCHANGED_CURSOR),
           }),
     ...(kind === "unavailable"
       ? {}
@@ -64,11 +64,8 @@ function refusal(method: string, kind: "query" | "not-found" | "unavailable") {
             schema: QUESTIONS_SCHEMA_ID,
             example: { method: "GET", path: "/p/P-EXAMPLE/questions.json?through=20&after=5" },
           },
+          headers: { "cache-control": "private, no-store" },
         }),
-    headers: {
-      "cache-control": "private, no-store",
-      ...(kind === "unavailable" ? { "retry-after": "5" } : {}),
-    },
   });
   return method === "HEAD"
     ? new Response(null, { status: response.status, headers: response.headers })
@@ -152,6 +149,7 @@ export async function handleQuestionsList(
       error instanceof QuestionReadError && error.code === "CURSOR_INVALID"
         ? "query"
         : "unavailable",
+      error,
     );
   }
 }

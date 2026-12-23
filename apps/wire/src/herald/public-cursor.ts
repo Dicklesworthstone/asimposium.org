@@ -2,6 +2,7 @@ import { CursorResponseSchema } from "@asimposium/contracts";
 import type { Env } from "../env";
 import { validatedProblem } from "../http/envelope";
 import { ifNoneMatchMatches } from "../http/representation";
+import { readFailure } from "../http/storage-failure";
 
 /** The cursor is a public invalidation hint, never an enrollment operation or
  * a per-problem scientific cursor. Keep its only dependency the D1 authority. */
@@ -25,8 +26,8 @@ export async function publicCursorResponse(request: Request, db: Env["DB"]): Pro
       return new Response(null, { status: 304, headers });
     }
     return new Response(request.method === "HEAD" ? null : body, { headers });
-  } catch {
-    return cursorUnavailable();
+  } catch (error) {
+    return cursorUnavailable(error);
   }
 }
 
@@ -35,15 +36,13 @@ export async function cursorEtag(body: string): Promise<string> {
   return `"${[...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("")}"`;
 }
 
-export function cursorUnavailable(): Response {
+export function cursorUnavailable(error?: unknown): Response {
   // Neither malformed storage nor a binding exception is a public diagnostic
   // channel: no table name, raw exception or observed cursor is exposed.
   return validatedProblem({
-    status: 500,
+    ...readFailure(error, "Wait, then read the cursor again. Keep the last one you have."),
     code: "INTERNAL_ERROR",
     title: "The public cursor is unavailable",
     detail: "The public change cursor could not be served.",
-    fixHint: "Retry shortly. If this persists the operator must repair the cursor.",
-    headers: { "cache-control": "private, no-store" },
   });
 }

@@ -12,6 +12,7 @@ import { Hono } from "hono";
 import type { Env } from "../env.ts";
 import { validatedProblem } from "../http/envelope.ts";
 import { ifNoneMatchMatches } from "../http/representation.ts";
+import { readFailure } from "../http/storage-failure.ts";
 import { sha256Hex } from "../krater/krater.ts";
 import { eventContentHiddenSql } from "../krater/public-content.ts";
 
@@ -82,39 +83,48 @@ function quoted(value: string): string {
   return `${fence}text\n${body}\n${fence}`;
 }
 
-function refusal(status: 400 | 404 | 503): Response {
+const PRIVATE_REFUSAL = {
+  "cache-control": "private, no-store",
+  "x-robots-tag": "noindex, nofollow",
+  "x-content-type-options": "nosniff",
+};
+
+function refusal(status: 400 | 404): Response {
   return validatedProblem({
     status,
-    code:
-      status === 400 ? "SCHEMA_INVALID" : status === 404 ? "PROBLEM_NOT_FOUND" : "INTERNAL_ERROR",
+    code: status === 400 ? "SCHEMA_INVALID" : "PROBLEM_NOT_FOUND",
     title: "Protocol conflict record unavailable",
     detail:
       status === 400
         ? "This public record accepts no query parameters."
-        : status === 404
-          ? "No matching protocol conflict is available under current public visibility."
-          : "The public record could not be read safely.",
+        : "No matching protocol conflict is available under current public visibility.",
     fixHint:
       status === 400
         ? "Use the exact public record link without additional filters."
         : "Read the problem history for available records, or retry this exact link.",
-    ...(status === 503
-      ? {}
-      : {
-          rule: "A5" as const,
-          extensions: {
-            schema: DIRECTIVES_SCHEMA_ID,
-            example: {
-              method: "GET",
-              path: "/p/P-DEMO/protocol-conflicts/PC-00000000000000000000000000000000.json",
-            },
-          },
-        }),
-    headers: {
-      "cache-control": "private, no-store",
-      "x-robots-tag": "noindex, nofollow",
-      "x-content-type-options": "nosniff",
+    rule: "A5",
+    extensions: {
+      schema: DIRECTIVES_SCHEMA_ID,
+      example: {
+        method: "GET",
+        path: "/p/P-DEMO/protocol-conflicts/PC-00000000000000000000000000000000.json",
+      },
     },
+    headers: PRIVATE_REFUSAL,
+  });
+}
+
+function unreadable(error: unknown): Response {
+  const failure = readFailure(
+    error,
+    "Read the problem history for available records, or retry this exact link.",
+  );
+  return validatedProblem({
+    code: "INTERNAL_ERROR",
+    title: "Protocol conflict record unavailable",
+    detail: "The public record could not be read safely.",
+    ...failure,
+    headers: { ...failure.headers, ...PRIVATE_REFUSAL },
   });
 }
 
@@ -173,8 +183,8 @@ export function createPublicProtocolConflictRouter(): Hono<{ Bindings: Env }> {
         status: unchanged ? 304 : 200,
         headers,
       });
-    } catch {
-      return refusal(503);
+    } catch (error) {
+      return unreadable(error);
     }
   });
   return app;

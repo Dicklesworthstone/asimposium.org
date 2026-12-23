@@ -15,6 +15,7 @@ import {
 import type { EnrollmentService } from "../enrollment/service.ts";
 import type { Env } from "../env.ts";
 import { type ValidatedProblemInput, validatedProblem } from "../http/envelope.ts";
+import { readFailure } from "../http/storage-failure.ts";
 import { ActiveDirectiveReadError, readActiveDirectivePage } from "./active-page.ts";
 
 function privateResponse(response: Response): Response {
@@ -100,11 +101,11 @@ export function createActiveDirectiveRouter(options: {
       if (error instanceof CredentialLookupError)
         return privateResponse(credentialLookupProblem(error, c.req.raw));
       return refusal({
-        status: 503,
         code: "INTERNAL_ERROR",
         title: "Sponsor instructions unavailable",
-        detail: "The current private instruction set could not be read safely.",
-        fixHint: "Retry before acting on an incomplete instruction set.",
+        detail:
+          "The current private instruction set could not be read safely. Do not act on an incomplete one.",
+        ...readFailure(error, "Retry the same read."),
       });
     }
   });

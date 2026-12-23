@@ -138,7 +138,7 @@ describe("Fellow rolling read admission", () => {
     }
   });
 
-  test("unavailable stores fail closed, with a private retryable 503", async () => {
+  test("unavailable stores fail closed, and only a lost connection gets a waiting time", async () => {
     const absent = await admitFellowRead(undefined, "F-ONE");
     expect(absent).toBeInstanceOf(Response);
     const f = fixture();
@@ -146,11 +146,22 @@ describe("Fellow rolling read admission", () => {
       "CREATE TRIGGER fail_read_admission BEFORE INSERT ON fellow_read_windows BEGIN SELECT RAISE(ABORT, 'injected-read-store-fault'); END",
     );
     const failed = await admitFellowRead(f.db, "F-ONE");
-    for (const response of [absent, failed]) {
+    const lost = await admitFellowRead(
+      {
+        prepare() {
+          throw new Error("D1_ERROR: Network connection lost.");
+        },
+      } as unknown as Parameters<typeof admitFellowRead>[0],
+      "F-ONE",
+    );
+    for (const [response, status, wait] of [
+      [absent, 500, null],
+      [failed, 500, null],
+      [lost, 503, "5"],
+    ] as const) {
       if (!(response instanceof Response)) throw new Error("Expected admission refusal");
-      expect(response.status).toBe(503);
+      expect([response.status, response.headers.get("retry-after")]).toEqual([status, wait]);
       expect(response.headers.get("cache-control")).toBe("private, no-store");
-      expect(response.headers.get("retry-after")).toBe("1");
       expect(ProblemDocumentSchema.parse(await response.json()).code).toBe("INTERNAL_ERROR");
     }
     expect(f.count()).toBe(0);

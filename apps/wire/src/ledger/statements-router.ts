@@ -17,6 +17,7 @@ import { Hono } from "hono";
 import type { Env } from "../env.ts";
 import { HINT_RETRY_UNCHANGED_CURSOR, validatedProblem } from "../http/envelope.ts";
 import { selectMediaFace } from "../http/representation.ts";
+import { readFailure } from "../http/storage-failure.ts";
 import { citationForStatement } from "../krater/citation.ts";
 import {
   STATEMENT_FACE_MEDIA,
@@ -32,7 +33,7 @@ import {
   StatementReadError,
 } from "./statements-read.ts";
 
-function refusal(kind: StatementReadError["code"], method: string): Response {
+function refusal(kind: StatementReadError["code"], method: string, error?: unknown): Response {
   const response = validatedProblem(
     kind === "query"
       ? {
@@ -67,13 +68,11 @@ function refusal(kind: StatementReadError["code"], method: string): Response {
             headers: { "cache-control": "private, no-store" },
           }
         : {
-            status: 500,
             code: "INTERNAL_ERROR",
             title: "Statement history is unavailable",
             detail:
               "The bounded immutable publication history could not be established. This is not an empty statement history.",
-            fixHint: HINT_RETRY_UNCHANGED_CURSOR,
-            headers: { "cache-control": "private, no-store", "retry-after": "5" },
+            ...readFailure(error, HINT_RETRY_UNCHANGED_CURSOR),
           },
   );
   return method === "HEAD"
@@ -159,6 +158,7 @@ export function createStatementRoutes(): Hono<{ Bindings: Env }> {
         return refusal(
           error instanceof StatementReadError ? error.code : "unavailable",
           c.req.method,
+          error,
         );
       }
     });
@@ -197,6 +197,7 @@ export function createStatementRoutes(): Hono<{ Bindings: Env }> {
         return refusal(
           error instanceof StatementReadError ? error.code : "unavailable",
           c.req.method,
+          error,
         );
       }
     });
@@ -250,6 +251,7 @@ export function createStatementRoutes(): Hono<{ Bindings: Env }> {
       return refusal(
         error instanceof StatementReadError ? error.code : "unavailable",
         c.req.method,
+        error,
       );
     }
   });

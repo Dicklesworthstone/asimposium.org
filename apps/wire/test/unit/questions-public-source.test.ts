@@ -232,7 +232,8 @@ test("corrupt question screening receipts refuse every face before a cached succ
       const response = await face(f, `${format}?target=Q-1`, {
         headers: { "if-none-match": originals[index]?.headers.get("etag") ?? "" },
       });
-      expect(response.status).toBe(503);
+      expect(response.status).toBe(500);
+      expect(response.headers.get("retry-after")).toBeNull();
       expect(response.headers.get("cache-control")).toBe("private, no-store");
       expect(await response.text()).not.toContain(body);
     }
@@ -856,8 +857,8 @@ test("question selectors refuse ambiguity and unavailable exact sources before c
     const unavailable = await face(f, `${format}?target=Q-1`, {
       headers: { "if-none-match": "*" },
     });
-    expect(unavailable.status).toBe(503);
-    expect(unavailable.headers.get("retry-after")).toBe("5");
+    expect(unavailable.status).toBe(500);
+    expect(unavailable.headers.get("retry-after")).toBeNull();
     expect(ProblemDocumentSchema.parse(await unavailable.json()).code).toBe("INTERNAL_ERROR");
   }
 });

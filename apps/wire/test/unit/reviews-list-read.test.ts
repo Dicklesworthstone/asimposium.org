@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { ReviewListResponseSchema } from "@asimposium/contracts/research-lists";
 import type { D1Database } from "@cloudflare/workers-types";
 import type { Env } from "../../src/env.ts";
-import { loadReviewsList, ReviewsListReadError } from "../../src/ledger/reviews-list-read.ts";
+import { PassingReadError } from "../../src/http/passing-read.ts";
+import { loadReviewsList } from "../../src/ledger/reviews-list-read.ts";
 import { createReviewListRoutes } from "../../src/ledger/reviews-list-router.ts";
 import { appendClaimsListFixture } from "../support/claims-list-fixture.ts";
 import { PROBLEM, publicationContextFixture } from "../support/publication-context.ts";
@@ -335,7 +336,7 @@ test("a hide during response composition fails closed instead of serving a stale
     expect(response.status).toBe(503);
     expect(response.headers.get("cache-control")).toBe("private, no-store");
     expect(await response.text()).not.toContain("Checked the declared boundary");
-    await expect(read.assertCurrent()).rejects.toBeInstanceOf(ReviewsListReadError);
+    await expect(read.assertCurrent()).rejects.toBeInstanceOf(PassingReadError);
   } finally {
     sql.close();
   }

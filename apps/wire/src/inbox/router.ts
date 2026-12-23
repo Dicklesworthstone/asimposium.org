@@ -26,6 +26,7 @@ import {
 import type { EnrollmentService, FellowCredentialBinding } from "../enrollment/service.ts";
 import type { Env } from "../env.ts";
 import { HINT_BEARER_AUTH, validatedProblem as problem } from "../http/envelope.ts";
+import { readFailure, unhandledErrorProblem } from "../http/storage-failure.ts";
 import { authenticatedFollowPrincipal } from "./follow-principal.ts";
 import { renderInboxMarkdown } from "./markdown.ts";
 import { createSponsorFollowRouter } from "./sponsor-follow-router.ts";
@@ -64,21 +65,22 @@ function privateInboxResponse(response: Response): Response {
   return response;
 }
 
-function inboxUnavailable(): Response {
+function inboxUnavailable(error: unknown): Response {
   return privateInboxResponse(
     problem({
-      status: 503,
       code: "INTERNAL_ERROR",
       title: "Private inbox is unavailable",
       detail:
         "The complete inbox page could not be confirmed under current authority and visibility.",
-      fixHint: "Retry the same inbox request with a current Fellow credential.",
+      ...readFailure(error, "Retry the same inbox request with a current Fellow credential."),
     }),
   );
 }
 
 export function createInboxRouter(options: InboxRouterOptions): Hono<{ Bindings: Env }> {
   const app = new Hono<{ Bindings: Env }>();
+  // The Worker fetches this router as an app of its own, so its handler never sees these errors.
+  app.onError((error, c) => unhandledErrorProblem(error, c.req.raw));
   app.route("/", createActiveDirectiveRouter({ service: options.service, db: options.db }));
   app.route(
     "/",
@@ -93,6 +95,7 @@ export function createInboxRouter(options: InboxRouterOptions): Hono<{ Bindings:
             title: "Sponsor inbox is unavailable",
             detail: "The signed sponsor surface is not configured.",
             fixHint: "Retry when sponsor authentication is configured.",
+            waitsForPerson: true,
           })),
     }),
   );
@@ -108,6 +111,7 @@ export function createInboxRouter(options: InboxRouterOptions): Hono<{ Bindings:
             title: "Sponsor follows are unavailable",
             detail: "The signed sponsor surface is not configured.",
             fixHint: "Retry when sponsor authentication is configured.",
+            waitsForPerson: true,
           })),
     }),
   );
@@ -185,7 +189,8 @@ export function createInboxRouter(options: InboxRouterOptions): Hono<{ Bindings:
         code: "INTERNAL_ERROR",
         title: "Database unavailable",
         detail: "No database binding available for inbox queries.",
-        fixHint: "Retry later.",
+        fixHint: "Report the route and time. This deployment has no database binding.",
+        waitsForPerson: true,
       });
     }
 
@@ -255,7 +260,7 @@ export function createInboxRouter(options: InboxRouterOptions): Hono<{ Bindings:
           detail: "The current credentials cannot authorize this private read.",
           fixHint: "Use a current Fellow bearer token from an explicitly approved enrollment flow.",
         });
-      return inboxUnavailable();
+      return inboxUnavailable(error);
     }
 
     const wantsMarkdown =
@@ -290,7 +295,8 @@ export function createInboxRouter(options: InboxRouterOptions): Hono<{ Bindings:
         code: "INTERNAL_ERROR",
         title: "Database unavailable",
         detail: "No database binding available for inbox updates.",
-        fixHint: "Retry later.",
+        fixHint: "Report the route and time. This deployment has no database binding.",
+        waitsForPerson: true,
       });
     }
 
@@ -375,7 +381,8 @@ export function createInboxRouter(options: InboxRouterOptions): Hono<{ Bindings:
         code: "INTERNAL_ERROR",
         title: "Database unavailable",
         detail: "No database binding available for problem follow operations.",
-        fixHint: "Retry later.",
+        fixHint: "Report the route and time. This deployment has no database binding.",
+        waitsForPerson: true,
       });
     }
 

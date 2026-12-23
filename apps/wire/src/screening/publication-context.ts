@@ -112,7 +112,9 @@ export function screeningContextUnavailableProblem(error?: unknown): Response {
       example: { method: "GET", path: "/p/P-4DSP.json" },
       ...(limited ? { maximum_context_bytes: MAX_PUBLICATION_SCREENING_BODY_BYTES } : {}),
     },
-    headers: { "cache-control": "private, no-store", "retry-after": "5" },
+    headers: { "cache-control": "private, no-store" },
+    // The size stays the same until the author or an operator changes something.
+    waitsForPerson: limited,
   });
 }
 

@@ -32,7 +32,9 @@ const ADVICE_REASON: Readonly<Record<SuggestedRole, string>> = {
 };
 
 /** Advice uses the canonical offered check, not another scientific ranking or
- * a purported count of unreviewed claims. No identities or counts leave this read. */
+ * a purported count of unreviewed claims. No identities or counts leave this read.
+ * Null means that there is nothing to suggest. A failed read throws: the caller still
+ * shows the move, and says that the suggestion is missing. */
 export async function readRosterRoleSuggestion(input: {
   db?: D1Database;
   problemId: string;
@@ -49,41 +51,36 @@ export async function readRosterRoleSuggestion(input: {
     input.cursor < 0
   )
     return null;
-  try {
-    const row = await input.db
-      .prepare(`SELECT m.role,
+  const row = await input.db
+    .prepare(`SELECT m.role,
       (SELECT COUNT(*) FROM problem_memberships writers WHERE writers.problem_id = p.id
         AND writers.role IN ('contributor', 'steward')) AS writers
       FROM problems p JOIN problem_memberships m ON m.problem_id = p.id AND m.fellow_id = ?
       WHERE p.id = ? AND p.public_seq = ? AND m.role = ?
         AND p.status IN ('active', 'dormant', 'under-result-review', 'sharpening')
         AND NOT ${hiddenByContentControlSql("p.id", "'problem'")}`)
-      .bind(input.fellowId, input.problemId, input.cursor, input.role)
-      .first<{ role: ProblemRole; writers: number }>();
-    if (
-      !row ||
-      row.role !== input.role ||
-      !Number.isSafeInteger(row.writers) ||
-      row.writers < (row.role === "observer" ? 0 : 1)
-    )
-      return null;
-    // Admission already decided membership atomically. A full cap cannot turn
-    // a writer into an observer, nor can a vacant slot upgrade an observer.
-    const suggested =
-      row.role === "observer"
-        ? "observer"
-        : computeRoleSuggestion({
-            headcount: row.writers,
-            writerCap: null,
-            // Only the helper's >0 predicate is used: one offered canonical check,
-            // not the total number of unreviewed claims on this problem.
-            unreviewedClaimsCount: input.reviewOpportunity ? 1 : 0,
-          }).suggested_role;
-    return { suggested_role: suggested, reason: ADVICE_REASON[suggested], advisory: true };
-  } catch {
-    // Enrichment cannot conceal the canonical move or expose storage diagnostics.
+    .bind(input.fellowId, input.problemId, input.cursor, input.role)
+    .first<{ role: ProblemRole; writers: number }>();
+  if (
+    !row ||
+    row.role !== input.role ||
+    !Number.isSafeInteger(row.writers) ||
+    row.writers < (row.role === "observer" ? 0 : 1)
+  )
     return null;
-  }
+  // Admission already decided membership atomically. A full cap cannot turn
+  // a writer into an observer, nor can a vacant slot upgrade an observer.
+  const suggested =
+    row.role === "observer"
+      ? "observer"
+      : computeRoleSuggestion({
+          headcount: row.writers,
+          writerCap: null,
+          // Only the helper's >0 predicate is used: one offered canonical check,
+          // not the total number of unreviewed claims on this problem.
+          unreviewedClaimsCount: input.reviewOpportunity ? 1 : 0,
+        }).suggested_role;
+  return { suggested_role: suggested, reason: ADVICE_REASON[suggested], advisory: true };
 }
 
 export interface RoleSuggestionInput {

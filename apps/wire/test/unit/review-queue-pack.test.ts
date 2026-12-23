@@ -7,6 +7,7 @@ import type { MoveTemplate } from "@asimposium/contracts";
 import type { ReviewQueueResponse } from "@asimposium/contracts/review-queue";
 import type { D1Database } from "@cloudflare/workers-types";
 import {
+  ReviewQueueClosedError,
   type ReviewQueueSnapshot,
   readReviewAdmissions,
 } from "../../src/discovery/review-queue-admissions";
@@ -550,7 +551,7 @@ test("known unlisted problem retains review work; discovery and ordinary moves r
     await assert.rejects(
       () =>
         readReviewQueue(f.db, { problem: "P-DEMO" }, science, { problemId: "P-DEMO", through: 1 }),
-      /SNAPSHOT_UNAVAILABLE/,
+      ReviewQueueClosedError,
     );
   } finally {
     f.sql.close();
@@ -565,7 +566,7 @@ for (const state of ["private-draft", "resolved", "retired", "archived"] as cons
       f.sql.prepare("UPDATE problems SET status=? WHERE id='P-DEMO'").run(state);
       const pack = await f.read();
       assert.deepEqual(pack.targets, []);
-      assert.equal(pack.omitted[0]?.reason, "review_queue_unavailable");
+      assert.equal(pack.omitted[0]?.reason, "review_queue_closed");
       assert.equal(
         pack.candidates.some((item) => item.id === "SYS-review-queue-empty"),
         false,

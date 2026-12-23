@@ -8,6 +8,7 @@ import { Hono } from "hono";
 import { cancelUnconsumedRequestBody, parseExactJsonBytes } from "../auth/http.ts";
 import type { Env } from "../env.ts";
 import { validatedProblem } from "../http/envelope.ts";
+import { readFailure } from "../http/storage-failure.ts";
 import type { SessionRouterOptions } from "./router-core.ts";
 import { sponsorCanReadWorkshop, sponsorWorkshopNotFound } from "./sponsor-workshop-access.ts";
 
@@ -20,14 +21,12 @@ function privateNoStore(response: Response): Response {
   return response;
 }
 
-function unavailable(): Response {
+function unavailable(error?: unknown): Response {
   return validatedProblem({
-    status: 503,
     code: "INTERNAL_ERROR",
-    title: "Workshop updates are temporarily unavailable",
+    title: "Workshop updates are unavailable",
     detail: "The private workshop cursor could not be read safely.",
-    fixHint: "Retry shortly. If this persists, report the time of the request.",
-    headers: { "cache-control": "private, no-store", "retry-after": "5" },
+    ...readFailure(error, "Retry shortly. If this persists, report the time of the request."),
   });
 }
 
@@ -37,7 +36,7 @@ export function createSponsorWorkshopCursorRouter(
   options: Pick<SessionRouterOptions, "verifiedSponsor">,
 ): Hono<{ Bindings: Env }> {
   const app = new Hono<{ Bindings: Env }>();
-  app.onError(() => unavailable());
+  app.onError((error) => unavailable(error));
 
   app.post(ROUTE, async (c) => {
     let sponsorId: string;
@@ -59,8 +58,8 @@ export function createSponsorWorkshopCursorRouter(
         return unavailable();
       sponsorId = id;
       rawBody = new Uint8Array(bytes);
-    } catch {
-      return unavailable();
+    } catch (error) {
+      return unavailable(error);
     } finally {
       cancelUnconsumedRequestBody(c.req.raw);
     }

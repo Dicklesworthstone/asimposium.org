@@ -15,6 +15,7 @@ import {
   type ResearchListQuery,
 } from "@asimposium/contracts/research-lists";
 import type { D1Database } from "@cloudflare/workers-types";
+import { PassingReadError } from "../http/passing-read.ts";
 import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
 import { publicationScreeningNotice } from "../screening/publication-notice.ts";
 import { checkedScientificPayload, ScientificInputError } from "./scientific-checks.ts";
@@ -359,7 +360,7 @@ export async function loadEvidenceList(
       // unlisting or source damage during async decoding must prevent release.
       const current = await snapshot(db, problem, head.cursor, after);
       if (current.head.unlisted !== head.unlisted || JSON.stringify(current.rows) !== original)
-        throw new EvidenceListReadError("unavailable");
+        throw new PassingReadError("EVIDENCE_LIST_CHANGED");
     },
   };
 }

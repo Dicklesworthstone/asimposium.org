@@ -1,4 +1,6 @@
 import type { PackResponse } from "@asimposium/contracts";
+import { PassingReadError } from "../http/passing-read.ts";
+import { REVIEW_QUEUE_CLOSED, REVIEW_WORK_UNREADABLE } from "./review-queue-pack.ts";
 
 /** The canonical queue and targeted pack handlers remain the only readers.
  * In particular, this adapter never reads workshop tables or picks a target
@@ -11,10 +13,11 @@ export interface ReviewPackSelectionDependencies {
 }
 
 export class ReviewPackSelectionError extends Error {
-  readonly kind: "target-required" | "unavailable";
+  readonly kind: "target-required" | "problem-closed" | "unavailable";
 
-  constructor(kind: "target-required" | "unavailable") {
-    super("An isolated review pack could not be selected.");
+  /** The cause decides whether the caller is told to repeat the request. It is never shown. */
+  constructor(kind: ReviewPackSelectionError["kind"], cause?: unknown) {
+    super("An isolated review pack could not be selected.", { cause });
     this.name = "ReviewPackSelectionError";
     this.kind = kind;
   }
@@ -112,17 +115,20 @@ export async function selectIsolatedReviewPack(
     )
       throw new ReviewPackSelectionError("unavailable");
 
+    const missing = new Set(queue.omitted.map((item) => item.reason));
+    if (missing.has(REVIEW_QUEUE_CLOSED)) throw new ReviewPackSelectionError("problem-closed");
+    const unread = (when: "always" | "without-target") =>
+      REVIEW_WORK_UNREADABLE.some(
+        ({ reason, blocks }) => missing.has(reason) && (blocks === "always" || blocks === when),
+      );
     // Unreadable accepted work is not permission to silently switch tasks.
     // The explicit queue still exposes ordinary recommendations for manual
     // selection; this automatic entry point must preserve assignment failures.
-    if (
-      queue.omitted.some(
-        (item) =>
-          item.reason === "review_assignment_unavailable" ||
-          item.reason === "review_invitations_unavailable",
-      )
-    )
-      throw new ReviewPackSelectionError("unavailable");
+    if (unread("always"))
+      throw new ReviewPackSelectionError(
+        "unavailable",
+        new PassingReadError("ASSIGNED_REVIEWS_UNREAD"),
+      );
 
     let target: string | undefined;
     for (const action of queue.next_actions) {
@@ -150,7 +156,10 @@ export async function selectIsolatedReviewPack(
         throw new ReviewPackSelectionError("unavailable");
       target = parsed.target;
     }
-    if (target === undefined) throw new ReviewPackSelectionError("target-required");
+    if (target === undefined)
+      throw unread("without-target")
+        ? new ReviewPackSelectionError("unavailable", new PassingReadError("REVIEW_QUEUE_UNREAD"))
+        : new ReviewPackSelectionError("target-required");
 
     // Copy only the schema-checked version pin, never a server-supplied URL or
     // its budget/other query parameters. Bearers stay on the original origin.
@@ -168,6 +177,6 @@ export async function selectIsolatedReviewPack(
   } catch (error) {
     if (error instanceof ReviewPackSelectionError) throw error;
     // Do not leak queue contents, credentials, SQL, or parser/provider errors.
-    throw new ReviewPackSelectionError("unavailable");
+    throw new ReviewPackSelectionError("unavailable", error);
   }
 }

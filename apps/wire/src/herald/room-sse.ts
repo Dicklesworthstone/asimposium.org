@@ -131,7 +131,7 @@ export async function heraldSseFetch(
   let initialHead: { seq: number; generation: number } | null | undefined;
   try {
     db = env.DB;
-    if (db === undefined) return refuse("unavailable");
+    if (db === undefined) return refuse("unconfigured");
     const database = db;
     initialHead = await bounded(
       async (signal) => {
@@ -145,7 +145,7 @@ export async function heraldSseFetch(
   } catch {
     return refuse("unavailable");
   }
-  if (initialHead === undefined) return refuse("unavailable");
+  if (initialHead === undefined) return refuse("unconfigured");
   if (initialHead === null) return refuse("missing");
   if (since > initialHead.seq) return refuse("query");
 

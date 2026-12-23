@@ -731,7 +731,9 @@ test("public full release rechecks closing work outside its event window before 
       });
       const response = await get("full.md", etag ?? undefined, query);
       expect(raced).toBe(true);
-      expect(response.status).toBe(500);
+      // The next request reads the new state, so this one is told to wait and repeat.
+      expect(response.status).toBe(503);
+      expect(response.headers.get("retry-after")).toBe("5");
       expect(await response.text()).not.toContain(SUMMARY);
       const withheld = await get("full.md", etag ?? undefined, query);
       expect(withheld.status).toBe(200);

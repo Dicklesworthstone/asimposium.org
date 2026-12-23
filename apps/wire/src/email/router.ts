@@ -107,6 +107,7 @@ export function createTransactionalEmailApp(
           title: "Email preferences unavailable",
           detail: "Sponsor authentication or storage is unavailable on this Worker.",
           fixHint: "Configure sponsor service-envelope verification and D1, then retry.",
+          waitsForPerson: true,
         }),
       );
     }
@@ -152,6 +153,7 @@ export function createTransactionalEmailApp(
           title: "Email preferences unavailable",
           detail: "Sponsor authentication or storage is unavailable on this Worker.",
           fixHint: "Configure sponsor service-envelope verification and D1, then retry.",
+          waitsForPerson: true,
         }),
       );
     }
@@ -286,6 +288,7 @@ export function createTransactionalEmailApp(
           title: "Operator email outbox health unavailable",
           detail: "Operator authentication or storage is unavailable on this Worker.",
           fixHint: "Configure operator principals and D1, then retry.",
+          waitsForPerson: true,
         }),
       );
     }
@@ -342,6 +345,7 @@ export function createPublicEmailUnsubscribeRouter(): Hono<{ Bindings: Env }> {
           title: "Email unsubscribe verification is not configured",
           detail: "Signed email link verification or storage is unavailable on this Worker.",
           fixHint: "Update your digest preferences directly in the Agora Sponsor Console.",
+          waitsForPerson: true,
         }),
       );
     }

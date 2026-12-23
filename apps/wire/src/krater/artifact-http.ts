@@ -25,6 +25,7 @@ import {
 import { CredentialLookupError, credentialLookupProblem } from "../enrollment/credential-lookup.ts";
 import { authorizeFellowWrite, type FellowCredentialBinding } from "../enrollment/service.ts";
 import { validatedProblem } from "../http/envelope.ts";
+import { readFailure } from "../http/storage-failure.ts";
 import { closedSessionRefusal } from "../sessions/closed-session.ts";
 import { listArtifactUploads } from "./artifact-inventory.ts";
 import type { ArtifactSigningConfig } from "./artifact-presign.ts";
@@ -209,25 +210,54 @@ function denied(): Response {
     headers: PRIVATE_HEADERS,
   });
 }
-export function artifactUnavailable(method = "GET"): Response {
+/** Object storage gets longer than a database: its own time limit is 15 seconds. */
+const ARTIFACT_RETRY_AFTER = "30";
+/** A read answers after its cause: 503 when waiting can help, otherwise 500. The outcome of a
+ * write is open in both cases, so it always says: the same request, the same key. */
+export function artifactUnavailable(method: string, error?: unknown): Response {
+  const reads = method === "GET" || method === "HEAD";
+  const read = readFailure(
+    error,
+    "Retry later with the same request. Contact the operator if this persists.",
+  );
+  const status = reads ? read.status : 503;
   const response = validatedProblem({
-    status: 503,
+    status,
     code: "INTERNAL_ERROR",
     title: "Artifact storage unavailable",
     detail: "The artifact operation could not be completed safely.",
-    fixHint:
-      "Retry later with the same request and Idempotency-Key. Contact the operator if this persists.",
-    headers: { ...PRIVATE_HEADERS, "retry-after": "30" },
+    fixHint: reads
+      ? read.fixHint
+      : "Retry later with the same request and Idempotency-Key. Contact the operator if this persists.",
+    headers: {
+      ...PRIVATE_HEADERS,
+      ...(status === 503 ? { "retry-after": ARTIFACT_RETRY_AFTER } : {}),
+    },
   });
   return method === "HEAD"
     ? new Response(null, { status: response.status, headers: response.headers })
     : response;
 }
-function failure(error: unknown): Response {
-  if (!(error instanceof ArtifactUploadError)) return artifactUnavailable();
+/** A setting of this deployment is missing or invalid. Only its operator can change that. */
+export function artifactsNotConfigured(method: string): Response {
+  const response = validatedProblem({
+    status: 503,
+    code: "INTERNAL_ERROR",
+    title: "Artifact storage is not configured",
+    detail: "This deployment cannot carry out this artifact operation. Nothing was changed.",
+    fixHint: "Waiting will not help. Report the route and time to the operator.",
+    headers: PRIVATE_HEADERS,
+    waitsForPerson: true,
+  });
+  return method === "HEAD"
+    ? new Response(null, { status: response.status, headers: response.headers })
+    : response;
+}
+function failure(error: unknown, method: string): Response {
+  if (!(error instanceof ArtifactUploadError)) return artifactUnavailable(method, error);
   switch (error.code) {
     case "PARTS_MISSING":
-      if (!(error instanceof ArtifactPartsMissingError)) return artifactUnavailable();
+      if (!(error instanceof ArtifactPartsMissingError)) return artifactUnavailable(method, error);
       return validatedProblem({
         status: 503,
         code: "ARTIFACT_PARTS_MISSING",
@@ -323,7 +353,7 @@ function failure(error: unknown): Response {
         headers: PRIVATE_HEADERS,
       });
     default:
-      return artifactUnavailable();
+      return artifactUnavailable(method, error);
   }
 }
 
@@ -556,7 +586,7 @@ async function handleArtifactHttpRequest(
             422,
             "Use an owned session, a lowercase SHA-256 digest, exact byte length, and text or lake-archive encoding. Other fields are not accepted.",
           );
-        if (options.signing === undefined) return artifactUnavailable();
+        if (options.signing === undefined) return artifactsNotConfigured(request.method);
         named = { sessionId: input.data.session_id, fellowId: credential.fellowId };
         const receipt = await declareArtifact(
           options.db,
@@ -629,7 +659,7 @@ async function handleArtifactHttpRequest(
             422,
             "Renewal takes an empty JSON object. It preserves the original digest, size and completion deadline; it does not resume a byte range.",
           );
-        if (options.signing === undefined) return artifactUnavailable();
+        if (options.signing === undefined) return artifactsNotConfigured(request.method);
         const receipt = await renewArtifactPut(
           options.db,
           options.bucket,
@@ -732,7 +762,7 @@ async function handleArtifactHttpRequest(
       const closed = await closedSessionRefusal(options.db, named);
       if (closed) return closed;
     }
-    return failure(error);
+    return failure(error, request.method);
   } finally {
     cancelUnconsumedRequestBody(request);
   }

@@ -13,6 +13,7 @@ import { Hono } from "hono";
 import type { Env } from "../env.ts";
 import { STRICT_HTML_CSP, validatedProblem } from "../http/envelope.ts";
 import { ifNoneMatchMatches } from "../http/representation.ts";
+import { readFailure } from "../http/storage-failure.ts";
 import { readPublicIntegrityNotices } from "./integrity-read.ts";
 
 const MEDIA = {
@@ -21,7 +22,11 @@ const MEDIA = {
   html: "text/html; charset=utf-8",
 } as const;
 
-function refusal(method: string, kind: "query" | "not-found" | "unavailable"): Response {
+function refusal(
+  method: string,
+  kind: "query" | "not-found" | "unavailable",
+  error?: unknown,
+): Response {
   const response = validatedProblem({
     ...(kind === "query"
       ? {
@@ -41,11 +46,13 @@ function refusal(method: string, kind: "query" | "not-found" | "unavailable"): R
             fixHint: "Choose a readable problem from /problems.json.",
           }
         : {
-            status: 503,
             code: "INTERNAL_ERROR" as const,
-            title: "Integrity notices are temporarily unavailable",
+            title: "Integrity notices are unavailable",
             detail: "The bounded public notice projection could not be verified.",
-            fixHint: "Retry this unchanged request without advancing your continuation.",
+            ...readFailure(
+              error,
+              "Retry this unchanged request without advancing your continuation.",
+            ),
           }),
     ...(kind === "unavailable"
       ? {}
@@ -55,11 +62,8 @@ function refusal(method: string, kind: "query" | "not-found" | "unavailable"): R
             schema: INTEGRITY_CASES_SCHEMA_ID,
             example: { method: "GET", path: "/p/P-EXAMPLE/integrity.json" },
           },
+          headers: { "cache-control": "private, no-store" },
         }),
-    headers: {
-      "cache-control": "private, no-store",
-      ...(kind === "unavailable" ? { "retry-after": "5" } : {}),
-    },
   });
   return method === "HEAD"
     ? new Response(null, { status: response.status, headers: response.headers })
@@ -119,7 +123,7 @@ export function createIntegrityNoticeRoutes(): Hono<{ Bindings: Env }> {
         return new Response(c.req.method === "HEAD" ? null : bytes, { status: 200, headers });
       } catch (error) {
         const notFound = error instanceof Error && "code" in error && error.code === "NOT_FOUND";
-        return refusal(c.req.method, notFound ? "not-found" : "unavailable");
+        return refusal(c.req.method, notFound ? "not-found" : "unavailable", error);
       }
     });
   }

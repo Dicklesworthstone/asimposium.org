@@ -14,6 +14,7 @@ import type { Context } from "hono";
 import type { Env } from "../env.ts";
 import { validatedProblem } from "../http/envelope.ts";
 import { ifNoneMatchMatches } from "../http/representation.ts";
+import { readFailure } from "../http/storage-failure.ts";
 import { CitationReadError } from "./citation-read.ts";
 import {
   bibtexForCitation,
@@ -36,7 +37,7 @@ const MEDIA = {
 type CitationFormat = keyof typeof MEDIA;
 type CitationContext = Context<{ Bindings: Env }>;
 
-function refusal(method: string, kind: "query" | "not-found" | "unavailable") {
+function refusal(method: string, kind: "query" | "not-found" | "unavailable", error?: unknown) {
   const response = validatedProblem({
     ...(kind === "query"
       ? {
@@ -56,12 +57,11 @@ function refusal(method: string, kind: "query" | "not-found" | "unavailable") {
             fixHint: "Choose a public problem and a citation listed in its literature collection.",
           }
         : {
-            status: 503,
             code: "INTERNAL_ERROR" as const,
-            title: "Citation source temporarily unavailable",
+            title: "Citation source unavailable",
             detail:
               "The requested immutable publication could not be read and verified. This does not mean that the citation or literature collection is empty.",
-            fixHint: "Retry the same request without advancing your saved cursor.",
+            ...readFailure(error, "Retry the same request without advancing your saved cursor."),
           }),
     ...(kind === "unavailable"
       ? {}
@@ -71,11 +71,8 @@ function refusal(method: string, kind: "query" | "not-found" | "unavailable") {
             schema: CITATIONS_SCHEMA_ID,
             example: { method: "GET", path: "/p/P-EXAMPLE/citations.json?through=20&after=8" },
           },
+          headers: { "cache-control": "private, no-store" },
         }),
-    headers: {
-      "cache-control": "private, no-store",
-      ...(kind === "unavailable" ? { "retry-after": "5" } : {}),
-    },
   });
   return method === "HEAD"
     ? new Response(null, { status: response.status, headers: response.headers })
@@ -158,6 +155,7 @@ export async function handleCitationsList(
       error instanceof CitationReadError && error.code === "CURSOR_INVALID"
         ? "query"
         : "unavailable",
+      error,
     );
   }
 }
@@ -210,6 +208,7 @@ export async function handleSingleCitation(c: CitationContext): Promise<Response
       error instanceof CitationReadError && error.code === "CURSOR_INVALID"
         ? "query"
         : "unavailable",
+      error,
     );
   }
 }

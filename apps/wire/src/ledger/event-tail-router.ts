@@ -17,6 +17,7 @@ import {
   validatedProblem,
 } from "../http/envelope";
 import { selectMediaFace } from "../http/representation";
+import { readFailure } from "../http/storage-failure";
 import { hiddenByContentControlSql } from "../krater/public-content";
 import { readPublicEventFeed } from "./event-feed-read";
 import { eventTailExportResponse, eventTailFeedResponse } from "./event-tail-feeds";
@@ -38,6 +39,7 @@ const feedMedia = {
 function refusal(
   kind: "query" | "missing" | "unavailable" | "unknown_format",
   method: string,
+  error?: unknown,
 ): Response {
   let response: Response;
   if (kind === "query") {
@@ -87,13 +89,11 @@ function refusal(
     });
   } else {
     response = validatedProblem({
-      status: 500,
       code: "INTERNAL_ERROR",
       title: "The public event page is unavailable",
       detail:
         "A complete public event page could not be established. No resume cursor was advanced.",
-      fixHint: HINT_RETRY_UNCHANGED_CURSOR,
-      headers: { "cache-control": "private, no-store", "retry-after": "5" },
+      ...readFailure(error, HINT_RETRY_UNCHANGED_CURSOR),
     });
   }
   return method === "HEAD"
@@ -156,6 +156,7 @@ export function createEventTailRoutes(
           ? "query"
           : "unavailable",
         c.req.method,
+        error,
       );
     }
   }
@@ -207,8 +208,8 @@ export function createEventTailRoutes(
         varyAccept,
         result.merged,
       );
-    } catch {
-      return refusal("unavailable", c.req.method);
+    } catch (error) {
+      return refusal("unavailable", c.req.method, error);
     }
   }
 
@@ -224,14 +225,14 @@ export function createEventTailRoutes(
   app.on(["GET", "HEAD"], "/p/:id/export.jsonl.gz", async (c) => {
     const id = c.req.param("id");
     if (!EVENT_TAIL_PROBLEM_PATTERN.test(id)) return refusal("missing", c.req.method);
-    const problem = await c.env.DB.prepare(
-      `SELECT id, title, unlisted FROM problems WHERE id = ? AND status != 'private-draft'
-         AND NOT ${hiddenByContentControlSql("problems.id", "'problem'")}`,
-    )
-      .bind(id)
-      .first<{ id: string; title: string; unlisted: number }>();
-    if (!problem) return refusal("missing", c.req.method);
     try {
+      const problem = await c.env.DB.prepare(
+        `SELECT id, title, unlisted FROM problems WHERE id = ? AND status != 'private-draft'
+         AND NOT ${hiddenByContentControlSql("problems.id", "'problem'")}`,
+      )
+        .bind(id)
+        .first<{ id: string; title: string; unlisted: number }>();
+      if (!problem) return refusal("missing", c.req.method);
       return await eventTailExportResponse(
         c.req.raw,
         problem.id,
@@ -240,12 +241,12 @@ export function createEventTailRoutes(
         Boolean(problem.unlisted),
         c.env.CHECKPOINT_VERIFY_KEYS,
       );
-    } catch {
+    } catch (error) {
       console.error("[wire] event tail export error", {
         path: "/p/:id/export.jsonl.gz",
         error: "unavailable",
       });
-      return refusal("unavailable", c.req.method);
+      return refusal("unavailable", c.req.method, error);
     }
   });
 

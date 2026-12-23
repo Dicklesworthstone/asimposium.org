@@ -14,6 +14,7 @@ import {
   validatedProblem,
 } from "../http/envelope.ts";
 import { ifNoneMatchMatches } from "../http/representation.ts";
+import { readFailure } from "../http/storage-failure.ts";
 import {
   loadProblemSynthesisListPage,
   renderSynthesesHtmlFragment,
@@ -27,7 +28,7 @@ const MEDIA = {
   html: "text/html; charset=utf-8",
 } as const;
 
-function refusal(method: string, kind: "query" | "not-found" | "unavailable") {
+function refusal(method: string, kind: "query" | "not-found" | "unavailable", error?: unknown) {
   const response = validatedProblem({
     ...(kind === "query"
       ? {
@@ -48,12 +49,11 @@ function refusal(method: string, kind: "query" | "not-found" | "unavailable") {
             fixHint: "Choose a readable public problem before browsing its syntheses.",
           }
         : {
-            status: 503,
             code: "INTERNAL_ERROR" as const,
-            title: "Synthesis collection temporarily unavailable",
+            title: "Synthesis collection unavailable",
             detail:
               "The bounded publication snapshot could not be established. This is not an empty collection.",
-            fixHint: HINT_RETRY_UNCHANGED_CURSOR,
+            ...readFailure(error, HINT_RETRY_UNCHANGED_CURSOR),
           }),
     ...(kind === "unavailable"
       ? {}
@@ -63,11 +63,8 @@ function refusal(method: string, kind: "query" | "not-found" | "unavailable") {
             schema: SYNTHESES_SCHEMA_ID,
             example: { method: "GET", path: "/p/P-EXAMPLE/syntheses.json?through=20&before=12" },
           },
+          headers: { "cache-control": "private, no-store" },
         }),
-    headers: {
-      "cache-control": "private, no-store",
-      ...(kind === "unavailable" ? { "retry-after": "5" } : {}),
-    },
   });
   return method === "HEAD"
     ? new Response(null, { status: response.status, headers: response.headers })
@@ -137,6 +134,7 @@ export async function handleSynthesesList(
       error instanceof SynthesisReadError && error.code === "CURSOR_INVALID"
         ? "query"
         : "unavailable",
+      error,
     );
   }
 }

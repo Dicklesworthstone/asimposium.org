@@ -2026,7 +2026,7 @@ describe("face wire format", () => {
         insert.run(`P-ZPENDING-${i}`, 0, "2026-08-19T00:00:00.000Z", "2026-08-19T00:00:00.000Z");
       const pending = await fetchFace("/problems.json", jsonEtag ?? undefined);
       expect(pending.status).toBe(503);
-      expect(pending.headers.get("cache-control")).toBe("no-store");
+      expect(pending.headers.get("cache-control")).toBe("private, no-store");
       expect(pending.headers.get("retry-after")).toBe("5");
       expect(pending.headers.get("etag")).toBeNull();
       expect(ProblemDocumentSchema.parse(await pending.json()).code).toBe("INTERNAL_ERROR");
@@ -2360,9 +2360,10 @@ describe("face wire format", () => {
         for (const [path, etag] of etags) {
           for (const method of ["GET", "HEAD"]) {
             const response = await get(path, { method, headers: { "if-none-match": etag } });
-            expect(response.status).toBe(503);
-            expect(response.headers.get("cache-control")).toBe("no-store");
-            expect(response.headers.get("retry-after")).toBe("5");
+            // Waiting brings no missing guard back.
+            expect(response.status).toBe(500);
+            expect(response.headers.get("cache-control")).toBe("private, no-store");
+            expect(response.headers.get("retry-after")).toBeNull();
             expect(response.headers.get("etag")).toBeNull();
             if (method === "HEAD") expect(await response.text()).toBe("");
             else
@@ -2408,9 +2409,9 @@ describe("face wire format", () => {
         for (const [path, etag] of etags) {
           for (const method of ["GET", "HEAD"]) {
             const response = await get(path, { method, headers: { "if-none-match": etag } });
-            expect(response.status).toBe(503);
-            expect(response.headers.get("cache-control")).toBe("no-store");
-            expect(response.headers.get("retry-after")).toBe("5");
+            expect(response.status).toBe(500);
+            expect(response.headers.get("cache-control")).toBe("private, no-store");
+            expect(response.headers.get("retry-after")).toBeNull();
             expect(response.headers.get("etag")).toBeNull();
             if (method === "HEAD") expect(await response.text()).toBe("");
             else

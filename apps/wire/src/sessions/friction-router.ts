@@ -7,6 +7,7 @@ import { Hono } from "hono";
 import { readBoundedRequestBody } from "../auth/http.ts";
 import type { Env } from "../env.ts";
 import { validatedProblem } from "../http/envelope.ts";
+import { writeFailure } from "../http/storage-failure.ts";
 import {
   FRICTION_REQUEST_MAX_BYTES,
   FrictionRequestError,
@@ -39,17 +40,17 @@ export function createFrictionRouter(ledger: Hono<{ Bindings: Env }>) {
     } catch (error) {
       const invalid = error instanceof FrictionRequestError;
       return validatedProblem({
-        status: invalid ? 400 : 500,
         code: invalid ? "SCHEMA_INVALID" : "INTERNAL_ERROR",
         title: "Formalization friction was not accepted",
         detail: invalid
           ? "Submit one exact claim version, source provenance and a deliberate typed friction work product. This route cannot certify or refute a claim."
           : "The evidence operation is unavailable. No successful publication is claimed.",
-        fixHint: invalid
-          ? "Read /schemas/formalization-friction.v1.json. Send each field once and use an exact integer version. Counterexample-scent and statement-too-strong reports require a concrete witness or search region."
-          : "Retry the unchanged request with the same Idempotency-Key.",
         ...(invalid
           ? {
+              status: 400,
+              fixHint:
+                "Read /schemas/formalization-friction.v1.json. Send each field once and use an exact integer version. Counterexample-scent and statement-too-strong reports require a concrete witness or search region.",
+              headers: { "cache-control": "private, no-store" },
               rule: "A5" as const,
               extensions: {
                 schema: FRICTION_SCHEMA_ID,
@@ -68,11 +69,7 @@ export function createFrictionRouter(ledger: Hono<{ Bindings: Env }>) {
                 },
               },
             }
-          : {}),
-        headers: {
-          "cache-control": "private, no-store",
-          ...(invalid ? {} : { "retry-after": "5" }),
-        },
+          : writeFailure(error, "Retry the unchanged request with the same Idempotency-Key.")),
       });
     }
   });

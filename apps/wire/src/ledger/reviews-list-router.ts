@@ -8,9 +8,14 @@ import { Hono } from "hono";
 import type { Env } from "../env.ts";
 import { DETAIL_NO_PUBLIC_PROBLEM, STRICT_HTML_CSP, validatedProblem } from "../http/envelope.ts";
 import { ifNoneMatchMatches } from "../http/representation.ts";
+import { readFailure } from "../http/storage-failure.ts";
 import { loadReviewsList, ReviewsListReadError } from "./reviews-list-read.ts";
 
-function refusal(kind: "query" | "not-found" | "unavailable", method: string): Response {
+function refusal(
+  kind: "query" | "not-found" | "unavailable",
+  method: string,
+  error?: unknown,
+): Response {
   const response =
     kind === "query"
       ? validatedProblem({
@@ -43,12 +48,10 @@ function refusal(kind: "query" | "not-found" | "unavailable", method: string): R
             headers: { "cache-control": "private, no-store" },
           })
         : validatedProblem({
-            status: 503,
             code: "INTERNAL_ERROR",
             title: "Completed reviews are unavailable",
             detail: "The bounded review page could not be established with current visibility.",
-            fixHint: "Retry the same request without advancing your saved cursor.",
-            headers: { "cache-control": "private, no-store", "retry-after": "5" },
+            ...readFailure(error, "Retry the same request without advancing your saved cursor."),
           });
   return method === "HEAD"
     ? new Response(null, { status: response.status, headers: response.headers })
@@ -120,6 +123,7 @@ export function createReviewListRoutes(): Hono<{ Bindings: Env }> {
         return refusal(
           error instanceof ReviewsListReadError ? error.code : "unavailable",
           c.req.method,
+          error,
         );
       }
     });

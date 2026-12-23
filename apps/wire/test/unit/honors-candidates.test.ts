@@ -724,7 +724,7 @@ test("source outages beat conditional cache hits for every Honors format and HEA
     get(target, key, receiver) {
       return key === "batch"
         ? async () => {
-            throw new Error("source unavailable");
+            throw new Error("D1_ERROR: Network connection lost.");
           }
         : Reflect.get(target, key, receiver);
     },
@@ -745,7 +745,7 @@ test("source outages beat conditional cache hits for every Honors format and HEA
         env,
       );
       expect(response.status).toBe(503);
-      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
       expect(response.headers.get("retry-after")).toBe("5");
       expect(response.headers.get("etag")).toBeNull();
       if (method === "HEAD") expect(await response.text()).toBe("");
@@ -823,18 +823,22 @@ test("a refused Honors page leaves one log line with its reason, and a served pa
         .filter((line) => line.includes('"honors-feed"'))
         .map((line) => JSON.parse(line))
         .filter((line) => line.status !== undefined);
+      // The deadline and a change can pass. The others are damage or a fault of the program.
+      const passes = name === "deadline" || name === "changed sources";
+      const status = reason === null ? 200 : passes ? 503 : 500;
       expect([name, response.status, refusals.length]).toEqual([
         name,
-        reason === null ? 200 : 503,
+        status,
         reason === null ? 0 : 1,
       ]);
+      expect(response.headers.get("retry-after")).toBe(passes ? "5" : null);
       if (reason !== null)
         expect(refusals[0]).toEqual({
           facility: "OPS.2a",
           stage: "honors-feed",
-          status: 503,
+          status,
           reason,
-          cause,
+          cause: passes ? "PassingReadError" : cause,
           elapsed_ms: expect.any(Number),
         });
       if (name === "deadline") expect(refusals[0].elapsed_ms).toBeGreaterThanOrEqual(10_700);

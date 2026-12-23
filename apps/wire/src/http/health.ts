@@ -86,6 +86,7 @@ export function handleHealth(request: HealthRequest): Response {
         bindings,
       },
       headers: { "cache-control": "no-store" },
+      waitsForPerson: true,
     });
   }
 

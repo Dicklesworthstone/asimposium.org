@@ -91,6 +91,72 @@ for (const reason of ["review_assignment_unavailable", "review_invitations_unava
   });
 }
 
+const causeOf = async (run: Promise<unknown>) =>
+  run.then(
+    () => assert.fail("a refusal was expected"),
+    (error: unknown) => (error as { cause?: { name?: string } }).cause?.name,
+  );
+
+test("an unread queue blocks only the reader who has no other target", async () => {
+  const omitted = [{ reason: "review_queue_unavailable", detail: "Retry this pack." }];
+  const without = fixture(queue({ omitted, next_actions: [] }));
+  await assert.rejects(
+    selectIsolatedReviewPack(original(), session, without.dependencies),
+    refused("unavailable"),
+  );
+  // This can pass, so the route answers 503 and not "there is nothing to review".
+  assert.equal(
+    await causeOf(
+      selectIsolatedReviewPack(
+        original(),
+        session,
+        fixture(queue({ omitted, next_actions: [] })).dependencies,
+      ),
+    ),
+    "PassingReadError",
+  );
+  // An accepted invitation gave a target of its own.
+  const accepted = fixture(queue({ omitted }));
+  const response = await selectIsolatedReviewPack(original(), session, accepted.dependencies);
+  assert.equal(await response?.text(), "EXACT-PUBLIC-REVIEW");
+});
+
+test("a closed problem is its own reason, also when a target is offered", async () => {
+  for (const next_actions of [[], [action()]]) {
+    const f = fixture(
+      queue({
+        omitted: [{ reason: "review_queue_closed", detail: "No reviews now." }],
+        next_actions,
+      }),
+    );
+    await assert.rejects(
+      selectIsolatedReviewPack(original(), session, f.dependencies),
+      refused("problem-closed"),
+    );
+    assert.equal(f.calls.length, 1);
+  }
+});
+
+test("an unread assignment can pass, a damaged queue cannot", async () => {
+  const unread = queue({
+    omitted: [{ reason: "review_assignment_unavailable", detail: "Retry." }],
+  });
+  assert.equal(
+    await causeOf(selectIsolatedReviewPack(original(), session, fixture(unread).dependencies)),
+    "PassingReadError",
+  );
+  assert.equal(
+    await causeOf(
+      selectIsolatedReviewPack(
+        original(),
+        session,
+        fixture(queue({ session: `S-${"b".repeat(26)}` })).dependencies,
+      ),
+    ),
+    undefined,
+  );
+});
+
 test("verified ineligible assignments still permit ordinary review navigation", async () => {
   const f = fixture(
     queue({ omitted: [{ reason: "not_review_ready", detail: "Assigned claim was withdrawn." }] }),

@@ -436,18 +436,26 @@ describe("dead-end warning publications", () => {
       expect(visible.status).toBe(200);
       if (!etag) throw new Error("Expected a validator for the readable public face.");
       const prepare = f.db.prepare.bind(f.db);
+      let fault = "";
       const failed = spyOn(f.db, "prepare").mockImplementation((sql) => {
-        if (sql.includes("AS problem_hidden")) throw new Error("Control lookup unavailable");
+        if (sql.includes("AS problem_hidden")) throw new Error(fault);
         return prepare(sql);
       });
       try {
-        for (const method of ["GET", "HEAD"]) {
+        for (const [method, message, status] of [
+          ["GET", "D1_ERROR: Network connection lost.", 503],
+          ["HEAD", "D1_ERROR: Network connection lost.", 503],
+          ["GET", "Control lookup unavailable", 500],
+          ["HEAD", "Control lookup unavailable", 500],
+        ] as const) {
+          fault = message;
           const response = await route.request(path, {
             method,
             headers: { "if-none-match": etag },
           });
-          expect(response.status).toBe(503);
-          expect(response.headers.get("cache-control")).toBe("no-store");
+          expect(response.status).toBe(status);
+          expect(response.headers.get("retry-after")).toBe(status === 503 ? "5" : null);
+          expect(response.headers.get("cache-control")).toBe("private, no-store");
           expect(response.headers.has("etag")).toBe(false);
           if (method === "HEAD") expect(await response.text()).toBe("");
           else expect(await response.json()).toMatchObject({ code: "INTERNAL_ERROR" });

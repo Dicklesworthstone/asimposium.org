@@ -53,6 +53,15 @@ export const REVIEW_QUEUE_KNOWN_PROBLEM_HEAD_SQL = `SELECT id, public_seq FROM p
     AND status NOT IN ('private-draft', 'resolved', 'retired', 'archived')
     AND NOT ${hiddenByContentControlSql("problems.id", "'problem'")}`;
 
+/** The read worked and this problem offers no reviews: it is finished, archived, private or
+ * hidden. Its message does not say which, so that a hidden problem looks like any other. */
+export class ReviewQueueClosedError extends Error {
+  constructor() {
+    super("REVIEW_QUEUE_CLOSED");
+    this.name = "ReviewQueueClosedError";
+  }
+}
+
 export interface PreparedReviewAdmissions {
   readonly statements: readonly D1PreparedStatement[];
   decode(results: readonly D1Result<unknown>[]): ReviewAdmission[];
@@ -167,6 +176,7 @@ export function prepareReviewAdmissions(
           throw new Error("REVIEW_QUEUE_SNAPSHOT_UNAVAILABLE");
         }
         const heads = results[0]?.results;
+        if (heads?.length === 0) throw new ReviewQueueClosedError();
         const head = heads?.[0] as { id?: unknown; public_seq?: unknown } | undefined;
         if (
           !Array.isArray(heads) ||

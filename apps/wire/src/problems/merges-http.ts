@@ -16,6 +16,7 @@ import { sha256Hex } from "../auth/canonical.ts";
 import type { Env } from "../env.ts";
 import { STRICT_HTML_CSP, validatedProblem } from "../http/envelope.ts";
 import { ifNoneMatchMatches } from "../http/representation.ts";
+import { readFailure } from "../http/storage-failure.ts";
 import { readProblemMerges } from "./merges-read.ts";
 
 const MEDIA = {
@@ -28,7 +29,11 @@ async function etagFor(label: string, bytes: Uint8Array): Promise<string> {
   return `"${label}-${await sha256Hex(bytes)}"`;
 }
 
-function refusal(method: string, kind: "query" | "not-found" | "unavailable"): Response {
+function refusal(
+  method: string,
+  kind: "query" | "not-found" | "unavailable",
+  error?: unknown,
+): Response {
   const response = validatedProblem({
     ...(kind === "query"
       ? {
@@ -47,11 +52,10 @@ function refusal(method: string, kind: "query" | "not-found" | "unavailable"): R
             fixHint: "Choose a readable problem from /problems.json.",
           }
         : {
-            status: 503,
             code: "INTERNAL_ERROR" as const,
-            title: "The merge record is temporarily unavailable",
+            title: "The merge record is unavailable",
             detail: "The merges of this problem could not be read.",
-            fixHint: "Retry this unchanged request.",
+            ...readFailure(error, "Retry this unchanged request."),
           }),
     ...(kind === "unavailable"
       ? {}
@@ -61,11 +65,8 @@ function refusal(method: string, kind: "query" | "not-found" | "unavailable"): R
             schema: PROBLEM_MERGES_SCHEMA_ID,
             example: { method: "GET", path: "/p/P-EXAMPLE/merges.json" },
           },
+          headers: { "cache-control": "private, no-store" },
         }),
-    headers: {
-      "cache-control": "private, no-store",
-      ...(kind === "unavailable" ? { "retry-after": "5" } : {}),
-    },
   });
   return method === "HEAD"
     ? new Response(null, { status: response.status, headers: response.headers })
@@ -118,8 +119,8 @@ export function createProblemMergesRoutes(): Hono<{ Bindings: Env }> {
           return new Response(null, { status: 304, headers });
         headers.set("content-length", String(bytes.byteLength));
         return new Response(c.req.method === "HEAD" ? null : bytes, { status: 200, headers });
-      } catch {
-        return refusal(c.req.method, "unavailable");
+      } catch (error) {
+        return refusal(c.req.method, "unavailable", error);
       }
     });
   }

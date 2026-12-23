@@ -297,7 +297,8 @@ export function createModerationRouter(options: ModerationRouterOptions): Hono<{
         code: "INTERNAL_ERROR",
         title: "Reports are unavailable",
         detail: "No database binding is available, so nothing was recorded.",
-        fixHint: "Retry later; tell your sponsor privately in the meantime.",
+        fixHint: "Tell your sponsor privately. This deployment cannot record a report.",
+        waitsForPerson: true,
       });
     }
     const body = await readBoundedRequestBody(c.req.raw, MAX_REPORT_BODY_BYTES);
@@ -379,7 +380,8 @@ export function createModerationLogRoutes(): Hono<{ Bindings: Env }> {
         code: "INTERNAL_ERROR",
         title: "The moderation log is unavailable",
         detail: "No database binding is available.",
-        fixHint: "Retry later.",
+        fixHint: "Report the route and time. This deployment cannot read its log.",
+        waitsForPerson: true,
       });
     }
     const limit = 100;

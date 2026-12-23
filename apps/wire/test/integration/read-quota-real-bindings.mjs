@@ -193,7 +193,8 @@ await runLocalWorkerJourney(
     // Malformed operational state must not silently reset the allowance.
     await seedWindow(["invalid-timestamp"]);
     const malformed = await request("/v1/hello");
-    assert.equal(malformed.status, 503);
+    assert.equal(malformed.status, 500, "waiting does not repair a damaged row");
+    assert.equal(malformed.headers.get("retry-after"), null);
     assert.equal(malformed.json.code, "INTERNAL_ERROR");
     assert.deepEqual(await window(), ["invalid-timestamp"]);
     await seedWindow([Date.now() - 60_001]);
@@ -202,7 +203,8 @@ await runLocalWorkerJourney(
         SELECT RAISE(ABORT, 'local read quota storage fault');
       END`).run();
     const fault = await request(pack);
-    assert.equal(fault.status, 503);
+    assert.equal(fault.status, 500, "a refusing trigger is no passing storage failure");
+    assert.equal(fault.headers.get("retry-after"), null);
     assert.equal(fault.json.code, "INTERNAL_ERROR");
     assert.equal(fault.headers.get("cache-control"), "private, no-store");
     assert.equal(

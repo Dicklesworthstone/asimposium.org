@@ -11,6 +11,8 @@ import { Hono } from "hono";
 import { cancelUnconsumedRequestBody, parseExactJsonBytes } from "../auth/http.ts";
 import type { Env } from "../env.ts";
 import { validatedProblem } from "../http/envelope.ts";
+import { PassingReadError } from "../http/passing-read.ts";
+import { readFailure } from "../http/storage-failure.ts";
 import type { SessionRouterOptions } from "./router-core.ts";
 
 const ROUTE = "/v1/sponsors/leases";
@@ -24,16 +26,16 @@ function privateResponse(response: Response): Response {
   return response;
 }
 
-const unavailable = () =>
+const unavailable = (error?: unknown) =>
   privateResponse(
     validatedProblem({
-      status: 503,
       code: "INTERNAL_ERROR",
       title: "The active leases are unavailable",
       detail: "The complete private lease page could not be read safely.",
-      fixHint: "Retry shortly. If this persists, report the time of the request.",
+      ...readFailure(error, "Retry shortly. If this persists, report the time of the request."),
     }),
   );
+const changed = () => unavailable(new PassingReadError("SPONSOR_LEASES_CHANGED"));
 
 // Select only recovery coordinates, not problem text, workshop bodies, or an
 // old sponsor's objective. Current sponsorship controls access after transfer.
@@ -57,7 +59,7 @@ export function createSponsorLeasesRouter(
   options: Pick<SessionRouterOptions, "verifiedSponsor">,
 ): Hono<{ Bindings: Env }> {
   const app = new Hono<{ Bindings: Env }>();
-  app.onError(() => unavailable());
+  app.onError((error) => unavailable(error));
   app.post("/v1/sponsors/leases", async (c) => {
     let sponsorId: string;
     let rawBody: Uint8Array;
@@ -77,8 +79,8 @@ export function createSponsorLeasesRouter(
         return unavailable();
       sponsorId = id;
       rawBody = new Uint8Array(bytes);
-    } catch {
-      return unavailable();
+    } catch (error) {
+      return unavailable(error);
     } finally {
       cancelUnconsumedRequestBody(c.req.raw);
     }
@@ -130,7 +132,7 @@ export function createSponsorLeasesRouter(
     )
       .bind(sponsorId)
       .first();
-    if (!sponsor) return unavailable();
+    if (!sponsor) return changed();
     if (rows.length > 0) {
       const recheck = await c.env.DB.prepare(
         `${selectedFields}
@@ -145,7 +147,7 @@ export function createSponsorLeasesRouter(
         !Array.isArray(recheck.results) ||
         JSON.stringify(recheck.results.map(parseRow)) !== JSON.stringify(rows)
       )
-        return unavailable();
+        return changed();
     }
 
     const leases = rows.slice(0, SPONSOR_LEASE_LIST_PAGE_LIMIT);

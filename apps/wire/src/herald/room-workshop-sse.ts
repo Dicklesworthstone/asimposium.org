@@ -121,7 +121,7 @@ export class WorkshopRoomStreams {
     const verifyWorkshopTicket = deps.verifyWorkshopTicket;
     const workshopHead = deps.workshopHead;
     const refuse = (kind: RoomRefusal) => deps.refuse(kind, request.method, "workshop");
-    if (!verifyWorkshopTicket || !workshopHead) return refuse("unavailable");
+    if (!verifyWorkshopTicket || !workshopHead) return refuse("unconfigured");
     if (this.count() + deps.socketCount() >= LIMITS.connections) return refuse("capacity");
     const connection = Symbol();
     this.connections.set(connection, null);

@@ -15,6 +15,7 @@ import { CredentialLookupError, credentialLookupProblem } from "../enrollment/cr
 import type { FellowCredentialBinding } from "../enrollment/service.ts";
 import type { ValidatedProblemInput } from "../http/envelope.ts";
 import { ifNoneMatchMatches } from "../http/representation.ts";
+import { readFailure } from "../http/storage-failure.ts";
 import type { PublicationRequest } from "./artifact-publication-store.ts";
 
 export const PUBLICATION_BODY_BYTES = 4096;
@@ -106,16 +107,18 @@ export class PublicationHttpError extends Error {
     | "CONFLICT"
     | "BUSY"
     | "THROTTLED"
-    | "UNAVAILABLE";
+    | "UNAVAILABLE"
+    | "NOT_CONFIGURED";
   readonly retryAfterSeconds?: number;
   /** A refusal that already teaches, in place of the general one for this code. */
   readonly refusal?: Response;
   constructor(
-    code: "AUTH" | "DENIED" | "NOT_FOUND" | "CONFLICT" | "BUSY" | "THROTTLED" | "UNAVAILABLE",
+    code: PublicationHttpError["code"],
     retryAfterSeconds?: number,
     refusal?: Response,
+    cause?: unknown,
   ) {
-    super(`PUBLICATION_HTTP_${code}`);
+    super(`PUBLICATION_HTTP_${code}`, { cause });
     this.code = code;
     this.retryAfterSeconds = retryAfterSeconds;
     this.refusal = refusal;
@@ -201,7 +204,8 @@ function teaching(
 function failure(
   ops: PublicationHttpOperations,
   error: unknown,
-  example: PublicationExample = EXAMPLE,
+  example: PublicationExample,
+  method: string,
 ): Response {
   if (error instanceof PublicationHttpError && error.refusal) return error.refusal;
   const code = error instanceof PublicationHttpError ? error.code : "UNAVAILABLE";
@@ -221,6 +225,29 @@ function failure(
       code === "BUSY" ? { "retry-after": retry } : {},
       example,
     );
+  if (code === "NOT_CONFIGURED")
+    return ops.problem({
+      status: 503,
+      code: "INTERNAL_ERROR",
+      title: "Artifact publication is not configured",
+      detail: "This deployment cannot carry out this publication operation. Nothing was changed.",
+      fixHint: "Waiting will not help. Report the route and time to the operator.",
+      headers: PRIVATE,
+      waitsForPerson: true,
+    });
+  if (code === "UNAVAILABLE" && (method === "GET" || method === "HEAD")) {
+    const read = readFailure(
+      error,
+      "Retry the same operation later. Consult the operator if this persists.",
+    );
+    return ops.problem({
+      code: "INTERNAL_ERROR",
+      title: "Artifact publication unavailable",
+      detail: "This publication operation could not be completed safely.",
+      ...read,
+      headers: { ...PRIVATE, ...(read.status === 503 ? { "retry-after": retry } : {}) },
+    });
+  }
   const status =
     code === "AUTH"
       ? 401
@@ -460,7 +487,7 @@ export async function handleArtifactPublicationHttp(
     response =
       error instanceof CredentialLookupError
         ? credentialLookupProblem(error, request)
-        : failure(ops, error, example);
+        : failure(ops, error, example, request.method);
   } finally {
     cancelUnconsumedRequestBody(request);
   }

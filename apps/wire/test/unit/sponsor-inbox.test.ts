@@ -65,6 +65,10 @@ function fixture() {
   installEmptyDirectiveDisclosureTables(sql);
   let afterPageRead: (() => void) | undefined;
   let reads = 0;
+  let failure: { at: number; message: string } | undefined;
+  const failing = () => {
+    if (reads === failure?.at) throw new Error(`D1_ERROR: ${failure.message} PRIVATE_SQL_TEXT`);
+  };
   const db = {
     prepare(query: string) {
       let values: (string | number | null)[] = [];
@@ -75,12 +79,14 @@ function fixture() {
         },
         async first() {
           reads++;
+          failing();
           const result = sql.query(query).get(...values);
           if (query.includes("AS notices_json")) afterPageRead?.();
           return result ?? null;
         },
         async all() {
           reads++;
+          failing();
           const results = sql.query(query).all(...values);
           if (query.includes("AS source_answer_reference")) afterPageRead?.();
           return { results };
@@ -109,6 +115,10 @@ function fixture() {
     },
     onPageRead(callback: () => void) {
       afterPageRead = callback;
+    },
+    /** Fails the given read, counted from here. */
+    failAt(read: number, message: string) {
+      failure = { at: reads + read, message };
     },
     event(
       seq: number,
@@ -922,6 +932,33 @@ describe("sponsor inbox reads currently owned Fellow notices", () => {
       }
     },
   );
+
+  test("every failed read of the inbox is told apart from an empty inbox, and from one that can pass", async () => {
+    const f = fixture();
+    try {
+      f.add(1);
+      const before = f.reads;
+      expect((await f.request()).status).toBe(200);
+      const reads = f.reads - before;
+      expect(reads).toBeGreaterThan(1);
+      for (let read = 1; read <= reads; read += 1)
+        for (const [message, status, wait] of [
+          ["Network connection lost.", 503, "5"],
+          ["no such column: detail", 500, null],
+        ] as const) {
+          f.failAt(read, message);
+          const response = await f.request();
+          expect([read, response.status, response.headers.get("retry-after")]).toEqual([
+            read,
+            status,
+            wait,
+          ]);
+          expect(await response.text()).not.toContain("PRIVATE_");
+        }
+    } finally {
+      f.sql.close();
+    }
+  });
 
   test("a whole-problem hide during hydration withholds the selected notice and lookahead", async () => {
     for (const reader of ["fellow", "sponsor"] as const) {

@@ -22,7 +22,14 @@ import {
 import type { VerifiedWorkshopRoomTicket } from "./room-ticket.ts";
 import { WorkshopRoomStreams } from "./room-workshop-sse.ts";
 
-export type RoomRefusal = "missing" | "query" | "auth" | "upgrade" | "capacity" | "unavailable";
+export type RoomRefusal =
+  | "missing"
+  | "query"
+  | "auth"
+  | "upgrade"
+  | "capacity"
+  | "unavailable"
+  | "unconfigured";
 export interface HeraldRoomPort extends RoomPort {
   owns(problemId: string): boolean;
   ownsWorkshop?(fellowId: string, problemId: string): boolean;
