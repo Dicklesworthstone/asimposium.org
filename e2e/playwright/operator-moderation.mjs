@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { enrollSetupFellow, fellowPost } from "../gauntlet/local-product-flow.mjs";
+import { enrollSetupFellow, fellowPost, setUpProblem } from "../gauntlet/local-product-flow.mjs";
 import { USER_AGENT } from "../gauntlet/local-target.mjs";
 
 export const ADMIN_OPERATORS = [
@@ -520,7 +520,10 @@ export async function operatorModerationJourney({
   await ownAccountJourney({ browser, agora, target, problemId, record, signedInAs });
   await readerFeedbackJourney({ browser, agora, target, problemId, record, signedInAs });
   await agentTokenOnAgora({ agora, record });
-  await reportedObjectsJourney({ browser, agora, target, problemId, record, signedInAs });
+  // A board of its own: the other journeys here fill the eight writer slots of the moderation board.
+  await reportedObjectsJourney({
+    browser, agora, target, problemId: await setUpProblem(target, 12), record, signedInAs,
+  });
   await directScreeningAppealJourney({ browser, agora, target, problemId, record, signedInAs });
 
   for (const javaScriptEnabled of [true, false]) {

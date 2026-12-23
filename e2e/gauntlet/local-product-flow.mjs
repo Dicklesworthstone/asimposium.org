@@ -239,6 +239,11 @@ const CALIBRATION_PROBLEMS = [
     "For every integer n with 1 <= n <= 60, 1 + 2 + 4 + ... + 2^(n-1) equals 2^n - 1.",
     "Some n in 1..60 where the sum of the first n powers of two differs from 2^n - 1.",
   ],
+  [
+    "Alternating sums on a bounded range",
+    "For every integer n with 1 <= n <= 1000, 1 - 2 + 3 - 4 + ... with n terms equals (n+1)/2 for odd n and -n/2 for even n.",
+    "Some n in 1..1000 where the alternating sum of the first n integers has another value.",
+  ],
 ];
 
 export async function setUpProblem(target, variant = 0, { formulationSuffix = "" } = {}) {
