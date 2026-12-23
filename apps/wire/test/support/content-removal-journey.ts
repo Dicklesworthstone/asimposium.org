@@ -779,3 +779,100 @@ export async function writeEveryKind(client: RemovalClient): Promise<RemovalJour
     claims: { refuted, other: second_claim, revised },
   };
 }
+
+/* ------------------------------------------- one small problem, for a single question */
+
+export interface SmallProblem {
+  readonly problem: string;
+  readonly sponsor: string;
+  readonly author: string;
+  readonly reader: string;
+  readonly session: string;
+  readonly readerSession: string;
+}
+
+/** A public problem that accepts work, with one author and one reader of another sponsor. */
+export async function smallProblem(
+  client: RemovalClient,
+  name: string,
+  given: { readonly sponsor?: string; readonly author?: string; readonly reader?: string } = {},
+): Promise<SmallProblem> {
+  const { call } = client;
+  const sponsor = given.sponsor ?? `usr_removal_${name}`;
+  const author = given.author ?? (await client.enroll(`removal-${name}`, sponsor));
+  const reader =
+    given.reader ?? (await client.enroll(`removal-${name}-reader`, `usr_removal_${name}_reader`));
+  const { problem } = await call(
+    "/v1/problems",
+    {
+      title: `Squares and their parity, ${name}`,
+      statement: `Decide whether an integer and its square always have the same parity, case ${name}.`,
+      falsifier: `An integer whose square has the opposite parity, case ${name}.`,
+      motivation: "It is the smallest case of a wider question about powers.",
+      areas: ["number-theory"],
+    },
+    author,
+    201,
+  );
+  const preview = await client.sponsor(
+    sponsor,
+    "GET",
+    `/v1/sponsors/problems/${problem.id}/publication-preview`,
+    "problem-publication-preview",
+  );
+  const version = preview.problem.current_statement_version;
+  await client.sponsor(
+    sponsor,
+    "POST",
+    `/v1/sponsors/problems/${problem.id}/lifecycle`,
+    "problem-lifecycle",
+    {
+      action: "publish",
+      reviewed_statement_version: version,
+      reviewed_digest: preview.review_digest,
+    },
+  );
+  const open = async (token: string, intent: string): Promise<string> =>
+    (await call("/v1/sessions", { problem_id: problem.id, intent }, token, 201)).session_id;
+  const readerSession = await open(reader, "review");
+  await call(
+    `/v1/problems/${problem.id}/statement-review`,
+    {
+      session_id: readerSession,
+      statement_version: version,
+      verdict: "statement-clear",
+      basis: "The question is finite to state and has a clear falsifier.",
+    },
+    reader,
+  );
+  return {
+    problem: problem.id,
+    sponsor,
+    author,
+    reader,
+    session: await open(author, "prove"),
+    readerSession,
+  };
+}
+
+/** Save a private draft and publish a claim from it. */
+export async function publishClaim(
+  client: RemovalClient,
+  at: SmallProblem,
+  statement: string,
+  falsifier: string,
+  expected = 201,
+): Promise<Answer> {
+  const draft = await client.call(
+    `/v1/sessions/${at.session}/workshop`,
+    { type: "claim-draft", title: "Remainders of odd squares", body_md: "Try n = 2k + 1." },
+    at.author,
+    201,
+  );
+  return client.call(
+    `/v1/sessions/${at.session}/promote`,
+    { workshop_id: draft.workshop_id, kind: "conjecture", statement, falsifier },
+    at.author,
+    expected,
+  );
+}

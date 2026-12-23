@@ -789,6 +789,10 @@
     {
       "sequence": 193,
       "schema_digest": "d5eef5b8fed0a5938abb610484f81962df1d445d8a0e5a7eba638d0328fa0237"
+    },
+    {
+      "sequence": 194,
+      "schema_digest": "0c1cec11aa5d01040582edd8b2c4d02c65e29210ede2576a4161627728f62164"
     }
   ]
 }

@@ -34,9 +34,10 @@ import { PUBLIC_CLAIM_CONTENT_AVAILABLE_SQL } from "../../src/krater/public-cont
 const PURE_RAISE_BODY =
   /\bBEGIN\s+SELECT\s+RAISE\s*\(\s*ABORT\s*,\s*'([^']+)'\s*\)\s*;\s*END\s*;?\s*$/i;
 
-/** `WHEN NOT (EXISTS (a removal names this row) AND …)`: refuses every other row. */
+/** `WHEN NOT (EXISTS (a removal names this row) AND …)`: refuses every other row.
+ * Since 0194 the guard of a private copy also asks that the removal is still open. */
 const REMOVAL_EXCEPTION =
-  /^\s*NOT\s*\(\s*(EXISTS\s*\(\s*SELECT 1 FROM content_redaction_rows WHERE [^()]*\))\s*AND\b/;
+  /^\s*NOT\s*\(\s*(EXISTS\s*\(\s*SELECT 1 FROM content_redaction_rows(?: r JOIN content_removals h ON h\.removal_id = r\.removal_id)?\s+WHERE [^()]*\))\s*AND\b/;
 
 /** How a trigger is probed, or why it is not ({ kind: "skip", reason }). */
 export function classifyGuardTrigger(name, table, sql) {

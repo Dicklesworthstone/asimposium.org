@@ -79,6 +79,8 @@ export interface RemovalStack {
     readonly key?: string;
   }): Promise<Response>;
   read(path: string): Promise<Response>;
+  /** One write of a Fellow under a key of the test's choice. Not judged either. */
+  write(path: string, body: unknown, token: string, key: string): Promise<Response>;
   /** Deliver what the scheduled jobs would: search index and inbox notices. */
   settle(problem: string): Promise<void>;
 }
@@ -204,6 +206,18 @@ export async function removalStack(options: LocalD1Options = {}): Promise<Remova
     publicBucket,
     signed,
     read,
+    write: (path, body, token, key) =>
+      send(
+        new Request(`${ORIGIN}${path}`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${token}`,
+            "content-type": "application/json",
+            "idempotency-key": key,
+          },
+          body: JSON.stringify(body),
+        }),
+      ),
     async settle(problem) {
       await rebuildPublicClaimFts(db, problem);
       await deliverInboxEvents(db);

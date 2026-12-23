@@ -448,6 +448,8 @@ export async function restoreDatabaseBackup(options: {
   readonly deletionJournalNdjson: string | null | undefined;
   readonly readCurrentJournal: ReadCurrentDeletionJournal;
   readonly revokeCredential?: CredentialRevoker;
+  /** Where `restoreDatabaseCasBackup` put the private files, if it ran first. */
+  readonly privateBucket?: R2Bucket;
 }) {
   validateScratchTarget(options.targetIdentifier);
   const verified = await verifyDatabaseBackup(options.manifest, options.sql, options.verifyKeys);
@@ -511,6 +513,7 @@ export async function restoreDatabaseBackup(options: {
       verifyKeys: options.verifyKeys,
       readCurrentJournal: options.readCurrentJournal,
       revokeCredential: options.revokeCredential,
+      ...(options.privateBucket === undefined ? {} : { privateBucket: options.privateBucket }),
     });
   } catch (error) {
     if (error instanceof KraterRestoreRefusedError) throw error;

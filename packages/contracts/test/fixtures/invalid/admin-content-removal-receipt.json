@@ -17,7 +17,14 @@
   "cleared": [
     { "table": "claim_versions", "key": "C-3@2", "statement": "The removed sentence itself." }
   ],
+  "cleared_total": 1,
   "still_quoted": [],
   "files": [],
+  "incomplete": {
+    "short_texts": 1,
+    "further_texts": 0,
+    "long_drafts": 4,
+    "unlisted_rows": 0
+  },
   "not_covered": ["copies-already-taken", "outside-caches", "earlier-backups"]
 }

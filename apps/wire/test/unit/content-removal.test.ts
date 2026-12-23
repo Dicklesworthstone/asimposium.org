@@ -45,6 +45,8 @@ import { localD1 } from "../support/session-routes.ts";
 // content-removal repeats the journey on real Workerd, D1 and R2.
 
 const ROUTE = "/v1/operators/content-removal";
+/** Erasing a private draft deletes rows of these two, so they have no guard against that. */
+const PRIVATE_COPIES = new Set(["workshop_revisions", "problem_statement_proposals"]);
 const REASON = "A court order names this text; case file 12 of the operator.";
 const command = (target: Pick<Written, "kind" | "id">, more: Record<string, unknown> = {}) => ({
   target_kind: target.kind,
@@ -357,7 +359,7 @@ describe("removing the text of a public object (r8l)", () => {
     ).toBe(2);
   }, 120_000);
 
-  test("the ledger's own tables give way to a removal alone, and only to its marker", async () => {
+  test("the ledger's own tables give way to a removal alone, and only as far as it goes", async () => {
     const { stack, journey } = await writtenStack();
     const { sqlite } = stack;
     const refused = (statement: string) =>
@@ -377,10 +379,14 @@ describe("removing the text of a public object (r8l)", () => {
     for (const { table, markerWhereNamed, otherWords, otherRecord } of PROTECTED_TEXTS) {
       refused(otherWords);
       refused(otherRecord);
+      // A private copy may lose single words, so its guard cannot name the only text that
+      // is allowed. It opens for the time of the removal instead, and is closed again.
+      if (PRIVATE_COPIES.has(table)) {
+        refused(markerWhereNamed);
+        continue;
+      }
       expect(sqlite.run(markerWhereNamed).changes, table).toBeGreaterThan(0);
-      // Erasing a private draft deletes rows of these two, so they never had that guard.
-      if (table !== "workshop_revisions" && table !== "problem_statement_proposals")
-        expect(() => sqlite.run(`DELETE FROM ${table}`), table).toThrow();
+      expect(() => sqlite.run(`DELETE FROM ${table}`), table).toThrow();
     }
     expect(() => sqlite.run("UPDATE event_content SET payload_json = 'Other words.'")).toThrow();
     for (const table of ["content_removals", "content_redactions", "content_removed_texts"])

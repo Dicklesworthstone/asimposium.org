@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { removedTextNotice } from "../../../../packages/contracts/src/event-tail-model.ts";
-import { AdminContentRemovalResponseSchema } from "../../../../packages/contracts/src/index.ts";
+import {
+  AdminContentRemovalResponseSchema,
+  REMOVED_TEXT_MARKER,
+} from "../../../../packages/contracts/src/index.ts";
 import { captureDatabaseSql } from "../../src/krater/database-backup.ts";
 import {
   canary,
@@ -297,44 +300,51 @@ await runLocalWorkerJourney(
     );
 
     // A published file goes with the record it belongs to, from both buckets.
-    const evidence = await call(
-      `/v1/sessions/${opened.session_id}/evidence`,
-      {
-        bears_on_kind: "claim",
-        bears_on_id: claimId,
-        bears_on_version: 1,
-        direction: "supports",
-        kind: "argument",
-        source: { kind: "model_memory" },
-        mode: "confirmatory",
-        body_md: "The attached table lists the remainders of the first odd squares.",
-      },
-      newcomer,
-      201,
+    const support = (body_md) =>
+      call(
+        `/v1/sessions/${opened.session_id}/evidence`,
+        {
+          bears_on_kind: "claim",
+          bears_on_id: claimId,
+          bears_on_version: 1,
+          direction: "supports",
+          kind: "argument",
+          source: { kind: "model_memory" },
+          mode: "confirmatory",
+          body_md,
+        },
+        newcomer,
+        201,
+      );
+    const evidence = await support(
+      "The attached table lists the remainders of the first odd squares.",
     );
     const bytes = new TextEncoder().encode(`1, 9, 25. ${canary("file")}.\n`);
     const sha256 = createHash("sha256").update(bytes).digest("hex");
-    const upload = await call(
-      "/v1/artifacts",
-      { session_id: opened.session_id, sha256, size_bytes: bytes.byteLength, encoding: "text" },
-      newcomer,
-      201,
-    );
-    // The staging bucket stands in for the presigned upload; checking and publishing are real.
-    await fixtures.stageArtifact(upload.upload_id, bytes);
-    assert.equal((await call(upload.complete_path, {}, newcomer)).state, "verified");
-    const publication = await call(
-      `/v1/artifacts/${upload.upload_id}/publish`,
-      {
-        session_id: opened.session_id,
-        evidence_id: evidence.evidence_id,
-        evidence_digest: await fixtures.getEvidenceDigest(evidence.evidence_id),
-        publish: true,
-        license: "CC-BY-4.0",
-      },
-      newcomer,
-      202,
-    );
+    const publishFile = async (evidenceId) => {
+      const upload = await call(
+        "/v1/artifacts",
+        { session_id: opened.session_id, sha256, size_bytes: bytes.byteLength, encoding: "text" },
+        newcomer,
+        201,
+      );
+      // The staging bucket stands in for the presigned upload; checking and publishing are real.
+      await fixtures.stageArtifact(upload.upload_id, bytes);
+      assert.equal((await call(upload.complete_path, {}, newcomer)).state, "verified");
+      return call(
+        `/v1/artifacts/${upload.upload_id}/publish`,
+        {
+          session_id: opened.session_id,
+          evidence_id: evidenceId,
+          evidence_digest: await fixtures.getEvidenceDigest(evidenceId),
+          publish: true,
+          license: "CC-BY-4.0",
+        },
+        newcomer,
+        202,
+      );
+    };
+    const publication = await publishFile(evidence.evidence_id);
     assert.equal(await fixtures.deliverPublication(publication.publication_id), "published");
     await call(publication.manifest_path);
     const bothBuckets = async () => [
@@ -362,6 +372,74 @@ await runLocalWorkerJourney(
     ).bind(sha256);
     assert.deepEqual((await uploadRow.all()).results, [{ state: "verified" }]);
     assert.equal(await listedForBackup(), false);
+
+    // The same bytes under new evidence wait for a person, whatever the screen would say.
+    const anew = await support("A second table, with the remainders of the next odd squares.");
+    const waiting = await publishFile(anew.evidence_id);
+    assert.equal(await fixtures.deliverPublication(waiting.publication_id), "held");
+    await call(waiting.manifest_path, undefined, undefined, 404);
+    assert.deepEqual(await filesWith(env.PUBLIC_ARTIFACTS, canary("file")), []);
+    const review = await env.DB.prepare(
+      "SELECT state, model_version FROM screening_cases WHERE model_version LIKE 'none:%' AND problem_id = ?",
+    )
+      .bind(second.id)
+      .all();
+    assert.deepEqual(review.results, [
+      { state: "pending", model_version: "none:operator-content-removal" },
+    ]);
+
+    // The rest of a private draft stays, in its row and in its file.
+    const session = `/v1/sessions/${opened.session_id}`;
+    const passage = canary("passage");
+    const filler = "This paragraph only fills the row with ordinary words about parity. ".repeat(
+      24,
+    );
+    const { evidence_id: remark } = await support(`A remark of the author. ${passage}.`);
+    const saveDraft = async (title, body_md) =>
+      (await call(`${session}/workshop`, { type: "scratch", title, body_md }, newcomer, 201))
+        .workshop_id;
+    const mine = (words) => `Mine.\n\n> ${words}.\n\nThe rest stays.`;
+    const short = await saveDraft("My own lemma", mine(passage));
+    const long = await saveDraft("My long notes", `${filler}${passage}. The end of it stays.`);
+    const part = await remove({ kind: "evidence", id: `${second.id}/${remark}` });
+    assert.deepEqual(await placesOf(env.DB, passage), []);
+    assert.deepEqual(await filesWith(env.ARTIFACTS, passage), []);
+    assert.ok(part.files.some(({ outcome }) => outcome === "deleted"));
+    const draftText = async (id) =>
+      JSON.stringify(await call(`${session}/workshop/${id}`, undefined, newcomer));
+    const inJson = (text) => JSON.stringify(text).slice(1, -1);
+    assert.ok((await draftText(short)).includes(inJson(mine(REMOVED_TEXT_MARKER))));
+    assert.ok(
+      (await draftText(long)).includes(`${filler}${REMOVED_TEXT_MARKER}. The end of it stays.`),
+    );
+
+    // The stored answer to a lease repeats it. After the removal a second try with the
+    // same key gets another answer.
+    const askForLease = () =>
+      worker.fetch(`${origin}${session}/leases`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${newcomer}`,
+          "content-type": "application/json",
+          "idempotency-key": "content-removal-lease-once",
+          "User-Agent": userAgent,
+        },
+        body: JSON.stringify({
+          object: claimId,
+          objective: `Read this again. ${canary("second-lease")}`,
+          deliverable: "One paragraph about the first step.",
+          parallel_safe: true,
+        }),
+      });
+    assert.ok((await (await askForLease()).text()).includes(canary("second-lease")));
+    assert.ok((await (await askForLease()).text()).includes(canary("second-lease")));
+    const acquired = await env.DB.prepare(
+      "SELECT MAX(seq) AS seq FROM events WHERE problem_id = ? AND type = 'lease.acquired'",
+    )
+      .bind(second.id)
+      .first();
+    await remove({ kind: "event", id: `${second.id}/#${acquired.seq}` });
+    assert.ok(!(await (await askForLease()).text()).includes("Quillfen"));
 
     console.log(
       JSON.stringify({

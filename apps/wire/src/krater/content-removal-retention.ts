@@ -5,7 +5,7 @@
  * more on the restored database.
  */
 import { CONTENT_REMOVAL_CATEGORIES, canonicalJson } from "@asimposium/contracts";
-import type { D1Database } from "@cloudflare/workers-types";
+import type { D1Database, R2Bucket } from "@cloudflare/workers-types";
 import { z } from "zod";
 import {
   contentRemovalStatements,
@@ -15,6 +15,7 @@ import {
   type RetainedContent,
   readRemovalEvents,
   removalWithoutProblemStatements,
+  storeRewrittenBodies,
   type TextDigests,
 } from "./content-removal.ts";
 import { checkedD1Batch, checkedD1Rows } from "./public-content.ts";
@@ -41,6 +42,8 @@ export const ContentRemovalSnapshotSchema = z
       .min(1)
       .max(100),
     removed_texts: z.array(z.object({ whole: digest, parts: z.array(digest) }).strict()),
+    /** The stored files that went. A restored store can hold them again. */
+    files: z.array(z.object({ store: z.enum(["private", "public"]), sha256: digest }).strict()),
   })
   .strict();
 export type ContentRemovalSnapshot = z.infer<typeof ContentRemovalSnapshotSchema>;
@@ -67,6 +70,7 @@ export function contentRemovalSnapshotOf(
       retained_json: canonicalJson(retained),
     })),
     removed_texts: removedTexts,
+    files: plan.files,
   });
 }
 
@@ -108,10 +112,12 @@ async function standing(db: D1Database, row: ContentRemovalSnapshot) {
 
 /** Apply one journaled removal to a restored database. A snapshot older than the
  * object has nothing to clear; the removal is still recorded, so that the same text
- * sent again waits for a person. */
+ * sent again waits for a person. The files are pending again, for the scheduled job of
+ * the restored site. Without the private store a draft whose file is gone is cleared whole. */
 export async function replayContentRemoval(
   db: D1Database,
   row: ContentRemovalSnapshot,
+  bucket?: R2Bucket,
 ): Promise<void> {
   const now = await standing(db, row);
   if (now.recorded === 1) return;
@@ -128,7 +134,13 @@ export async function replayContentRemoval(
     createdAt: row.created_at,
   };
   if (now.problem === 0) {
-    const record = removalWithoutProblemStatements(db, header, row.problem_id, row.removed_texts);
+    const record = removalWithoutProblemStatements(
+      db,
+      header,
+      row.problem_id,
+      row.removed_texts,
+      row.files,
+    );
     checkedD1Batch(await db.batch(record), record.length);
     return;
   }
@@ -148,6 +160,7 @@ export async function replayContentRemoval(
     "CONTENT_REMOVAL_READBACK_UNAVAILABLE",
   ).map(({ event_id }) => event_id);
   const plan = await planContentRemoval(db, events, {
+    bucket,
     restored: {
       problemId: row.problem_id,
       retained: new Map(
@@ -157,8 +170,10 @@ export async function replayContentRemoval(
         ]),
       ),
       withoutText,
+      files: row.files,
     },
   });
+  await storeRewrittenBodies(plan, bucket);
   const statements = contentRemovalStatements(db, plan, header, row.removed_texts, []);
   checkedD1Batch(await db.batch(statements), statements.length);
 }

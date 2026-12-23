@@ -682,6 +682,36 @@ test("environment mismatches and aliased storage cannot send bytes to another de
   assert.equal(f.screens(), 0);
   assert.equal(f.publicStore.writes(), 0);
 });
+test("bytes that an operator removed for good wait for a person, and no model is asked", async () => {
+  for (const [state, outcome] of [
+    ["deleted", "held"],
+    ["pending", "held"],
+    // The object that was removed only shared this file with another one.
+    ["still-used", "published"],
+  ] as const) {
+    const f = await queued();
+    f.sql
+      .query("INSERT INTO content_redaction_files VALUES ('public', ?, 'CR-ONE', ?)")
+      .run(f.digest, state);
+    assert.equal(await deliverArtifactPublication(f.drainer, f.id), outcome, state);
+    assert.equal(f.screens(), outcome === "held" ? 0 : 1, state);
+    assert.equal(f.publicStore.writes(), outcome === "held" ? 0 : 1, state);
+    if (outcome === "held") {
+      const waiting = f.sql
+        .query("SELECT state, provider_status, model_version, policy_version FROM screening_cases")
+        .all();
+      assert.deepEqual(waiting, [
+        {
+          state: "pending",
+          provider_status: "ok",
+          model_version: "none:operator-content-removal",
+          policy_version: "removed-file-v1",
+        },
+      ]);
+    }
+    f.sql.close();
+  }
+});
 test("the bounded scheduled sweep discovers and finishes queued publications", async () => {
   const f = await queued();
   assert.deepEqual(await drainArtifactPublications(f.drainer), {

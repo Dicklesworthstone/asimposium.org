@@ -441,6 +441,7 @@ readonly -a S2_SOURCE_PATHS=(
   db/migrations/0191_content_redactions.sql
   db/migrations/0192_rebind_without_live_token.sql
   db/migrations/0193_whole_problem_hide_admission.sql
+  db/migrations/0194_content_removal_passages.sql
   scripts/verify-cost-model.ts
 
   scripts/verify-cost-model.test.ts
@@ -1252,6 +1253,7 @@ readonly -a S2_EXPECTED_MIGRATION_JOURNAL=(
   0191_content_redactions.sql
   0192_rebind_without_live_token.sql
   0193_whole_problem_hide_admission.sql
+  0194_content_removal_passages.sql
 )
 
 

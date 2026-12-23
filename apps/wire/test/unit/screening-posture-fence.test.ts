@@ -1129,12 +1129,14 @@ describe("what a person has to decide stays with a person", () => {
     }
   });
 
-  test("a removed text is known by all of its longer parts, or as a whole", async () => {
+  test("a removed text is known by its longer parts, or as a whole, and not by common words", async () => {
     const { f, removeText, answer, held } = await setup();
     try {
       const common = "We use the notation of the problem statement throughout.";
-      const short = "Yes.\n\nIt does.\n\nThe yellow house.";
+      const short = "Yes.\n\nIt does.\n\nThe old yellow house.";
       const long = `${common}\n\n${PERSONAL}\n\nQ.E.D. by hand.`;
+      const usual = `${common}\n\nThe bound is attained.`;
+      await f.write(f.input(usual), publication(await f.screen(f.input(usual))));
       for (const text of [long, short]) {
         await f.write(f.input(text), publication(await f.screen(f.input(text))));
         await removeText(text);
@@ -1145,7 +1147,7 @@ describe("what a person has to decide stays with a person", () => {
       // Another author, because the first one now has open cases of these texts.
       for (const other of [
         `${common}\n\nThen the claim follows by induction.`,
-        "Yes.\n\nIt does.\n\nThe yellow house.\n\nOne more line.",
+        "Yes.\n\nIt does.\n\nThe old yellow house.\n\nOne more line.",
       ])
         expect(await answer(await f.screen({ ...f.input(other), fellowId: STRANGER }))).toEqual({
           published: true,
@@ -1157,6 +1159,37 @@ describe("what a person has to decide stays with a person", () => {
         f.input(JSON.stringify({ body_md: statement, falsifier: long })),
       ])
         await held(await f.screen({ ...again, fellowId: STRANGER }));
+      // When the last public place is gone, the same words count again.
+      await removeText(usual);
+      await held(
+        await f.screen({
+          ...f.input(`${common}\n\nThen the claim follows by a second induction.`),
+          fellowId: STRANGER,
+        }),
+      );
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("words that somebody hid from the public hold nobody free", async () => {
+    const { f, removeText, answer, held } = await setup();
+    try {
+      const quoting = `Somebody wrote this:\n\n${PERSONAL}`;
+      await f.write(f.input(quoting), publication(await f.screen(f.input(quoting))));
+      const { seq } = f.sql.query("SELECT max(seq) AS seq FROM events").get() as { seq: number };
+      await f.write(f.input(PERSONAL), publication(await f.screen(f.input(PERSONAL))));
+      await removeText(PERSONAL);
+      const again = { ...f.input(PERSONAL), fellowId: STRANGER };
+      // While the quotation stands, everybody reads the words there.
+      expect(await answer(await f.screen(again))).toEqual({ published: true });
+      f.sql
+        .query(`INSERT INTO content_controls(control_id, problem_id, target_kind, target_ref,
+            visibility, source, reason_category, actor, reason, version, created_at)
+          VALUES ('CC-QUOTE', ?, 'event', ?, 'hidden', 'operator', 'privacy', 'operator',
+            'It repeats the words.', 1, '2026-12-23T00:00:00.000Z')`)
+        .run(PROBLEM, `#${seq}`);
+      await held(await f.screen(again));
     } finally {
       f.sql.close();
     }

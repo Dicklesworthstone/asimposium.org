@@ -64,7 +64,7 @@ const REMOVAL_GROUND: Readonly<Record<ContentRemovalCategory, string>> = {
 };
 /** The same sentence on every face, so that no reader takes a removal for a gap. */
 export function removedTextNotice(category: ContentRemovalCategory): string {
-  return `The site operator removed this text for good because ${REMOVAL_GROUND[category]}. The sequence number, type and digest stay.`;
+  return `The site operator removed this text for good because ${REMOVAL_GROUND[category]}. The sequence number, type and digest stay. Copies that others already took are beyond its reach.`;
 }
 
 export interface EventTailPageEnd {

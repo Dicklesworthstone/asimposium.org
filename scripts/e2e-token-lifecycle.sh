@@ -236,6 +236,7 @@ readonly -a EXPECTED_MIGRATIONS=(
   "0191_content_redactions.sql"
   "0192_rebind_without_live_token.sql"
   "0193_whole_problem_hide_admission.sql"
+  "0194_content_removal_passages.sql"
 )
 
 if [[ -z "${TMPDIR:-}" || "${TMPDIR}" == "/tmp" ]]; then

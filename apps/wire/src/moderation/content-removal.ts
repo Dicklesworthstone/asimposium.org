@@ -10,6 +10,7 @@ import {
   type AdminContentRemovalResponse,
   AdminContentRemovalResponseSchema,
   CONTENT_REMOVAL_MAX_EVENTS,
+  CONTENT_REMOVAL_MAX_ROWS,
   CONTENT_REMOVAL_NOT_COVERED,
   type ContentRemovalTarget,
   canonicalJson,
@@ -25,9 +26,12 @@ import {
   planContentRemoval,
   type RemovalEvent,
   type RemovalHeader,
+  type RemovalPlan,
   readRemovalEvents,
   removalChangedMeanwhile,
   removedTextDigests,
+  repeatsRemovedText,
+  storeRewrittenBodies,
 } from "../krater/content-removal.ts";
 import { contentRemovalSnapshotOf } from "../krater/content-removal-retention.ts";
 import { checkedD1Batch, checkedD1Rows } from "../krater/public-content.ts";
@@ -281,6 +285,7 @@ async function removalAnswer(
     outcome: string;
     target_id: string | null;
   }[];
+  const cleared = named.filter(({ outcome }) => outcome === "cleared");
   return AdminContentRemovalResponseSchema.parse({
     ok: true,
     removal_id: removal.removal_id,
@@ -290,9 +295,10 @@ async function removalAnswer(
     category: removal.category,
     applied_at: removal.created_at,
     events: events?.results,
-    cleared: named
-      .filter(({ outcome }) => outcome === "cleared")
+    cleared: cleared
+      .slice(0, CONTENT_REMOVAL_MAX_ROWS)
       .map(({ table_name, row_key }) => ({ table: table_name, key: row_key })),
+    cleared_total: cleared.length,
     still_quoted: named
       .filter(({ outcome }) => outcome === "quoted")
       .map(({ table_name, row_key, target_id }) => ({
@@ -301,6 +307,7 @@ async function removalAnswer(
         ...(target_id === null ? {} : { target_id }),
       })),
     files: files?.results,
+    incomplete: JSON.parse(String(removal.incomplete_json)),
     not_covered: [...CONTENT_REMOVAL_NOT_COVERED],
   });
 }
@@ -316,7 +323,9 @@ export async function operatorContentRemoval(
   signed: AdminContentRemovalRequest,
   idempotencyKey: string,
   stores: RemovalStores,
+  requestId: string | null = null,
 ): Promise<Response> {
+  const startedAt = performance.now();
   const { step_up_authenticated_at: signedInAt, ...request } = signed;
   const stale = operatorSignInRefusal(signedInAt);
   if (stale !== undefined) return stale;
@@ -365,6 +374,19 @@ export async function operatorContentRemoval(
       if (removed === "reason-repeats-text") return reasonRepeatsText();
       const answer = await replay();
       if (answer === undefined) throw new Error("CONTENT_REMOVAL_RECORD_MISSING");
+      console.info(
+        JSON.stringify({
+          facility: "OPS.2a",
+          stage: "operator-content-removal",
+          ...removed,
+          operator_id: operatorId,
+          target_kind: request.target_kind,
+          target_id: request.target_id,
+          category: request.category,
+          request_id: requestId,
+          duration_ms: Math.round(performance.now() - startedAt),
+        }),
+      );
       return answer;
     } catch (error) {
       // Covers a lost answer and a second request with the same key.
@@ -388,6 +410,19 @@ export async function operatorContentRemoval(
   }
 }
 
+/** What the log says about a removal: names, digests and numbers, never a text. */
+interface RemovalLog {
+  readonly removal_id: string;
+  readonly audit_event_id: string;
+  readonly state_digest_before: string;
+  readonly state_digest_after: string;
+  readonly events: number;
+  readonly cleared: number;
+  readonly still_quoted: number;
+  readonly files: number;
+  readonly incomplete: RemovalPlan["incomplete"];
+}
+
 async function removeOnce(
   db: D1Database,
   operatorId: string,
@@ -399,9 +434,10 @@ async function removeOnce(
     readonly signedInAt: number;
     readonly stores: RemovalStores;
   },
-): Promise<"removed" | "reason-repeats-text"> {
+): Promise<RemovalLog | "reason-repeats-text"> {
   const plan = await planContentRemoval(db, events, { bucket: command.stores.private });
-  if (plan.terms.some((term) => request.reason.includes(term))) return "reason-repeats-text";
+  if (repeatsRemovedText(request.reason, plan)) return "reason-repeats-text";
+  await storeRewrittenBodies(plan, command.stores.private);
   const createdAt = new Date().toISOString();
   const header: RemovalHeader = {
     removalId: mintModerationId("CR"),
@@ -423,6 +459,7 @@ async function removeOnce(
     issuedAt: createdAt,
     payload: contentRemovalSnapshotOf(header, plan, removedTexts),
   });
+  const before = await sha256(canonicalJson(plan.events.map(({ id }) => id)));
   const statements = contentRemovalStatements(db, plan, header, removedTexts, [
     operatorAuditStatement(db, {
       eventId: header.auditEventId,
@@ -430,7 +467,7 @@ async function removeOnce(
       action: "content.remove",
       targetId: request.target_id,
       reason: request.reason,
-      before: await sha256(canonicalJson(plan.events.map(({ id }) => id))),
+      before,
       after: control.controlDigest,
       createdAt,
     }),
@@ -444,5 +481,15 @@ async function removeOnce(
     deletionJournalStatement(db, control),
   ]);
   checkedD1Batch(await db.batch(statements), statements.length, "CONTENT_REMOVAL_STORAGE_FAILED");
-  return "removed";
+  return {
+    removal_id: header.removalId,
+    audit_event_id: header.auditEventId,
+    state_digest_before: before,
+    state_digest_after: control.controlDigest,
+    events: plan.events.length,
+    cleared: plan.cleared.length,
+    still_quoted: plan.quoted.length,
+    files: plan.files.length,
+    incomplete: plan.incomplete,
+  };
 }

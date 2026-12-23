@@ -151,6 +151,7 @@ export interface ExpireSecurityRecordsResult {
   readonly expiredDeviceStartAttempts: number;
   readonly expiredDeliveredEmails: number;
   readonly expiredFellowClaimAttempts: number;
+  readonly expiredSessionWriteReplays: number;
 }
 
 /**
@@ -1030,6 +1031,15 @@ export async function expireSecurityRecords(
     db
       .prepare("DELETE FROM fellow_claim_attempts WHERE attempted_at < ?")
       .bind(nowMs - FELLOW_CLAIM_SWEEP_WINDOW_MS),
+    // A stored answer to a write holds what it said, and nobody reads it after its day.
+    // An unfinished batch may be needed for as long as the answers of its members, which
+    // is one more day. At most a thousand at a time; the job runs every five minutes.
+    db
+      .prepare(
+        `DELETE FROM session_write_replays WHERE rowid IN (
+           SELECT rowid FROM session_write_replays WHERE expires_at <= ? LIMIT 1000)`,
+      )
+      .bind(nowSeconds - 24 * 60 * 60),
     // enrollment_proposals is append-only (0011 enrollment_proposals_no_delete):
     // a DELETE here aborts the whole batch on real D1, so no nonce is ever
     // swept. Dead proposals stay as the sponsor's decision history.
@@ -1046,6 +1056,7 @@ export async function expireSecurityRecords(
     expiredDeviceStartAttempts: (results[7]?.meta?.changes as number) ?? 0,
     expiredDeliveredEmails: (results[8]?.meta?.changes as number) ?? 0,
     expiredFellowClaimAttempts: (results[9]?.meta?.changes as number) ?? 0,
+    expiredSessionWriteReplays: (results[10]?.meta?.changes as number) ?? 0,
   };
 }
 
@@ -1234,6 +1245,9 @@ export async function applyDeletionJournal(options: {
   readonly verifyKeys: readonly CheckpointVerifyKey[];
   readonly readCurrentJournal: ReadCurrentDeletionJournal;
   readonly revokeCredential?: CredentialRevoker;
+  /** The restored private store, already filled. A removed text is then taken out of long
+   * drafts as well, instead of clearing those drafts whole. */
+  readonly privateBucket?: R2Bucket;
 }): Promise<DeletionJournalReplay> {
   validateScratchTarget(options.targetIdentifier);
   const { records, head } = await verifiedJournalRecords(
@@ -1247,6 +1261,7 @@ export async function applyDeletionJournal(options: {
     records,
     options.revokeCredential,
     contentControls,
+    options.privateBucket,
   );
   const resurrected = await findResurrectedTargets(options.db, records);
   if (resurrected.length > 0) {
@@ -1324,6 +1339,7 @@ async function replayControls(
   records: readonly RetentionControlRecord[],
   revokeCredential: CredentialRevoker | undefined,
   contentControls: Awaited<ReturnType<typeof prepareContentControlReplay>>,
+  privateBucket: R2Bucket | undefined,
 ): Promise<number> {
   await contentControls.apply();
   let applied = contentControls.count;
@@ -1360,7 +1376,7 @@ async function replayControls(
       applied += 1;
     } else if (control.action === "remove-content") {
       try {
-        await replayContentRemoval(db, contentRemovalSnapshot(control));
+        await replayContentRemoval(db, contentRemovalSnapshot(control), privateBucket);
       } catch {
         throw new KraterRestoreRefusedError(
           "CONTENT_REMOVAL_RESTORE_REQUIRED: the signed journal names a removal that could not be applied to this snapshot",
@@ -1458,6 +1474,7 @@ export async function deletionSafeRestore(options: {
   readonly verifyKeys: readonly CheckpointVerifyKey[];
   readonly readCurrentJournal: ReadCurrentDeletionJournal;
   readonly revokeCredential?: CredentialRevoker;
+  readonly privateBucket?: R2Bucket;
 }): Promise<DeletionSafeRestoreResult> {
   validateScratchTarget(options.targetIdentifier);
   const { records, head } = await verifiedJournalRecords(
@@ -1503,6 +1520,7 @@ export async function deletionSafeRestore(options: {
     records,
     options.revokeCredential,
     contentControls,
+    options.privateBucket,
   );
   // The boards need what the journal kept of a removed text, so they can only be
   // rebuilt now.

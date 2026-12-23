@@ -1,10 +1,17 @@
 # D1 migration boundary
 
-This directory is the sole home for numbered D1 SQL migrations (`0001`–`0193`, strictly monotonic
+This directory is the sole home for numbered D1 SQL migrations (`0001`–`0194`, strictly monotonic
 lexicographic order — check `ls db/migrations/*.sql` for the complete list, as the narrative notes
 below highlight selected migrations rather than enumerating every historical file). The sequence now
 carries the enrollment, Krater, session/ledger, outbox, and chain-integrity schema
-through `0193_whole_problem_hide_admission.sql`.
+through `0194_content_removal_passages.sql`.
+
+Migration `0194_content_removal_passages.sql` narrows the text removal of `0191` to the removed words
+(`asimposiumorg-r8l`). A private draft of the same author and sponsor loses these words and keeps the
+rest, so seven triggers are recreated: they let such a row change only while a removal that is still
+open names it. The new column `content_removals.incomplete_json` stores, in numbers, what the command
+did not look at. Apply it before the matching Worker, which writes this column. No Worker deployed
+before it can remove a text, so the previous one runs on this schema.
 
 Migration `0193_whole_problem_hide_admission.sql` recreates the trigger of `0175` with one more name
 in its list of hidden targets (`asimposiumorg-exact-dependency-hide-race-xlrf`). A hidden problem can

@@ -3554,6 +3554,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
         parsed.data,
         replay.idempotencyKey,
         { private: c.env?.ARTIFACTS, public: c.env?.PUBLIC_ARTIFACTS },
+        c.req.header("cf-ray") ?? null,
       );
     } catch {
       // Never the cause: an error text could repeat what is being removed.

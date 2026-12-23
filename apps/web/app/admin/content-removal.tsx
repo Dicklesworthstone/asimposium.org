@@ -11,12 +11,19 @@ const INITIAL: AdminModerationState = { status: "idle" };
 /** What the Worker found, in the order an operator has to act on it. */
 export function RemovalReport({ result }: { readonly result: AdminContentRemovalResponse }) {
   const waiting = result.files.filter(({ outcome }) => outcome === "pending").length;
+  const { short_texts, further_texts, long_drafts, unlisted_rows } = result.incomplete;
+  const missed = [
+    [short_texts, "short texts of this object, too common to look for in other places"],
+    [further_texts, "further texts of this object, beyond the longest ones"],
+    [long_drafts, "long private drafts, most of them by other people"],
+    [unlisted_rows, "places that repeat the text and do not fit into the list above"],
+  ].flatMap(([count, what]) => (count === 0 ? [] : [`${count} ${what}`]));
   return (
     <>
       <p>
         {result.events.length} {result.events.length === 1 ? "event" : "events"} and{" "}
-        {result.cleared.length} stored {result.cleared.length === 1 ? "row" : "rows"} lost their
-        text. The reference for the work on old backups is <code>{result.removal_id}</code>.
+        {result.cleared_total} stored {result.cleared_total === 1 ? "row" : "rows"} lost their text.
+        The reference for the work on old backups is <code>{result.removal_id}</code>.
       </p>
       {result.still_quoted.length > 0 ? (
         <>
@@ -30,6 +37,19 @@ export function RemovalReport({ result }: { readonly result: AdminContentRemoval
               <li key={`${table}/${key}`}>
                 <code>{target_id ?? `${table}: ${key}`}</code>
               </li>
+            ))}
+          </ul>
+        </>
+      ) : null}
+      {missed.length > 0 ? (
+        <>
+          <p>
+            <strong>The command did not look everywhere.</strong> The words may still stand in what
+            it left out:
+          </p>
+          <ul>
+            {missed.map((line) => (
+              <li key={line}>{line}</li>
             ))}
           </ul>
         </>
@@ -80,10 +100,10 @@ export function ContentRemovalControl({
       ) : null}
       <p id="admin-removal-effect">
         For a text that the law forbids, that exposes a private person, or that endangers somebody.
-        It deletes the words of the object everywhere on this site: in the record, the search, the
-        author’s drafts, held copies and stored files. Number, author, time, type and digest stay
-        public with a notice that names only the ground. <strong>This cannot be undone.</strong> If
-        you are not sure, hide the object instead.
+        It deletes the words of the object in the record, the search, held copies and stored files.
+        The author’s private drafts lose the same words and keep the rest. Number, author, time,
+        type and digest stay public with a notice that names only the ground.{" "}
+        <strong>This cannot be undone.</strong> If you are not sure, hide the object instead.
       </p>
       <form action={formAction} className="admin-action-form col">
         <input type="hidden" name="expected_operator_id" value={operatorId} />

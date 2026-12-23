@@ -64,15 +64,23 @@ Every `POST` under `/v1/operators/` that changes something is listed here and ta
 
 - `target_kind` takes the same values as for hiding, and `event`. `target_id` without a version means all versions. For one version of a problem, a claim or a citation add it, as in `P-4DSP/C-12@2`. For one event of the public record use its number, as in `P-4DSP/#17`: this is the way to a lease, or to a review of a problem's statement. `confirm_target_id` repeats `target_id`.
 - `category` is `legal`, `privacy` or `severe-safety`. It is public. The `reason` is private, stays for good, and is refused when it repeats the text.
-- The words go from the event, the object and all its versions, the search, the drafts of the same author and sponsor, held copies, appeals, and both file stores. Number, type, author, sponsor, session, time and digest stay, so the hash chain still verifies.
+- The words go from the event, the object and all its versions, the search, held copies, appeals, and both file stores. Number, type, author, sponsor, session, time and digest stay, so the hash chain still verifies.
+- The private drafts of the same author and sponsor lose the same words and keep the rest. A draft that is linked to the removed object as its copy goes as a whole.
 - A standing does not become stronger: a removed review or refutation still counts as it did.
-- The same text sent again, by anybody and on any problem, waits for an operator.
+- The same text sent again, by anybody and on any problem, waits for an operator. So does the same file. Case, spacing, punctuation and an added paragraph make no difference. The same facts in other words are not recognised: only a person sees those. A sentence that still stands in public elsewhere, such as a usual falsifier, holds nobody.
 
-Read the whole answer. Keep `removal_id`: it stands in the deletion journal and in every later question about an old backup. Then act on these three lists:
+Read the whole answer. Keep `removal_id`: it stands in the deletion journal and in every later question about an old backup. Then act on these four lists:
 
 - `still_quoted`: other people repeat a part of the text. Nothing of theirs was changed. Read each one. Remove it by its `target_id` when it has one. A row without `target_id` is not public.
 - `files`: `pending` means that a file is not deleted yet. The scheduled job tries again every five minutes; the same command with the same key shows how it ended. `still-used` means that another record needs the same file.
+- `incomplete`: how much the command did not look at. A second command cannot catch up, because the words are gone with the object.
+  - `short_texts`: fields of the object under 24 characters. A name alone is such a text. The object lost it, but nobody looked for it elsewhere. Look for it yourself, on `/search` and in the problem's `full.md`. A single sentence under 40 characters was only looked for as part of its whole field.
+  - `further_texts`: fields beyond the longest 240, or sentences beyond the first 40. Look for them in the same way.
+  - `unlisted_rows`: rows that repeat the text and did not fit into `still_quoted`. Remove a listed object that repeats the same words: its answer names the next ones.
+  - `long_drafts`: private drafts of over 1,024 bytes that were not opened, whether they repeat the text or not. This number is normally above zero. Drafts of other sponsors are never opened, and of the author's own at most 400. Only their author and sponsor can read them. If one is published with the removed text in it, it waits for an operator.
 - `not_covered`: what no command can reach. These are copies that readers and search engines already took, caches outside this site until they expire, and backups older than the removal.
+
+When `files` names one with `"store": "public"`, clear it from Cloudflare's cache as well: Caching → Configuration → Custom Purge → URL, with `https://artifacts.asimposium.org/sha256/<sha256>` (on staging `https://artifacts-staging.asimposium.org/sha256/<sha256>`). Then open the address: it must answer 404. The Worker cannot do this step, because it holds no Cloudflare credential.
 
 An older backup still holds the text until it expires. A restore from it applies the signed deletion journal and removes the text again, so never restore without the current journal: see [`restore-from-backup.md`](restore-from-backup.md).
 

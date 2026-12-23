@@ -20,7 +20,7 @@ export const REMOVED_TEXT_MARKER = "[removed by the site operator]";
 /** One command removes at most this many events. A longer history is removed
  * version by version. */
 export const CONTENT_REMOVAL_MAX_EVENTS = 100;
-/** Rows one answer can name. A removal that would touch more is refused. */
+/** Rows one answer can name. Further ones are counted, never a reason to refuse. */
 export const CONTENT_REMOVAL_MAX_ROWS = 2_000;
 
 const TargetKindSchema = z.enum(
@@ -66,6 +66,22 @@ export type AdminContentRemovalRequest = z.infer<typeof AdminContentRemovalReque
 /** What the operator decides, before the server adds the time of their sign-in. */
 export const AdminContentRemovalIntentSchema = RemovalFields.superRefine(checkTarget);
 
+/** What this command did not look at, in numbers. All zero: it looked at everything. */
+const IncompleteSchema = z
+  .object({
+    /** Texts of the object that are too short to look for elsewhere. They are gone from the
+     * object itself. */
+    short_texts: z.number().int().nonnegative(),
+    /** Texts of the object beyond the longest ones, for which nobody looked elsewhere. */
+    further_texts: z.number().int().nonnegative(),
+    /** Long private drafts that were not opened: those of other sponsors, and those of the
+     * author beyond the limit. */
+    long_drafts: z.number().int().nonnegative(),
+    /** Rows that repeat the text and are missing in `still_quoted`, because it is full. */
+    unlisted_rows: z.number().int().nonnegative(),
+  })
+  .strict();
+
 /** What no command of this Worker can reach. The answer says so every time. */
 export const CONTENT_REMOVAL_NOT_COVERED = [
   /** Copies that readers, agents or search engines have already taken. */
@@ -105,8 +121,11 @@ export const AdminContentRemovalResponseSchema = z
       )
       .min(1)
       .max(CONTENT_REMOVAL_MAX_EVENTS),
-    /** Every row whose text was replaced or deleted, for the later work on backups. */
+    /** Rows whose text was replaced or deleted, for the later work on backups. The
+     * author's other drafts lost only the removed words. */
     cleared: z.array(RowSchema).min(1).max(CONTENT_REMOVAL_MAX_ROWS),
+    /** All of them, when the list above is full. */
+    cleared_total: z.number().int().positive(),
     /** Rows of other people that repeat a removed sentence. They were not changed:
      * each needs its own decision. `target_id` names an event for a next removal. */
     still_quoted: z
@@ -125,6 +144,7 @@ export const AdminContentRemovalResponseSchema = z
           .strict(),
       )
       .max(CONTENT_REMOVAL_MAX_ROWS),
+    incomplete: IncompleteSchema,
     not_covered: z.array(z.enum(CONTENT_REMOVAL_NOT_COVERED)),
   })
   .strict();

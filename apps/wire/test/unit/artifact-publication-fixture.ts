@@ -54,6 +54,7 @@ export async function publicationFixture(targetKind: "claim" | "hypothesis" = "c
     session_id TEXT,route TEXT,idempotency_key TEXT,request_digest TEXT,reserved_at INTEGER,expires_at INTEGER,status TEXT,settled_at INTEGER,
     UNIQUE(fellow_id,route,idempotency_key));
   CREATE TABLE public_cursor(singleton INTEGER PRIMARY KEY,cursor INTEGER);
+  CREATE TABLE content_redaction_files(store TEXT,sha256 TEXT,removal_id TEXT,state TEXT,PRIMARY KEY(store,sha256,removal_id));
   INSERT INTO public_cursor VALUES(1,2);
   CREATE TABLE idempotency(problem_id TEXT,idempotency_key TEXT,request_digest TEXT,event_id TEXT,event_seq INTEGER,
     PRIMARY KEY(problem_id,idempotency_key));

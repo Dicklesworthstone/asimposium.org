@@ -71,18 +71,18 @@ const receipts = {
     target_id: "P-4DSP/C-12@2",
     category: "privacy",
     applied_at: AT,
-    events: [
-      { event_id: "evt-9", seq: 9, type: "claim.revised", payload_sha256: "0".repeat(64) },
-    ],
+    events: [{ event_id: "evt-9", seq: 9, type: "claim.revised", payload_sha256: "0".repeat(64) }],
     cleared: [
       { table: "event_content", key: "evt-9" },
       { table: "claim_versions", key: "P-4DSP/C-12/2" },
     ],
+    cleared_total: 2,
     still_quoted: [
       { table: "event_content", key: "evt-12", target_id: "P-4DSP/#12" },
       { table: "reports", key: "RP-quoting" },
     ],
     files: [{ store: "private", sha256: "1".repeat(64), outcome: "pending" }],
+    incomplete: { short_texts: 3, further_texts: 0, long_drafts: 41, unlisted_rows: 0 },
     not_covered: ["copies-already-taken", "outside-caches", "earlier-backups"],
   }),
 } as const;
@@ -577,7 +577,7 @@ describe("operator moderation commands and honest readback", () => {
       <removal.ContentRemovalControl operatorId={OPERATOR} initialKey={KEY} />,
     );
     expect(html).toContain("This cannot be undone.");
-    expect(html).toContain("the author’s drafts, held copies and stored files");
+    expect(html).toContain("private drafts lose the same words and keep the rest");
     expect(html).toContain("If you are not sure, hide the object instead.");
     for (const name of ["target_id", "confirm_target_id", "reason", "confirmed_review"])
       expect(
@@ -598,6 +598,10 @@ describe("operator moderation commands and honest readback", () => {
     expect(html).toContain("1 event and 2 stored rows lost their text.");
     expect(html).toContain("<code>CR-01KD5B0000000000000000000A</code>");
     expect(html).toContain("Other people repeat a part of this text.");
+    expect(html).toContain("The command did not look everywhere.");
+    expect(html).toContain("<li>3 short texts of this object, too common");
+    expect(html).toContain("<li>41 long private drafts");
+    expect(html).not.toContain("<li>0 ");
     expect(html).toContain("<code>P-4DSP/#12</code>");
     expect(html).toContain("<code>reports: RP-quoting</code>");
     expect(html).toContain("1 stored file is not deleted yet.");

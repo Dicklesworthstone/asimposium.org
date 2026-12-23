@@ -8,6 +8,7 @@
  * Nothing in here logs, returns or throws a removed text.
  */
 import {
+  type AdminContentRemovalResponse,
   CONTENT_REMOVAL_MAX_EVENTS,
   CONTENT_REMOVAL_MAX_ROWS,
   type ContentRemovalCategory,
@@ -17,9 +18,14 @@ import {
 import type { D1Database, D1PreparedStatement, R2Bucket } from "@cloudflare/workers-types";
 import { reviewCarriesWeight } from "../ledger/review-weight.ts";
 import { type AuthoredText, authoredText, isSaidIn, normHash } from "../split/policy.ts";
-import { CAS_KEY_PREFIX } from "./cas.ts";
+import { casKeyForHash, storeWorkshopBody } from "./cas.ts";
 import { claimContentDigest } from "./claim-version.ts";
-import { checkedD1Batch, checkedD1Rows, REDACTED_PAYLOAD_JSON } from "./public-content.ts";
+import {
+  checkedD1Batch,
+  checkedD1Rows,
+  eventContentHiddenSql,
+  REDACTED_PAYLOAD_JSON,
+} from "./public-content.ts";
 
 type Json = Record<string, unknown>;
 const MARK = REMOVED_TEXT_MARKER;
@@ -325,72 +331,241 @@ const jsonRows = async <T>(statement: D1PreparedStatement): Promise<T[]> =>
 
 /* ------------------------------------------------------------ what to search for */
 
+/**
+ * The same words, however they are written: in a column, inside JSON, inside JSON inside
+ * JSON, over a line break, in a quotation, between marks of emphasis. SQL and this module
+ * make the same replacements in the same order, so both find the same places.
+ */
+const FLAT: readonly (readonly [from: string, to: "" | " "])[] = [
+  ["\r", " "],
+  ["\n", " "],
+  ["\t", " "],
+  ["\\r", " "],
+  ["\\n", " "],
+  ["\\t", " "],
+  ["\\", ""],
+  ["*", ""],
+  ["> ", " "],
+  ["  ", " "],
+  ["  ", " "],
+  ["  ", " "],
+];
+const sqlText = (text: string) => (text < " " ? `char(${text.charCodeAt(0)})` : `'${text}'`);
+const flatSql = (expression: string) =>
+  FLAT.reduce((sql, [from, to]) => `replace(${sql}, ${sqlText(from)}, '${to}')`, expression);
+
+/** A text without those differences, and where each of its characters stood before. */
+function flatten(value: string): { readonly text: string; readonly at: readonly number[] } {
+  let text = value;
+  let at = Array.from(value, (_, index) => index);
+  if (at.length !== value.length) at = [...value.split("").keys()];
+  for (const [from, to] of FLAT) {
+    if (!text.includes(from)) continue;
+    const parts: string[] = [];
+    const next: number[] = [];
+    for (let start = 0; start <= text.length; ) {
+      const found = text.indexOf(from, start);
+      const end = found < 0 ? text.length : found;
+      parts.push(text.slice(start, end));
+      for (let index = start; index < end; index += 1) next.push(at[index] as number);
+      if (found < 0) break;
+      if (to !== "") next.push(at[found] as number);
+      parts.push(to);
+      start = found + from.length;
+    }
+    text = parts.join("");
+    at = next;
+  }
+  return { text, at };
+}
+const flatText = (value: string) => flatten(value).text.trim();
+/** Somebody who repeats a sentence may end it differently. */
+const bareText = (value: string) => flatText(value).replace(/[\s.,;:!?。！？]+$/u, "");
+
+/** The value without these passages. Everything else in it stays as it is, and it never
+ * becomes longer, so it still fits where it stood. */
+export function withoutPassages(value: string, passages: readonly string[]): string {
+  const { text, at } = flatten(value);
+  const spans: [start: number, end: number][] = [];
+  for (const passage of passages)
+    for (let found = text.indexOf(passage); found >= 0; found = text.indexOf(passage, found + 1)) {
+      let start = at[found] as number;
+      // Inside JSON the backslashes before a character belong to it.
+      while (value[start - 1] === "\\") start -= 1;
+      spans.push([start, (at[found + passage.length - 1] as number) + 1]);
+    }
+  if (spans.length === 0) return value;
+  spans.sort(([a], [b]) => a - b);
+  const kept: string[] = [];
+  let from = 0;
+  for (let index = 0; index < spans.length; ) {
+    const [start, first] = spans[index] as [number, number];
+    let end = first;
+    for (index += 1; index < spans.length; index += 1) {
+      const [again, further] = spans[index] as [number, number];
+      if (again > end) break;
+      end = Math.max(end, further);
+    }
+    kept.push(value.slice(from, start), end - start < MARK.length ? "[removed]" : MARK);
+    from = end;
+  }
+  return kept.join("") + value.slice(from);
+}
+
 /** Shorter texts are too common to look for, and too easy to guess from a digest. */
 const WHOLE_FIELD_CHARS = 24;
 const SENTENCE_CHARS = 40;
 const MAX_FIELDS = 240;
 const MAX_SENTENCES = 40;
+/** A long text is looked for by its beginning. */
+const NEEDLE_CHARS = 400;
+const longestFirst = (a: string, b: string) => b.length - a.length || (a < b ? -1 : 1);
 
-/** A text as it stands in a column, inside JSON, and inside JSON inside JSON. */
-function spellings(text: string): string[] {
-  const once = JSON.stringify(text).slice(1, -1);
-  return [...new Set([text, once, JSON.stringify(once).slice(1, -1)])];
+interface SearchTerms {
+  /** What goes from a private copy, the longest first. */
+  readonly passages: readonly string[];
+  /** What SQL looks for. */
+  readonly needles: readonly string[];
+  /** Texts nobody looked for: too short, or beyond the longest 240. */
+  readonly short: number;
+  readonly further: number;
 }
 
 /** Whole fields first, then their longest sentences, which find partial copies. One
  * coined word, such as constructed-counterexample, is a term that many use: finding it
  * elsewhere does not make a copy. */
-function searchTerms(texts: ReadonlySet<string>): string[] {
-  const fields = [...texts]
-    .map((text) => text.trim())
-    .filter((text) => text.length >= WHOLE_FIELD_CHARS && text !== MARK && !FLAG_VALUE.test(text));
-  if (fields.length > MAX_FIELDS) throw new ContentRemovalError("TOO_LARGE");
-  const sentences = fields
-    .flatMap((text) => text.split(/\n+|(?<=[.!?])\s+/))
-    .map((text) => text.trim())
-    .filter((text) => text.length >= SENTENCE_CHARS)
-    .sort((a, b) => b.length - a.length || (a < b ? -1 : 1));
-  const terms = new Set(fields);
-  for (const sentence of new Set(sentences)) {
-    if (terms.size >= fields.length + MAX_SENTENCES) break;
+function searchTerms(texts: ReadonlySet<string>): SearchTerms {
+  const fields = new Set<string>();
+  const sentences = new Set<string>();
+  let short = 0;
+  for (const text of texts) {
+    if (text === MARK || FLAG_VALUE.test(text.trim())) continue;
+    const flat = bareText(text);
+    if (flat.length >= WHOLE_FIELD_CHARS) fields.add(flat);
+    else if (flat !== "") short += 1;
+    for (const part of text.split(/\n+|(?<=[.!?])\s+/)) {
+      const sentence = bareText(part);
+      if (sentence.length >= SENTENCE_CHARS) sentences.add(sentence);
+    }
+  }
+  const longest = [...fields].sort(longestFirst);
+  const terms = new Set(longest.slice(0, MAX_FIELDS));
+  const whole = terms.size;
+  for (const sentence of [...sentences].sort(longestFirst)) {
+    if (terms.size >= whole + MAX_SENTENCES) break;
     terms.add(sentence);
   }
-  return [...new Set([...terms].flatMap(spellings))];
+  const needles = [...new Set([...terms].map((term) => term.slice(0, NEEDLE_CHARS).trim()))];
+  return {
+    passages: [...new Set([...terms, ...needles])].sort(longestFirst),
+    needles,
+    short,
+    further: longest.length - whole,
+  };
+}
+
+/** What an event says, as opposed to what stands next to it. A falsifier is often one
+ * common sentence that somebody else uses too. */
+function mainText({ payload }: RemovalEvent, texts: ReadonlySet<string>): string {
+  for (const key of ["statement", "body_md", "body"])
+    if (typeof payload[key] === "string") return payload[key];
+  return [...texts].sort(longestFirst)[0] ?? "";
+}
+
+/** The operator's reason stays for good, so it may not repeat even a short text. */
+export function repeatsRemovedText(
+  reason: string,
+  plan: Pick<RemovalPlan, "texts" | "terms">,
+): boolean {
+  const said = flatText(reason).toLowerCase();
+  const short = [...plan.texts].filter((text) => !FLAG_VALUE.test(text.trim())).map(flatText);
+  return [...plan.terms, ...short.filter((text) => text.length >= 6)].some((text) =>
+    said.includes(text.toLowerCase()),
+  );
 }
 
 /* -------------------------------------------------- a removed text is sent again */
 
 /** Digests by which one removed text is known again after its words are gone: of the
- * whole, and of the parts that an author wrote. */
+ * whole, and of its longer sentences. */
 export interface TextDigests {
   readonly whole: string;
   readonly parts: readonly string[];
 }
 
-/** Digests of the texts that are long enough for a removal to know them again. */
-const longDigests = async (texts: Iterable<string>): Promise<string[]> =>
-  Promise.all(
-    [...new Set(texts)].filter((text) => text.length >= WHOLE_FIELD_CHARS).map(sha256Hex),
-  );
+/** Only letters and digits count: a full stop, a mark of emphasis or a quotation mark
+ * more or less makes no other text. */
+const letters = (text: string) =>
+  text
+    .replace(/&(?:[a-z]+|#\d+);/gi, " ")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "");
+const SENTENCE_BREAK = /(?<=[.!?])\s+|(?<=[。！？])/u;
 
-/** What a removal keeps to know its texts again. A short text could be guessed from
- * its digest and is left out. So a text whose parts are all short is known only as a
- * whole, and a text that is short itself is not known again at all. */
+/** Digests of the texts that are long enough for a removal to know them again. In bytes,
+ * because one Chinese character says more than one letter. */
+const longDigests = async (texts: Iterable<string>, bytes: number): Promise<string[]> =>
+  Promise.all(
+    [...new Set([...texts].map(letters))]
+      .filter((text) => new TextEncoder().encode(text).length >= bytes)
+      .map(sha256Hex),
+  );
+const withSentences = (texts: Iterable<string>) =>
+  [...texts].flatMap((text) => [text, ...text.split(SENTENCE_BREAK)]);
+
+/** What a removal keeps to know its texts again: one digest of the whole and one of each
+ * longer sentence. A short text could be guessed from its digest and is left out. */
 export async function removedTextDigests(texts: Iterable<string>): Promise<TextDigests[]> {
   const digests = new Map<string, TextDigests>();
   for (const text of texts) {
+    if (text === MARK) continue;
     const said = authoredText(text);
-    if (text === MARK || said.whole.length < WHOLE_FIELD_CHARS) continue;
-    const whole = await sha256Hex(said.whole);
-    const parts = await longDigests(said.values.flatMap(({ paragraphs }) => paragraphs));
+    const [whole] = await longDigests([said.whole], WHOLE_FIELD_CHARS);
+    if (whole === undefined) continue;
+    const parts = await longDigests(
+      said.values.flatMap(({ paragraphs }) =>
+        paragraphs.flatMap((paragraph) => paragraph.split(SENTENCE_BREAK)),
+      ),
+      SENTENCE_CHARS,
+    );
     digests.set(whole, { whole, parts: parts.filter((part) => part !== whole).sort() });
   }
   return [...digests.values()].sort((a, b) => (a.whole < b.whole ? -1 : 1));
 }
 
-/** The removed text is said again, whatever else stands there. */
+/** The removed text is said again, whatever else stands there: all of it, half of its
+ * longer sentences, or three of them. */
 const isKnownIn = ({ whole, parts }: TextDigests, digests: ReadonlySet<string>): boolean =>
-  digests.has(whole) || (parts.length > 0 && parts.every((part) => digests.has(part)));
+  digests.has(whole) ||
+  (parts.length > 0 &&
+    parts.filter((part) => digests.has(part)).length >= Math.min(3, Math.ceil(parts.length / 2)));
+
+/** More of them are not looked for, and count as gone. */
+const MAX_STANDING_TEXTS = 40;
+/**
+ * Those of these texts that everybody can still read in the ledger. Many use the same
+ * falsifier or the same introduction, and such words do not tell which text was removed.
+ * This opens no way back for the removed text: whoever removes the last public place of its
+ * words is shown every other one, and from then on they count again.
+ */
+async function stillPublic(db: D1Database, texts: readonly string[]): Promise<ReadonlySet<string>> {
+  const asked = new Map(texts.slice(0, MAX_STANDING_TEXTS).map((text) => [bareText(text), text]));
+  asked.delete("");
+  const rows = await jsonRows<{ said: string }>(
+    db
+      .prepare(
+        `SELECT asked.value AS said FROM json_each(?) asked WHERE EXISTS (
+           SELECT 1 FROM events e
+           JOIN event_content c ON c.event_id = e.id AND c.payload_sha256 = e.payload_sha256
+           JOIN problems p ON p.id = e.problem_id
+           WHERE c.redacted_at IS NULL AND e.seq <= p.public_seq AND p.status <> 'private-draft'
+             AND instr(lower(${flatSql("c.payload_json")}), asked.value) > 0
+             AND NOT ${eventContentHiddenSql("e")})`,
+      )
+      .bind(JSON.stringify([...asked.keys()])),
+  );
+  return new Set(rows.map(({ said }) => asked.get(said) ?? ""));
+}
 
 /** Newer decisions of a person that are compared. With more, the text stays held. */
 const MAX_NEWER_RELEASES = 200;
@@ -406,6 +581,19 @@ const PERSONS_RELEASES = SCREENING_CASES.map(
       OR (c.state = 'rejected' AND a.decided_by <> ?2)`,
 ).join(" UNION ALL ");
 
+/** True when an operator removed a file with these bytes for good. Only the first removal of
+ * its last publication deletes a file, so a file that others still use is not meant. */
+export async function removedFileNeedsPerson(db: D1Database, sha256: string): Promise<boolean> {
+  const found = await db
+    .prepare(
+      "SELECT EXISTS (SELECT 1 FROM content_redaction_files WHERE sha256 = ? AND state <> 'still-used') AS removed",
+    )
+    .bind(sha256)
+    .first<{ removed: number }>();
+  if (found === null) throw new Error("CONTENT_REMOVAL_READ_UNAVAILABLE");
+  return found.removed === 1;
+}
+
 /**
  * True when an operator removed a text of this statement for good and no person has
  * released it since. It binds every author on every problem: a text that endangers
@@ -418,7 +606,7 @@ export async function removedTextNeedsPerson(
   sent: AuthoredText,
   automaton: string,
 ): Promise<boolean> {
-  const digests = await longDigests(sent.all);
+  const digests = await longDigests(withSentences(sent.all), WHOLE_FIELD_CHARS);
   const rows = await jsonRows<{
     removal_id: string;
     text_no: number;
@@ -446,7 +634,17 @@ export async function removedTextNeedsPerson(
     known.set(key, text);
   }
   const sentDigests = new Set(digests);
-  const removed = [...known.values()].filter((text) => isKnownIn(text, sentDigests));
+  let removed = [...known.values()].filter((text) => isKnownIn(text, sentDigests));
+  if (removed.length === 0) return false;
+  const saidAgain = new Set(removed.flatMap(({ whole, parts }) => [whole, ...parts]));
+  const matched = new Map<string, string>();
+  for (const text of withSentences(sent.all)) {
+    const [digest] = await longDigests([text], WHOLE_FIELD_CHARS);
+    if (digest !== undefined && saidAgain.has(digest)) matched.set(digest, text);
+  }
+  const standing = await stillPublic(db, [...matched.values()]);
+  for (const [digest, text] of matched) if (standing.has(text)) sentDigests.delete(digest);
+  removed = removed.filter((text) => isKnownIn(text, sentDigests));
   const oldest = removed.map(({ removedAt }) => removedAt).sort()[0];
   if (oldest === undefined) return false;
   const releases = await jsonRows<{
@@ -466,7 +664,11 @@ export async function removedTextNeedsPerson(
     if (statement === null) continue;
     const read = authoredText(statement, falsifier);
     // The person read these words, and nothing that is missing here.
-    if (isSaidIn(read, sent)) released.push({ at, digests: new Set(await longDigests(read.all)) });
+    if (isSaidIn(read, sent))
+      released.push({
+        at,
+        digests: new Set(await longDigests(withSentences(read.all), WHOLE_FIELD_CHARS)),
+      });
   }
   return removed.some(
     (text) =>
@@ -760,12 +962,19 @@ const OWNERS = "(SELECT value FROM json_each(?3))";
 
 interface PrivateCopy {
   readonly key: string;
-  /** Rows that belong to a removed event whatever they say. */
+  /** Rows that belong to a removed event whatever they say. They are cleared whole. */
   readonly linked: string;
-  /** Rows of the same Fellow or sponsor, if they hold a removed text. */
+  /** Rows of the same Fellow or sponsor. They lose the removed words and nothing else. */
   readonly own: string;
   readonly set: Clearing;
+  /** Changes whenever somebody writes the row's text. */
+  readonly version: string;
+  /** Columns with the digest of another one. */
+  readonly digests?: Readonly<Record<string, string>>;
 }
+/** The columns of a private copy that hold words. */
+const copiedColumns = ({ set }: PrivateCopy) =>
+  clearedColumns(set).filter((column) => column !== "cas_hash");
 
 /** The publication a saved revision became: the next published one of its draft. */
 const publicationOf = (table: string, version: string) =>
@@ -787,6 +996,7 @@ const workshopCopy = (table: string, version: string, key: string): PrivateCopy 
       publication_json: "NULL",
     },
   },
+  version,
 });
 
 const PRIVATE_COPIES: Readonly<Record<string, PrivateCopy>> = {
@@ -801,6 +1011,8 @@ const PRIVATE_COPIES: Readonly<Record<string, PrivateCopy>> = {
     linked: `accepted_event_id IN ${REMOVED_EVENTS}`,
     own: `(fellow_id IN ${OWNERS} OR sponsor_id IN ${OWNERS})`,
     set: { other: { payload_json: `'{"removed":true}'` } },
+    version: "payload_digest",
+    digests: { payload_digest: "payload_json" },
   },
   sponsor_problem_briefs: {
     key: "id",
@@ -811,6 +1023,7 @@ const PRIVATE_COPIES: Readonly<Record<string, PrivateCopy>> = {
       optional: ["scope", "out_of_scope", "success_criteria"],
       other: { famous_guardrail: "NULL" },
     },
+    version: "version",
   },
   synthesis_drafts: {
     key: "synthesis_id",
@@ -820,6 +1033,7 @@ const PRIVATE_COPIES: Readonly<Record<string, PrivateCopy>> = {
       text: ["body_md", "selection_policy"],
       other: { anchors_json: "'[]'", omitted_json: "'[]'", closing_resolution_json: "NULL" },
     },
+    version: "state",
   },
   // Every pinned claim is copied here in full, those of other people too. Without the
   // copy nobody can check the declaration any more, so it stops counting.
@@ -836,12 +1050,14 @@ const PRIVATE_COPIES: Readonly<Record<string, PrivateCopy>> = {
             FROM json_each(directive_disclosure_targets.lineage_json, '$.pins') pin))`,
       },
     },
+    version: "claim_version",
   },
   sessions: {
     key: "session_id",
     linked: "0",
     own: `fellow_id IN ${OWNERS}`,
     set: { optional: ["handback"] },
+    version: "closed_at",
   },
 };
 
@@ -868,11 +1084,12 @@ const SCREENING_TABLES: ReadonlySet<string> = new Set(SCREENING_CASES.map(({ cas
 
 const identifier = (name: string) => `"${name.replaceAll('"', '""')}"`;
 const TERMS = "WITH terms(term) AS MATERIALIZED (SELECT value FROM json_each(?1))";
-const holds = (expressions: readonly string[]) =>
-  expressions.length === 0
-    ? "0"
-    : `EXISTS (SELECT 1 FROM terms WHERE ${expressions.map((e) => `instr(${e}, term) > 0`).join(" OR ")})`;
-const columnsHold = (columns: readonly string[]) => holds(columns.map(identifier));
+/** These columns as one flat text. The separator keeps the words of two columns apart. */
+const haystack = (expressions: readonly string[]) =>
+  flatSql(`(${expressions.map((e) => `coalesce(${e}, '')`).join(" || char(31) || ")})`);
+/** Take `hay` from a MATERIALIZED part: SQLite would flatten it anew for every term. */
+const HOLDS = "EXISTS (SELECT 1 FROM terms WHERE instr(hay, term) > 0)";
+const listed = (parameter: string) => `(SELECT value FROM json_each(${parameter}))`;
 
 interface SearchedTable {
   readonly name: string;
@@ -943,6 +1160,19 @@ export interface RemovalFile {
   readonly store: "private" | "public";
   readonly sha256: string;
 }
+/** A private copy that keeps everything but the removed words. */
+export interface RewrittenRow {
+  readonly key: string;
+  readonly version: string | number | null;
+  readonly values: Record<string, string | null>;
+  /** The new body of a draft that lies in R2. `storeRewrittenBodies` puts it there. */
+  readonly body?: string;
+}
+/** What the command did not look at, in numbers. */
+export type RemovalGaps = Pick<
+  AdminContentRemovalResponse["incomplete"],
+  "short_texts" | "further_texts" | "long_drafts" | "unlisted_rows"
+>;
 export interface RemovalPlan {
   readonly problemId: string;
   readonly publicSeq: number;
@@ -951,7 +1181,16 @@ export interface RemovalPlan {
   readonly cleared: readonly RemovalRow[];
   readonly quoted: readonly (RemovalRow & { readonly targetId: string | null })[];
   readonly files: readonly RemovalFile[];
+  /** What SQL looks for. */
   readonly terms: readonly string[];
+  /** Rows of each private table that are cleared whole, and those that only lose words. */
+  readonly whole: ReadonlyMap<string, readonly string[]>;
+  readonly rewritten: ReadonlyMap<string, readonly RewrittenRow[]>;
+  /** How many rows of a table still hold a removed text afterwards. */
+  readonly remaining: ReadonlyMap<string, number>;
+  /** Fellows whose stored answer to a removed lease repeats its text. */
+  readonly leaseHolders: readonly string[];
+  readonly incomplete: RemovalGaps;
   readonly tables: readonly SearchedTable[];
   readonly own: ReadonlyMap<OwnRowsName, readonly string[]>;
   readonly head: Readonly<Record<string, string | null>>;
@@ -1017,33 +1256,74 @@ async function problemHead(
   return changed;
 }
 
-/** Bodies over one kilobyte lie in R2, and the row holds only their beginning. */
+/** One command opens at most this many private files, and edits at most this much. What is
+ * beyond that is counted or named, never a reason to refuse: an author could otherwise make
+ * a text irremovable by writing a lot. */
+const MAX_OPENED_FILES = 400;
+const MAX_REWRITTEN_ROWS = 1_000;
+const MAX_REWRITTEN_BYTES = 8 * 1024 * 1024;
+const MAX_CLEARED_ROWS = 10_000;
+
+const digestOf = (casHash: string) => casHash.replace(/^sha256:/, "");
+/** Bodies over one kilobyte lie in R2, and the row holds only their beginning. Drafts of
+ * the same problem are opened first, then the newest. */
 async function spilledCopies(
   db: D1Database,
   bucket: R2Bucket | undefined,
   owners: string,
+  problemId: string,
   terms: readonly string[],
-): Promise<Set<string>> {
-  const found = new Set<string>();
-  if (bucket === undefined || terms.length === 0) return found;
+): Promise<{ readonly bodies: ReadonlyMap<string, string>; readonly unopened: number }> {
+  const files = `(SELECT cas_hash, fellow_id, problem_id, created_at FROM workshop_objects
+    UNION ALL SELECT cas_hash, fellow_id, problem_id, created_at FROM workshop_revisions)`;
+  const bodies = new Map<string, string>();
+  const all = await db
+    .prepare(`SELECT COUNT(DISTINCT cas_hash) AS n FROM ${files}`)
+    .first<{ n: number }>();
+  if (all === null) throw new ContentRemovalError("UNAVAILABLE");
+  if (bucket === undefined || terms.length === 0) return { bodies, unopened: all.n };
   const hashes = await jsonRows<{ hash: string }>(
     db
       .prepare(
-        `SELECT DISTINCT cas_hash AS hash FROM (
-           SELECT cas_hash, fellow_id FROM workshop_objects
-           UNION SELECT cas_hash, fellow_id FROM workshop_revisions)
+        `SELECT cas_hash AS hash FROM ${files}
          WHERE cas_hash IS NOT NULL AND fellow_id IN (SELECT value FROM json_each(?1))
-         ORDER BY cas_hash LIMIT 501`,
+         GROUP BY cas_hash ORDER BY MAX(problem_id = ?2) DESC, MAX(created_at) DESC, cas_hash
+         LIMIT ${MAX_OPENED_FILES}`,
       )
-      .bind(owners),
+      .bind(owners, problemId),
   );
-  if (hashes.length > 500) throw new ContentRemovalError("TOO_LARGE");
-  for (const { hash } of hashes) {
-    const body = await bucket.get(CAS_KEY_PREFIX + hash.replace(/^sha256:/, ""));
-    const text = body === null ? "" : await body.text();
-    if (terms.some((term) => text.includes(term))) found.add(hash);
+  for (let start = 0; start < hashes.length; start += 6)
+    await Promise.all(
+      hashes.slice(start, start + 6).map(async ({ hash }) => {
+        const stored = await bucket.get(casKeyForHash(digestOf(hash)));
+        const body = stored === null ? "" : await stored.text();
+        const flat = flatten(body).text;
+        if (terms.some((term) => flat.includes(term))) bodies.set(hash, body);
+      }),
+    );
+  return { bodies, unopened: all.n - hashes.length };
+}
+
+/** Put the shortened bodies where the rows will point to. Before the transaction, because a
+ * row may never name a file that is not there. A body that no row names in the end holds
+ * no removed word. */
+export async function storeRewrittenBodies(
+  plan: RemovalPlan,
+  bucket: R2Bucket | undefined,
+): Promise<void> {
+  for (const row of [...plan.rewritten.values()].flat()) {
+    if (row.body === undefined) continue;
+    if (bucket === undefined) throw new ContentRemovalError("UNAVAILABLE");
+    let stored = { bodyMd: MARK as string, casHash: null as string | null };
+    try {
+      stored = await storeWorkshopBody(bucket, row.body, { sha256Hex });
+    } catch (error) {
+      // Saved before today's rule against secrets. Such a body is never written again.
+      if (!String(error).includes("ARTIFACT_SECRET_SHAPED")) throw error;
+    }
+    row.values.body_md = stored.bodyMd;
+    row.values.cas_hash = stored.casHash;
   }
-  return found;
 }
 
 /** Find every row that holds a removed text, and decide it. Reads only. */
@@ -1059,6 +1339,8 @@ export async function planContentRemoval(
       readonly problemId: string;
       readonly retained: ReadonlyMap<string, RetainedContent>;
       readonly withoutText: readonly string[];
+      /** Files that the removal deleted. An older row can still name one. */
+      readonly files: readonly RemovalFile[];
     };
   } = {},
 ): Promise<RemovalPlan> {
@@ -1069,8 +1351,11 @@ export async function planContentRemoval(
   const texts = new Set<string>();
   const kept = new Map<string, RetainedContent>();
   const matches = new Map<OwnRowsName, string[]>();
+  const mainTexts = new Set<string>();
   for (const event of events) {
-    for (const text of splitContent(event.type, event.payload).texts) texts.add(text);
+    const own = splitContent(event.type, event.payload).texts;
+    for (const text of own) texts.add(text);
+    mainTexts.add(mainText(event, own));
     kept.set(
       event.id,
       restored?.retained.get(event.id) ?? (await retainContent(event.type, event.payload)),
@@ -1078,7 +1363,7 @@ export async function planContentRemoval(
     for (const [name, match] of ownRowsOf(event))
       matches.set(name, [...(matches.get(name) ?? []), match]);
   }
-  const terms = searchTerms(texts);
+  const { passages, needles: terms, short, further } = searchTerms(texts);
   const eventIds = JSON.stringify(events.map(({ id }) => id));
   const sponsors = [...new Set(events.flatMap(({ sponsorId }) => sponsorId ?? []))];
   const ownerRows = await jsonRows<{ fellow_id: string }>(
@@ -1129,118 +1414,219 @@ export async function planContentRemoval(
   const head = await problemHead(db, problemId, kept);
   if (Object.keys(head).length > 0) clear("problems", problemId, Object.keys(head));
 
-  const spilled = await spilledCopies(db, options.bucket, owners, terms);
+  const spilled = await spilledCopies(db, options.bucket, owners, problemId, terms);
+  // A backup can name a file that the removal deleted. Nobody can shorten what is not
+  // there, so such a row goes whole.
+  const readable = new Set([...spilled.bodies.keys()].map(digestOf));
+  const deletedFiles = new Set(
+    (restored?.files ?? []).map(({ sha256 }) => sha256).filter((sha256) => !readable.has(sha256)),
+  );
+  const whole = new Map<string, string[]>();
+  const rewritten = new Map<string, RewrittenRow[]>();
+  let rewrittenRows = 0;
+  let rewrittenBytes = 0;
   for (const [table, rule] of Object.entries(PRIVATE_COPIES)) {
-    const columns = tables.find(({ name }) => name === table)?.columns;
-    if (columns === undefined) throw new ContentRemovalError("UNAVAILABLE");
-    const inFile = columns.includes("cas_hash")
-      ? "cas_hash IN (SELECT value FROM json_each(?4))"
-      : "?4 IS NULL";
-    const rows = await jsonRows<{ key: string }>(
+    const present = tables.find(({ name }) => name === table)?.columns;
+    if (present === undefined) throw new ContentRemovalError("UNAVAILABLE");
+    const columns = copiedColumns(rule);
+    const file = present.includes("cas_hash") ? "cas_hash" : "NULL";
+    const clearWhole = (key: string) => {
+      whole.set(table, [...(whole.get(table) ?? []), key]);
+      clear(table, key, clearedColumns(rule.set));
+    };
+    const found = await jsonRows<{ key: string; linked: number | null }>(
       db
         .prepare(
-          `${TERMS} SELECT ${rule.key} AS key FROM ${table}
-            WHERE (${rule.linked}) OR ((${rule.own}) AND (${columnsHold(clearedColumns(rule.set))} OR ${inFile}))`,
+          `${TERMS}, copies AS MATERIALIZED (
+             SELECT ${rule.key} AS key, ${rule.linked} AS linked, ${file} AS file,
+               ${haystack(columns)} AS hay
+             FROM ${table} WHERE (${rule.linked}) OR (${rule.own}))
+           SELECT key, linked FROM copies
+            WHERE linked OR ${HOLDS} OR replace(file, 'sha256:', '') IN ${listed("?4")}`,
         )
-        .bind(JSON.stringify(terms), eventIds, owners, JSON.stringify([...spilled])),
+        .bind(
+          JSON.stringify(terms),
+          eventIds,
+          owners,
+          JSON.stringify([...readable, ...deletedFiles]),
+        ),
     );
-    for (const { key } of rows) clear(table, key, clearedColumns(rule.set));
+    for (const { key } of found.filter(({ linked }) => linked === 1)) clearWhole(key);
+    const own = found.filter(({ linked }) => linked !== 1).map(({ key }) => key);
+    for (let start = 0; start < own.length; start += 20) {
+      if (rewrittenRows >= MAX_REWRITTEN_ROWS || rewrittenBytes >= MAX_REWRITTEN_BYTES) break;
+      const rows = await jsonRows<Record<string, string | number | null>>(
+        db
+          .prepare(
+            `SELECT ${rule.key} AS row_key, ${rule.version} AS row_version, ${file} AS row_file,
+               ${columns.join(", ")} FROM ${table} WHERE ${rule.key} IN ${listed("?1")}`,
+          )
+          .bind(JSON.stringify(own.slice(start, start + 20))),
+      );
+      for (const row of rows) {
+        const key = String(row.row_key);
+        const casHash = typeof row.row_file === "string" ? row.row_file : null;
+        if (casHash !== null && deletedFiles.has(digestOf(casHash))) {
+          clearWhole(key);
+          continue;
+        }
+        const values: Record<string, string | null> = {};
+        for (const column of columns)
+          values[column] =
+            row[column] == null ? null : withoutPassages(String(row[column]), passages);
+        for (const [column, of] of Object.entries(rule.digests ?? {}))
+          values[column] = await sha256Hex(values[of] ?? "");
+        const body = casHash === null ? undefined : spilled.bodies.get(casHash);
+        if (file !== "NULL") values.cas_hash = casHash;
+        const edited: RewrittenRow = {
+          key,
+          version: row.row_version ?? null,
+          values,
+          ...(body === undefined ? {} : { body: withoutPassages(body, passages) }),
+        };
+        rewritten.set(table, [...(rewritten.get(table) ?? []), edited]);
+        clear(table, key, [
+          ...columns,
+          ...Object.keys(rule.digests ?? {}),
+          ...(body === undefined ? [] : ["cas_hash"]),
+        ]);
+        rewrittenRows += 1;
+        rewrittenBytes += JSON.stringify(edited).length;
+      }
+    }
   }
 
   // A case holds the text itself, or shows it as surroundings of another text. Its
-  // digest names no author: the same words sent by somebody else have the same one.
+  // digest names no author: the same words sent by somebody else have the same one. A case
+  // of the author goes when it repeats a sentence of the main text. One that shares only a
+  // falsifier is another text and stays open.
   const quoted: (RemovalRow & { targetId: string | null })[] = [];
   const caseContexts = new Set<string>();
-  const contextTerms = JSON.stringify([
-    ...terms,
-    ...events.map(({ id }) => id),
-    ...[...texts].filter((text) => text.trim().length >= 12).flatMap(spellings),
+  const main = JSON.stringify(searchTerms(mainTexts).needles);
+  const surroundings = JSON.stringify([
+    ...events.map(({ id }) => flatText(id)),
+    ...[...mainTexts]
+      .map((text) => bareText(text).slice(0, NEEDLE_CHARS))
+      .filter((text) => text.length >= 12),
   ]);
+  const remaining = new Map<string, number>();
   for (const { cases, appeals, author } of SCREENING_CASES) {
-    const rows = await jsonRows<{ key: string; mine: number; says: number; shows: number }>(
+    const rows = await jsonRows<{
+      key: string;
+      mine: number;
+      says: number;
+      shows: number;
+      echoes: number;
+    }>(
       db
         .prepare(
-          `${TERMS}, surroundings(term) AS MATERIALIZED (SELECT value FROM json_each(?4)),
-           judged AS (SELECT case_id AS key,
-             (EXISTS (SELECT 1 FROM screening_publications p JOIN events e ON e.id = p.event_id
+          `${TERMS}, texts AS MATERIALIZED (SELECT case_id AS key,
+             EXISTS (SELECT 1 FROM screening_publications p JOIN events e ON e.id = p.event_id
                 WHERE p.event_id IN ${REMOVED_EVENTS}
                   AND json_extract(p.provenance_json, '$.input_digest') = ${cases}.input_digest
-                  AND e.problem_id = ${cases}.problem_id AND e.actor_${author} = ${cases}.${author})
-              OR (${author} IN ${OWNERS} AND ${holds([CASE_CANDIDATE])})) AS mine,
-             ${holds([CASE_CANDIDATE])} AS says,
-             EXISTS (SELECT 1 FROM surroundings WHERE instr(${CASE_CONTEXT}, term) > 0) AS shows
-            FROM ${cases})
-           SELECT * FROM judged WHERE mine OR says OR shows`,
+                  AND e.problem_id = ${cases}.problem_id AND e.actor_${author} = ${cases}.${author}) AS became,
+             ${author} IN ${OWNERS} AS own,
+             ${haystack([CASE_CANDIDATE])} AS said, ${haystack([CASE_CONTEXT])} AS shown
+            FROM ${cases}),
+           judged AS (SELECT key,
+             (became OR (own AND EXISTS (SELECT 1 FROM json_each(?4) WHERE instr(said, value) > 0))) AS mine,
+             EXISTS (SELECT 1 FROM terms WHERE instr(said, term) > 0) AS says,
+             EXISTS (SELECT 1 FROM json_each(?5) WHERE instr(shown, value) > 0) AS shows,
+             EXISTS (SELECT 1 FROM terms WHERE instr(shown, term) > 0) AS echoes
+            FROM texts)
+           SELECT * FROM judged WHERE mine OR says OR shows OR echoes`,
         )
-        .bind(JSON.stringify(terms), eventIds, owners, contextTerms),
+        .bind(JSON.stringify(terms), eventIds, owners, main, surroundings),
     );
+    let still = 0;
+    const keep = (key: string) => {
+      still += 1;
+      quoted.push({ table: cases, key, targetId: null });
+    };
     for (const row of rows) {
       if (row.mine === 1 || row.shows === 1) clear(cases, row.key, CASE_TEXT);
       if (row.mine !== 1 && row.shows === 1) caseContexts.add(`${cases}/${row.key}`);
-      if (row.mine !== 1 && row.says === 1)
-        quoted.push({ table: cases, key: `${row.key}/candidate`, targetId: null });
+      if (row.mine !== 1 && row.says === 1) keep(`${row.key}/candidate`);
+      if (row.mine !== 1 && row.shows !== 1 && row.echoes === 1) keep(`${row.key}/context`);
     }
-    const whole = rows.filter(({ mine }) => mine === 1).map(({ key }) => key);
+    remaining.set(cases, still);
+    const decided = rows.filter(({ mine }) => mine === 1).map(({ key }) => key);
     const linkedAppeals = await jsonRows<{ key: string }>(
       db
         .prepare(
           `SELECT appeal_id AS key FROM ${appeals}
             WHERE case_id IN (SELECT value FROM json_each(?))`,
         )
-        .bind(JSON.stringify(whole)),
+        .bind(JSON.stringify(decided)),
     );
     for (const { key } of linkedAppeals) clear(appeals, key, ["statement"]);
   }
 
   // Everything else that still holds the text belongs to other people or to the
   // site's own records. It is named in the answer, never changed.
+  let unnamed = 0;
   for (let start = 0; start < tables.length && terms.length > 0; start += 20) {
     const part = tables.slice(start, start + 20);
     const results = checkedD1Batch(
-      await db.batch<{ key: string; target: string | null }>(
+      await db.batch<{ key: string; target: string | null; total: number }>(
         part.map(({ name, key, columns }) =>
           db
             .prepare(
-              `${TERMS} SELECT DISTINCT ${key} AS key, ${
-                name === "event_content"
-                  ? `(SELECT e.problem_id || '/#' || e.seq FROM events e JOIN problems p ON p.id = e.problem_id
-                      WHERE e.id = event_content.event_id AND e.seq <= p.public_seq AND p.status <> 'private-draft')`
-                  : "NULL"
-              } AS target FROM ${identifier(name)} WHERE ${columnsHold(columns)}
-               LIMIT ${CONTENT_REMOVAL_MAX_ROWS + 1}`,
+              `${TERMS}, texts AS MATERIALIZED (
+                 SELECT ${key} AS key, ${haystack(columns.map(identifier))} AS hay
+                   FROM ${identifier(name)} WHERE ${key} NOT IN ${listed("?2")}),
+               found AS MATERIALIZED (SELECT key FROM texts WHERE ${HOLDS})
+               SELECT key, (SELECT COUNT(*) FROM found) AS total, ${
+                 name === "event_content"
+                   ? `(SELECT e.problem_id || '/#' || e.seq FROM events e JOIN problems p ON p.id = e.problem_id
+                       WHERE e.id = found.key AND e.seq <= p.public_seq AND p.status <> 'private-draft')`
+                   : "NULL"
+} AS target FROM found LIMIT ${CONTENT_REMOVAL_MAX_ROWS}`,
             )
-            .bind(JSON.stringify(terms)),
+            .bind(JSON.stringify(terms), JSON.stringify([...(cleared.get(name)?.keys() ?? [])])),
         ),
       ),
       part.length,
     );
-    for (const [index, { name, key: keySql, columns }] of part.entries())
-      for (const { key, target } of results[index]?.results ?? []) {
-        const gone = cleared.get(name)?.get(String(key));
-        if (gone === undefined) {
-          quoted.push({ table: name, key: String(key), targetId: target });
-          continue;
-        }
-        // One row can carry two texts, such as a hypothesis and why it was killed.
+    for (const [index, { name, key: keySql, columns }] of part.entries()) {
+      const rows = results[index]?.results ?? [];
+      let still = rows[0]?.total ?? 0;
+      unnamed += still - rows.length;
+      for (const { key, target } of rows)
+        quoted.push({ table: name, key: String(key), targetId: target });
+      // One row can carry two texts, such as a hypothesis and why it was killed.
+      const besides = new Map<string, { columns: string[]; keys: string[] }>();
+      for (const [key, gone] of cleared.get(name) ?? []) {
         const rest = columns.filter((column) => !gone.has(column));
-        if (rest.length === 0) continue;
-        const remains = await jsonRows<{ found: number }>(
+        const same = besides.get(rest.join()) ?? { columns: rest, keys: [] };
+        same.keys.push(key);
+        if (rest.length > 0) besides.set(rest.join(), same);
+      }
+      for (const { columns: rest, keys } of besides.values()) {
+        const found = await jsonRows<{ key: string }>(
           db
             .prepare(
-              `${TERMS} SELECT 1 AS found FROM ${identifier(name)}
-                WHERE ${keySql} = ?2 AND ${columnsHold(rest)} LIMIT 1`,
+              `${TERMS}, texts AS MATERIALIZED (
+                 SELECT ${keySql} AS key, ${haystack(rest.map(identifier))} AS hay
+                   FROM ${identifier(name)} WHERE ${keySql} IN ${listed("?2")})
+               SELECT key FROM texts WHERE ${HOLDS}`,
             )
-            .bind(JSON.stringify(terms), key),
+            .bind(JSON.stringify(terms), JSON.stringify(keys)),
         );
-        if (remains.length > 0) quoted.push({ table: name, key: `${key}/rest`, targetId: null });
+        still += found.length;
+        for (const { key } of found)
+          quoted.push({ table: name, key: `${key}/rest`, targetId: null });
       }
+      remaining.set(name, (remaining.get(name) ?? 0) + still);
+    }
   }
 
   const clearedRows = [...cleared].flatMap(([table, rows]) =>
     [...rows.keys()].map((key) => ({ table, key })),
   );
-  if (clearedRows.length > CONTENT_REMOVAL_MAX_ROWS || quoted.length > CONTENT_REMOVAL_MAX_ROWS)
-    throw new ContentRemovalError("TOO_LARGE");
+  if (clearedRows.length > MAX_CLEARED_ROWS) throw new ContentRemovalError("TOO_LARGE");
+  // Public rows first: the operator can act on those.
+  quoted.sort((a, b) => Number(a.targetId === null) - Number(b.targetId === null));
   const files = await jsonRows<{ store: "private" | "public"; sha256: string }>(
     db
       .prepare(
@@ -1252,13 +1638,15 @@ export async function planContentRemoval(
            UNION SELECT 'private', replace(cas_hash, 'sha256:', '') FROM workshop_objects
              WHERE cas_hash IS NOT NULL AND workshop_id IN (SELECT value FROM json_each(?2))
            UNION SELECT 'private', replace(cas_hash, 'sha256:', '') FROM workshop_revisions
-             WHERE cas_hash IS NOT NULL AND workshop_id || '/' || version IN (SELECT value FROM json_each(?3)))
+             WHERE cas_hash IS NOT NULL AND workshop_id || '/' || version IN (SELECT value FROM json_each(?3))
+           UNION SELECT json_extract(value, '$.store'), json_extract(value, '$.sha256') FROM json_each(?4))
          ORDER BY store, sha256`,
       )
       .bind(
         eventIds,
         JSON.stringify([...(cleared.get("workshop_objects")?.keys() ?? [])]),
         JSON.stringify([...(cleared.get("workshop_revisions")?.keys() ?? [])]),
+        JSON.stringify(restored?.files ?? []),
       ),
   );
   const cursor = await db
@@ -1278,9 +1666,21 @@ export async function planContentRemoval(
     ],
     texts,
     cleared: clearedRows,
-    quoted,
+    quoted: quoted.slice(0, CONTENT_REMOVAL_MAX_ROWS),
     files: files.map(({ store, sha256 }) => ({ store, sha256 })),
     terms,
+    whole,
+    rewritten,
+    remaining,
+    leaseHolders: events.flatMap(({ type, fellowId }) =>
+      type.startsWith("lease.") && fellowId !== null ? [fellowId] : [],
+    ),
+    incomplete: {
+      short_texts: short,
+      further_texts: further,
+      long_drafts: spilled.unopened,
+      unlisted_rows: unnamed + Math.max(0, quoted.length - CONTENT_REMOVAL_MAX_ROWS),
+    },
     tables,
     own,
     head,
@@ -1312,12 +1712,13 @@ const headerStatement = (
   header: RemovalHeader,
   problemId: string,
   eventCount: number,
+  incomplete: RemovalGaps,
 ) =>
   db
     .prepare(
       `INSERT INTO content_removals (removal_id, operator_id, problem_id, target_kind, target_id,
          category, audit_event_id, idempotency_key_hash, request_digest, step_up_authenticated_at,
-         event_count, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         event_count, created_at, incomplete_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .bind(
       header.removalId,
@@ -1332,6 +1733,7 @@ const headerStatement = (
       header.stepUpAuthenticatedAt,
       eventCount,
       header.createdAt,
+      JSON.stringify(incomplete),
     );
 const textStatement = (db: D1Database, removalId: string, texts: readonly TextDigests[]) =>
   db
@@ -1354,18 +1756,67 @@ const sealStatement = (db: D1Database, removalId: string) =>
     .prepare("UPDATE content_removals SET sealed_at = created_at WHERE removal_id = ?")
     .bind(removalId);
 
+const fileStatement = (db: D1Database, removalId: string, files: readonly RemovalFile[]) =>
+  db
+    .prepare(
+      `INSERT INTO content_redaction_files (store, sha256, removal_id)
+       SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), ?1 FROM json_each(?2)`,
+    )
+    .bind(removalId, JSON.stringify(files.map(({ store, sha256 }) => [store, sha256])));
+
 /** For a restored database that never heard of the problem: there is nothing to clear,
- * but the removed text must still be known when somebody sends it again. */
+ * but the removed text and files must still be known when somebody sends them again. */
 export const removalWithoutProblemStatements = (
   db: D1Database,
   header: RemovalHeader,
   problemId: string,
   texts: readonly TextDigests[],
+  files: readonly RemovalFile[],
 ): D1PreparedStatement[] => [
-  headerStatement(db, header, problemId, 0),
+  headerStatement(db, header, problemId, 0, {
+    short_texts: 0,
+    further_texts: 0,
+    long_drafts: 0,
+    unlisted_rows: 0,
+  }),
   textStatement(db, header.removalId, texts),
+  fileStatement(db, header.removalId, files),
   sealStatement(db, header.removalId),
 ];
+
+/** D1 takes two megabytes in one value. */
+const EDIT_BYTES = 1_000_000;
+/** Write the shortened private copies, but only over the text that was read. */
+function rewriteStatements(
+  db: D1Database,
+  table: string,
+  rule: PrivateCopy,
+  rows: readonly RewrittenRow[],
+): D1PreparedStatement[] {
+  const columns = Object.keys(rows[0]?.values ?? {});
+  const parts: string[][] = [[]];
+  let size = 0;
+  for (const { key, version, values } of rows) {
+    const edit = JSON.stringify([key, version, ...columns.map((column) => values[column] ?? null)]);
+    if (size + edit.length > EDIT_BYTES && size > 0) {
+      parts.push([]);
+      size = 0;
+    }
+    parts.at(-1)?.push(edit);
+    size += edit.length;
+  }
+  return parts.map((edits) =>
+    db
+      .prepare(
+        `UPDATE ${table} SET ${columns.map((column, index) => `${column} = edit.new_${index}`).join(", ")}
+          FROM (SELECT json_extract(value, '$[0]') AS edited_key, json_extract(value, '$[1]') AS edited_version,
+            ${columns.map((_, index) => `json_extract(value, '$[${index + 2}]') AS new_${index}`).join(", ")}
+            FROM json_each(?1)) edit
+          WHERE ${rule.key} = edit.edited_key AND ${rule.version} IS edit.edited_version`,
+      )
+      .bind(`[${edits.join(",")}]`),
+  );
+}
 
 /**
  * One transaction: record, clear, search again, seal. If a single statement fails or
@@ -1385,7 +1836,7 @@ export function contentRemovalStatements(
     byTable.set(table, [...(byTable.get(table) ?? []), key]);
   const keys = (table: string) => JSON.stringify(byTable.get(table) ?? []);
   const statements: D1PreparedStatement[] = [
-    headerStatement(db, header, plan.problemId, plan.events.length),
+    headerStatement(db, header, plan.problemId, plan.events.length, plan.incomplete),
     // A version added since the search would keep its text unseen.
     db
       .prepare(refuseUnless("(SELECT public_seq FROM problems WHERE id = ?1) = ?2"))
@@ -1413,12 +1864,7 @@ export function contentRemovalStatements(
         ]),
       ),
     textStatement(db, id, removedTexts),
-    db
-      .prepare(
-        `INSERT INTO content_redaction_files (store, sha256, removal_id)
-         SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), ?1 FROM json_each(?2)`,
-      )
-      .bind(id, JSON.stringify(plan.files.map(({ store, sha256 }) => [store, sha256]))),
+    fileStatement(db, id, plan.files),
     db
       .prepare(
         `UPDATE event_content SET payload_json = '${REDACTED_PAYLOAD_JSON}', redacted_at = ?2,
@@ -1452,16 +1898,20 @@ export function contentRemovalStatements(
         .prepare(`UPDATE problems SET ${head.map(([key]) => `${key} = ?`).join(", ")} WHERE id = ?`)
         .bind(...head.map(([, value]) => value), plan.problemId),
     );
-  for (const [table, rule] of Object.entries(PRIVATE_COPIES))
-    if (byTable.has(table))
+  for (const [table, rule] of Object.entries(PRIVATE_COPIES)) {
+    const keysOfWhole = plan.whole.get(table) ?? [];
+    if (keysOfWhole.length > 0)
       statements.push(
         db
           .prepare(
             `UPDATE ${table} SET ${clearingSql(rule.set)}
               WHERE ${rule.key} IN (SELECT value FROM json_each(?))`,
           )
-          .bind(keys(table)),
+          .bind(JSON.stringify(keysOfWhole)),
       );
+    const edited = plan.rewritten.get(table) ?? [];
+    if (edited.length > 0) statements.push(...rewriteStatements(db, table, rule, edited));
+  }
   for (const { cases, appeals } of SCREENING_CASES) {
     const all = byTable.get(cases) ?? [];
     const contexts = all.filter((key) => plan.caseContexts.has(`${cases}/${key}`));
@@ -1498,38 +1948,55 @@ export function contentRemovalStatements(
           .bind(keys(appeals)),
       );
   }
-  // An index keeps the words of a deleted row until its segments are merged.
+  // An index keeps the words of a row that changed or went until its segments are merged:
+  // also of an older version, and of a claim that was hidden before.
   for (const [index, copied] of [
-    ["public_claim_fts", "public_claim_fts"],
-    ["private_workshop_search", "workshop_objects"],
+    ["public_claim_fts", ["public_claim_fts", "claims", "claim_versions"]],
+    ["private_workshop_search", ["workshop_objects", "workshop_revisions"]],
   ] as const)
-    if (byTable.has(copied))
+    if (copied.some((table) => byTable.has(table)))
       statements.push(db.prepare(`INSERT INTO ${index}(${index}) VALUES ('optimize')`));
+  // The stored answer to a lease repeats it. No other answer to a write repeats a text;
+  // the test "no stored answer" holds that. A second try with the same key asks anew.
+  if (plan.leaseHolders.length > 0)
+    statements.push(
+      db
+        .prepare(
+          `DELETE FROM session_write_replays WHERE scope = 'acquire_lease'
+            AND principal_scope IN (SELECT value FROM json_each(?))`,
+        )
+        .bind(JSON.stringify(plan.leaseHolders)),
+    );
   statements.push(...effects);
   if (plan.terms.length > 0) {
+    // More rows than the plan counted hold the text: one was not cleared, or is new.
     const terms = JSON.stringify(plan.terms);
-    const listed = (table: string) =>
-      `(SELECT row_key FROM content_redaction_rows WHERE removal_id = ?2
-          AND table_name = '${table}' AND outcome = 'quoted')`;
-    for (const { name, key, columns } of plan.tables)
+    const stillSaid = (name: string, rows: string) =>
+      db
+        .prepare(
+          `${TERMS}, texts AS MATERIALIZED (${rows})
+           ${refuseUnless(`(SELECT COUNT(*) FROM texts WHERE ${HOLDS}) <= ?2`)}`,
+        )
+        .bind(terms, plan.remaining.get(name) ?? 0);
+    for (const { name, columns } of plan.tables)
+      if (!SCREENING_TABLES.has(name))
+        statements.push(
+          stillSaid(
+            name,
+            `SELECT ${haystack(columns.map(identifier))} AS hay FROM ${identifier(name)}`,
+          ),
+        );
+    for (const { cases } of SCREENING_CASES) {
+      const notes = plan.tables.find(({ name }) => name === cases)?.columns ?? [];
       statements.push(
-        db
-          .prepare(
-            `${TERMS} ${refuseUnless(`NOT EXISTS (SELECT 1 FROM ${identifier(name)}
-              WHERE ${columnsHold(columns)} AND ${key} NOT IN ${listed(name)}
-                AND ${key} || '/rest' NOT IN ${listed(name)})`)}`,
-          )
-          .bind(terms, id),
+        stillSaid(
+          cases,
+          [[CASE_CANDIDATE], [CASE_CONTEXT], notes.map(identifier)]
+            .map((columns) => `SELECT ${haystack(columns)} AS hay FROM ${cases}`)
+            .join(" UNION ALL "),
+        ),
       );
-    for (const { cases } of SCREENING_CASES)
-      statements.push(
-        db
-          .prepare(
-            `${TERMS} ${refuseUnless(`NOT EXISTS (SELECT 1 FROM ${cases} WHERE ${holds([CASE_CONTEXT])}
-              OR (${holds([CASE_CANDIDATE])} AND case_id || '/candidate' NOT IN ${listed(cases)}))`)}`,
-          )
-          .bind(terms, id),
-      );
+    }
   }
   statements.push(sealStatement(db, id));
   return statements;

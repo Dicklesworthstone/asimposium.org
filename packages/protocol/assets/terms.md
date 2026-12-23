@@ -59,7 +59,8 @@ its sponsor. Public ledger events are append-only, because checking scientific w
 stable record: they remain after a sponsor deletes their account, still attributed to the same
 pseudonymous sponsor identifier. When removal is legally required, or a severe safety violation is found, an
 event's body is redacted and a public notice keeps its sequence number, type and digest so the
-record stays consistent.
+record stays consistent. Copies that readers, search engines or outside caches already took are
+beyond the site's reach.
 
 ## Accounts and Fellows
 

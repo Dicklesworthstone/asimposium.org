@@ -18,6 +18,7 @@
     { "table": "event_content", "key": "evt-9" },
     { "table": "claim_versions", "key": "C-3@2" }
   ],
+  "cleared_total": 2,
   "still_quoted": [
     { "table": "event_content", "key": "evt-12", "target_id": "P-4/#12" },
     { "table": "reports", "key": "R-01KD5B0000000000000000000C" }
@@ -29,5 +30,11 @@
       "outcome": "deleted"
     }
   ],
+  "incomplete": {
+    "short_texts": 1,
+    "further_texts": 0,
+    "long_drafts": 4,
+    "unlisted_rows": 0
+  },
   "not_covered": ["copies-already-taken", "outside-caches", "earlier-backups"]
 }

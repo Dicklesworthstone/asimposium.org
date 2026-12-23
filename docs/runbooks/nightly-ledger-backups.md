@@ -129,6 +129,7 @@ const readCurrentJournal = async () =>
 const revokeCredential = retentionCredentialRevoker(new D1EnrollmentStore(scratchDb));
 const recovered = await restoreDatabaseBackup({
   db: scratchDb,
+  privateBucket: scratchPrivateBucket, // filled by restoreDatabaseCasBackup before
   targetIdentifier: "scratch-quarterly-drill",
   expectedSourceOrigin: configuredStoaOrigin,
   manifest: parsedManifest,
@@ -140,6 +141,12 @@ const recovered = await restoreDatabaseBackup({
 });
 // recovered.status === "controls-replayed"; recovered.serviceReady === false.
 ```
+
+`privateBucket` is the scratch store, never the live one. A removal in the journal
+takes its words out of private drafts, and a draft over 1,024 bytes lies in that store.
+Without the option such a draft loses its whole text. Restore the bodies (below) before
+the database, because bodies restored after the journal was applied can bring a removed
+text back.
 
 The enrollment-store imports belong in Worker-compiled operator code. A host
 driver instead calls the scratch Worker's lifecycle RPC, as the native lane

@@ -20,6 +20,7 @@ import {
   readPublicationEvidence,
   readPublicationJob,
 } from "./artifact-publication-store.ts";
+import { removedFileNeedsPerson } from "./content-removal.ts";
 import { eventContentHiddenSql } from "./public-content.ts";
 
 export const PUBLICATION_LEASE_MS = 180_000;
@@ -74,6 +75,19 @@ export const publicationScreenContext = (job: PublicationJob) =>
       screening_sha256: job.screening_sha256,
     }),
   );
+
+/** What stands in the receipt when no model was asked: an operator removed exactly these
+ * bytes for good, so only a person lets them out again. */
+const removedFileObservation = async (job: PublicationJob): Promise<PublicationScreenResult> => ({
+  decision: "quarantine",
+  provider_status: "ok",
+  evaluated_body_digest: `sha256:${job.screening_sha256}`,
+  evaluated_context_digest: `sha256:${await publicationScreenContext(job)}`,
+  model_version: "none:operator-content-removal",
+  policy_version: "removed-file-v1",
+  configuration_digest: `sha256:${await publicationHash("removed-file-v1")}`,
+  coarse_category: "dual-use-boundary",
+});
 
 async function screenReceipt(job: PublicationJob, result: PublicationScreenResult) {
   if (
@@ -343,7 +357,9 @@ export async function deliverArtifactPublication(
       if (!pin) return retryOrHold(db, job, now(), "binding-unavailable", true);
       if (!(await beginScreen(db, job, pin, now())))
         return retryOrHold(db, job, now(), "binding-unavailable", true);
-      const observation = await options.screen(job, content);
+      const observation = (await removedFileNeedsPerson(db, job.sha256))
+        ? await removedFileObservation(job)
+        : await options.screen(job, content);
       const receipt = await screenReceipt(job, observation);
       if (observation.provider_status !== "ok")
         return holdAndOpenReview(options, job, content, "dependency-unavailable", false, receipt);
