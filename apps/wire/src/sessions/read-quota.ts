@@ -105,8 +105,17 @@ export async function admitFellowRead(
   db: D1Database | undefined,
   fellowId: string,
 ): Promise<RateLimitBudget | Response> {
+  if (db === undefined)
+    return validatedProblem({
+      status: 503,
+      code: "INTERNAL_ERROR",
+      title: "Authenticated reads are not set up on this Worker",
+      detail: "No database binding is available, so the Fellow read budget could not be reserved.",
+      fixHint: "Report the route and time. This deployment cannot answer authenticated reads.",
+      headers: { "cache-control": "private, no-store" },
+      waitsForPerson: true,
+    });
   try {
-    if (db === undefined) throw new Error("FELLOW_READ_STORE_UNAVAILABLE");
     const admission = await reserveFellowRead(db, fellowId);
     if (admission.admitted) return admission.budget;
     const retryAfter = admission.budget.retry_after_seconds ?? 60;

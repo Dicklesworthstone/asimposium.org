@@ -155,7 +155,7 @@ describe("Fellow rolling read admission", () => {
       "F-ONE",
     );
     for (const [response, status, wait] of [
-      [absent, 500, null],
+      [absent, 503, null],
       [failed, 500, null],
       [lost, 503, "5"],
     ] as const) {

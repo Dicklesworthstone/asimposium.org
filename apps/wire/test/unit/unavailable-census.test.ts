@@ -45,6 +45,7 @@ const WAITS_FOR_PERSON: Readonly<Record<string, string>> = {
     "the text is over the size limit, screening is not set up, or the context is not public any more",
   "screening/route.ts | Screening is not configured on this Worker": "setting",
   "screening/route.ts | Production OAuth metadata unavailable": "setting",
+  "sessions/read-quota.ts | Authenticated reads are not set up on this Worker": "binding",
   "sessions/router-core.ts | Sponsor reads are not configured on this Worker": "setting",
   "sessions/sponsor-workshop-room-ticket.ts | roomNotConfigured": "setting or migration",
 };

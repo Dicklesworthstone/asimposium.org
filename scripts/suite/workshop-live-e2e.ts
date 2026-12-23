@@ -81,7 +81,9 @@ mock.module("@/auth", () => ({
 
 mock.module("@/lib/stoa", () => ({
   configuredStoaOrigin: () => "https://a.asimposium.org",
+  stoaIssueDirective: async () => ({ ok: false, reason: "unconfigured" }),
   stoaSponsorWorkshopMutation: async () => ({ ok: false, reason: "unconfigured" }),
+  stoaSponsorWorkshopRevision: async () => ({ ok: false, reason: "unconfigured" }),
   stoaSponsorWorkshop: async (
     _sponsorId: string,
     problemId: string,

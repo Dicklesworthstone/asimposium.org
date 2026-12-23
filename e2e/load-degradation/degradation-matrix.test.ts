@@ -545,7 +545,8 @@ describe("W10.7 Load tests, performance budgets, degradation-table fault injecti
         HERALD_ROOMS: {
           idFromName() {
             roomBindingCalls++;
-            throw new Error("HERALD_DO_UNAVAILABLE");
+            // What the platform throws while a room is away: it marks an error that can pass.
+            throw Object.assign(new Error("Network connection lost."), { retryable: true });
           },
         },
       } as unknown as HeraldRuntimeEnv;
