@@ -369,7 +369,12 @@ export async function problemLifecycleJourney({
     await env.DB.prepare("SELECT COUNT(*) AS n FROM problems").first(),
     beforeRejectedProposals,
   );
-  await call("/v1/problem-briefs", undefined, boundProposer, 401);
+  // The token is good, and the answer says what the Fellow may not do.
+  for (const path of ["/v1/problem-briefs", fellowProblemBriefReadUrl("brief-absent")]) {
+    const refused = await call(path, undefined, boundProposer, 403);
+    assert.equal(refused.code, "WRITE_REFUSED");
+    assert.match(refused.detail, new RegExp(`bound to problem '${problemId}'`));
+  }
   assert.equal(
     (await call("/v1/hello", undefined, boundProposer)).next_actions.some((action) =>
       action.url.endsWith("/v1/problem-briefs"),

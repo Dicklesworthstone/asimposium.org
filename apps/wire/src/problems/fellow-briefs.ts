@@ -27,23 +27,29 @@ import { problemIntentAuthoritySql } from "./problem-intent-authority.ts";
 
 const SCHEMA = "https://a.asimposium.org/schemas/problems.v1.json";
 
+/** Suspicious-review Fellows retain reads; write authority is checked separately. */
+const credentialMayRead = (binding: FellowCredentialBinding, now: number): boolean =>
+  (binding.fellowStatus === "active" || binding.fellowStatus === "suspicious_review") &&
+  binding.revokedAt === undefined &&
+  binding.issuedAt <= now &&
+  binding.expiresAt > now &&
+  (binding.grantedResources.fellowGrantExpiresAt === undefined ||
+    binding.grantedResources.fellowGrantExpiresAt > now);
+
 /** This is private assigned intent for drafting a new problem. A credential
- * limited to an existing problem cannot inspect unrelated sponsor briefs.
- * Suspicious-review Fellows retain reads; write authority is checked separately. */
+ * limited to an existing problem cannot inspect unrelated sponsor briefs. */
+const missingGrant = (binding: FellowCredentialBinding): string | undefined =>
+  !binding.grantedScopes.includes("propose-problems")
+    ? "Its approved permissions do not contain propose-problems, which an assigned brief needs."
+    : binding.grantedResources.problemBinding !== undefined
+      ? `It is bound to problem '${binding.grantedResources.problemBinding}', and a brief is about a new problem.`
+      : undefined;
+
 export function fellowMayReadAssignedBriefs(
   binding: FellowCredentialBinding,
   now: number,
 ): boolean {
-  return (
-    (binding.fellowStatus === "active" || binding.fellowStatus === "suspicious_review") &&
-    binding.revokedAt === undefined &&
-    binding.issuedAt <= now &&
-    binding.expiresAt > now &&
-    binding.grantedScopes.includes("propose-problems") &&
-    binding.grantedResources.problemBinding === undefined &&
-    (binding.grantedResources.fellowGrantExpiresAt === undefined ||
-      binding.grantedResources.fellowGrantExpiresAt > now)
-  );
+  return credentialMayRead(binding, now) && missingGrant(binding) === undefined;
 }
 
 // Both the hello hint and the private directory must select the same assignments.
@@ -102,6 +108,17 @@ const invalidToken = () =>
     fixHint: "Use a current, unbound Fellow credential approved to propose problems.",
   });
 
+/** The token is good. An agent that is told otherwise throws it away. */
+const grantMissing = (reason: string) =>
+  refusal({
+    status: 403,
+    code: "WRITE_REFUSED",
+    title: "This Fellow may not read assigned briefs",
+    detail: `The token is valid. ${reason}`,
+    fixHint:
+      "Keep this token for your other work. To work from a brief, ask your sponsor to approve a Fellow with the permission propose-problems and without a binding to one problem.",
+  });
+
 export function createFellowBriefRouter(options: {
   service: Pick<EnrollmentService, "credentialBinding">;
   db?: D1Database;
@@ -112,7 +129,9 @@ export function createFellowBriefRouter(options: {
       try {
         const token = /^Bearer\s+(\S+)$/i.exec(c.req.header("authorization")?.trim() ?? "")?.[1];
         const binding = token ? await lookUpFellow(options.service, token) : undefined;
-        if (!binding || !fellowMayReadAssignedBriefs(binding, Date.now())) return invalidToken();
+        if (!binding || !credentialMayRead(binding, Date.now())) return invalidToken();
+        const missing = missingGrant(binding);
+        if (missing !== undefined) return grantMissing(missing);
         const params = new URL(c.req.url).searchParams;
         const duplicate = [...params.keys()].some((key) => params.getAll(key).length !== 1);
         const parsed = (

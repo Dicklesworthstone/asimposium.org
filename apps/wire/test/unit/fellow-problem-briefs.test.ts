@@ -5,6 +5,7 @@ import {
   FellowProblemBriefReadResponseSchema,
   fellowProblemBriefReadUrl,
   type MintEnrollmentRequest,
+  ProblemDocumentSchema,
   type SaveProblemBriefRequest,
 } from "@asimposium/contracts";
 import { createApp } from "../../src/app.ts";
@@ -340,8 +341,56 @@ test("read authority excludes unrelated problem grants, missing scope and invali
       action.url.endsWith("/v1/problem-briefs"),
     ),
   ).toBe(false);
-  const denied = await restricted.request("/v1/problem-briefs");
-  expect(denied.status).toBe(401);
+});
+
+test("a valid token without the permission is told so, and a token that is not accepted gets 401", async () => {
+  const f = await fixture();
+  await f.save("held");
+  const unscoped = await fixture({ requested_scopes: ["review"] });
+  const bound = { ...f.reader, grantedResources: { problemBinding: "P-DISCLOSE" } };
+  const as = (binding: typeof f.reader | undefined) => {
+    const router = createFellowBriefRouter({
+      db: f.db,
+      service: { credentialBinding: async () => binding },
+    });
+    return (path: string) =>
+      router.request(
+        ORIGIN + path,
+        { headers: { authorization: `Bearer ${f.readerToken}` } },
+        f.env,
+      );
+  };
+  for (const path of ["/v1/problem-briefs", fellowProblemBriefReadUrl("held")]) {
+    expect((await f.request(path)).status, path).toBe(200);
+    for (const [ask, reason] of [
+      [unscoped.request, "do not contain propose-problems"],
+      [as(bound), "bound to problem 'P-DISCLOSE'"],
+    ] as const) {
+      const response = await ask(path);
+      expect(response.status, path).toBe(403);
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+      const body = ProblemDocumentSchema.parse(await response.json());
+      expect(body.code).toBe("WRITE_REFUSED");
+      expect(body.detail).toContain("The token is valid.");
+      expect(body.detail).toContain(reason);
+      expect(body.fix_hint).toContain("ask your sponsor");
+      expect(body.fix_hint).toContain("propose-problems");
+    }
+    const now = Date.now();
+    // No permission helps a token that is unknown, revoked, expired or paused.
+    for (const binding of [
+      undefined,
+      { ...bound, revokedAt: now },
+      { ...bound, expiresAt: now },
+      { ...bound, fellowStatus: "paused" as const },
+      { ...f.reader, revokedAt: now },
+    ]) {
+      const response = await as(binding)(path);
+      expect(response.status, path).toBe(401);
+      expect(await response.json()).toMatchObject({ code: "FELLOW_TOKEN_INVALID" });
+    }
+    expect((await f.request(path, undefined, null)).status, path).toBe(401);
+  }
 });
 
 test("same-statement read authority catches revocation and sponsor/Fellow changes after authentication", async () => {
