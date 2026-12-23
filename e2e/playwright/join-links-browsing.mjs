@@ -125,11 +125,56 @@ async function linkOutageJourney(lane) {
     target.failRequestsTo(undefined);
     await button("Check again").click();
     await gone(elsewhere.id);
+    // The list has said it. A later read that fails knows less, so both the link on
+    // the screen and a cancel that the list settled keep their last word.
+    const mintElsewhere = async () => {
+      const { status: minted, body } = await target.sponsor(
+        OUTAGE_SPONSOR,
+        "POST",
+        "/v1/enrollments",
+        "enrollment.mint",
+        { requested_scopes: ["review"] },
+      );
+      assert.equal(minted, 201);
+      return body.enrollment_id;
+    };
+    const unanswered = await mintElsewhere();
+    const last = await mintElsewhere();
+    await page.clock.fastForward(30_000);
+    await lists(unanswered, last);
+    target.failRequestsTo(`/v1/enrollments/${unanswered}/cancel`);
+    await button(`Cancel link ${unanswered}`).click();
+    await says(status, "This link may still work.");
+    target.failRequestsTo(undefined);
+    const closedElsewhere = await target.sponsor(
+      OUTAGE_SPONSOR,
+      "POST",
+      CANCEL.replace(":enrollmentId", unanswered),
+      "enrollment.cancel",
+      { enrollment_id: unanswered },
+      CANCEL,
+    );
+    assert.equal(closedElsewhere.status, 200);
+    await page.clock.fastForward(30_000);
+    await says(status, `${unanswered}: This link no longer works.`);
+    target.failRequestsTo(LIST);
+    await page.clock.fastForward(30_000);
+    await says(status, "Your unused links could not be read.");
+    const lastWords = await page.locator("main").textContent();
+    record(
+      "join links: what a list has settled stays settled when the next read fails",
+      lastWords.includes(`Your join link ${elsewhere.id} no longer works.`) &&
+        lastWords.includes(`${unanswered}: This link no longer works.`) &&
+        !lastWords.includes("could not be checked") &&
+        !lastWords.includes("may still work") &&
+        (await block.count()) === 0,
+    );
+    target.failRequestsTo(undefined);
     await button("Done").click();
 
     await button("Mint a join URL").click();
     const own = await shown();
-    await lists(own.id);
+    await lists(last, own.id);
     target.failRequestsTo(LIST);
     await button(`Cancel link ${own.id}`).click();
     await gone(own.id);

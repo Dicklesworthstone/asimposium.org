@@ -28,6 +28,18 @@ export function replacementRequest(link: SponsorUnusedLink): MintEnrollmentReque
   };
 }
 
+/** The list was read after this link was last checked, and does not have it. */
+export function listedAsGone(
+  shown: { readonly enrollmentId: string; readonly checkedAt: number },
+  view: UnusedLinksView,
+): boolean {
+  return (
+    view.state === "live" &&
+    view.readAt > shown.checkedAt &&
+    !view.links.some((link) => link.enrollment_id === shown.enrollmentId)
+  );
+}
+
 /** What is known about the link on this page. A dead link never comes back. Only
  * the list can say that a link works, and only as long as no later read failed.
  * `now` is the server's clock, or null before this page has measured it. */
@@ -37,7 +49,7 @@ export function shownLinkState(
     readonly checked: boolean;
     readonly checkedAt: number;
     readonly expiresAt: number;
-    /** This page was told that nobody can use the link any more. */
+    /** This page was told, by a cancel or by a list, that nobody can use the link any more. */
     readonly closed: boolean;
   },
   view: UnusedLinksView,
@@ -46,7 +58,7 @@ export function shownLinkState(
   if (shown.closed || (now !== null && shown.expiresAt <= now)) return "gone";
   if (view.readAt <= shown.checkedAt) return shown.checked ? "ready" : "unchecked";
   if (view.state !== "live") return "unchecked";
-  return view.links.some((link) => link.enrollment_id === shown.enrollmentId) ? "ready" : "gone";
+  return listedAsGone(shown, view) ? "gone" : "ready";
 }
 
 /** What stands above the block with the link. An unchecked link is never called ready. */
@@ -179,6 +191,8 @@ export function UnusedLinks({
   const [pending, startTransition] = useTransition();
   const [lastNotice, setNotice] = useState<CancelNotice | null>(null);
   const notice = settledNotice(lastNotice, view);
+  // Keep what the list settled: a later read that fails knows less.
+  if (notice !== lastNotice) setNotice(notice);
 
   if (view.state === "absent") return null;
 

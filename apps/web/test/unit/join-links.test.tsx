@@ -269,6 +269,16 @@ test("a shown link is ready only while the last read of the list says so", () =>
   }
 });
 
+test("only a later list without the link says that it is gone for good", () => {
+  const shown = { enrollmentId: LINK, checkedAt: 1_000 };
+  expect(links.listedAsGone(shown, listOf(1_001, [OLD]))).toBe(true);
+  expect(links.listedAsGone(shown, listOf(1_001, [OLD, LINK]))).toBe(false);
+  // Read before the link was checked, or not read at all: that says nothing.
+  expect(links.listedAsGone(shown, listOf(1_000, [OLD]))).toBe(false);
+  expect(links.listedAsGone(shown, { readAt: 1_001, state: "unavailable" })).toBe(false);
+  expect(links.listedAsGone(shown, { readAt: 1_001, state: "absent" })).toBe(false);
+});
+
 test("a list without the link settles a cancel that nobody confirmed", () => {
   const open = { enrollmentId: OLD, ...links.cancelNotice(OLD, undefined) };
   expect(links.settledNotice(open, listOf(1, [LINK, OLD]))).toBe(open);

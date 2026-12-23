@@ -54,6 +54,7 @@ import {
 import {
   ReplacementPanel,
   ShownLinkIntro,
+  listedAsGone,
   shownLinkState,
   UnusedLinks,
   type UnusedLinksView,
@@ -280,6 +281,16 @@ export function MintCard({
     const timer = setInterval(update, 30_000);
     return () => clearInterval(timer);
   }, [joinUrl, expiresAt, clockOffset]);
+  // Remember what the list said about the link on the screen: a later read that
+  // fails must not bring a dead link back. The clock's word is not kept, because
+  // this browser's clock can be corrected.
+  const shownIsListedAsGone =
+    recoveredResult !== null && !recoveredResult.closed && listedAsGone(recoveredResult, unusedLinks);
+  useEffect(() => {
+    if (recoveryOwner === undefined || !shownIsListedAsGone) return;
+    const shown = transientMintResults.get(recoveryOwner);
+    if (shown !== undefined) transientMintResults.set(recoveryOwner, { ...shown, closed: true });
+  }, [recoveryOwner, shownIsListedAsGone]);
   const [requestedScopes, setRequestedScopes] = useState<readonly RequestedScope[]>(
     recoveredDraft?.requested_scopes ?? (sourceBrief === undefined
       ? ["promote", "review"] : ["promote", "review", "propose-problems"]),
