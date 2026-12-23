@@ -152,6 +152,47 @@ describe("Diptych Surface-Parity Matrix (PUBLIC_RESOURCE_REGISTRY x Agora x 308 
     }
   });
 
+  // The registry names resources; this list comes from the Worker's own routes. A page the
+  // Worker serves to everyone must be reachable under the same path on the main domain.
+  test("every public path Stoa discloses answers on the apex under the same path", async () => {
+    const openapi = JSON.parse(readFileSync(STOA_OPENAPI_GOLDEN, "utf8")) as {
+      readonly paths: Record<string, Record<string, unknown>>;
+    };
+    const redirects = await nextConfig.redirects!();
+    const redirected = new Set(redirects.map((rule) => normalizeRouteShape(rule.source)));
+    const pages = collectAppRoutes(APP_DIR);
+    // The live cursor and the two capsules that belong to a secret stay on the Worker's host.
+    const workerOnly = ["/cursor", "/join/:enrollmentId", "/rebind/:rebindId"];
+    const answers = (path: string) =>
+      redirected.has(normalizeRouteShape(path)) ||
+      existsSync(join(PACKAGE_DIR, "public", path)) ||
+      appRouteExists(path, pages);
+    const publicPaths = Object.entries(openapi.paths)
+      .filter(([, operations]) => "get" in operations)
+      .map(([path]) => path.replace(/\{([A-Za-z0-9_]+)\}/g, ":$1"))
+      .filter((path) => !/^\/(?:v1|internal|schemas)\//.test(path));
+    expect(publicPaths.length).toBeGreaterThan(100);
+    // One parameter can carry its own suffix: `/p/:id/claims/:target` serves `C-1@1.json`.
+    // A bare collection, `/p/:id/statements`, is the Worker's double of its `.json` face.
+    const silent = publicPaths.filter((path) => {
+      const hasSuffix = /\.[a-z]+$/.test(path);
+      if (/\/:[A-Za-z0-9_]+$/.test(path)) return !answers(`${path}.md`) || !answers(`${path}.json`);
+      return !answers(path) && (hasSuffix || !answers(`${path}.json`));
+    });
+    expect(silent.sort()).toEqual(workerOnly);
+  });
+
+  test("a redirect to Stoa never changes the path", async () => {
+    const redirects = await nextConfig.redirects!();
+    const origin = redirects
+      .find((rule) => rule.source === "/problems.md")
+      ?.destination.slice(0, -"/problems.md".length);
+    expect(origin).toMatch(/^https:\/\//);
+    const toStoa = redirects.filter((rule) => rule.destination.startsWith(`${origin}/`));
+    expect(toStoa.length).toBeGreaterThan(140);
+    expect(toStoa.filter((rule) => rule.destination !== `${origin}${rule.source}`)).toEqual([]);
+  });
+
   test("every registered human_route_key maps to a real Agora App Router page.tsx", () => {
     expect(existsSync(APP_DIR)).toBe(true);
     const appRoutes = collectAppRoutes(APP_DIR);

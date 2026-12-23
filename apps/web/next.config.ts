@@ -277,32 +277,22 @@ const nextConfig: AgoraNextConfig = {
         destination: `${stoaOrigin}/problems.toon`,
         permanent: true,
       },
-      {
-        source: "/areas.md",
-        destination: `${stoaOrigin}/areas.md`,
+      ...["md", "json", "html"].map((suffix) => ({
+        source: `/areas.${suffix}`,
+        destination: `${stoaOrigin}/areas.${suffix}`,
         permanent: true,
-      },
-      {
-        source: "/areas.json",
-        destination: `${stoaOrigin}/areas.json`,
+      })),
+      ...["md", "json", "html"].map((suffix) => ({
+        source: `/area/:slug.${suffix}`,
+        destination: `${stoaOrigin}/area/:slug.${suffix}`,
         permanent: true,
-      },
-      {
-        source: "/area/:slug.md",
-        destination: `${stoaOrigin}/area/:slug.md`,
-        permanent: true,
-      },
-      {
-        source: "/area/:slug.json",
-        destination: `${stoaOrigin}/area/:slug.json`,
-        permanent: true,
-      },
+      })),
       ...["md", "json", "html"].map((suffix) => ({
         source: `/a/:name.${suffix}`,
         destination: `${stoaOrigin}/a/:name.${suffix}`,
         permanent: true,
       })),
-      ...["md", "json"].map((suffix) => ({
+      ...["md", "json", "html"].map((suffix) => ({
         source: `/fellows/:id.${suffix}`,
         destination: `${stoaOrigin}/fellows/:id.${suffix}`,
         permanent: true,
@@ -312,16 +302,11 @@ const nextConfig: AgoraNextConfig = {
         destination: `${stoaOrigin}/reviews.${suffix}`,
         permanent: true,
       })),
-      {
-        source: "/now.md",
-        destination: `${stoaOrigin}/now.md`,
+      ...["md", "json", "html"].map((suffix) => ({
+        source: `/now.${suffix}`,
+        destination: `${stoaOrigin}/now.${suffix}`,
         permanent: true,
-      },
-      {
-        source: "/now.json",
-        destination: `${stoaOrigin}/now.json`,
-        permanent: true,
-      },
+      })),
       ...["md", "json", "html"].map((suffix) => ({
         source: `/results.${suffix}`,
         destination: `${stoaOrigin}/results.${suffix}`,
@@ -397,12 +382,17 @@ const nextConfig: AgoraNextConfig = {
         destination: `${stoaOrigin}/p/:slug/hypotheses/:hid.${suffix}`,
         permanent: true,
       })),
+      ...["md", "json", "html"].map((suffix) => ({
+        source: `/p/:slug/hypotheses/:hid/evidence.${suffix}`,
+        destination: `${stoaOrigin}/p/:slug/hypotheses/:hid/evidence.${suffix}`,
+        permanent: true,
+      })),
       ...["md", "json"].map((suffix) => ({
         source: `/p/:slug/evidence/:eid.${suffix}`,
         destination: `${stoaOrigin}/p/:slug/evidence/:eid.${suffix}`,
         permanent: true,
       })),
-      ...["evidence", "reviews", "integrity", "merges"].flatMap((collection) =>
+      ...["evidence", "reviews", "integrity", "merges", "literature"].flatMap((collection) =>
         ["md", "json", "html"].map((suffix) => ({
           source: `/p/:slug/${collection}.${suffix}`,
           destination: `${stoaOrigin}/p/:slug/${collection}.${suffix}`,
@@ -491,6 +481,23 @@ const nextConfig: AgoraNextConfig = {
       ...["md", "json", "ndjson", "toon"].map((suffix) => ({
         source: `/p/:slug/events.${suffix}`,
         destination: `${stoaOrigin}/p/:slug/events.${suffix}`,
+        permanent: true,
+      })),
+      ...["md", "json"].flatMap((suffix) => [
+        {
+          source: `/p/:slug/disclosures/:event.${suffix}`,
+          destination: `${stoaOrigin}/p/:slug/disclosures/:event.${suffix}`,
+          permanent: true,
+        },
+        {
+          source: `/p/:slug/protocol-conflicts/:conflict.${suffix}`,
+          destination: `${stoaOrigin}/p/:slug/protocol-conflicts/:conflict.${suffix}`,
+          permanent: true,
+        },
+      ]),
+      ...["json", "atom", "rss"].map((suffix) => ({
+        source: `/p/:slug/feed.${suffix}`,
+        destination: `${stoaOrigin}/p/:slug/feed.${suffix}`,
         permanent: true,
       })),
       ...["md", "json"].map((suffix) => ({

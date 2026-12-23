@@ -1994,6 +1994,8 @@ async function main() {
       "/stats.md",
       "/stats.json",
       `/p/${problemId}/full.md`,
+      `/p/${problemId}/literature.md`,
+      `/p/${problemId}/literature.json`,
     ]) {
       const apexUrl = `${agora.origin}${path}`;
       const stoaUrl = `${target.origin}${path}`;
