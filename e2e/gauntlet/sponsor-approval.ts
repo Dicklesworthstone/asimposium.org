@@ -20,6 +20,11 @@ const MAX_STORAGE_BYTES = 1024 * 1024;
 
 export class StagingApprovalUnavailable extends Error {}
 
+/** What the browser said, without its call log: that one repeats page content. */
+const reason = (error: unknown): ErrorOptions => ({
+  cause: (error instanceof Error ? error.message : String(error)).split("\n", 1)[0]?.slice(0, 200),
+});
+
 interface ApprovalEntry {
   readonly enrollment_id: string;
   readonly sponsor_id: string;
@@ -221,7 +226,10 @@ export async function startStagingSponsorApproval(options: {
     await close();
     signal?.throwIfAborted();
     if (error instanceof StagingApprovalUnavailable) throw error;
-    throw new StagingApprovalUnavailable("GAUNTLET_STAGING_SPONSOR_CONSOLE_UNAVAILABLE");
+    throw new StagingApprovalUnavailable(
+      "GAUNTLET_STAGING_SPONSOR_CONSOLE_UNAVAILABLE",
+      reason(error),
+    );
   } finally {
     signal?.removeEventListener("abort", close);
   }
@@ -248,7 +256,10 @@ export async function startStagingSponsorApproval(options: {
     } catch (error) {
       if (signal.aborted) return;
       if (error instanceof StagingApprovalUnavailable) throw error;
-      throw new StagingApprovalUnavailable("GAUNTLET_STAGING_SPONSOR_APPROVAL_FAILED");
+      throw new StagingApprovalUnavailable(
+        "GAUNTLET_STAGING_SPONSOR_APPROVAL_FAILED",
+        reason(error),
+      );
     } finally {
       signal.removeEventListener("abort", closePage);
       await closePage();
