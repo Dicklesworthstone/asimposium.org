@@ -1533,6 +1533,7 @@ describe("public Agora Stoa origin binding", () => {
       [202, { ...held, case_id: "PRIVATE_MALFORMED_CASE" }],
       [202, { ...held, appeal: "https://untrusted.invalid" }],
       [202, { ...held, posture: "quarantine-first" }],
+      [202, { ...held, review: "required" }],
       [202, { ...held, raw_classifier_response: "PRIVATE_SCREENING_DETAIL" }],
     ] as const;
     const fetchSpy = spyOn(globalThis, "fetch");

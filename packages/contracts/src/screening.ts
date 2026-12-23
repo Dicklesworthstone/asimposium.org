@@ -123,9 +123,24 @@ const ScreeningPostureHoldResponseSchema = z
   })
   .strict();
 
+/**
+ * A hold that only a person can end: a person rejected this text before, or its
+ * boundary review is still open. A screen that passes does not publish it. The
+ * earlier answer may have named no category, so this one names none either.
+ */
+const ScreeningReviewerHoldResponseSchema = z
+  .object({
+    code: z.literal("SCREENING_HOLD"),
+    review: z.literal("required"),
+    appeal: z.literal(SCREENING_APPEAL_CODE),
+    case_id: RetainedCaseIdSchema,
+  })
+  .strict();
+
 export const ScreeningPromotionHoldResponseSchema = z.union([
   ScreeningScreenHoldResponseSchema,
   ScreeningPostureHoldResponseSchema,
+  ScreeningReviewerHoldResponseSchema,
 ]);
 export type ScreeningPromotionHoldResponse = z.infer<typeof ScreeningPromotionHoldResponseSchema>;
 

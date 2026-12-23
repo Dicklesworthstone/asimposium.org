@@ -149,6 +149,7 @@ test("synthesis publication recognizes private screening decisions and only acce
   for (const [status, screening] of [
     [202, { code: "SCREENING_HOLD", appeal, coarse_category: "off-topic", case_id: caseId }],
     [202, { code: "SCREENING_HOLD", appeal, posture: "quarantine-first", case_id: caseId }],
+    [202, { code: "SCREENING_HOLD", appeal, review: "required", case_id: caseId }],
     [403, { code: "POLICY_DENIED", appeal, coarse_category: "spam-commercial", case_id: caseId }],
     [403, { code: "POLICY_DENIED", appeal, review: "rejected", case_id: caseId }],
   ] as const) {

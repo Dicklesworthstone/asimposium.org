@@ -631,6 +631,7 @@ test("a synthesis screening decision gives the accountable sponsor coarse case g
   const caseId = "QC-" + "0".repeat(26);
   for (const [screening, told] of [
     [{ code: "SCREENING_HOLD", appeal: "SPONSOR_APPEAL_AVAILABLE", posture: "quarantine-first", case_id: caseId }, "held for review"],
+    [{ code: "SCREENING_HOLD", appeal: "SPONSOR_APPEAL_AVAILABLE", review: "required", case_id: caseId }, "waits for a reviewer"],
     [{ code: "SCREENING_HOLD", appeal: "SPONSOR_APPEAL_AVAILABLE", coarse_category: "off-topic", case_id: caseId }, "off-topic"],
     [{ code: "POLICY_DENIED", appeal: "SPONSOR_APPEAL_AVAILABLE", coarse_category: "spam-commercial", case_id: caseId }, "spam-commercial"],
     [{ code: "POLICY_DENIED", appeal: "SPONSOR_APPEAL_AVAILABLE", review: "rejected", case_id: caseId }, "A reviewer rejected"],

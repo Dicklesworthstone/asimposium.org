@@ -346,12 +346,20 @@ test("promotion policy responses expose only a coarse category and appeal path",
   expect(ScreeningPromotionDeniedResponseSchema.safeParse(rejection).success).toBe(true);
   expect(ScreeningPromotionPolicyResponseSchema.safeParse(rejection).success).toBe(true);
   expect(ScreeningPromotionHoldResponseSchema.safeParse(rejection).success).toBe(false);
+  const reviewerHold = await fixture(
+    new URL("../fixtures/valid/screening-promotion-reviewer-hold.json", import.meta.url),
+  );
+  expect(ScreeningPromotionHoldResponseSchema.safeParse(reviewerHold).success).toBe(true);
+  expect(ScreeningPromotionPolicyResponseSchema.safeParse(reviewerHold).success).toBe(true);
+  expect(ScreeningPromotionDeniedResponseSchema.safeParse(reviewerHold).success).toBe(false);
   // No answer may promise or refuse a review without naming its case (ejsx.26),
-  // and a person's rejection never names a screen category (ejsx.75).
+  // and what a person decided or has to decide never names a screen category
+  // (ejsx.75).
   for (const name of [
     "screening-promotion-hold-without-case",
     "screening-promotion-denied-without-case",
     "screening-promotion-reviewer-rejection-names-category",
+    "screening-promotion-reviewer-hold-names-category",
   ])
     expect(
       ScreeningPromotionPolicyResponseSchema.safeParse(

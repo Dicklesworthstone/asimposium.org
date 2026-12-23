@@ -29,6 +29,7 @@ import {
 import { readOperatorReportDetail } from "../../src/moderation/report-detail.ts";
 import { fileReportRequest } from "../../src/moderation/router.ts";
 import {
+  type CaseDecision,
   currentContentControl,
   decideScreeningCase,
   getScreeningCase,
@@ -1160,6 +1161,57 @@ test("a review case that opens during screening holds the same comment too, and 
         { idempotency_key: "raced-key", status: "settled_held" },
       ],
     );
+  }));
+
+test("a comment that a person rejected waits for a person again, and a release ends that", () =>
+  using(async (f) => {
+    const BODY = "A comment that somebody has to look at.";
+    const decide = async (caseId: string, decision: CaseDecision) => {
+      const decided = await decideScreeningCase(f.db, "op_reviewer_1", {
+        caseId,
+        decision,
+        reason: "Read the whole comment with what surrounds it.",
+      });
+      assert.equal(decided.ok, true);
+      await Bun.sleep(2); // Decisions are ordered by the millisecond.
+    };
+    let keys = 0;
+    const held = async (input: ReturnType<typeof f.input>, key = `again-${++keys}`) => {
+      const result = await f.post(input, key);
+      assert.equal(result.ok, false, "the comment was published without a person");
+      if (result.ok) throw new Error("unreachable");
+      assert.equal(result.response.status, 202);
+      return ScreeningPromotionHoldResponseSchema.parse(await result.response.json());
+    };
+    const publish = async (body: string) =>
+      assert.equal((await f.post(f.input({ body }), `publish-${++keys}`)).ok, true);
+
+    f.screen(async () => classifications("quarantine", "injection"));
+    const first = await held(f.input({ body: BODY }));
+    assert.partialDeepStrictEqual(first, { coarse_category: "injection" });
+    await decide(first.case_id, "confirm_rejection");
+    f.screen(async () => classifications());
+    await publish("Another comment, and nobody objects to it.");
+    // Also with a reference: an added part does not make another comment.
+    for (const again of [
+      f.input({ body: BODY }),
+      f.input({ body: BODY, relates_to: [{ kind: "problem", id: PROBLEM }] }),
+    ]) {
+      const key = `sealed-${++keys}`;
+      const second = await held(again, key);
+      assert.notEqual(second.case_id, first.case_id);
+      assert.deepEqual(second, {
+        code: "SCREENING_HOLD",
+        review: "required",
+        appeal: "SPONSOR_APPEAL_AVAILABLE",
+        case_id: second.case_id,
+      });
+      assert.deepEqual(await held(again, key), second, "a replay is the same answer");
+    }
+    const last = await held(f.input({ body: BODY }));
+    await decide(last.case_id, "release");
+    await publish("A third comment.");
+    await publish(BODY);
   }));
 
 test("a malformed commentary limit is an outage, not a hold", () =>

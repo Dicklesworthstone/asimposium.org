@@ -175,12 +175,14 @@ export async function publishSynthesisDraftAction(
     if (result.reason === "refused" && result.screening) {
       const screening = result.screening;
       const decision =
-        "review" in screening
-          ? "A reviewer rejected this publication."
-          : screening.code === "POLICY_DENIED"
-            ? `Screening declined publication (category: ${screening.coarse_category}).`
-            : "posture" in screening
-              ? "This Fellow’s public writes are held for review."
+        screening.code === "POLICY_DENIED"
+          ? "review" in screening
+            ? "A reviewer rejected this publication."
+            : `Screening declined publication (category: ${screening.coarse_category}).`
+          : "posture" in screening
+            ? "This Fellow’s public writes are held for review."
+            : "review" in screening
+              ? "Publication waits for a reviewer, who has to decide this text."
               : `Publication is held for screening review (category: ${screening.coarse_category}).`;
       return {
         ok: false,

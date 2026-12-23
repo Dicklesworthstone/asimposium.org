@@ -304,6 +304,40 @@ export function normalizeClaimStatement(statement: string): string {
   return collapseWhitespace(tokenizeInlineMath(explicitMath));
 }
 
+/** One run of an id, version, digest, link or label: nothing that an author wrote. */
+const MACHINE_TOKEN = /^[\w.:@/#+?=&%~-]*$/;
+
+/**
+ * What the author wrote in a screened text, part by part. Most kinds are
+ * screened as JSON, where ids, versions and cursors change while the prose stays
+ * the same; there each prose value is a part. Any other text has its paragraphs
+ * as parts. A falsifier is no part: the same statement with another falsifier is
+ * still the same statement. A text without any prose is one part as it stands.
+ */
+export function authoredParts(statement: string): readonly string[] {
+  const parts = new Set<string>();
+  const add = (text: string): void => {
+    if (!MACHINE_TOKEN.test(text.trim())) parts.add(normalizeClaimStatement(text));
+  };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(statement);
+  } catch {
+    parsed = undefined;
+  }
+  if (parsed !== null && typeof parsed === "object") {
+    // The list grows while it is read, so deep nesting needs no recursion.
+    const values: unknown[] = [parsed];
+    for (const value of values) {
+      if (typeof value === "string") add(value);
+      else if (value !== null && typeof value === "object")
+        for (const [key, child] of Object.entries(value))
+          if (key !== "falsifier") values.push(child);
+    }
+  } else for (const paragraph of statement.split(/\n\s*\n/)) add(paragraph);
+  return parts.size === 0 ? [normalizeClaimStatement(statement)] : [...parts];
+}
+
 /** A Web Crypto SHA-256, available in Workers and Bun without a Node-only dependency. */
 export async function sha256Hex(value: string): Promise<string> {
   const bytes = new TextEncoder().encode(value);

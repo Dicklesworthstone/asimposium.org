@@ -187,6 +187,20 @@ export function screeningPublicationStatement(
     );
 }
 
+/** A person rejected some text of this author on this problem after this screen
+ * ended. It may be this text in other surroundings, which SQL cannot compare, so
+ * the author retries and the rule is read again (categoryLeftToReviewer). The
+ * other members of a batch can be screened for a long time after this one. */
+function rejectedSinceScreenSql(cases: string, author: string): string {
+  return `EXISTS (
+          SELECT 1 FROM ${cases} p
+          LEFT JOIN ${cases.replace(/cases$/, "case_appeals")} q
+            ON q.case_id = p.case_id AND q.state = 'upheld'
+          WHERE p.${author} = ?2 AND p.problem_id = ?3 AND p.state = 'rejected'
+            AND (p.decided_by <> ?8 OR q.case_id IS NOT NULL)
+            AND COALESCE(q.decided_at, p.decided_at) >= ?9)`;
+}
+
 /**
  * A reviewer may reject a held candidate while a later model evaluation is
  * running. Its exact durable decision must still authorize publication inside
@@ -222,7 +236,7 @@ export function screeningDecisionGuardStatement(
                   SELECT 1 FROM sponsor_screening_case_appeals a
                   WHERE a.case_id = c.case_id AND a.state = 'upheld'
                 )
-              )))) END)
+              )))) AND NOT ${rejectedSinceScreenSql("sponsor_screening_cases", "sponsor_id")} END)
           THEN 1 ELSE json_extract('[]', '$[${SCREENING_DECISION_CHANGED_MARKER}]') END`,
       )
       .bind(
@@ -234,6 +248,7 @@ export function screeningDecisionGuardStatement(
         screened.provenance.review_case_id ?? null,
         screened.provenance.decision_path === "operator-release" ? 1 : 0,
         AUTOMATED_REJECTION_DECIDED_BY,
+        screened.provenance.decided_at,
       );
   }
   return db
@@ -254,7 +269,7 @@ export function screeningDecisionGuardStatement(
                 SELECT 1 FROM screening_case_appeals a
                 WHERE a.case_id = c.case_id AND a.state = 'upheld'
               )
-            )))) END)
+            )))) AND NOT ${rejectedSinceScreenSql("screening_cases", "fellow_id")} END)
         THEN 1 ELSE json_extract('[]', '$[${SCREENING_DECISION_CHANGED_MARKER}]') END`,
     )
     .bind(
@@ -266,6 +281,7 @@ export function screeningDecisionGuardStatement(
       screened.provenance.review_case_id ?? null,
       screened.provenance.decision_path === "operator-release" ? 1 : 0,
       AUTOMATED_REJECTION_DECIDED_BY,
+      screened.provenance.decided_at,
     );
 }
 

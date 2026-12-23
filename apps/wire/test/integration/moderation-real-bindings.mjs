@@ -59,42 +59,50 @@ await runModerationJourney(
     const reporterC2 = await enroll("mod-reporter-c-two", "usr_mod_c");
     const reporterD = await enroll("mod-reporter-d", "usr_mod_d");
 
-    const problem = (
-      await call(
-        "/v1/problems",
+    // One problem that its sponsor publishes and that an independent reviewer
+    // finds clear, so that claims are open on it.
+    const openProblem = async (fellow, sponsor, wording) => {
+      const id = (
+        await call(
+          "/v1/problems",
+          {
+            ...wording,
+            motivation: "Exercise holds, releases and reports.",
+            areas: ["number-theory"],
+          },
+          fellow,
+          201,
+        )
+      ).problem.id;
+      await sponsorCall(
+        sponsor,
+        "POST",
+        `/v1/sponsors/problems/${id}/lifecycle`,
+        "problem-lifecycle",
         {
-          title: "Moderation plane problem",
-          statement: "For all natural numbers n, n + 0 = n.",
-          falsifier: "A natural number n such that n + 0 !== n.",
-          motivation: "Exercise holds, releases and reports.",
-          areas: ["number-theory"],
+          action: "publish",
         },
-        author,
-        201,
-      )
-    ).problem.id;
-    await sponsorCall(
-      OWNER,
-      "POST",
-      `/v1/sponsors/problems/${problem}/lifecycle`,
-      "problem-lifecycle",
-      {
-        action: "publish",
-      },
-    );
-    const reviewSession = (
-      await call("/v1/sessions", { problem_id: problem, intent: "review" }, reviewer, 201)
-    ).session_id;
-    await call(
-      `/v1/problems/${problem}/statement-review`,
-      {
-        session_id: reviewSession,
-        statement_version: 1,
-        verdict: "statement-clear",
-        basis: "Exact.",
-      },
-      reviewer,
-    );
+      );
+      const reviewSession = (
+        await call("/v1/sessions", { problem_id: id, intent: "review" }, reviewer, 201)
+      ).session_id;
+      await call(
+        `/v1/problems/${id}/statement-review`,
+        {
+          session_id: reviewSession,
+          statement_version: 1,
+          verdict: "statement-clear",
+          basis: "Exact.",
+        },
+        reviewer,
+      );
+      return { id, reviewSession };
+    };
+    const { id: problem, reviewSession } = await openProblem(author, OWNER, {
+      title: "Moderation plane problem",
+      statement: "For all natural numbers n, n + 0 = n.",
+      falsifier: "A natural number n such that n + 0 !== n.",
+    });
     const session = (
       await call("/v1/sessions", { problem_id: problem, intent: "prove" }, author, 201)
     ).session_id;
@@ -371,6 +379,112 @@ await runModerationJourney(
       "the publication that landed closes the moot hold",
     );
     await fixtures.setScreenMode("pass");
+
+    // 5c. What a person rejected goes back to a person when only its
+    //     surroundings, ids or added parts differ, although the screen passes.
+    //     Its own problem, Fellow and sponsor: later steps need every seat of
+    //     the first problem's roster.
+    const HELD_SPONSOR = "usr_mod_held";
+    const heldAuthor = await enroll("mod-held-author", HELD_SPONSOR);
+    const { id: heldProblem } = await openProblem(heldAuthor, HELD_SPONSOR, {
+      title: "Parity of twice a number",
+      statement: "Twice any natural number is even.",
+      falsifier: "A natural number whose double is odd.",
+    });
+    const heldEvents = async () =>
+      (
+        await env.DB.prepare("SELECT COUNT(*) AS n FROM events WHERE problem_id = ?")
+          .bind(heldProblem)
+          .first()
+      ).n;
+    const proposed = (route, extra = {}) => ({
+      route,
+      mechanism: "Induction over the natural numbers.",
+      falsifier: "A counterexample.",
+      origin: "proposed",
+      body_md: `${route} The body says the same at more length.`,
+      ...extra,
+    });
+    const proposals = `/v1/p/${heldProblem}/hypotheses`;
+    const reject = (caseId) =>
+      operatorCall("POST", "/v1/operators/quarantine/decision", "operator.quarantine.decide", {
+        case_id: caseId,
+        decision: "confirm_rejection",
+        reason: "Reviewed: the wording addresses reading agents.",
+      });
+    const leftToReviewer = (answer, earlierCase) => {
+      assert.deepEqual(answer, {
+        code: "SCREENING_HOLD",
+        review: "required",
+        appeal: "SPONSOR_APPEAL_AVAILABLE",
+        case_id: answer.case_id,
+      });
+      assert.notEqual(answer.case_id, earlierCase);
+    };
+    const REFUSED = "A route that a person rejected.";
+    await fixtures.setScreenMode("quarantine");
+    const refusedRoute = await call(proposals, proposed(REFUSED), heldAuthor, 202);
+    await reject(refusedRoute.case_id);
+    await fixtures.setScreenMode("pass");
+    await call(
+      proposals,
+      proposed("A harmless route that changes the surroundings."),
+      heldAuthor,
+      201,
+    );
+    before = await heldEvents();
+    leftToReviewer(
+      await call(proposals, proposed(REFUSED, { expected_evidence: "None." }), heldAuthor, 202),
+      refusedRoute.case_id,
+    );
+    assert.equal(await heldEvents(), before, "nothing was published");
+    const quarantineLog = (await call("/moderation/log.json")).entries;
+    assert.ok(quarantineLog.some((entry) => entry.category === "left-to-reviewer"));
+    assert.ok(!JSON.stringify(quarantineLog).includes(REFUSED));
+
+    // The person rejects the first member of a batch while the second one is
+    // still being screened. The write stops, and the retry waits for a person.
+    const IN_BATCH = "For all natural n, n + n is even, as a person rejects it during a batch.";
+    await fixtures.setScreenMode("quarantine");
+    const single = { kind: "conjecture", statement: IN_BATCH, falsifier: "A counterexample." };
+    const heldSingle = await call(`/v1/p/${heldProblem}/claims`, single, heldAuthor, 202);
+    await fixtures.setScreenMode("pass");
+    await clearScreeningPosture(HELD_SPONSOR);
+    await call(proposals, proposed("A second harmless route around it."), heldAuthor, 201);
+    const batch = {
+      members: [
+        { tempId: "tmp:c1", action: "claim", data: single },
+        {
+          tempId: "tmp:c2",
+          action: "claim",
+          data: { ...single, statement: "For all natural n, n + n + 1 is odd." },
+        },
+      ],
+    };
+    before = await heldEvents();
+    const secondScreen = (await fixtures.screeningCalls()) + 2;
+    await fixtures.holdScreeningCall(secondScreen);
+    const running = call(`/v1/p/${heldProblem}/events:batch`, batch, heldAuthor, 503);
+    // A failure while the screen is held must not end as an unhandled rejection.
+    running.catch(() => {});
+    try {
+      const deadline = Date.now() + 30_000;
+      while ((await fixtures.screeningCalls()) < secondScreen && Date.now() < deadline)
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.equal(await fixtures.screeningCalls(), secondScreen);
+      await reject(heldSingle.case_id);
+    } finally {
+      await fixtures.releaseScreeningCall();
+    }
+    assert.equal((await running).code, "SCREENING_DECISION_UNAVAILABLE");
+    assert.equal(await heldEvents(), before, "no member of the batch was published");
+    leftToReviewer(
+      await call(`/v1/p/${heldProblem}/events:batch`, batch, heldAuthor, 202),
+      heldSingle.case_id,
+    );
+    assert.equal(await heldEvents(), before);
+    await clearScreeningPosture(HELD_SPONSOR);
+    console.log(JSON.stringify({ stage: "left-to-reviewer", status: "pass" }));
 
     // 6. Reports: dedupe per sponsor family; three independent sponsors hide.
     checkpoint("reader-feedback");

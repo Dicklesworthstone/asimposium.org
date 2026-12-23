@@ -88,16 +88,21 @@ function privateNoStore(body: unknown, status: number): Response {
   });
 }
 
+/** `held` says why a hold names no category: the author's posture (2i3s), or a
+ * decision that is left to a person. Neither tells what the screen said. */
 export function screeningHoldResponse(
   category: ScreeningCoarseCategory,
   caseId: string,
-  posture?: "quarantine-first",
+  held?: "quarantine-first" | "left-to-reviewer",
 ): Response {
   return privateNoStore(
     ScreeningPromotionHoldResponseSchema.parse({
       code: "SCREENING_HOLD",
-      // A posture hold never reveals what the screen said (2i3s).
-      ...(posture === undefined ? { coarse_category: category } : { posture }),
+      ...(held === undefined
+        ? { coarse_category: category }
+        : held === "quarantine-first"
+          ? { posture: held }
+          : { review: "required" }),
       appeal: SCREENING_APPEAL_CODE,
       case_id: caseId,
     }),
@@ -228,6 +233,8 @@ interface CaseToStore {
   readonly refusal?: "reject" | "quarantine";
   /** Set when the author's posture, not the screen, holds this write. */
   readonly heldByPosture?: true;
+  /** Set when a person has to decide this text, whatever the screen said. */
+  readonly leftToReviewer?: true;
 }
 
 const PROVIDER_FAULT = {
@@ -271,7 +278,12 @@ async function storeCase(
         candidate: { kind: input.kind, statement: input.statement, falsifier: input.falsifier },
         contextualInput: binding.contextualInput,
         coarseCategory: item.category,
-        ...(item.heldByPosture ? { logCategory: "author-posture" } : {}),
+        // The public log names no verdict that the author was not told.
+        ...(item.heldByPosture
+          ? { logCategory: "author-posture" }
+          : item.leftToReviewer
+            ? { logCategory: "left-to-reviewer" }
+            : {}),
         outcome: item.outcome,
         ...(item.outcome === "provider-unavailable" || observation === undefined
           ? {}
@@ -342,7 +354,11 @@ async function holdWithCase(
     : screeningHoldResponse(
         item.category,
         stored.caseId,
-        stored.postureHolds ? "quarantine-first" : undefined,
+        stored.postureHolds
+          ? "quarantine-first"
+          : item.leftToReviewer
+            ? "left-to-reviewer"
+            : undefined,
       );
 }
 
@@ -494,7 +510,8 @@ export async function screenPublicCandidate(
       : rejectedCaseResponse(rejected);
   // §9.1 assigns borderline cases to a trained reviewer. A fresh model
   // verdict cannot clear that hold. Outage recovery and ordinary rescreening
-  // still run below. Keep the category private under quarantine-first.
+  // still run below. The answer is the first one again: when another case left
+  // this text to a person, it named no category.
   if (
     decided?.state === "pending" &&
     decided.outcome === "quarantine" &&
@@ -503,10 +520,17 @@ export async function screenPublicCandidate(
     const posture = await quarantineFirst(env, input, holdContext);
     if (posture === undefined)
       return screeningHoldResponse("provider-unavailable", decided.case_id);
+    const left = await categoryLeftToReviewer(
+      env.DB,
+      input.fellowId,
+      input.problemId,
+      input.statement,
+      decided.case_id,
+    ).catch(() => null);
     return screeningHoldResponse(
       "dual-use-boundary",
       decided.case_id,
-      posture ? "quarantine-first" : undefined,
+      posture ? "quarantine-first" : left === undefined ? undefined : "left-to-reviewer",
     );
   }
   // Do not buy a model decision while a required publication authority read
@@ -603,14 +627,14 @@ export async function screenPublicCandidate(
     );
     if (posture || reviewCategory !== undefined)
       return hold({
-        // The case may be from an outage, which says nothing about the text.
+        // For the reviewer. The case may be from an outage, which says nothing.
         category:
           reviewCategory === undefined || reviewCategory === "provider-unavailable"
             ? screening.coarse_category
             : reviewCategory,
         outcome: "quarantine",
         observation: screening,
-        ...(posture ? { heldByPosture: true } : {}),
+        ...(posture ? { heldByPosture: true } : { leftToReviewer: true }),
       });
     // A clean screen of the same bytes makes the earlier hold moot, but only
     // once the publication commits: the writer supersedes it in its own batch.

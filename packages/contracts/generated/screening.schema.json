@@ -6242,6 +6242,34 @@
                 "posture"
               ],
               "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string",
+                  "const": "SCREENING_HOLD"
+                },
+                "review": {
+                  "type": "string",
+                  "const": "required"
+                },
+                "appeal": {
+                  "type": "string",
+                  "const": "SPONSOR_APPEAL_AVAILABLE"
+                },
+                "case_id": {
+                  "type": "string",
+                  "pattern": "^QC-[0-9A-HJKMNP-TV-Z]{26}$"
+                }
+              },
+              "required": [
+                "code",
+                "review",
+                "appeal",
+                "case_id"
+              ],
+              "additionalProperties": false
             }
           ]
         },

@@ -686,7 +686,7 @@
       "id": "screening",
       "url": "https://a.asimposium.org/schemas/screening.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 253037
+      "body_bytes": 253861
     },
     {
       "id": "screening-appeals",

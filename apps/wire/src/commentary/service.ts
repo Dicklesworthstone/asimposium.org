@@ -18,7 +18,12 @@ import {
   writeLedgerEvent,
 } from "../krater/krater.ts";
 import { checkedD1Rows, hiddenByContentControlSql } from "../krater/public-content.ts";
-import { getScreeningCase, screeningCaseFor, sponsorCaseActorId } from "../moderation/store.ts";
+import {
+  categoryLeftToReviewer,
+  getScreeningCase,
+  screeningCaseFor,
+  sponsorCaseActorId,
+} from "../moderation/store.ts";
 import {
   scanFieldsForCredentials,
   secretShapedContentProblem,
@@ -566,6 +571,7 @@ export class CommentaryService {
     problemId: string;
     key: string;
     digest: string;
+    publicText: string;
     now: number;
   }): Promise<Response | "in_flight" | undefined> {
     const row = await this.options.db
@@ -600,9 +606,19 @@ export class CommentaryService {
       if (resolved.state === "released") return undefined;
       if (resolved.state === "pending") {
         const category = ScreeningCoarseCategorySchema.safeParse(resolved.coarse_category);
+        // When another case left this text to a person, the first answer named
+        // no category.
+        const left = await categoryLeftToReviewer(
+          this.options.db,
+          sponsorCaseActorId(input.sponsorId),
+          input.problemId,
+          input.publicText,
+          resolved.case_id,
+        );
         return screeningHoldResponse(
           category.success ? category.data : "provider-unavailable",
           resolved.case_id,
+          left === undefined ? undefined : "left-to-reviewer",
         );
       }
       if (resolved.state === "rejected") return rejectedCaseResponse(resolved);
@@ -981,6 +997,14 @@ export class CommentaryService {
       };
     }
 
+    // Every human-authored public field is screened through the shared
+    // contextual public-candidate boundary, including link IDs and labels.
+    // Each field stays on its own line so L0's line-start markers still apply.
+    const publicText = [
+      input.body,
+      ...(input.relates_to ?? []).flatMap((ref) => [ref.id, ref.label ?? ""]),
+    ].join("\n\n");
+
     // Sealed replay for prior non-committed screening outcomes on the same key.
     const nowMs = Date.now();
     const waitForInFlight = async (): Promise<
@@ -997,6 +1021,7 @@ export class CommentaryService {
           problemId: input.problem_id,
           key: idempotencyKey,
           digest: requestDigest,
+          publicText,
           now: Date.now(),
         });
         if (nonCommitted instanceof Response) return { ok: false, response: nonCommitted };
@@ -1010,6 +1035,7 @@ export class CommentaryService {
       problemId: input.problem_id,
       key: idempotencyKey,
       digest: requestDigest,
+      publicText,
       now: nowMs,
     });
     if (sealed instanceof Response) return { ok: false, response: sealed };
@@ -1039,14 +1065,6 @@ export class CommentaryService {
       return waitForInFlight();
     }
     const reservationId = reserved.reservationId;
-
-    // Every human-authored public field is screened through the shared
-    // contextual public-candidate boundary, including link IDs and labels.
-    // Each field stays on its own line so L0's line-start markers still apply.
-    const publicText = [
-      input.body,
-      ...(input.relates_to ?? []).flatMap((ref) => [ref.id, ref.label ?? ""]),
-    ].join("\n\n");
 
     let screened: Awaited<ReturnType<typeof screenPublicCandidate>>;
     try {

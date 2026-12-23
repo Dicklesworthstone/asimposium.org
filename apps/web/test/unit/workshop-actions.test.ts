@@ -307,6 +307,30 @@ describe("workshop server actions", () => {
     expect(refreshes).toEqual([]);
   });
 
+  test("a hold that only a reviewer can end names its case and no category", async () => {
+    const caseId = `QC-${"2".repeat(26)}`;
+    result = {
+      ok: false,
+      reason: "refused",
+      status: 202,
+      screening: {
+        code: "SCREENING_HOLD",
+        review: "required",
+        appeal: "SPONSOR_APPEAL_AVAILABLE",
+        case_id: caseId,
+      },
+    };
+    const state = await apply(SPONSOR, TARGET, { status: "idle" }, command("promote", true));
+    expect(state).toEqual({
+      status: "refused",
+      code: "SCREENING_HOLD",
+      message:
+        "Publication waits for a reviewer, who has to decide this text. The scientific record has not been published.",
+      fixHint: `A sponsor appeal is available. Refer to review case ${caseId} and wait for its decision before trying to publish this revision again.`,
+    });
+    expect(refreshes).toEqual([]);
+  });
+
   test("hypothesis, evidence and review receipts complete the same reference-only action", async () => {
     for (const promotion of [
       {

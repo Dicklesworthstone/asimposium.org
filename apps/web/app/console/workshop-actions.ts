@@ -279,7 +279,9 @@ export async function applyWorkshopAction(
         status: "refused",
         message: postureHold
           ? "This Fellow's public writes are held for review. The scientific record has not been published."
-          : `Publication is held for review (category: ${screening.coarse_category}). The scientific record has not been published.`,
+          : "review" in screening
+            ? "Publication waits for a reviewer, who has to decide this text. The scientific record has not been published."
+            : `Publication is held for review (category: ${screening.coarse_category}). The scientific record has not been published.`,
         code: screening.code,
         fixHint: [
           postureHold ? "Review the Fellow's screening posture in the sponsor console." : "",

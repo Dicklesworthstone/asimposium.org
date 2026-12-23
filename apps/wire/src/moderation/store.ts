@@ -33,7 +33,7 @@ import { inboxNoticeStatement } from "../inbox/notice-write.ts";
 import { checkedD1Batch, checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
 import { contentControlJournalStatements } from "../krater/retention.ts";
 import { type SessionWork, sessionActivityStatements } from "../sessions/activity.ts";
-import { normalizeClaimStatement } from "../split/policy.ts";
+import { authoredParts, normalizeClaimStatement } from "../split/policy.ts";
 import { type OperatorCommand, operatorReceiptStatements } from "./operator-command.ts";
 import {
   INTEGRITY_REPORT_ACCESS_SQL,
@@ -366,31 +366,29 @@ export async function screeningCaseFor(
 
 /** The category of the newest case that leaves this text, by this author on this
  * problem, to a person: one that a person rejected, or whose boundary review is
- * still open. The surroundings of the text may have changed since then, and
- * other white space does not make another text. Undefined when the newest word
- * was a release, or when there is no such case. */
+ * still open, when every part that its author wrote is in this text again.
+ * Surroundings, ids and added parts may differ. A newer release of all those
+ * parts, and of nothing that is missing here, ends it: the screen decides again.
+ * It counts under any sponsor, unlike the authority to publish that exact case.
+ * With `exceptCaseId`, only what the other cases say counts. */
 export async function categoryLeftToReviewer(
   db: D1Database,
   fellowId: string,
   problemId: string,
   statement: string,
+  exceptCaseId?: string,
 ): Promise<ScreeningCoarseCategory | undefined> {
   const sponsorActorId = sponsorIdFromCaseActor(fellowId);
-  const [cases, author, actor, released] =
+  const [cases, author, actor] =
     sponsorActorId === null
-      ? ["screening_cases", "fellow_id", fellowId, screeningCaseReleasedSql("c")]
-      : [
-          "sponsor_screening_cases",
-          "sponsor_id",
-          sponsorActorId,
-          sponsorScreeningCaseReleasedSql("c"),
-        ];
+      ? ["screening_cases", "fellow_id", fellowId]
+      : ["sponsor_screening_cases", "sponsor_id", sponsorActorId];
   const { results } = await db
-    .prepare(`SELECT COALESCE(json_extract(c.contextual_input_json, '$.current_candidate.statement'),
+    .prepare(`SELECT c.case_id, COALESCE(json_extract(c.contextual_input_json, '$.current_candidate.statement'),
           json_extract(c.candidate_json, '$.statement')) AS statement,
         CASE WHEN c.boundary_review_json IS NULL THEN c.coarse_category
           ELSE 'dual-use-boundary' END AS category,
-        ${released} AS released
+        (c.state = 'released' OR d.state IS 'released') AS released
       FROM ${cases} c
       LEFT JOIN ${cases.replace(/cases$/, "case_appeals")} d
         ON d.case_id = c.case_id AND d.state <> 'pending'
@@ -401,14 +399,27 @@ export async function categoryLeftToReviewer(
           AND (c.decided_by <> ? OR d.case_id IS NOT NULL)))
       ORDER BY COALESCE(d.decided_at, c.decided_at, c.created_at) DESC, c.case_id DESC`)
     .bind(actor, problemId, AUTOMATED_REJECTION_DECIDED_BY)
-    .all<{ statement: string | null; category: string; released: number }>();
-  const text = normalizeClaimStatement(statement);
-  const newest = results.find(
-    (row) => row.statement !== null && normalizeClaimStatement(row.statement) === text,
-  );
-  return newest === undefined || newest.released === 1
-    ? undefined
-    : ScreeningCoarseCategorySchema.parse(newest.category);
+    .all<{ case_id: string; statement: string | null; category: string; released: number }>();
+  // The whole text counts too: a blank line inside a sentence splits a part.
+  const written = (text: string) => {
+    const parts = authoredParts(text);
+    const whole = normalizeClaimStatement(text);
+    const all: ReadonlySet<string> = new Set([...parts, whole]);
+    const isIn = (other: ReadonlySet<string>): boolean =>
+      other.has(whole) || parts.every((part) => other.has(part));
+    return { all, isIn };
+  };
+  const { all: text } = written(statement);
+  const newerReleases: ReadonlySet<string>[] = [];
+  for (const row of results) {
+    if (row.statement === null || row.case_id === exceptCaseId) continue;
+    const decided = written(row.statement);
+    if (!decided.isIn(text)) continue;
+    if (row.released === 1) newerReleases.push(decided.all);
+    else if (!newerReleases.some(decided.isIn))
+      return ScreeningCoarseCategorySchema.parse(row.category);
+  }
+  return undefined;
 }
 
 const SPONSOR_CASE_COLS =
