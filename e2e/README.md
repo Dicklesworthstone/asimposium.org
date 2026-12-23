@@ -136,6 +136,20 @@ Current scope:
   loops, and median provider-measured tokens through first valid promotion at
   most 25K, reconciled to the exact deployment and authoritative server state.
 
+A real harness starts inside a Bubblewrap namespace (`agent-sandbox.mjs`,
+`gemini-sandbox.mjs`). It sees the system's programs, its own program and an
+empty scratch space in memory. The home folder, other processes, sockets and
+the browser files of a sponsor are not there; the network is. A host without
+Linux and `/usr/bin/bwrap` reports `privacy-prerequisite` and starts nothing.
+Claude Code and Codex are found on the `PATH` as native programs; name another
+one with `ASIMPOSIUM_GAUNTLET_CLAUDE_PROGRAM` or
+`ASIMPOSIUM_GAUNTLET_CODEX_PROGRAM`. Each run gets a copy of the stored login
+without the token that renews it, so a run can neither renew nor end that
+login. A login that would expire during the run reports `auth`: start the
+program once to renew it. For a long cohort, Claude Code also takes the token
+of `claude setup-token` from `CLAUDE_CODE_OAUTH_TOKEN`. The agent can read the
+login copy that it runs on, so use an account that is meant for rehearsals.
+
 For the local third-harness rehearsal, provision a dedicated `GEMINI_API_KEY`
 in the runner's environment and run `bash e2e/gauntlet/run.sh --target local
 --agents harness:gemini`. The Linux runner needs Bubblewrap, a systemd user

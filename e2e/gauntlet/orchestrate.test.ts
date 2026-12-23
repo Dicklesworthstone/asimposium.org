@@ -170,6 +170,7 @@ describe("the gauntlet orchestrator", () => {
         PATH: `${directory}:.`,
         ASIMPOSIUM_STAGING_AGENT_BASE_URL: origin,
         GAUNTLET_JOIN_URLS_FILE: urlsFile,
+        ASIMPOSIUM_GAUNTLET_CLAUDE_PROGRAM: resolve(directory, "claude"),
       },
       timeout: 5000,
     };
@@ -221,6 +222,7 @@ describe("the gauntlet orchestrator", () => {
       status: "blocked",
       code: "GAUNTLET_STAGING_HARNESS_UNAVAILABLE",
       prerequisites: [
+        { harness: "claude-code", reason: "auth" },
         { harness: "codex", reason: "binary-unavailable" },
         { harness: "gemini", reason: "auth" },
       ],
@@ -252,8 +254,8 @@ describe("the gauntlet orchestrator", () => {
         }),
       ).join("\n"),
     );
-    // The harness programs must exist and are never started. The check of the Gemini sandbox
-    // needs a prepared host, so its answer is given here; gemini-sandbox.test.ts has the real one.
+    // The harness programs must exist and are never started. The checks of the sandboxes need a
+    // prepared host, so their answer is given here; the tests of both sandboxes have the real one.
     const started = resolve(directory, "started");
     for (const name of ["claude", "codex"])
       writeFileSync(resolve(directory, name), `#!/bin/sh\nprintf started > '${started}'\n`, {
@@ -262,10 +264,10 @@ describe("the gauntlet orchestrator", () => {
     const preload = resolve(directory, "sandbox.ts");
     writeFileSync(
       preload,
-      `Bun.plugin({ name: "sandbox", setup: (build) => build.onLoad({ filter: /gemini-sandbox\\.mjs$/ }, async ({ path }) => ({
+      `Bun.plugin({ name: "sandbox", setup: (build) => build.onLoad({ filter: /(gemini|agent)-sandbox\\.mjs$/ }, async ({ path }) => ({
   loader: "js",
   contents: (await Bun.file(path).text()).replace(
-    "export function geminiSandboxStartupProblem(source = process.env) {", "$& return null;"),
+    /export function (gemini|agent)SandboxStartupProblem\\([^)]*\\) \\{/, "$& return null;"),
 })) });\n`,
     );
     const revision = "0123456789abcdef0123456789abcdef01234567";

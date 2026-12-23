@@ -1,6 +1,7 @@
 /** Types for harness-agent.mjs (the runner is plain Node ESM; tests are TypeScript). */
 import type { ChildProcessWithoutNullStreams, SpawnOptionsWithoutStdio } from "node:child_process";
 import type { JoinHarnessProfile } from "../../packages/protocol/src/join-paste.ts";
+import type { SandboxLaunch, SandboxUnavailable } from "./agent-sandbox.mjs";
 import type { ClaudeCodeTokenUsage, ClaudePromotionTokenUsage } from "./token-accounting.ts";
 import type { CodexExecTokenUsage, CodexPromotionTokenUsage } from "./token-accounting-codex.ts";
 
@@ -57,15 +58,21 @@ export declare function startClaudeUsageCollector(): Promise<{
 
 export declare function supportsFirstPromotionAccounting(harness: string): boolean;
 
-export declare function harnessStartupProblem(
-  harness: string,
-): "auth" | "privacy-prerequisite" | "binary-unavailable" | null;
+export declare function harnessStartupProblem(harness: string): SandboxUnavailable | null;
 
 export declare function runHarnessAgent(
   harness: string,
   joinUrl: string,
   options?: {
     timeoutMs?: number;
+    /** The environment that names the program and its login. The agent does not get it. */
+    source?: Readonly<Record<string, string | undefined>>;
+    launchProgram?: (
+      harness: string,
+      argv: string[],
+      source: Readonly<Record<string, string | undefined>>,
+      needsMs: number,
+    ) => { readonly unavailable: SandboxUnavailable } | SandboxLaunch;
     spawnProcess?: HarnessSpawnProcess;
     firstPromotionAt?: () => number | undefined | Promise<number | undefined>;
   },
@@ -81,12 +88,7 @@ export declare function runHarnessAgent(
   readonly tokenUsage: Record<string, number | boolean | string> | null;
   readonly firstPromotionTokenUsage?: CodexPromotionTokenUsage | ClaudePromotionTokenUsage | null;
   readonly stdinWriteFailed: boolean;
-  readonly unavailable:
-    | "usage-limit"
-    | "auth"
-    | "privacy-prerequisite"
-    | "binary-unavailable"
-    | null;
+  readonly unavailable: "usage-limit" | SandboxUnavailable | null;
   readonly stderrSha256: string;
   readonly stderrBytes: number;
 }>;

@@ -11,21 +11,17 @@
  *   the missing privacy prerequisite before starting. Stall points come from the local
  *   target's server-side observations, not from agent text.
  *
- * Each harness runs in its own empty scratch directory with tool permissions
- * narrowed as far as each CLI allows for autonomous HTTP work.
+ * Each harness runs in a namespace of its own (agent-sandbox.mjs, gemini-sandbox.mjs): it sees
+ * the system's programs, itself and an empty scratch space, not this machine's files or
+ * processes. That boundary holds, not a list of commands: the protocol asks a Fellow to keep its
+ * credentials in a private file, and an agent whose shell may only call curl cannot do that.
  */
 import { spawn } from "node:child_process";
 import { createHash, timingSafeEqual } from "node:crypto";
-import { accessSync, constants, mkdtempSync, realpathSync, statSync } from "node:fs";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
-import { delimiter, isAbsolute, join } from "node:path";
 import { buildJoinPasteBlock } from "../../packages/protocol/src/join-paste.ts";
-import {
-  GEMINI_SANDBOX_ENTERED,
-  geminiSandboxLaunch,
-  geminiSandboxStartupProblem,
-} from "./gemini-sandbox.mjs";
+import { agentSandboxLaunch, agentSandboxStartupProblem } from "./agent-sandbox.mjs";
+import { geminiSandboxLaunch, geminiSandboxStartupProblem } from "./gemini-sandbox.mjs";
 import {
   claudeUsageToFirstPromotion,
   parseClaudeCodeUsage,
@@ -37,7 +33,7 @@ import {
   parseCodexUsageBatch,
 } from "./token-accounting-codex.ts";
 
-const ENV_ALLOWLIST = ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "SHELL", "USER"];
+const RUN_DEADLINE_MS = 900_000;
 
 /** What the console shows a sponsor for this harness, plus the one task a sponsor would add. */
 export function sponsorPasteBlock(harness, joinUrl) {
@@ -68,16 +64,12 @@ export const HARNESSES = {
       "--output-format",
       "json",
       // Permission rules alone leave the other builtins in the model context.
-      // This HTTP-only rehearsal needs only the shell tool below.
+      // This HTTP-only rehearsal needs only the shell tool below, and every command of it:
+      // agent-sandbox.mjs is the boundary.
       "--tools",
       "Bash",
       "--allowedTools",
-      "Bash(curl:*)",
-      "Bash(jq:*)",
-      "Bash(printf:*)",
-      "Bash(echo:*)",
-      "Bash(cat:*)",
-      "Bash(sleep:*)",
+      "Bash",
     ],
     tokens: (stdout) => {
       const usage = parseClaudeCodeUsage(stdout);
@@ -118,10 +110,9 @@ export const HARNESSES = {
       "--skip-git-repo-check",
       "--ephemeral",
       "--ignore-user-config",
+      // Its own sandbox cannot start inside a namespace. agent-sandbox.mjs is the boundary.
       "-s",
-      "workspace-write",
-      "-c",
-      "sandbox_workspace_write.network_access=true",
+      "danger-full-access",
       // A cold agent has no operator MCP servers; the user's config may list some.
       "-c",
       "mcp_servers={}",
@@ -151,8 +142,7 @@ export const HARNESSES = {
   gemini: {
     binary: "gemini",
     pasteProfile: "gemini-cli",
-    // Gemini records its conversation even headless. runHarnessAgent always
-    // uses the isolated launcher for this adapter.
+    // Gemini records its conversation even headless, so its scratch space may not be swapped.
     argv: () => [
       "-p",
       "Follow the sponsor paste on stdin.",
@@ -480,46 +470,36 @@ export function supportsFirstPromotionAccounting(harness) {
 /** Check what can be determined before starting any model or sponsor traffic. */
 export function harnessStartupProblem(harness) {
   if (!Object.hasOwn(HARNESSES, harness)) return "binary-unavailable";
-  const spec = HARNESSES[harness];
-  if (spec.privacyUnavailable) return "privacy-prerequisite";
-  if (harness === "gemini") return geminiSandboxStartupProblem();
+  if (HARNESSES[harness].privacyUnavailable) return "privacy-prerequisite";
+  return harness === "gemini"
+    ? geminiSandboxStartupProblem()
+    : agentSandboxStartupProblem(harness, process.env, RUN_DEADLINE_MS);
+}
 
-  const directories = (process.env.PATH ?? "/usr/bin:/bin").split(delimiter);
-  let scratchParent;
-  for (const directory of directories) {
-    try {
-      let path = directory;
-      if (!isAbsolute(path)) {
-        // The attempt's cwd is empty. A relative entry must first climb out
-        // of it before it can contain a binary.
-        const parentEntry = /^(?:\.\/+)*\.\.(?:\/+|$)/.exec(path);
-        if (!parentEntry) continue;
-        scratchParent ??= realpathSync(tmpdir());
-        path = `${scratchParent}/${path.slice(parentEntry[0].length)}`;
-      }
-      // Preserve unresolved components so the kernel checks them as spawn does.
-      const executable = `${path}/${spec.binary}`;
-      if (!statSync(executable).isFile()) continue;
-      accessSync(executable, constants.X_OK);
-      return null;
-    } catch {
-      // Another PATH entry may contain the executable.
-    }
-  }
-  return "binary-unavailable";
+/** The program and its arguments behind the boundary, or why it cannot stand. */
+function isolatedLaunch(harness, argv, source, needsMs) {
+  if (HARNESSES[harness].privacyUnavailable) return { unavailable: "privacy-prerequisite" };
+  return harness === "gemini"
+    ? geminiSandboxLaunch(argv, source)
+    : agentSandboxLaunch(harness, argv, source, needsMs);
 }
 
 export async function runHarnessAgent(
   harness,
   joinUrl,
-  { timeoutMs = 900_000, spawnProcess = spawn, firstPromotionAt } = {},
+  {
+    timeoutMs = RUN_DEADLINE_MS,
+    source = process.env,
+    launchProgram = isolatedLaunch,
+    spawnProcess = spawn,
+    firstPromotionAt,
+  } = {},
 ) {
   const spec = HARNESSES[harness];
   if (!spec) throw new Error(`unknown harness ${harness}`);
   const paste = sponsorPasteBlock(harness, joinUrl);
-  const sandbox = harness === "gemini" ? geminiSandboxLaunch(spec.argv()) : null;
-  const prerequisite = spec.privacyUnavailable ? "privacy-prerequisite" : sandbox?.unavailable;
-  if (prerequisite) {
+  const launch = launchProgram(harness, spec.argv(), source, timeoutMs);
+  if (launch.unavailable) {
     const emptyDigest = createHash("sha256").digest("hex");
     return {
       harness,
@@ -534,15 +514,10 @@ export async function runHarnessAgent(
       stdinWriteFailed: false,
       tokens: null,
       tokenUsage: null,
-      unavailable: prerequisite,
+      unavailable: launch.unavailable,
     };
   }
-  const cwd = sandbox ? "/" : mkdtempSync(join(tmpdir(), `asimp-gauntlet-${harness}-`));
-  const env = sandbox?.env ?? {};
-  if (!sandbox) {
-    for (const name of ENV_ALLOWLIST)
-      if (process.env[name] !== undefined) env[name] = process.env[name];
-  }
+  const env = { ...launch.env };
   const started = Date.now();
   const measure =
     supportsFirstPromotionAccounting(harness) && typeof firstPromotionAt === "function";
@@ -563,13 +538,17 @@ export async function runHarnessAgent(
     let finished = false;
     let stdinWriteFailed = false;
     let binaryUnavailable = false;
-    const argv = sandbox?.argv ?? spec.argv(paste);
+    // The arguments of the program are the last ones, and Codex reads the paste from "-".
+    const argv = [...launch.argv];
     if (collector?.argv) argv.splice(argv.length - 1, 0, ...collector.argv);
-    const child = spawnProcess(sandbox?.binary ?? spec.binary, argv, {
-      cwd,
+    const child = spawnProcess(launch.binary, argv, {
+      cwd: "/",
       env,
-      stdio: ["pipe", "pipe", "pipe"],
+      stdio: ["pipe", "pipe", "pipe", ...(launch.login ? ["pipe"] : [])],
     });
+    // A boundary that did not stand closes this pipe early, and says so below.
+    child.stdio?.[3]?.on("error", () => {});
+    child.stdio?.[3]?.end(launch.login);
     child.stdout?.on("data", (chunk) => {
       transcriptBytes += chunk.length;
       transcriptHash.update(chunk);
@@ -578,7 +557,7 @@ export async function runHarnessAgent(
       retainedBytes += retained.length;
     });
     child.stderr?.on("data", (chunk) => {
-      if (sandbox && sandboxDiagnostic.length < 1024) {
+      if (launch.entered && sandboxDiagnostic.length < 1024) {
         sandboxDiagnostic += chunk.subarray(0, 1024 - sandboxDiagnostic.length).toString("utf8");
       }
       stderrBytes += chunk.length;
@@ -604,7 +583,7 @@ export async function runHarnessAgent(
       const digest = transcriptHash.digest("hex");
       const transcriptTruncated = transcriptBytes > retainedBytes;
       const sandboxEntered =
-        !sandbox || sandboxDiagnostic.split("\n").includes(GEMINI_SANDBOX_ENTERED);
+        !launch.entered || sandboxDiagnostic.split("\n").includes(launch.entered);
       const hasUsage = !transcriptTruncated && sandboxEntered;
       const tokens = hasUsage ? spec.tokens(stdout) : null;
       const tokenUsage = hasUsage ? harnessUsageDetails(harness, stdout) : null;

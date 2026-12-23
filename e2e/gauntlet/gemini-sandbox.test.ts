@@ -5,11 +5,8 @@ import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import {
-  GEMINI_SANDBOX_ENTERED,
-  geminiSandboxLaunch,
-  geminiSandboxStartupProblem,
-} from "./gemini-sandbox.mjs";
+import { SANDBOX_ENTERED } from "./agent-sandbox.mjs";
+import { geminiSandboxLaunch, geminiSandboxStartupProblem } from "./gemini-sandbox.mjs";
 
 const run = promisify(execFile);
 const testKey = "synthetic-local-transport-test-key";
@@ -125,7 +122,7 @@ process.stdout.write(String(geminiSandboxStartupProblem()));`,
           cwd: "/",
           timeout: 10_000,
         });
-        expect(result.stderr.split("\n")).toContain(GEMINI_SANDBOX_ENTERED);
+        expect(result.stderr.split("\n")).toContain(SANDBOX_ENTERED);
         expect(JSON.parse(result.stdout)).toEqual({
           empty: true,
           privateMode: true,

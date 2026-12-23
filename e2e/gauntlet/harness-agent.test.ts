@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -86,6 +85,17 @@ describe("harness start failures are classified, agent failures are not", () => 
   });
 });
 
+/** A script of this test in place of the program and its boundary. agent-sandbox.test.ts and
+ * gemini-sandbox.test.ts start the real boundary. */
+const standIn =
+  (fixture: string, more: Record<string, unknown> = {}) =>
+  (_harness: string, argv: string[]) => ({
+    binary: process.execPath,
+    argv: [fixture, ...argv],
+    env: {},
+    ...more,
+  });
+
 // Made up, but of the form the console hands out: the paste block refuses any other.
 const joinUrl = `http://127.0.0.1:12345/join/ASIMP-EN-ABCDEFGHJK#v1.${"A".repeat(43)}`;
 
@@ -155,8 +165,7 @@ process.stdin.on("end",()=>{
       );
       const run = await runHarnessAgent(harness, joinUrl, {
         timeoutMs: 5_000,
-        spawnProcess: (_binary, args, options) =>
-          spawn(process.execPath, [fixture, ...args], options),
+        launchProgram: standIn(fixture),
       });
       expect(run.exitCode).toBe(0);
       expect(JSON.parse(readFileSync(observation, "utf8"))).toEqual({
@@ -198,15 +207,82 @@ process.stdin.on("end",()=>{
   });
 
   test("a missing CLI is an unavailable prerequisite, with no claimed model work", async () => {
+    for (const missing of [
+      { source: { PATH: "/nonexistent" } },
+      {
+        launchProgram: () => ({
+          binary: "/asimposium-unit-no-such-harness-binary",
+          argv: [],
+          env: {},
+        }),
+      },
+    ]) {
+      const run = await runHarnessAgent("codex", joinUrl, { timeoutMs: 5_000, ...missing });
+      expect(run.unavailable).toBe("binary-unavailable");
+      expect(run.exitCode).toBeNull();
+      expect(run.transcriptBytes).toBe(0);
+      expect(run.tokens).toBeNull();
+    }
+  });
+
+  test("the login goes through a pipe of its own and is not retained", async () => {
+    const fixtureRoot = mkdtempSync(join(tmpdir(), "asimp-harness-login-"));
+    const fixture = join(fixtureRoot, "login.cjs");
+    const login = '{"synthetic":"login-of-this-test"}';
+    writeFileSync(
+      fixture,
+      `const fs=require("node:fs");
+const given=fs.readFileSync(3,"utf8");
+const elsewhere=JSON.stringify([process.argv,process.env]);
+process.stdin.resume();
+process.exitCode=given===${JSON.stringify(login)}&&!elsewhere.includes("login-of-this-test")?0:9;`,
+      { mode: 0o600 },
+    );
     const run = await runHarnessAgent("codex", joinUrl, {
       timeoutMs: 5_000,
-      spawnProcess: (_binary, _args, options) =>
-        spawn("/asimposium-unit-no-such-harness-binary", [], options),
+      launchProgram: standIn(fixture, { login }),
     });
-    expect(run.unavailable).toBe("binary-unavailable");
-    expect(run.exitCode).toBeNull();
-    expect(run.transcriptBytes).toBe(0);
-    expect(run.tokens).toBeNull();
+    expect(run.exitCode).toBe(0);
+    expect(JSON.stringify(run)).not.toContain("login-of-this-test");
+  });
+
+  test("a run without the sign of its boundary counts as blocked, whatever it printed", async () => {
+    const fixtureRoot = mkdtempSync(join(tmpdir(), "asimp-harness-boundary-"));
+    const fixture = join(fixtureRoot, "boundary.cjs");
+    writeFileSync(
+      fixture,
+      `process.stdin.resume();
+if(process.argv.includes("--stands"))console.error("BOUNDARY-STANDS");
+console.log(${JSON.stringify(
+        JSON.stringify({
+          is_error: false,
+          usage: {
+            input_tokens: 1,
+            output_tokens: 2,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 0,
+          },
+        }),
+      )});`,
+      { mode: 0o600 },
+    );
+    for (const [stands, unavailable] of [
+      [false, "privacy-prerequisite"],
+      [true, null],
+    ] as const) {
+      const run = await runHarnessAgent("claude-code", joinUrl, {
+        timeoutMs: 5_000,
+        launchProgram: (_harness, argv) => ({
+          binary: process.execPath,
+          argv: [fixture, ...(stands ? ["--stands"] : []), ...argv],
+          env: {},
+          entered: "BOUNDARY-STANDS",
+        }),
+      });
+      expect(run.exitCode).toBe(0);
+      expect(run.unavailable).toBe(unavailable);
+      expect(run.tokens === null).toBe(!stands);
+    }
   });
 
   test("oversized stdout is fully drained and hashed without a partial token total", async () => {
@@ -231,8 +307,7 @@ process.stdin.on("end",()=>{
     );
     const run = await runHarnessAgent("codex", joinUrl, {
       timeoutMs: 5_000,
-      spawnProcess: (_binary, args, options) =>
-        spawn(process.execPath, [fixture, ...args], options),
+      launchProgram: standIn(fixture),
     });
     expect(run.exitCode).toBe(0);
     expect(run.transcriptBytes).toBe(Buffer.byteLength(prefix) + spaceCount);
@@ -488,8 +563,7 @@ process.stdin.on("end",async()=>{
         await Promise.resolve();
         return base + 30;
       },
-      spawnProcess: (_binary, args, options) =>
-        spawn(process.execPath, [fixture, ...args], options),
+      launchProgram: standIn(fixture),
     });
     expect(run.exitCode).toBe(0);
     expect(run.firstPromotionTokenUsage?.totalTokens).toBe(110);
@@ -642,8 +716,7 @@ process.stdin.on("end",async()=>{
     const run = await runHarnessAgent("claude-code", joinUrl, {
       timeoutMs: 5000,
       firstPromotionAt: () => base + 30,
-      spawnProcess: (_binary, args, options) =>
-        spawn(process.execPath, [fixture, ...args], options),
+      launchProgram: standIn(fixture),
     });
     expect(run.exitCode).toBe(0);
     expect(run.firstPromotionTokenUsage).toMatchObject({

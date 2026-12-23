@@ -2,14 +2,20 @@ import { spawnSync } from "node:child_process";
 import { accessSync, constants, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
+import {
+  BWRAP,
+  NAMESPACE,
+  SANDBOX_ENTERED,
+  SCRATCH,
+  START,
+  SYSTEM_FILES,
+  scratchSpace,
+} from "./agent-sandbox.mjs";
 
 const ENTRY = "bundle/gemini.js";
 const SCOPE = "/usr/bin/systemd-run";
-const BWRAP = "/usr/bin/bwrap";
 const NODE = "/usr/bin/node";
 const SYSTEM_SETTINGS = "/etc/gemini-cli/settings.json";
-
-export const GEMINI_SANDBOX_ENTERED = "ASIMPOSIUM_GEMINI_SANDBOX_ENTERED";
 
 // Check the current process's effective cgroup before allowing even the CLI
 // initialization to run. A tmpfs on a host with swap can otherwise hit disk.
@@ -23,13 +29,6 @@ const CHECK_SCOPE = `
   exec 9<<'ASIMPOSIUM_GEMINI_SETTINGS'
 {"privacy":{"usageStatisticsEnabled":false}}
 ASIMPOSIUM_GEMINI_SETTINGS
-  exec "$@"
-`;
-
-const START_GEMINI = `
-  umask 077
-  ulimit -c 0
-  printf '%s\\n' '${GEMINI_SANDBOX_ENTERED}' >&2
   exec "$@"
 `;
 
@@ -88,43 +87,28 @@ function sandboxLaunch(command, source, credentialEnv = {}) {
   }
   if (!installation) return { unavailable: "binary-unavailable" };
 
-  const scratch = "/scratch";
   const environment = {
     PATH: "/usr/bin:/bin",
-    HOME: `${scratch}/home`,
-    GEMINI_CLI_HOME: `${scratch}/home`,
-    XDG_CONFIG_HOME: `${scratch}/config`,
-    XDG_STATE_HOME: `${scratch}/state`,
-    XDG_CACHE_HOME: `${scratch}/cache`,
-    XDG_DATA_HOME: `${scratch}/data`,
-    XDG_RUNTIME_DIR: `${scratch}/run`,
-    TMPDIR: `${scratch}/tmp`,
+    HOME: `${SCRATCH}/home`,
+    GEMINI_CLI_HOME: `${SCRATCH}/home`,
+    XDG_CONFIG_HOME: `${SCRATCH}/config`,
+    XDG_STATE_HOME: `${SCRATCH}/state`,
+    XDG_CACHE_HOME: `${SCRATCH}/cache`,
+    XDG_DATA_HOME: `${SCRATCH}/data`,
+    XDG_RUNTIME_DIR: `${SCRATCH}/run`,
+    TMPDIR: `${SCRATCH}/tmp`,
     GEMINI_TELEMETRY_ENABLED: "false",
     GEMINI_CLI_SYSTEM_SETTINGS_PATH: SYSTEM_SETTINGS,
     LANG: "C.UTF-8",
   };
-  const directories = ["home", "config", "state", "cache", "data", "run", "tmp", "work"].flatMap(
-    (name) => ["--perms", "0700", "--dir", `${scratch}/${name}`],
-  );
   const mounts = [
-    ["--ro-bind", "/usr", "/usr"],
-    ["--symlink", "usr/bin", "/bin"],
-    ["--symlink", "usr/lib", "/lib"],
-    ["--symlink", "usr/lib64", "/lib64"],
-    ["--proc", "/proc"],
-    ["--remount-ro", "/proc"],
-    ["--dev", "/dev"],
-    ["--ro-bind", "/etc/ssl/certs", "/etc/ssl/certs"],
-    ["--ro-bind", "/etc/resolv.conf", "/etc/resolv.conf"],
-    ["--ro-bind", "/etc/hosts", "/etc/hosts"],
-    ["--ro-bind-data", "9", SYSTEM_SETTINGS],
-    ["--ro-bind", installation.bundle, "/opt/gemini/bundle"],
-    ["--ro-bind", installation.manifest, "/opt/gemini/package.json"],
-    ["--perms", "0700", "--size", String(256 * 1024 * 1024), "--tmpfs", scratch],
-    directories,
-    ["--symlink", `${scratch}/tmp`, "/tmp"],
-    ["--remount-ro", "/"],
-  ].flat();
+    ...SYSTEM_FILES,
+    ...["--ro-bind-data", "9", SYSTEM_SETTINGS],
+    ...["--ro-bind", installation.bundle, "/opt/gemini/bundle"],
+    ...["--ro-bind", installation.manifest, "/opt/gemini/package.json"],
+    ...scratchSpace(["home", "config", "state", "cache", "data", "run", "tmp", "work"]),
+    ...["--remount-ro", "/"],
+  ];
 
   return {
     binary: SCOPE,
@@ -140,15 +124,10 @@ function sandboxLaunch(command, source, credentialEnv = {}) {
       CHECK_SCOPE,
       "asimposium-gemini-scope",
       BWRAP,
-      "--unshare-all",
-      "--share-net",
-      "--new-session",
-      "--die-with-parent",
-      "--cap-drop",
-      "ALL",
+      ...NAMESPACE,
       ...mounts,
       "--chdir",
-      `${scratch}/work`,
+      `${SCRATCH}/work`,
       "--unsetenv",
       "DBUS_SESSION_BUS_ADDRESS",
       ...Object.entries(environment).flatMap(([name, value]) => ["--setenv", name, value]),
@@ -156,7 +135,7 @@ function sandboxLaunch(command, source, credentialEnv = {}) {
       "/bin/sh",
       "-eu",
       "-c",
-      START_GEMINI,
+      START,
       "asimposium-gemini",
       ...command,
     ],
@@ -168,6 +147,7 @@ function sandboxLaunch(command, source, credentialEnv = {}) {
       DBUS_SESSION_BUS_ADDRESS: `unix:path=/run/user/${uid}/bus`,
       ...credentialEnv,
     },
+    entered: SANDBOX_ENTERED,
   };
 }
 
@@ -191,7 +171,7 @@ export function geminiSandboxStartupProblem(source = process.env) {
     killSignal: "SIGKILL",
     maxBuffer: 16 * 1024,
   });
-  return result.status === 0 && result.stderr?.split("\n").includes(GEMINI_SANDBOX_ENTERED)
+  return result.status === 0 && result.stderr?.split("\n").includes(SANDBOX_ENTERED)
     ? null
     : "privacy-prerequisite";
 }
