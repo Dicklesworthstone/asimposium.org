@@ -15,6 +15,10 @@ const exactVisibilityMigration = readFileSync(
   ),
   "utf8",
 );
+const wholeProblemMigration = readFileSync(
+  new URL("../../../../db/migrations/0193_whole_problem_hide_admission.sql", import.meta.url),
+  "utf8",
+);
 const indexMigrations = [
   "0045_claim_dependency_cycles.sql",
   "0174_versioned_claim_dependency_cycles.sql",
@@ -30,7 +34,13 @@ const digest = (body: string) => createHash("sha256").update(body).digest("hex")
  * used by Krater: replay claim -> cursor -> event/content/outbox -> replay
  * settlement -> companion version/projection/sealed replay writes. These
  * are storage-invariant tests, not mounted Worker/authorization proof. */
-function fixture({ exactVisibility = true } = {}) {
+function fixture({
+  exactVisibility = true,
+  wholeProblem = exactVisibility,
+}: {
+  exactVisibility?: boolean;
+  wholeProblem?: boolean;
+} = {}) {
   const db = new Database(":memory:");
   databases.push(db);
   db.exec(`
@@ -64,6 +74,7 @@ function fixture({ exactVisibility = true } = {}) {
   db.exec(migration);
   for (const source of indexMigrations) db.exec(source);
   if (exactVisibility) db.exec(exactVisibilityMigration);
+  if (wholeProblem) db.exec(wholeProblemMigration);
   let serial = 0;
   const atomic = <T>(action: () => T): T => {
     db.exec("BEGIN IMMEDIATE");
@@ -323,6 +334,7 @@ test("an unbacked legacy cycle still fails the index guard without a settlement 
 
 for (const target of [
   "problem",
+  "P-TEST",
   "C-1",
   "C-2",
   "C-3",
@@ -342,6 +354,28 @@ for (const target of [
     assert.equal(f.claim(4, [root]).version, 1);
   });
 }
+
+test("a problem hidden under its own id closes the settlement race too", () => {
+  const f = fixture({ wholeProblem: false }),
+    { root } = f.chain();
+  f.db.exec("INSERT INTO content_controls VALUES ('P-TEST', 'P-TEST', 1, 'hidden')");
+  // Causal control: 0175 knows only the reserved name and admits this pin.
+  assert.equal(f.claim(4, [root]).version, 1);
+  f.db.exec(wholeProblemMigration);
+  f.refuses(() => f.claim(5, [root]));
+  // The two names have separate versions: restoring one leaves the other.
+  f.db.exec("INSERT INTO content_controls VALUES ('P-TEST', 'problem', 1, 'visible')");
+  f.refuses(() => f.claim(5, [root]));
+  f.db.exec("INSERT INTO content_controls VALUES ('P-TEST', 'P-TEST', 2, 'visible')");
+  assert.equal(f.claim(5, [root]).version, 1);
+});
+
+test("another problem hidden under its own id does not close this one", () => {
+  const f = fixture(),
+    { root } = f.chain();
+  f.db.exec("INSERT INTO content_controls VALUES ('P-OTHER', 'P-OTHER', 1, 'hidden')");
+  assert.equal(f.claim(4, [root]).version, 1);
+});
 
 for (const target of ["C-1@1", "#1"]) {
   test(`exact transitive hide ${target} closes the former settlement race`, () => {

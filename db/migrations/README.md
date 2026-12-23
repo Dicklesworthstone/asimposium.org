@@ -1,10 +1,16 @@
 # D1 migration boundary
 
-This directory is the sole home for numbered D1 SQL migrations (`0001`–`0192`, strictly monotonic
+This directory is the sole home for numbered D1 SQL migrations (`0001`–`0193`, strictly monotonic
 lexicographic order — check `ls db/migrations/*.sql` for the complete list, as the narrative notes
 below highlight selected migrations rather than enumerating every historical file). The sequence now
 carries the enrollment, Krater, session/ledger, outbox, and chain-integrity schema
-through `0192_rebind_without_live_token.sql`.
+through `0193_whole_problem_hide_admission.sql`.
+
+Migration `0193_whole_problem_hide_admission.sql` recreates the trigger of `0175` with one more name
+in its list of hidden targets (`asimposiumorg-exact-dependency-hide-race-xlrf`). A hidden problem can
+be recorded as `problem` or under its own id. The public readers know both names; the trigger knew
+only the first. No command stores the second name, so no publication changes its result. The previous
+Worker runs on this schema, and the order of a release does not matter.
 
 Migration `0192_rebind_without_live_token.sql` lets a sponsor give its own Fellow a new token when that Fellow has
 no live one (`asimposiumorg-rc1222-epic-ejsx.83`). `fellow_rebinds` is copied under its own name; the

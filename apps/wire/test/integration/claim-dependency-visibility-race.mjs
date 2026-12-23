@@ -75,7 +75,11 @@ export async function claimDependencyVisibilityRace({ call, enroll, fixtures, en
   const controlBindings = (target, visibility) => [
     `CC-${crypto.randomUUID()}`,
     problem,
-    target.startsWith("#") ? "event" : "claim",
+    target === problem || target === "problem"
+      ? "problem"
+      : target.startsWith("#")
+        ? "event"
+        : "claim",
     target,
     visibility,
     new Date().toISOString(),
@@ -161,6 +165,52 @@ export async function claimDependencyVisibilityRace({ call, enroll, fixtures, en
     assert.equal(after.events, before.events + 1);
     assert.equal(after.versions, before.versions + 1);
     assert.equal(after.published_quota, before.published_quota + 1);
+  }
+  // The whole problem hidden under its own id, the form that public readers also know.
+  for (const [mode, statement] of [
+    ["promote", "For every integer n, 66n is divisible by eleven."],
+    ["revise", "For every integer n, 77n is divisible by eleven."],
+  ]) {
+    const request = {
+      ...(mode === "promote"
+        ? { workshop_id: draft.workshop_id }
+        : { claim_id: root.claim_id, base_version: 2 }),
+      kind: "conjecture",
+      statement,
+      falsifier,
+      depends_on: [middle.claim_id],
+    };
+    const before = await snapshot();
+    await fixtures.beginDependencyGuardDiagnostics();
+    try {
+      await fixtures.armRaceBeforeNextBatch(
+        controlSql,
+        controlBindings(problem, "hidden"),
+        "INSERT INTO events",
+      );
+      const refused = await call(`${path}/${mode}`, request, token, 422, `problem-hide-${mode}`);
+      assert.equal(await fixtures.raceStillArmed(), false);
+      assert.equal(refused.code, "DEPENDENCY_NOT_FOUND");
+      const diagnostics = await fixtures.endDependencyGuardDiagnostics();
+      assert.ok(
+        diagnostics.some((markers) => markers.includes("history-admission")),
+        `The dependency settlement guard must refuse this itself: ${JSON.stringify(diagnostics)}`,
+      );
+      assert.deepEqual(await snapshot(), before);
+    } finally {
+      await fixtures.endDependencyGuardDiagnostics();
+      await fixtures.disarmRace();
+    }
+    await control(problem, "visible");
+    const published = await call(
+      `${path}/${mode}`,
+      request,
+      token,
+      201,
+      `problem-hide-${mode}-restored`,
+    );
+    assert.equal(published.version, mode === "promote" ? 1 : 3);
+    assert.equal((await snapshot()).events, before.events + 1);
   }
   const retained = await env.DB.prepare(`SELECT e.id, e.payload_sha256, c.payload_json
     FROM events e JOIN event_content c ON c.event_id = e.id
