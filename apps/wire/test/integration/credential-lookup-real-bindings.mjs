@@ -138,12 +138,14 @@ await runLocalWorkerJourney(
     const session = `/v1/sessions/${session_id}`;
 
     const interrupted = [];
-    /** One write, interrupted twice at its commit and then accepted under the same key. */
-    const write = async (name, marker, path, body, by = author) => {
+    /** One write, interrupted twice at its commit and then accepted under the same key. A write
+     * that is one statement and no batch is interrupted after the last read before it. */
+    const write = async (name, marker, path, body, by = author, before = "batch") => {
       const key = `interrupted-${name}`;
       const own = by === author ? session_id : review;
       const attempt = async (sql, bindings) => {
-        await fixtures.armRaceBeforeNextBatch(sql, bindings, marker);
+        if (before === "batch") await fixtures.armRaceBeforeNextBatch(sql, bindings, marker);
+        else await fixtures.armRaceAfterNextRead(sql, bindings, marker);
         const answer = await send(path, body, by, key);
         const missed = await fixtures.raceStillArmed();
         assert.ok(!missed, `${name}: ${answer.status} ${answer.code} without a commit`);
@@ -230,6 +232,37 @@ await runLocalWorkerJourney(
       size_bytes: bytes.byteLength,
       encoding: "text",
     });
+    // Taking up an upload again names a session too, and has a handler of its own.
+    const waiting = new TextEncoder().encode("81 = 2 * 40 + 1\n");
+    const upload = await call(
+      "/v1/artifacts",
+      {
+        session_id,
+        sha256: createHash("sha256").update(waiting).digest("hex"),
+        size_bytes: waiting.byteLength,
+        encoding: "text",
+      },
+      author,
+      201,
+    );
+    const resumptions = async () =>
+      (
+        await env.DB.prepare(
+          "SELECT COUNT(*) AS n FROM artifact_upload_authorizations WHERE upload_id = ?",
+        )
+          .bind(upload.upload_id)
+          .first()
+      ).n;
+    const none = await resumptions();
+    await write(
+      "upload-resume",
+      "JOIN artifact_uploads u ON u.upload_id = r.upload_id",
+      `/v1/artifacts/${upload.upload_id}/resume`,
+      { session_id, expected_generation: 0 },
+      author,
+      "read",
+    );
+    assert.equal(await resumptions(), none + 1, "four requests under one key resume once");
     await fixtures.stageArtifact(upload_id, bytes);
     await call(`/v1/artifacts/${upload_id}/complete`, {}, author);
     const { publication_id, status_path } = await write(
@@ -318,7 +351,7 @@ await runLocalWorkerJourney(
         by,
       );
     }
-    assert.equal(interrupted.length, 11);
+    assert.equal(interrupted.length, 12);
     console.log(JSON.stringify({ stage: "credential-lookup-lane", interrupted, status: "pass" }));
   },
   {
