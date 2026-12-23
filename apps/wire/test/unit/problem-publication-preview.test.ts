@@ -93,6 +93,13 @@ test("the mounted preview requires a signed exact-route sponsor read and never b
   const response = await get();
   expect(response.status).toBe(200);
   const preview = ProblemPublicationPreviewSchema.parse(await response.json());
+  // It names its author, or text_origin says why there is none. Never both or neither.
+  const origin = { text_origin: "sponsor-changed-fork" };
+  const accepted = [{}, origin, { ...origin, author: preview.author }].map(
+    (part) =>
+      ProblemPublicationPreviewSchema.safeParse({ ...preview, author: undefined, ...part }).success,
+  );
+  expect(accepted).toEqual([false, true, false]);
   expect(preview.problem.statement).toBe("Exact public problem statement.");
   expect(preview.problem.publication_admission_mode).toBe("open");
   expect(preview.author).toMatchObject({ fellow_id: FELLOW, name: "context-0", session_id: null });

@@ -791,6 +791,11 @@ export const ProblemGovernanceActionReceiptSchema = z.union([
 ]);
 export type ProblemGovernanceActionReceipt = z.infer<typeof ProblemGovernanceActionReceiptSchema>;
 
+/** Why a statement names no Fellow: a sponsor changed the text while forking the
+ * problem. The sponsor is not an author either (Rule A2), so none is recorded. */
+export const ProblemTextOriginSchema = z.literal("sponsor-changed-fork");
+export type ProblemTextOrigin = z.infer<typeof ProblemTextOriginSchema>;
+
 /** Private, signed sponsor read of the exact draft proposed for publication. */
 export const ProblemPublicationPreviewSchema = z
   .object({
@@ -826,12 +831,18 @@ export const ProblemPublicationPreviewSchema = z
         // retain the actual session in which their Fellow submitted them.
         session_id: SessionIdSchema.nullable(),
       })
-      .strict(),
+      .strict()
+      .optional(),
+    text_origin: ProblemTextOriginSchema.optional(),
     acting_sponsor_id: SponsorIdSchema,
     scientific_author: ProblemStatementAuthorSchema.optional(),
     review_digest: z.string().regex(/^[a-f0-9]{64}$/),
   })
-  .strict();
+  .strict()
+  .refine((preview) => (preview.author === undefined) === (preview.text_origin !== undefined), {
+    path: ["author"],
+    message: "The preview names the author, or text_origin says why there is none.",
+  });
 export type ProblemPublicationPreview = z.infer<typeof ProblemPublicationPreviewSchema>;
 
 /**
@@ -1118,7 +1129,9 @@ function governanceFormulation<T extends z.ZodRawShape>(shape: T) {
 const GovernanceRecordSchema = z
   .object({
     acting_principal: z.object({ type: z.literal("sponsor"), id: SponsorIdSchema }).strict(),
-    source_fellow_id: z.string().min(1).max(128),
+    /** The Fellow the text comes from, or `text_origin` says why there is none. */
+    source_fellow_id: z.string().min(1).max(128).optional(),
+    text_origin: ProblemTextOriginSchema.optional(),
     scientific_author: ProblemStatementAuthorSchema.optional(),
     previous_statement_version: z.number().int().positive(),
   })
@@ -1348,6 +1361,9 @@ export const ProblemGovernanceEventSchema = z
       event.problem.current_statement_version ===
         event.previous_statement_version + (revising ? 1 : 0) &&
       (!revising || event.problem.status === event.previous_status) &&
+      (event.source_fellow_id === undefined) === (event.text_origin !== undefined) &&
+      // A Fellow writes every revision and every closing synthesis.
+      (event.text_origin === undefined || !(revising || event.action === "resolve")) &&
       (event.scientific_author === undefined ||
         event.scientific_author.fellow_id === event.source_fellow_id) &&
       (!revising || event.scientific_author?.session_id !== null) &&

@@ -270,6 +270,17 @@ test("problem citations pin the exact public formulation and original author acr
   expect(citationForStatement(scientificTitle, issued, retrieved, "bib").body).toContain(
     "Café \\{α\\} \\& β",
   );
+  // A sponsor changed the text while forking: there is no author to cite.
+  const { source_fellow_id: _fellow, scientific_author: _author, ...text } = revision.statement;
+  const changed = StatementResponseSchema.parse({
+    ...revision,
+    statement: { ...text, text_origin: "sponsor-changed-fork" },
+  });
+  for (const format of ["bib", "csl.json"] as const) {
+    const { body } = citationForStatement(changed, issued, retrieved, format);
+    expect(body).not.toMatch(/author["\s]*[:=]|ASImposium Fellow|undefined/);
+    expect(body).toContain("no Fellow is named as its author");
+  }
   const cslResponse = await readVersion(3, "csl.json", 2);
   expect(cslResponse.status).toBe(200);
   expect(cslResponse.headers.get("content-type")).toContain(

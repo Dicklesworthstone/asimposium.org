@@ -58,7 +58,17 @@ await runLocalWorkerJourney(
       origin,
       userAgent,
     });
-    await forkedStatementReview({ call, enroll, sponsorCall, reviseStatement, env, fixtures });
+    await forkedStatementReview({
+      call,
+      enroll,
+      sponsorCall,
+      reviseStatement,
+      env,
+      fixtures,
+      worker,
+      origin,
+      userAgent,
+    });
     const sponsor = "usr_statement_author";
     const author = await enroll("statement-author", sponsor);
     const created = await call(
@@ -1466,6 +1476,9 @@ async function forkedStatementReview({
   reviseStatement,
   env,
   fixtures,
+  worker,
+  origin: site,
+  userAgent,
 }) {
   const [origin, forking, third] = ["usr_fork_origin", "usr_fork_choosing", "usr_fork_third"];
   const author = await enroll("fork-origin-author", origin);
@@ -1607,7 +1620,46 @@ async function forkedStatementReview({
   // 2. No Fellow wrote the changed text. The refusal names the step that helps.
   const changedFace = StatementResponseSchema.parse(await call(`/p/${changed}/statements/1.json`));
   assert.equal(changedFace.statement.scientific_author, undefined);
+  assert.equal(changedFace.statement.text_origin, "sponsor-changed-fork");
   const outsiderSession = await open(changed, outsider);
+  // Nothing that shows this text names the Fellow who wrote the parent's text.
+  // The same reads of the unchanged fork do, so they look in the right places.
+  const outsiderHeaders = { authorization: `Bearer ${outsider}` };
+  const shown = async (problem, session) => {
+    const pages = [];
+    for (const [path, headers] of [
+      [`/p/${problem}/statements/1.json`],
+      [`/p/${problem}/statements/1.md`],
+      [`/p/${problem}/statements/1.html`],
+      [`/p/${problem}/statements/1.bib`],
+      [`/p/${problem}/statements/1.csl.json`],
+      [`/p/${problem}/statements.json`],
+      [`/p/${problem}/statements.md`],
+      [`/v1/sessions/${session}/pack?profile=orient&max_tokens=8000`, outsiderHeaders],
+    ]) {
+      const response = await worker.fetch(`${site}${path}`, {
+        headers: { "user-agent": userAgent, ...headers },
+      });
+      const body = await response.text();
+      assert.equal(response.status, 200, `${path}: ${body.slice(0, 400)}`);
+      const why = /sponsor-changed-fork|sponsor changed this text/.test(body);
+      pages.push({ path, named: body.includes(authorId), why });
+    }
+    return pages;
+  };
+  for (const { path, named, why } of await shown(unchanged, independentSession))
+    assert.deepEqual([named, why], [true, false], `${path} names the author of an unchanged text`);
+  const changedPages = await shown(changed, outsiderSession);
+  for (const { path, named, why } of changedPages)
+    assert.deepEqual(
+      [named, why],
+      [false, true],
+      `${path} names a Fellow who did not write this text`,
+    );
+  const creator = await env.DB.prepare("SELECT created_by_fellow_id AS id FROM problems WHERE id=?")
+    .bind(changed)
+    .first();
+  assert.equal(creator.id, null);
   const unknown = ProblemDocumentSchema.parse(
     await review(changed, outsider, outsiderSession, 1, 409),
   );
@@ -1636,6 +1688,7 @@ async function forkedStatementReview({
       author_and_both_sponsors_refused: 3,
       third_sponsor_opened_the_claims_board: true,
       unknown_author_refusal_names_a_step_that_works: true,
+      changed_text_names_no_fellow_on: changedPages.length,
       held_publication_belongs_to_the_forking_sponsor: true,
     }),
   );

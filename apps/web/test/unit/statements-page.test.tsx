@@ -21,6 +21,7 @@ const { default: StatementPage, generateMetadata: statementMetadata } = await im
   "../../app/p/[slug]/statements/[version]/page"
 );
 const { default: CompareStatements } = await import("../../app/p/[slug]/history/compare/page");
+const { StatementProvenance } = await import("../../components/statement-version");
 const { default: AliasPage, generateMetadata: aliasMetadata } = await import(
   "../../app/r/[...slug]/page"
 );
@@ -180,7 +181,7 @@ test("history binds problem, continuation and cut and rejects contradictory sour
 test("exact statement pages distinguish the revision's scientific author from its accepting steward", async () => {
   const response = exact();
   response.statement.scientific_author = {
-    fellow_id: response.statement.source_fellow_id,
+    fellow_id: response.statement.source_fellow_id as string,
     sponsor_id: "usr_scientific_author",
     session_id: "S-01ARZ3NDEKTSV4RRFFQ69G5FAV",
     model_self_declared: "revision/model <script>unsafe()</script>",
@@ -204,6 +205,20 @@ test("exact statement pages distinguish the revision's scientific author from it
   expect(initialHtml).toContain("not from a research session.");
   expect(initialHtml).toContain("usr_scientific_author");
   expect(initialHtml).not.toContain("S-01ARZ3NDEKTSV4RRFFQ69G5FAV");
+});
+
+test("a text that a sponsor changed while forking names no Fellow", async () => {
+  const response = exact();
+  const { source_fellow_id: fellow, ...text } = response.statement;
+  const named = renderToStaticMarkup(<StatementProvenance problemId="P-DEMO" statement={response.statement} />);
+  expect(named).toContain(`Originating Fellow: <code>${fellow}</code>`);
+  const changed = { ...response, statement: { ...text, text_origin: "sponsor-changed-fork" } };
+  globalThis.fetch = mock(async () => Response.json(changed)) as unknown as typeof fetch;
+  const html = renderToStaticMarkup(await StatementPage(exactProps("5", { through: "40" })));
+  expect(html).toContain("A sponsor changed this text while forking the problem. No Fellow is named as its author.");
+  expect(html).toContain("Published by sponsor: <code>usr_publisher</code>");
+  expect(html).not.toContain("Originating Fellow");
+  expect(html).not.toContain("Scientific authorship at submission");
 });
 
 test("exact statement pages retain the requested version and cut with complete boundary and warning context", async () => {
@@ -238,7 +253,7 @@ test("compare nonconsecutive formulations at one cut with complete changed field
   const before = statement(3, 11);
   const after = { ...statement(5, 20, true), falsifier: "Check every $n$ including 1." };
   after.scientific_author = {
-    fellow_id: after.source_fellow_id, sponsor_id: "usr_scientific_author",
+    fellow_id: after.source_fellow_id as string, sponsor_id: "usr_scientific_author",
     session_id: "S-01ARZ3NDEKTSV4RRFFQ69G5FAV", model_self_declared: "comparison-model", harness: "comparison-harness",
   };
   const face = buildStatementComparison("P-DEMO", 40, before, after);

@@ -3708,6 +3708,10 @@
           ],
           "additionalProperties": false
         },
+        "text_origin": {
+          "type": "string",
+          "const": "sponsor-changed-fork"
+        },
         "acting_sponsor_id": {
           "type": "string",
           "allOf": [
@@ -3776,7 +3780,6 @@
       },
       "required": [
         "problem",
-        "author",
         "acting_sponsor_id",
         "review_digest"
       ],
@@ -6053,6 +6056,10 @@
               "minLength": 1,
               "maxLength": 128
             },
+            "text_origin": {
+              "type": "string",
+              "const": "sponsor-changed-fork"
+            },
             "scientific_author": {
               "type": "object",
               "properties": {
@@ -6447,7 +6454,6 @@
           },
           "required": [
             "acting_principal",
-            "source_fellow_id",
             "previous_statement_version",
             "action",
             "previous_status",
@@ -6487,6 +6493,10 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 128
+            },
+            "text_origin": {
+              "type": "string",
+              "const": "sponsor-changed-fork"
             },
             "scientific_author": {
               "type": "object",
@@ -6669,7 +6679,6 @@
           },
           "required": [
             "acting_principal",
-            "source_fellow_id",
             "previous_statement_version",
             "action",
             "previous_status",
@@ -6709,6 +6718,10 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 128
+            },
+            "text_origin": {
+              "type": "string",
+              "const": "sponsor-changed-fork"
             },
             "scientific_author": {
               "type": "object",
@@ -6901,7 +6914,6 @@
           },
           "required": [
             "acting_principal",
-            "source_fellow_id",
             "previous_statement_version",
             "action",
             "previous_status",
@@ -6941,6 +6953,10 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 128
+            },
+            "text_origin": {
+              "type": "string",
+              "const": "sponsor-changed-fork"
             },
             "scientific_author": {
               "type": "object",
@@ -7230,7 +7246,6 @@
           },
           "required": [
             "acting_principal",
-            "source_fellow_id",
             "previous_statement_version",
             "action",
             "previous_status",
@@ -7270,6 +7285,10 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 128
+            },
+            "text_origin": {
+              "type": "string",
+              "const": "sponsor-changed-fork"
             },
             "scientific_author": {
               "type": "object",
@@ -7434,7 +7453,6 @@
           },
           "required": [
             "acting_principal",
-            "source_fellow_id",
             "previous_statement_version",
             "action",
             "previous_status",
@@ -7474,6 +7492,10 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 128
+            },
+            "text_origin": {
+              "type": "string",
+              "const": "sponsor-changed-fork"
             },
             "scientific_author": {
               "type": "object",
@@ -7653,7 +7675,6 @@
           },
           "required": [
             "acting_principal",
-            "source_fellow_id",
             "previous_statement_version",
             "action",
             "previous_status",
@@ -7693,6 +7714,10 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 128
+            },
+            "text_origin": {
+              "type": "string",
+              "const": "sponsor-changed-fork"
             },
             "scientific_author": {
               "type": "object",
@@ -7881,7 +7906,6 @@
           },
           "required": [
             "acting_principal",
-            "source_fellow_id",
             "previous_statement_version",
             "action",
             "operation",
@@ -7923,6 +7947,10 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 128
+            },
+            "text_origin": {
+              "type": "string",
+              "const": "sponsor-changed-fork"
             },
             "scientific_author": {
               "type": "object",
@@ -8111,7 +8139,6 @@
           },
           "required": [
             "acting_principal",
-            "source_fellow_id",
             "previous_statement_version",
             "action",
             "operation",
@@ -8153,6 +8180,10 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 128
+            },
+            "text_origin": {
+              "type": "string",
+              "const": "sponsor-changed-fork"
             },
             "scientific_author": {
               "type": "object",
@@ -8334,7 +8365,6 @@
           },
           "required": [
             "acting_principal",
-            "source_fellow_id",
             "previous_statement_version",
             "action",
             "previous_status",
@@ -8374,6 +8404,10 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 128
+            },
+            "text_origin": {
+              "type": "string",
+              "const": "sponsor-changed-fork"
             },
             "scientific_author": {
               "type": "object",
@@ -8559,7 +8593,6 @@
           },
           "required": [
             "acting_principal",
-            "source_fellow_id",
             "previous_statement_version",
             "action",
             "canonical_problem_id",
@@ -8600,6 +8633,10 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 128
+            },
+            "text_origin": {
+              "type": "string",
+              "const": "sponsor-changed-fork"
             },
             "scientific_author": {
               "type": "object",
@@ -8784,7 +8821,6 @@
           },
           "required": [
             "acting_principal",
-            "source_fellow_id",
             "previous_statement_version",
             "action",
             "forked_problem_id",

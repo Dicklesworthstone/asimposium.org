@@ -1238,10 +1238,16 @@ async function publishAuthoredParent(f: Fixture) {
   assert.ok(source?.scientific_author?.session_id);
   return { problem: source.problem, author: source.scientific_author };
 }
-async function forkAs(f: Fixture, sponsor: string, changed: Record<string, string>, key: string) {
+async function forkAs(
+  f: Fixture,
+  sponsor: string,
+  changed: Record<string, string>,
+  key: string,
+  parent = PROBLEM,
+) {
   const response = await applyPublicProblemGovernance(
     f.db,
-    lineageProblem(f, PROBLEM),
+    lineageProblem(f, parent),
     sponsor,
     { action: "fork", title: "Variant", ...changed } as PublicProblemGovernanceAction,
     request(key),
@@ -1249,6 +1255,14 @@ async function forkAs(f: Fixture, sponsor: string, changed: Record<string, strin
   expect(response.status, await response.clone().text()).toBe(200);
   return ((await response.json()) as { forked_problem_id: string }).forked_problem_id;
 }
+const recorded = (f: Fixture, id: string, type: string) =>
+  (
+    f.sql
+      .query(
+        "SELECT c.payload_json AS json FROM events e JOIN event_content c ON c.event_id=e.id WHERE e.problem_id=? AND e.type=? ORDER BY e.seq DESC LIMIT 1",
+      )
+      .get(id, type) as { json: string }
+  ).json;
 const storedAuthor = (f: Fixture, id: string) =>
   (
     f.sql
@@ -1325,13 +1339,21 @@ for (const [field, changed] of Object.entries({
 }))
   test(`a fork with a changed ${field} records no author, and nobody can be shown independent`, async () => {
     const f = await fixture();
-    await publishAuthoredParent(f);
+    const { author } = await publishAuthoredParent(f);
     const id = await forkAs(f, FORKER, changed, `changed-${field}`);
     expect(storedAuthor(f, id)).toBeNull();
+    // The sponsor can still review and publish its draft, which names no Fellow.
+    const preview = await readProblemPublicationPreview(f.db, id, FORKER);
+    expect(preview).toMatchObject({ text_origin: "sponsor-changed-fork" });
+    expect(preview).not.toHaveProperty("author");
     const response = await publishAs(f, FORKER, id);
     expect(response.status, await response.clone().text()).toBe(200);
     const published = await readPublishedProblemFormulation(f.db, id, 1);
     assert.ok(published);
+    expect(published.text_origin).toBe("sponsor-changed-fork");
+    expect(published).not.toHaveProperty("source_fellow_id");
+    for (const fellow of [author.fellow_id, FELLOW, "fellow-sponsor"])
+      expect(recorded(f, id, "problem.admitted")).not.toContain(fellow);
     expect(published.scientific_author).toBeUndefined();
     expect(
       await independentOfFormulation(f.db, published, {
@@ -1341,6 +1363,55 @@ for (const [field, changed] of Object.entries({
     ).toBeUndefined();
     expect((await diffProjections(f.db, id)).drift).toEqual([]);
   });
+
+test("what follows a changed fork names no Fellow for that text either", async () => {
+  const f = await fixture();
+  await publishAuthoredParent(f);
+  const changed = { statement: "A different statement.", ...BOUNDARIES };
+  const first = await forkAs(f, FORKER, changed, "changed-first");
+  expect((await publishAs(f, FORKER, first)).status).toBe(200);
+  // A later sponsor action copies the text, and so does an unchanged fork of it.
+  const cap = await applyPublicProblemGovernance(
+    f.db,
+    lineageProblem(f, first),
+    FORKER,
+    { action: "set-writer-cap", writer_cap: 5 } as PublicProblemGovernanceAction,
+    request("changed-writer-cap"),
+  );
+  expect(cap.status, await cap.clone().text()).toBe(200);
+  const second = await forkAs(f, FORKER, {}, "unchanged-second", first);
+  expect((await publishAs(f, FORKER, second)).status).toBe(200);
+  const events = f.sql
+    .query(
+      "SELECT e.type, c.payload_json AS json FROM events e JOIN event_content c ON c.event_id=e.id WHERE e.problem_id IN (?,?) ORDER BY e.problem_id=?, e.seq",
+    )
+    .all(first, second, second) as { type: string; json: string }[];
+  expect(events).toHaveLength(4);
+  for (const { type, json } of events) {
+    const payload = JSON.parse(json);
+    expect(payload.text_origin, type).toBe("sponsor-changed-fork");
+    expect(payload, type).not.toHaveProperty("source_fellow_id");
+  }
+  for (const id of [first, second]) expect((await diffProjections(f.db, id)).drift).toEqual([]);
+});
+
+test("an unchanged fork names the Fellow of the publication it copies, not the problem's creator", async () => {
+  const f = await fixture();
+  await publishLineageProblem(f);
+  f.sql.query("UPDATE problems SET created_by_fellow_id=? WHERE id=?").run(OTHER, PROBLEM);
+  const id = await forkAs(f, SPONSOR, {}, "older-revision");
+  expect(JSON.parse(recorded(f, PROBLEM, "problem.forked")).source_fellow_id).toBe(FELLOW);
+  expect((await publishAs(f, SPONSOR, id)).status).toBe(200);
+  const published = await readPublishedProblemFormulation(f.db, id, 1);
+  expect(published?.source_fellow_id).toBe(FELLOW);
+  expect(published).not.toHaveProperty("text_origin");
+});
+
+test("a draft without a Fellow stays closed unless a sponsor changed it while forking", async () => {
+  const f = await fixture();
+  f.sql.query("UPDATE problems SET created_by_fellow_id=NULL WHERE id=?").run(PROBLEM);
+  expect(await readProblemPublicationPreview(f.db, PROBLEM, SPONSOR)).toBeUndefined();
+});
 
 test("a fork of a text without a recorded author invents none", async () => {
   const f = await fixture();

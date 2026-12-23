@@ -11,7 +11,7 @@ import { problemBoundaryFields, type StoredProblemBoundaries } from "./boundarie
 interface PublicationRow extends StoredProblemBoundaries {
   id: string;
   sponsor_id: string | null;
-  created_by_fellow_id: string;
+  created_by_fellow_id: string | null;
   title: string;
   status: "private-draft";
   current_statement_version: number;
@@ -27,9 +27,9 @@ interface PublicationRow extends StoredProblemBoundaries {
   distinct_because: string | null;
   statement_created_at: string;
   statement_steward: string | null;
-  author_name: string;
-  author_model: string;
-  author_harness: string;
+  author_name: string | null;
+  author_model: string | null;
+  author_harness: string | null;
   stewards_json: string;
   scientific_author_json: string | null;
   submitted_by_sponsor: number;
@@ -44,6 +44,10 @@ const STEWARDS = `(SELECT json_group_array(json_object(
  * who forks then submits the draft. Its recorded author, if any, wrote the text
  * for the problem it came from, and needs no authority over this one. */
 const SUBMITTED_BY_SPONSOR = `(json_extract(s.scientific_author_json,'$.session_id') IS NULL
+  AND EXISTS (SELECT 1 FROM problem_forks WHERE problem_id = p.id))`;
+
+/** The sponsor changed the text in the fork command, so no Fellow wrote it. */
+const CHANGED_BY_SPONSOR = `(p.created_by_fellow_id IS NULL AND s.scientific_author_json IS NULL
   AND EXISTS (SELECT 1 FROM problem_forks WHERE problem_id = p.id))`;
 
 export interface ProblemPublicationSnapshot {
@@ -70,12 +74,13 @@ export async function loadProblemPublicationSnapshot(
     ${STEWARDS} AS stewards_json
     FROM problems p JOIN problem_statement_versions s
       ON s.problem_id = p.id AND s.version = p.current_statement_version
-    JOIN enrollment_fellows f ON f.fellow_id = COALESCE(json_extract(s.scientific_author_json,'$.fellow_id'),p.created_by_fellow_id)
+    LEFT JOIN enrollment_fellows f ON f.fellow_id = COALESCE(json_extract(s.scientific_author_json,'$.fellow_id'),p.created_by_fellow_id)
       AND (${SUBMITTED_BY_SPONSOR} OR (f.status = 'active'
         AND f.sponsor_id = COALESCE(json_extract(s.scientific_author_json,'$.sponsor_id'),f.sponsor_id)
         AND (s.scientific_author_json IS NULL OR (f.model = json_extract(s.scientific_author_json,'$.model_self_declared')
           AND f.harness = json_extract(s.scientific_author_json,'$.harness')))))
     WHERE p.id = ? AND p.status = 'private-draft' AND p.public_seq = 0
+      AND (f.fellow_id IS NOT NULL OR ${CHANGED_BY_SPONSOR})
       AND NOT EXISTS (SELECT 1 FROM events WHERE problem_id = p.id)
       AND EXISTS (SELECT 1 FROM sponsors WHERE sponsor_id = ? AND tombstoned_at IS NULL)
       AND NOT EXISTS (SELECT 1 FROM suspended_sponsors WHERE sponsor_id = ?)
@@ -105,8 +110,11 @@ export async function loadProblemPublicationSnapshot(
     row.scientific_author_json === null
       ? undefined
       : ProblemStatementAuthorSchema.parse(JSON.parse(row.scientific_author_json));
+  const authorFellow = scientificAuthor?.fellow_id ?? row.created_by_fellow_id;
   const stewards = JSON.parse(row.stewards_json) as { sponsor_id: string }[];
-  const value = ProblemPublicationPreviewSchema.omit({ review_digest: true }).parse({
+  // The digest covers the checked preview, so the first check runs without it.
+  const { review_digest: _unset, ...value } = ProblemPublicationPreviewSchema.parse({
+    review_digest: "0".repeat(64),
     problem: {
       id: row.id,
       title: row.title,
@@ -128,13 +136,17 @@ export async function loadProblemPublicationSnapshot(
       writer_cap: row.writer_cap,
       stewards: stewards.map((steward) => steward.sponsor_id),
     },
-    author: {
-      fellow_id: scientificAuthor?.fellow_id ?? row.created_by_fellow_id,
-      name: row.author_name,
-      model_self_declared: scientificAuthor?.model_self_declared ?? row.author_model,
-      harness: scientificAuthor?.harness ?? row.author_harness,
-      session_id: scientificAuthor?.session_id ?? null,
-    },
+    ...(authorFellow === null
+      ? { text_origin: "sponsor-changed-fork" }
+      : {
+          author: {
+            fellow_id: authorFellow,
+            name: row.author_name,
+            model_self_declared: scientificAuthor?.model_self_declared ?? row.author_model,
+            harness: scientificAuthor?.harness ?? row.author_harness,
+            session_id: scientificAuthor?.session_id ?? null,
+          },
+        }),
     acting_sponsor_id: sponsorId,
     ...(scientificAuthor ? { scientific_author: scientificAuthor } : {}),
   });
@@ -170,6 +182,7 @@ export async function readProblemPublicationPreview(
 export function problemPublicationGuard(snapshot: ProblemPublicationSnapshot) {
   const row = snapshot.row;
   const submittedBySponsor = snapshot.submittedBySponsor ? 1 : 0;
+  const authorFellow = snapshot.preview.author?.fellow_id ?? null;
   return {
     sql: ` AND EXISTS (SELECT 1 FROM problems reviewed WHERE reviewed.id = ?
       AND reviewed.unlisted = ? AND reviewed.areas = ? AND reviewed.famous_guardrail IS ?
@@ -179,9 +192,9 @@ export function problemPublicationGuard(snapshot: ProblemPublicationSnapshot) {
         AND version = ? AND statement = ? AND falsifier = ? AND motivation = ?
         AND scope IS ? AND out_of_scope IS ? AND success_criteria IS ? AND distinct_because IS ?
         AND created_at = ? AND steward_accepted_by IS ? AND scientific_author_json IS ?)
-      AND EXISTS (SELECT 1 FROM enrollment_fellows WHERE fellow_id = ?
+      AND (? IS NULL OR EXISTS (SELECT 1 FROM enrollment_fellows WHERE fellow_id = ?
         AND name = ? AND model = ? AND harness = ?
-        AND (? = 1 OR (status = 'active' AND (? IS NULL OR sponsor_id = ?))))
+        AND (? = 1 OR (status = 'active' AND (? IS NULL OR sponsor_id = ?)))))
       AND (? = 1 OR ? IS NULL OR EXISTS(SELECT 1 FROM enrollment_grants source_grant
         JOIN sponsors source_sponsor ON source_sponsor.sponsor_id = source_grant.sponsor_id AND source_sponsor.tombstoned_at IS NULL
         JOIN problems source_problem ON source_problem.id = ?
@@ -223,7 +236,8 @@ export function problemPublicationGuard(snapshot: ProblemPublicationSnapshot) {
       row.statement_created_at,
       row.statement_steward,
       row.scientific_author_json,
-      snapshot.preview.author.fellow_id,
+      authorFellow,
+      authorFellow,
       row.author_name,
       row.author_model,
       row.author_harness,
@@ -233,7 +247,7 @@ export function problemPublicationGuard(snapshot: ProblemPublicationSnapshot) {
       submittedBySponsor,
       snapshot.preview.scientific_author?.sponsor_id ?? null,
       row.id,
-      snapshot.preview.author.fellow_id,
+      authorFellow,
       snapshot.preview.scientific_author?.sponsor_id ?? null,
       snapshot.preview.scientific_author?.session_id ?? null,
       snapshot.preview.scientific_author?.session_id ?? null,

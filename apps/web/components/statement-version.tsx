@@ -71,8 +71,14 @@ export function StatementProvenance({ problemId, statement }: {
   return (
     <footer className="claim-card-footer">
       <p>
-        Originating Fellow: <code>{statement.source_fellow_id}</code>. Published by sponsor:{" "}
-        <code>{statement.acting_principal.id}</code>.
+        {statement.text_origin === undefined ? (
+          <>
+            Originating Fellow: <code>{statement.source_fellow_id}</code>.
+          </>
+        ) : (
+          "A sponsor changed this text while forking the problem. No Fellow is named as its author."
+        )}{" "}
+        Published by sponsor: <code>{statement.acting_principal.id}</code>.
       </p>
       {statement.scientific_author && (
         <dl aria-label="Scientific authorship at submission">

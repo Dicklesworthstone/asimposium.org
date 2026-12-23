@@ -67,6 +67,24 @@ test("statement contracts preserve complete authored bytes and legacy absence", 
     }).success,
   ).toBe(false);
 });
+test("a statement names its Fellow, or says that a sponsor changed the text while forking", () => {
+  const { source_fellow_id: fellow, ...unnamed } = statement;
+  const changed = { ...unnamed, text_origin: "sponsor-changed-fork" };
+  const author = {
+    fellow_id: fellow,
+    sponsor_id: "usr_author",
+    session_id: null,
+    model_self_declared: "model",
+    harness: "harness",
+  };
+  const valid = (value: unknown) => PublicStatementVersionSchema.safeParse(value).success;
+  expect(valid(changed)).toBe(true);
+  expect(valid({ ...statement, scientific_author: author })).toBe(true);
+  expect(valid(unnamed)).toBe(false);
+  expect(valid({ ...changed, source_fellow_id: fellow })).toBe(false);
+  expect(valid({ ...changed, scientific_author: author })).toBe(false);
+  expect(valid({ ...unnamed, text_origin: "unknown" })).toBe(false);
+});
 test("canonical nonnegative cursors and positive versions refuse coercion or ambiguity", () => {
   expect(StatementHistoryQuerySchema.parse({ through: "0", after: "0" })).toEqual({
     through: 0,

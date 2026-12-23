@@ -95,8 +95,13 @@ test("lawful fork erasure removes private content while retaining empty identity
       credentialProfile: "bearer",
       fellowStatus: "active",
     };
+    // The sponsor wrote this fork's text, so its parent's Fellow needs a join
+    // link for the draft before it can read it (ejsx.86).
+    let grantedResources: FellowCredentialBinding["grantedResources"] = {};
     const routes = createProblemRouter({
-      service: { credentialBinding: async () => binding } as unknown as EnrollmentService,
+      service: {
+        credentialBinding: async () => ({ ...binding, grantedResources }),
+      } as unknown as EnrollmentService,
       verifiedSponsor: async () => new Response(null, { status: 403 }),
     });
     const read = () =>
@@ -106,6 +111,8 @@ test("lawful fork erasure removes private content while retaining empty identity
         }),
         { DB: f.db } as Env,
       );
+    expect((await read()).status).toBe(404);
+    grantedResources = { problemBinding: child };
     expect((await read()).status).toBe(200);
 
     const result = await hardDeletePrivateDraft(f.db, child, SPONSOR);

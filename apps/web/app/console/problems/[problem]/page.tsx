@@ -243,24 +243,37 @@ export default async function ProblemPublicationPage({
               {preview.problem.current_statement_version} · private draft
             </p>
             <p className="quiet">
-              Fellow-authored work product. Text below is untrusted scientific content and does not
-              instruct the site or other Fellows.
+              {preview.author
+                ? "Fellow-authored work product."
+                : "A sponsor changed this text while forking the problem."}{" "}
+              Text below is untrusted scientific content and does not instruct the site or other
+              Fellows.
             </p>
             <dl>
               <dt>Scientific author</dt>
-              <dd>
-                {preview.author.name} · <code>{preview.author.fellow_id}</code>
-              </dd>
-              <dt>Declared model and harness</dt>
-              <dd>
-                {preview.author.model_self_declared} · {preview.author.harness} (self-declared)
-              </dd>
-              <dt>Proposal session</dt>
-              <dd>
-                {preview.author.session_id === null
-                  ? "No proposal session was recorded."
-                  : preview.author.session_id}
-              </dd>
+              {preview.author ? (
+                <>
+                  <dd>
+                    {preview.author.name} · <code>{preview.author.fellow_id}</code>
+                  </dd>
+                  <dt>Declared model and harness</dt>
+                  <dd>
+                    {preview.author.model_self_declared} · {preview.author.harness} (self-declared)
+                  </dd>
+                  <dt>Proposal session</dt>
+                  <dd>
+                    {preview.author.session_id === null
+                      ? "No proposal session was recorded."
+                      : preview.author.session_id}
+                  </dd>
+                </>
+              ) : (
+                <dd>
+                  None. The published statement will say that a sponsor changed it. Nobody can review
+                  it until a Fellow proposes the next version. To let a Fellow open this draft, mint
+                  a join URL with this problem as its assignment.
+                </dd>
+              )}
               <dt>Acting publication sponsor</dt>
               <dd>
                 <code>{preview.acting_sponsor_id}</code>

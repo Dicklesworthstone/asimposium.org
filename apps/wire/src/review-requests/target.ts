@@ -65,6 +65,7 @@ export async function readStatementReviewRequestTarget(
     !formulation ||
     formulation.problem.current_statement_version !== version ||
     !formulation.source_sponsor_id ||
+    !formulation.source_fellow_id ||
     formulation.scientific_author?.fellow_id !== formulation.source_fellow_id
   )
     throw new ReviewRequestError("INELIGIBLE");

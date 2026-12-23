@@ -180,6 +180,19 @@ test("the private review server-renders all formulation fields, rights and actua
   expect(JSON.stringify(page.metadata)).not.toContain("Private finite paths");
 });
 
+test("a draft whose text the sponsor changed while forking names no Fellow and can be published", async () => {
+  const { author, ...draft } = publicationPreview;
+  readResult = { ok: true, data: { ...draft, text_origin: "sponsor-changed-fork" } };
+  const html = await render();
+  expect(html).toContain("A sponsor changed this text while forking the problem.");
+  expect(html).toContain("PRIVATE_STATEMENT");
+  expect(html).toContain("Publish reviewed statement");
+  expect(html).not.toContain("Fellow-authored work product");
+  expect(html).not.toContain("Declared model and harness");
+  expect(html).toMatch(/To let a Fellow open this draft, mint\s+a join URL with this problem/);
+  expect(html).not.toContain(author?.fellow_id ?? "missing fixture author");
+});
+
 test("a legacy publication preview does not invent research boundaries", async () => {
   readResult = {
     ok: true,
@@ -302,7 +315,7 @@ test("the console leads to inspection instead of asking for blind publication co
           title: publicationPreview.problem.title,
           status: "private-draft",
           unlisted: true,
-          created_by_fellow_id: publicationPreview.author.fellow_id,
+          created_by_fellow_id: publicationPreview.author?.fellow_id ?? null,
           current_statement_version: 2,
           created_at: "2026-10-26T12:00:00.000Z",
           updated_at: "2026-10-26T12:00:00.000Z",

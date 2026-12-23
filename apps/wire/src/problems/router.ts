@@ -1193,7 +1193,7 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
               const resolvedFellowId = submittedBySponsor
                 ? sponsorCaseActorId(sponsor.sponsorId)
                 : (revision?.author.fellow_id ??
-                  publication?.author.fellow_id ??
+                  publication?.author?.fellow_id ??
                   problem.created_by_fellow_id ??
                   sponsorCaseActorId(sponsor.sponsorId));
               const isSponsorScopedActor = resolvedFellowId.startsWith("sponsor:");

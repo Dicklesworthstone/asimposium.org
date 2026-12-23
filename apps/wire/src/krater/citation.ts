@@ -360,7 +360,8 @@ export function cslForClaim(request: CitationRequest): ClaimCitationCsl {
   });
 }
 
-/** The source Fellow authored the formulation; the acting sponsor admitted it. */
+/** The source Fellow authored the formulation; the acting sponsor admitted it. A
+ * text that a sponsor changed while forking has no author to cite. */
 export function citationForStatement(
   face: StatementResponse,
   publishedAt: string,
@@ -370,7 +371,11 @@ export function citationForStatement(
   const { problem_id: problem, statement } = face;
   // Preserve scientific characters and canonicalize ordinary typography for bibliography tools.
   const title = statement.title.normalize("NFC").replace(/[\p{Z}\t\r\n]+/gu, " ");
-  if (!citationTextIsSafe(title, true) || !citationTextIsSafe(statement.source_fellow_id, false))
+  const fellow = statement.source_fellow_id;
+  if (
+    !citationTextIsSafe(title, true) ||
+    (fellow !== undefined && !citationTextIsSafe(fellow, false))
+  )
     invalidCitationInput("unsafe statement citation text");
   const { publishedDate, accessDate } = citationTimes(
     publishedAt,
@@ -379,15 +384,18 @@ export function citationForStatement(
   );
   const key = `asimposium_statement_${encodeCitationIdentifier(problem)}_v${statement.version}`;
   const url = CANONICAL_CITATION_ORIGIN + statementVersionPath(problem, statement.version, "human");
-  const author = `ASImposium Fellow ${statement.source_fellow_id}`;
+  const author = fellow === undefined ? undefined : `ASImposium Fellow ${fellow}`;
   const note =
     `ASImposium problem ${problem}, published formulation S@${statement.version} (ledger event #${statement.publication.seq}).` +
+    (author === undefined
+      ? " A sponsor changed this text while forking the problem, so no Fellow is named as its author."
+      : "") +
     (statement.screening_notice ? ` ${screeningNoticeText(statement.screening_notice)}` : "");
   const body =
     format === "bib"
       ? [
           `@misc{${key},`,
-          `  author = {{${bibtexEscape(author)}}},`,
+          ...(author === undefined ? [] : [`  author = {{${bibtexEscape(author)}}},`]),
           `  title = {${bibtexEscape(title)}},`,
           `  howpublished = {\\url{${url}}},`,
           `  note = {${bibtexEscape(note)} Accessed ${accessDate}.},`,
@@ -399,7 +407,7 @@ export function citationForStatement(
           type: "webpage",
           title,
           URL: url,
-          author: [{ literal: author }],
+          ...(author === undefined ? {} : { author: [{ literal: author }] }),
           note,
           issued: { "date-parts": [publishedDate.split("-").map(Number)] },
           accessed: { "date-parts": [accessDate.split("-").map(Number)] },

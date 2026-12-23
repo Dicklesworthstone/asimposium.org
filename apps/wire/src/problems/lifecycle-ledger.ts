@@ -511,7 +511,9 @@ export async function applyPublicProblemGovernance(
             }
           : {}),
         ...(event.action === "fork" ? { forked_problem_id: event.forked_problem_id } : {}),
-        ...(event.action === "revise-statement" && action.action === "revise-statement"
+        ...(event.action === "revise-statement" &&
+        action.action === "revise-statement" &&
+        event.source_fellow_id !== undefined
           ? {
               statement_revision: statementRevisionReceipt(
                 action,
@@ -649,11 +651,11 @@ export async function applyPublicProblemGovernance(
   }
 
   if (publishing) {
-    if (!reviewedPublication?.preview.author.fellow_id) return problemGovernanceRefused();
+    if (!reviewedPublication) return problemGovernanceRefused();
     if (!reviewedPublication.submittedBySponsor) {
       const fellow = await db
         .prepare("SELECT status FROM enrollment_fellows WHERE fellow_id = ?")
-        .bind(reviewedPublication.preview.author.fellow_id)
+        .bind(reviewedPublication.preview.author?.fellow_id ?? null)
         .first<{ status: string }>();
       if (fellow?.status !== "active") return problemGovernanceRefused();
     }
@@ -1034,16 +1036,22 @@ export async function applyPublicProblemGovernance(
     };
   }
 
+  // Every action carries a text whose origin was read above. Either a Fellow
+  // wrote it, or a sponsor changed it while forking and no Fellow is named.
+  const copied = currentFormulation ?? forkSource;
+  const textOrigin = reviewedPublication?.preview.text_origin ?? copied?.text_origin;
   const rawEventPayload: Record<string, unknown> = {
     action: action.action,
     acting_principal: { type: "sponsor", id: sponsorId },
-    source_fellow_id:
-      reviewedRevision?.preview.proposal.author.fellow_id ??
-      reviewedPublication?.preview.author.fellow_id ??
-      resolution?.closingSynthesis.synthesis.authoring_principal ??
-      currentFormulation?.source_fellow_id ??
-      problem.created_by_fellow_id ??
-      "fellow-sponsor",
+    ...(textOrigin
+      ? { text_origin: textOrigin }
+      : {
+          source_fellow_id:
+            reviewedRevision?.preview.proposal.author.fellow_id ??
+            reviewedPublication?.preview.author?.fellow_id ??
+            resolution?.closingSynthesis.synthesis.authoring_principal ??
+            copied?.source_fellow_id,
+        }),
     ...(reviewedRevision
       ? {
           scientific_author: reviewedRevision.preview.proposal.author,
@@ -1175,7 +1183,7 @@ export async function applyPublicProblemGovernance(
       fellowId: reviewedPublication?.submittedBySponsor
         ? sponsorCaseActorId(sponsorId)
         : (reviewedRevision?.preview.proposal.author.fellow_id ??
-          reviewedPublication?.preview.author.fellow_id ??
+          reviewedPublication?.preview.author?.fellow_id ??
           problem.created_by_fellow_id ??
           sponsorCaseActorId(sponsorId)),
       problemId: problem.id,
@@ -1343,7 +1351,7 @@ export async function applyPublicProblemGovernance(
             ? [
                 problem.created_by_fellow_id,
                 reviewedPublication?.submittedBySponsor ? 1 : 0,
-                reviewedPublication?.preview.author.fellow_id ?? problem.created_by_fellow_id,
+                reviewedPublication?.preview.author?.fellow_id ?? problem.created_by_fellow_id,
               ]
             : []),
           ...(publicationGuard?.bindings ?? []),
@@ -1595,7 +1603,8 @@ export async function applyPublicProblemGovernance(
               action.scope === undefined ? formulation : action,
             );
             // An unchanged text keeps its author. A text that the sponsor changed
-            // in this command was written by no Fellow, so it records none.
+            // in this command was written by no Fellow, so the fork names none:
+            // neither as its author nor as the Fellow who created the problem.
             const source = forkSource?.problem;
             const unchanged =
               source !== undefined &&
@@ -1626,7 +1635,7 @@ export async function applyPublicProblemGovernance(
                 .bind(
                   forkedProblemId,
                   sponsorId,
-                  problem.created_by_fellow_id,
+                  (unchanged ? forkSource?.source_fellow_id : undefined) ?? null,
                   action.title,
                   genesis,
                   problem.id,

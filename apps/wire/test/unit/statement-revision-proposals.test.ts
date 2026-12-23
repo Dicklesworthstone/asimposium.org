@@ -281,7 +281,7 @@ test("private acceptance survives publication as exact provenance without changi
   expect(f.head().public_seq).toBe(0);
   const preview = await readProblemPublicationPreview(f.db, f.id, f.principal.sponsorId);
   expect(preview?.scientific_author?.session_id).toBe(actualAuthor.sessionId);
-  expect(preview?.author.fellow_id).toBe(actualAuthor.binding.fellowId);
+  expect(preview?.author?.fellow_id).toBe(actualAuthor.binding.fellowId);
   expect((await f.publish()).status).toBe(200);
   const source = await readPublishedProblemFormulation(f.db, f.id, f.head().public_seq);
   expect(source?.scientific_author?.session_id).toBe(actualAuthor.sessionId);

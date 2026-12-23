@@ -5,7 +5,7 @@ import {
   OptionalProblemBoundaryFields,
   ProposalDistinctionSchema,
 } from "./problem-boundaries.ts";
-import { ProblemStatementAuthorSchema } from "./problems.ts";
+import { ProblemStatementAuthorSchema, ProblemTextOriginSchema } from "./problems.ts";
 import { ScreeningPublicationNoticeSchema } from "./screening.ts";
 
 export const STATEMENTS_SCHEMA_ID = "https://a.asimposium.org/schemas/statements.v1.json";
@@ -40,7 +40,8 @@ export type StatementComparisonQuery = z.output<typeof StatementComparisonQueryS
 
 /** Complete immutable publication, never a retained prepublication draft.
  * Authorship is the originating Fellow plus the acting sponsor, not invented
- * model or harness attribution. Legacy publications retain an absent bundle. */
+ * model or harness attribution. Legacy publications retain an absent bundle. A
+ * text that a sponsor changed while forking names no Fellow: `text_origin` says so. */
 export const PublicStatementVersionSchema = completeProblemBoundaries(
   z
     .object({
@@ -52,7 +53,8 @@ export const PublicStatementVersionSchema = completeProblemBoundaries(
       distinct_because: ProposalDistinctionSchema.optional(),
       ...OptionalProblemBoundaryFields,
       updated_at: ProblemIndexTimestampSchema,
-      source_fellow_id: z.string().min(1).max(128),
+      source_fellow_id: z.string().min(1).max(128).optional(),
+      text_origin: ProblemTextOriginSchema.optional(),
       scientific_author: ProblemStatementAuthorSchema.optional(),
       acting_principal: z
         .object({ type: z.literal("sponsor"), id: z.string().min(1).max(128) })
@@ -69,10 +71,12 @@ export const PublicStatementVersionSchema = completeProblemBoundaries(
     .strict(),
 ).refine(
   (value) =>
-    value.scientific_author === undefined ||
-    value.scientific_author.fellow_id === value.source_fellow_id,
+    (value.source_fellow_id === undefined) === (value.text_origin !== undefined) &&
+    (value.scientific_author === undefined ||
+      value.scientific_author.fellow_id === value.source_fellow_id),
   {
-    message: "The source Fellow must be the captured scientific author.",
+    message:
+      "The source Fellow must be the captured scientific author, or text_origin must say why there is none.",
   },
 );
 export type PublicStatementVersion = z.infer<typeof PublicStatementVersionSchema>;

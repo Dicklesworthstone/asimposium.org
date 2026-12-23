@@ -32,7 +32,9 @@ function publicationItem(statement: PublicStatementVersion): ProjectionItem {
     untrusted: true,
     body: JSON.stringify({
       version: statement.version,
-      source_fellow_id: statement.source_fellow_id,
+      ...(statement.source_fellow_id === undefined
+        ? { text_origin: statement.text_origin }
+        : { source_fellow_id: statement.source_fellow_id }),
       ...(statement.scientific_author === undefined
         ? {}
         : { scientific_author: statement.scientific_author }),
@@ -40,7 +42,10 @@ function publicationItem(statement: PublicStatementVersion): ProjectionItem {
       updated_at: statement.updated_at,
       publication: statement.publication,
     }),
-    why_included: "Exact immutable publication and recorded authorship for this formulation.",
+    why_included:
+      statement.text_origin === undefined
+        ? "Exact immutable publication and recorded authorship for this formulation."
+        : "Exact immutable publication of this formulation. A sponsor changed the text while forking the problem, so no Fellow is named as its author.",
     ...(statement.screening_notice === undefined
       ? {}
       : { screening_notice: statement.screening_notice }),

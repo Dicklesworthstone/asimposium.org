@@ -384,10 +384,31 @@ await runLocalWorkerJourney(
       statement: "Every finite rooted tree has exactly one distinguished root.",
       ...changed,
     });
-    assert.deepEqual(
-      fields((await call(`/v1/problems/${fork.forked_problem_id}`, undefined, author)).problem),
-      changed,
+    // The sponsor wrote this text, so the draft has no Fellow as its creator. A Fellow
+    // opens it with a join link for this draft, also the Fellow of the parent problem.
+    const changedDraft = (status) =>
+      sponsorCall(
+        owner,
+        "GET",
+        `/v1/sponsors/problems/${fork.forked_problem_id}/publication-preview`,
+        "problem-publication-preview",
+        undefined,
+        status,
+      );
+    const forkDraft = await changedDraft(200);
+    assert.deepEqual(fields(forkDraft.problem), changed);
+    assert.equal(forkDraft.text_origin, "sponsor-changed-fork");
+    assert.equal(forkDraft.author, undefined);
+    assert.equal(
+      (await call(`/v1/problems/${fork.forked_problem_id}`, undefined, author, 404)).code,
+      "PROBLEM_NOT_FOUND",
     );
+    const bound = await enroll("boundary-bound", owner, {
+      problem_binding: fork.forked_problem_id,
+    });
+    const readBound = (status) =>
+      call(`/v1/problems/${fork.forked_problem_id}`, undefined, bound, status);
+    assert.deepEqual(fields((await readBound(200)).problem), changed);
     const forkLineage = await env.DB.prepare("SELECT * FROM problem_forks WHERE problem_id=?")
       .bind(fork.forked_problem_id)
       .first();
@@ -424,6 +445,8 @@ await runLocalWorkerJourney(
         admission_mode: "archived-read-only",
       },
     );
+    assert.equal((await changedDraft(404)).code, "PROBLEM_NOT_FOUND");
+    assert.equal((await readBound(404)).code, "PROBLEM_NOT_FOUND");
     assert.equal(
       (await call(`/v1/problems/${fork.forked_problem_id}`, undefined, author, 404)).code,
       "PROBLEM_NOT_FOUND",

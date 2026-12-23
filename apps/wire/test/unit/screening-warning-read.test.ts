@@ -167,7 +167,9 @@ async function readFixture(f: DatabaseFixture) {
   const preview = await readProblemPublicationPreview(f.db, PROBLEM, SPONSOR);
   if (preview === undefined) throw new Error("The warning fixture needs a publication preview.");
   expect(preview.problem.current_statement_version).toBe(acceptedVersion);
-  expect(preview.scientific_author?.fellow_id).toBe(preview.author.fellow_id);
+  const named = preview.author;
+  if (named === undefined) throw new Error("The warning fixture needs a Fellow as author.");
+  expect(preview.scientific_author?.fellow_id).toBe(named.fellow_id);
   const snapshot = f.sql.query("SELECT * FROM problems WHERE id=?").get(PROBLEM) as Parameters<
     typeof applyPublicProblemGovernance
   >[1];
@@ -194,7 +196,7 @@ async function readFixture(f: DatabaseFixture) {
             ...f.input(
               "Context problem\n\nExact public problem statement.\n\nExact public motivation.",
             ),
-            fellowId: preview.author.fellow_id,
+            fellowId: named.fellow_id,
             kind: "problem-proposal",
             falsifier: "Exact public falsifier.",
           },

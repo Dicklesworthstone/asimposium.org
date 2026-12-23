@@ -1035,6 +1035,8 @@ export {
   ProblemStatusSchema,
   type ProblemStewardshipActionReceipt,
   ProblemStewardshipActionReceiptSchema,
+  type ProblemTextOrigin,
+  ProblemTextOriginSchema,
   type ProposeProblemRequest,
   ProposeProblemRequestSchema,
   type ProposeProblemResponse,

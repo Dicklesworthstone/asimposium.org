@@ -60,7 +60,9 @@ async function readFormulation(
       problem_id: problem,
       statement_version: event.problem.current_statement_version,
       publication: event.publication,
-      source_fellow_id: event.source_fellow_id,
+      ...(event.source_fellow_id === undefined
+        ? { text_origin: event.text_origin }
+        : { source_fellow_id: event.source_fellow_id }),
       acting_principal: event.acting_principal,
       current_problem_url: `/v1/problems/${problem}`,
       read_url: source,

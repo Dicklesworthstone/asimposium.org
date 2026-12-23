@@ -3,6 +3,7 @@ import {
   type ProblemFamousGuardrail,
   ProblemGovernanceEventSchema,
   type ProblemStatementAuthor,
+  type ProblemTextOrigin,
   type ScreeningPublicationNotice,
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
@@ -30,7 +31,9 @@ export interface PublishedProblemFormulation {
     | "distinct_because"
     | "updated_at"
   >;
-  readonly source_fellow_id: string;
+  /** Absent when a sponsor changed the text while forking: see `text_origin`. */
+  readonly source_fellow_id?: string;
+  readonly text_origin?: ProblemTextOrigin;
   readonly scientific_author?: ProblemStatementAuthor;
   readonly source_sponsor_id?: string;
   /** Internal verified bytes for transaction guards; never serialize this as a public face. */
@@ -254,7 +257,9 @@ export async function verifyPublishedProblemFormulation(
           }),
       updated_at: event.problem.updated_at,
     },
-    source_fellow_id: event.source_fellow_id,
+    ...(event.source_fellow_id === undefined
+      ? { text_origin: event.text_origin }
+      : { source_fellow_id: event.source_fellow_id }),
     ...(event.scientific_author ? { scientific_author: event.scientific_author } : {}),
     ...(sourceSponsorId === undefined ? {} : { source_sponsor_id: sourceSponsorId }),
     source_payload_json: row.payload_json as string,

@@ -160,6 +160,30 @@ test("public governance events preserve the sponsor actor and exact formulation 
   ).toBe(false);
 });
 
+test("a governance record names a Fellow, or says why its text has none", () => {
+  const read = (path: string) =>
+    JSON.parse(readFileSync(new URL(`../fixtures/${path}`, import.meta.url), "utf8"));
+  const changed = read("valid/governance-changed-fork.json");
+  const published = new Ajv2020({ strict: true }).compile(
+    read("../../generated/problems.schema.json").properties.governance_event,
+  );
+  expect(published(changed)).toBe(true);
+  const valid = (value: unknown) => ProblemGovernanceEventSchema.safeParse(value).success;
+  expect(valid(changed)).toBe(true);
+  // It names a Fellow as well.
+  expect(valid(read("invalid/governance-changed-fork.json"))).toBe(false);
+  expect(valid({ ...changed, text_origin: undefined })).toBe(false);
+  // Every later version is a Fellow's proposal, and a Fellow writes the closing synthesis.
+  const named = { ...changed, text_origin: undefined, source_fellow_id: "F-GOVERNANCE" };
+  const revision = {
+    action: "revise-statement",
+    previous_status: "sharpening",
+    problem: { ...changed.problem, current_statement_version: 2 },
+  };
+  expect(valid({ ...named, ...revision })).toBe(true);
+  expect(valid({ ...changed, ...revision })).toBe(false);
+});
+
 test("resolution records require exact Fellow closing publication and result provenance", () => {
   const publishedProblem = JSON.parse(
     readFileSync(new URL("../fixtures/valid/governance-event.json", import.meta.url), "utf8"),

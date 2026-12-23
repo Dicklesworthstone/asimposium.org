@@ -95,7 +95,9 @@ async function publicVersion(
   const parsed = PublicStatementVersionSchema.safeParse({
     ...formulation,
     version,
-    source_fellow_id: source.source_fellow_id,
+    ...(source.source_fellow_id === undefined
+      ? { text_origin: source.text_origin }
+      : { source_fellow_id: source.source_fellow_id }),
     ...(source.scientific_author === undefined
       ? {}
       : { scientific_author: source.scientific_author }),

@@ -109,6 +109,7 @@ export async function loadStatementReviewQueue(
     if (
       source === undefined ||
       source.source_sponsor_id === undefined ||
+      source.source_fellow_id === undefined ||
       source.problem.current_statement_version !== row.statement_version ||
       source.publication.event_id !== row.event_id ||
       source.publication.seq !== row.seq ||
