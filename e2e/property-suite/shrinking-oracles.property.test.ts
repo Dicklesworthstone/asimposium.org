@@ -272,13 +272,18 @@ describe(`M-02 Shrinking PBT & differential oracle suites (y98i, lane=${PBT_LANE
       budget: fc.constantFrom(800, 1600, 2500, 4000),
       specs: fc.array(candidateSpecArb, { minLength: 1, maxLength: 14 }),
       appendBody: SAFE_SENTENCE_ARB,
+      laterEvents: fc.array(SAFE_SENTENCE_ARB, { maxLength: 4 }),
+      standingChange: fc.option(fc.record({ text: SAFE_SENTENCE_ARB, editsAnItem: fc.boolean() }), {
+        freq: 3,
+      }),
     });
 
+    const modes = new Set<string>();
     await runBudgetedAsync(
       "m02-a-pack-composer-and-delta",
       "production-render-and-wire-pack-delta",
       inputArb,
-      async ({ profile, budget, specs, appendBody }) => {
+      async ({ profile, budget, specs, appendBody, laterEvents, standingChange }) => {
         const systemCandidate: PackCandidateInput = {
           kind: "standing-context",
           id: "SYS-identity",
@@ -385,28 +390,73 @@ describe(`M-02 Shrinking PBT & differential oracle suites (y98i, lane=${PBT_LANE
           expect(appendedWithoutTail[i]).toBe(baseIds[i]);
         }
 
-        // 6. M-04 delta-cursor pack equivalence
+        // 6. M-04 delta-cursor pack equivalence: what the reader kept from an
+        // earlier cursor, with the delta, is the pack at the later cursor.
         if (profile === "working" || profile === "orient") {
           const digest = await computePackBaseDigest(composed);
-          const delta = await applyDeltaBaseMatch(composed, digest, 10);
-          expect(delta.mode).toBe("delta");
+          const later = composePack({
+            ...baseInput,
+            cursor: baseInput.cursor + 1 + laterEvents.length,
+            candidates: [
+              ...baseInput.candidates
+                .filter((candidate) => candidate.kind !== "orientation-event")
+                .map((candidate) =>
+                  standingChange?.editsAnItem && candidate.id === "SYS-identity"
+                    ? { ...candidate, body: standingChange.text }
+                    : candidate,
+                ),
+              ...(standingChange === null || standingChange.editsAnItem
+                ? []
+                : [
+                    {
+                      kind: "claim",
+                      id: "C-LATER-1",
+                      scope: "ledger" as const,
+                      tokens: 20,
+                      untrusted: true,
+                      body: standingChange.text,
+                      why_included: "published after the first read",
+                      stable_prefix: 2,
+                    },
+                  ]),
+              ...laterEvents.map((body, idx) => ({
+                kind: "orientation-event",
+                id: `LATER-${idx + 1}`,
+                scope: "ledger" as const,
+                tokens: 20,
+                untrusted: true,
+                body,
+                why_included: "event after the first read",
+                stable_prefix: 100 + idx,
+              })),
+            ],
+            action_candidates: [
+              {
+                method: "GET",
+                url: `/p/P-PBTPACK/events.json?since=12&through=${13 + laterEvents.length}`,
+                why: "Read the events of this window.",
+                public_read: true,
+              },
+            ],
+          });
+          const standing = (pack: typeof composed) =>
+            pack.items
+              .filter((item) => item.kind !== "orientation-event")
+              .map(({ tokens: _tokens, ...item }) => item);
+          const same = JSON.stringify(standing(composed)) === JSON.stringify(standing(later));
+          const delta = await applyDeltaBaseMatch(later, digest, 12);
+          expect(delta.mode).toBe(same ? "delta" : "full-fallback");
+          modes.add(delta.mode);
           if (delta.mode === "delta") {
-            expect(delta.composed.items.length).toBeLessThanOrEqual(composed.items.length);
-            if (delta.strippedCount > 0) {
-              expect(delta.composed.omitted.some((o) => o.reason === "delta_base_matched")).toBe(
-                true,
-              );
-            }
-            const standingIds = composed.items
-              .filter(
-                (item) => item.kind !== "orientation-event" && item.id !== "SYS-orientation-events",
-              )
-              .map((item) => item.id);
-            const reconstructed = new Set([
-              ...standingIds,
-              ...delta.composed.items.map((item) => item.id),
-            ]);
-            expect([...reconstructed].sort()).toEqual(composed.items.map((item) => item.id).sort());
+            const { items, omitted, ...envelope } = delta.composed;
+            const { items: wholeItems, omitted: wholeOmitted, ...wholeEnvelope } = later;
+            expect(envelope).toEqual(wholeEnvelope);
+            expect(omitted.filter((o) => o.reason !== "delta_base_matched")).toEqual(wholeOmitted);
+            expect(omitted.length).toBe(wholeOmitted.length + 1);
+            const events = items.map(({ tokens: _tokens, ...item }) => item);
+            expect([...standing(composed), ...events]).toEqual(
+              wholeItems.map(({ tokens: _tokens, ...item }) => item),
+            );
           }
           // Forged/stale digest fails closed to full-fallback
           const wrongDigest = `${digest.slice(0, 63)}${digest.endsWith("0") ? "1" : "0"}`;
@@ -416,6 +466,7 @@ describe(`M-02 Shrinking PBT & differential oracle suites (y98i, lane=${PBT_LANE
         }
       },
     );
+    expect([...modes].sort()).toEqual(["delta", "full-fallback"]);
   });
 
   test("(b) Diptych 4-format bijection (md/json/html-fragment parity + lossless TOON round-trip)", async () => {

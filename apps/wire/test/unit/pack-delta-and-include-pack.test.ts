@@ -3,7 +3,7 @@ import { PackResponseSchema, SessionOpenResponseSchema } from "@asimposium/contr
 import { D1EnrollmentStore } from "../../src/enrollment/d1-store.ts";
 import { EnrollmentService } from "../../src/enrollment/service.ts";
 import { createSessionRouter } from "../../src/sessions/router.ts";
-import { fixture } from "../support/session-routes.ts";
+import { addApprovedFellow, fixture } from "../support/session-routes.ts";
 
 async function setupSessionHarness() {
   const f = await fixture();
@@ -196,5 +196,103 @@ describe("M-04 Lever 3: session include_pack='working' and signed delta-cursor p
       expect(badRes.status, badQuery).toBe(400);
       expect((await badRes.json()) as { code: string }).toMatchObject({ code: "CURSOR_INVALID" });
     }
+  });
+
+  test("a delta still applies after public events, and adds up to the full pack (fqtf)", async () => {
+    const f = await fixture();
+    const other = await addApprovedFellow(f, { suffix: "delta-peer", scopes: ["promote"] });
+    const publish = async (path: string, body: unknown, key: string, caller = f.call) => {
+      const response = await caller(path, {
+        method: "POST",
+        headers: { "content-type": "application/json", "idempotency-key": key },
+        body: JSON.stringify(body),
+      });
+      expect(response.status, await response.clone().text()).toBe(201);
+      return (await response.json()) as { session_id: string; claim_id: string };
+    };
+    const claim = (statement: string) => ({
+      kind: "conjecture",
+      statement,
+      falsifier: "A single integer for which the stated parity is wrong.",
+    });
+    const { session_id: sessionId } = await publish(
+      "/v1/sessions",
+      { problem_id: "P-4DSP", intent: "explore" },
+      "delta-advance-open",
+    );
+    const read = async (query: string) => {
+      const response = await f.call(`/v1/sessions/${sessionId}/pack?profile=working${query}`);
+      expect(response.status, await response.clone().text()).toBe(200);
+      return {
+        pack: PackResponseSchema.parse(await response.json()),
+        digest: response.headers.get("x-asimp-base-digest"),
+        mode: response.headers.get("x-asimp-delta-mode"),
+      };
+    };
+    const isEvent = (item: { id: string }) =>
+      item.id === "SYS-orientation-events" || item.id.startsWith("DELTA-");
+
+    await publish(
+      "/v1/p/P-4DSP/claims",
+      claim("For every integer n, the product n(n+1) is even."),
+      "delta-advance-claim-1",
+    );
+    const base = await read("");
+    expect(base.pack.cursor).toBe(1);
+    const since = `&since=${base.pack.cursor}`;
+
+    // The kept items and the delta are the whole pack, with nothing changed and
+    // after a public event that leaves the kept items alone.
+    const addsUp = async () => {
+      const delta = await read(`${since}&base_digest=${base.digest}`);
+      const full = await read(since);
+      expect(delta.mode).toBe("delta");
+      expect(delta.pack.items.every(isEvent)).toBe(true);
+      const { fingerprint: _full, tokens_estimate: _fullTokens, ...whole } = full.pack;
+      const { fingerprint: _delta, tokens_estimate: _deltaTokens, ...rest } = delta.pack;
+      expect({
+        ...rest,
+        items: [...base.pack.items.filter((item) => !isEvent(item)), ...rest.items],
+        omitted: rest.omitted.filter(({ reason }) => reason !== "delta_base_matched"),
+      }).toEqual(whole);
+      return delta.pack;
+    };
+    expect((await addsUp()).cursor).toBe(1);
+
+    const theirs = await publish(
+      "/v1/sessions",
+      { problem_id: "P-4DSP", intent: "explore" },
+      "delta-advance-peer-open",
+      other.call,
+    );
+    await publish(
+      `/v1/sessions/${theirs.session_id}/citations`,
+      {
+        locator_kind: "doi",
+        locator: "10.1234/delta-pack-parity",
+        title: "Exact bounds for finite parity classifications",
+        authors: ["Example Author"],
+        year: 2026,
+        excerpt: "Enumeration independently checks the two residue classes.",
+        retrieved_at: "2026-11-01T00:00:00.000Z",
+        source_provenance: "retrieved",
+      },
+      "delta-advance-citation",
+      other.call,
+    );
+    const moved = await addsUp();
+    expect(moved.cursor).toBe(2);
+    expect(moved.next_actions.some(({ url }) => url.includes("through=2"))).toBe(true);
+
+    // A new claim is a new standing item: the whole pack comes back.
+    const { claim_id: second } = await publish(
+      "/v1/p/P-4DSP/claims",
+      claim("For every integer n, the sum n + n is even."),
+      "delta-advance-claim-2",
+      other.call,
+    );
+    const changed = await read(`${since}&base_digest=${base.digest}`);
+    expect(changed.mode).toBe("full-fallback");
+    expect(changed.pack.items.map(({ id }) => id)).toEqual(expect.arrayContaining(["C-1", second]));
   });
 });

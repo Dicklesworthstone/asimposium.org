@@ -2,17 +2,19 @@
  * Signed standing-prefix digest & fail-closed delta-cursor pack reduction
  * (M-04 Lever 3 / asimposiumorg-rc1217-delta-cursor-compact-packs-fqtf).
  *
- * Every orient/working pack exposes `x-asimp-base-digest` (SHA-256 over its
- * standing items, viewer permissions, preamble, degraded markers, and
- * `next_actions` — everything except cursor-bounded orientation event deltas).
+ * Every orient/working pack exposes `x-asimp-base-digest`: SHA-256 over the
+ * items a delta may leave out, and the session and profile they belong to.
+ * A delta always carries everything else (cursor, viewer permissions,
+ * `next_actions`, `omitted`, `degraded`). None of it is in the digest: the
+ * action URLs name the event window, so they differ after every event.
  *
  * When a caller requests `?since=<seq>&base_digest=<64-hex>`:
  *  - If the current standing-prefix digest matches `base_digest` byte-for-byte,
  *    unchanged standing items are omitted with an explicit `delta_base_matched`
  *    omission entry (Rule A4) and `x-asimp-delta-mode: delta`.
- *  - On ANY standing mutation (new directive, claim head, move, review queue,
- *    workshop draft, or governance/action change) or forged/stale digest,
- *    composition fails closed to the full canonical pack with
+ *  - On ANY change to a standing item (new directive, claim head, move, review
+ *    queue, workshop draft) or a forged/stale digest, composition fails closed
+ *    to the full canonical pack with
  *    `x-asimp-delta-mode: full-fallback` and
  *    `x-asimp-delta-fallback-reason: base_digest_mismatch`.
  */
@@ -41,10 +43,6 @@ export async function computePackBaseDigest(composed: ComposedPack): Promise<str
     session: composed.session,
     problem: composed.problem,
     profile: composed.profile,
-    preamble: composed.preamble,
-    viewer: composed.viewer,
-    next_actions: composed.next_actions,
-    degraded: composed.degraded,
     standing_items: standingItems,
   });
   return sha256Hex(canonicalStanding);
