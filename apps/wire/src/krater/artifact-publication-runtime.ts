@@ -12,7 +12,7 @@ import {
 import { cancelUnconsumedRequestBody } from "../auth/http.ts";
 import { lookUpFellow } from "../enrollment/credential-lookup.ts";
 import { validatedProblem } from "../http/envelope.ts";
-import { refuseAfterClosing } from "../problems/closed-problem.ts";
+import { closedProblemRefusal, refuseAfterClosing } from "../problems/closed-problem.ts";
 import { mergeLinks, withMergeNotice } from "../problems/merges-http.ts";
 import { readMergeNotice } from "../problems/merges-read.ts";
 import {
@@ -60,7 +60,7 @@ import {
 } from "./artifact-publication-store.ts";
 import { type ArtifactRuntimeEnv, artifactAuthority } from "./artifact-runtime.ts";
 import { ArtifactUploadError, readArtifactManifest } from "./artifact-store.ts";
-import { writeLedgerEvent } from "./krater.ts";
+import { KraterProblemClosedError, writeLedgerEvent } from "./krater.ts";
 
 function originFor(env: ArtifactRuntimeEnv): string {
   const origin = artifactPublicationOrigin(env.STOA_ORIGIN);
@@ -185,6 +185,12 @@ export function artifactPublicationOperations(env: ArtifactRuntimeEnv): Publicat
         ).catch(async (error: unknown) => {
           // Without effect when the publication did commit: that settled the reservation.
           if (reserved) await settleQuotaReservation(env.DB, reserved, "settled_failed");
+          if (error instanceof KraterProblemClosedError)
+            throw new PublicationHttpError(
+              "DENIED",
+              undefined,
+              await closedProblemRefusal(env.DB, error.problemId, error.status),
+            );
           throw error;
         });
         return ArtifactPublicationReceiptSchema.parse(receipt);

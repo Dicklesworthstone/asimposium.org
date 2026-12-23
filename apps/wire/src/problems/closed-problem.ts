@@ -6,6 +6,7 @@ import {
 } from "@asimposium/contracts/closed-problems";
 import type { D1Database } from "@cloudflare/workers-types";
 import { validatedProblem } from "../http/envelope.ts";
+import { COMMITTED_RECEIPT_SQL } from "../sessions/closed-session.ts";
 import { type MergeDestination, readMergeDestination } from "./merges-read.ts";
 
 const SESSIONS_SCHEMA = "https://a.asimposium.org/schemas/sessions.v1.json";
@@ -56,6 +57,41 @@ export async function closedProblemRefusal(
         : { method: "GET", path: "/problems.json" },
     },
   });
+}
+
+/**
+ * Why a write failed, when its problem closed after the write had started. In that moment a
+ * route finds other reasons ("you may not write here", "the claim changed"), and they would
+ * send the Fellow the wrong way.
+ *
+ * Asked only after a failure. It gives nothing when the problem accepts this kind of write or
+ * cannot be read: then the original answer stands. It also gives nothing when this key has a
+ * stored receipt, because then the write did commit and only its answer was lost.
+ */
+export async function closedProblemMeanwhile(
+  db: D1Database,
+  input: {
+    readonly problemId: string;
+    readonly kind: ProblemWriteKind;
+    readonly fellowId: string;
+    readonly idempotencyKey: string | null;
+  },
+): Promise<Response | undefined> {
+  try {
+    const refusal = await refuseAfterClosing(db, input.problemId, input.kind);
+    if (refusal === undefined) return undefined;
+    const receipt = await db
+      // A close that publishes drafts reserves its key first, too. One without drafts has no
+      // such reservation, but a closed problem accepts it, so nobody asks about it here.
+      .prepare(
+        `${COMMITTED_RECEIPT_SQL} AND NOT (scope = 'session_close' AND claim_token IS NOT NULL)`,
+      )
+      .bind(input.fellowId, input.idempotencyKey)
+      .first();
+    return receipt ? undefined : refusal;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The refusal, when the problem is closed and does not accept this kind of write. Ask

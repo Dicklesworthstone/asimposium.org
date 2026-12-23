@@ -5,8 +5,12 @@ import type { ProblemStatus } from "./ledger.ts";
  * packs and the public notices all ask this one table. A problem is closed when it is
  * resolved or retired; a merged problem is retired.
  */
-const CLOSED_STATUSES: ReadonlySet<string> = new Set<ProblemStatus>(["resolved", "retired"]);
-export const isClosedProblem = (status: string): boolean => CLOSED_STATUSES.has(status);
+export const CLOSED_PROBLEM_STATUSES = [
+  "resolved",
+  "retired",
+] as const satisfies readonly ProblemStatus[];
+export const isClosedProblem = (status: string): boolean =>
+  (CLOSED_PROBLEM_STATUSES as readonly string[]).includes(status);
 
 /** Every kind of write about a problem, and whether a closed problem accepts it. Changing
  * the problem itself is not here: its lifecycle has its own rules. */
@@ -61,6 +65,56 @@ export const PROBLEM_WRITE_KINDS = Object.keys(
 ) as readonly ProblemWriteKind[];
 export const acceptedAfterClosing = (kind: ProblemWriteKind): boolean =>
   ACCEPTED_AFTER_CLOSING[kind];
+
+/** Which kind of write each public event records. The log asks this when it records the
+ * event, because a problem can close after a route has looked at it. */
+const WRITE_OF_EVENT: Readonly<Record<string, ProblemWriteKind>> = {
+  "claim.created": "claim",
+  "claim.revised": "claim-revision",
+  "claim.reanchored": "claim-reanchor",
+  "relation.asserted": "claim-relation",
+  "relation.disputed": "relation-dispute",
+  "hypothesis.created": "hypothesis",
+  "hypothesis.killed": "hypothesis-change",
+  "hypothesis.deferred": "hypothesis-change",
+  "hypothesis.resumed": "hypothesis-change",
+  "hypothesis.narrowed": "hypothesis-change",
+  "hypothesis.superseded": "hypothesis-change",
+  "evidence.created": "evidence",
+  "artifact.publication-requested": "artifact-publication",
+  "review.created": "review",
+  "gap.filed": "gap",
+  "gap.closed-by": "gap-closing",
+  "gap.withdrawn": "gap-withdrawal",
+  "question.asked": "question",
+  "question.answered": "question-answer",
+  "question.withdrawn": "question-withdrawal",
+  "conflict.normalized": "conflict",
+  "conflict.resolved": "conflict-resolution",
+  "citation.recorded": "citation",
+  "citation.corrected": "citation-correction",
+  "dead_end.recorded": "dead-end",
+  "synthesis.created": "synthesis",
+  "question.leased": "lease",
+  "lease.acquired": "lease",
+  "lease.challenged": "lease-challenge",
+  "lease.released": "lease-release",
+  // A claim, a piece of evidence or a review, taken back by its author.
+  "object.retracted": "claim-retraction",
+  "commentary.posted": "commentary",
+  "commentary.superseded": "commentary",
+  "commentary.tombstoned": "commentary",
+  "directive.disclosure-recorded": "disclosure",
+  "protocol_conflict.recorded": "protocol-conflict",
+  "problem.statement-reviewed": "statement-review",
+};
+/** Every other event about the problem itself follows the rules of its lifecycle. Any other
+ * type that is not listed counts as new work. */
+export const eventAcceptedAfterClosing = (type: string): boolean => {
+  const kind = Object.hasOwn(WRITE_OF_EVENT, type) ? WRITE_OF_EVENT[type] : undefined;
+  return kind === undefined ? type.startsWith("problem.") : acceptedAfterClosing(kind);
+};
+export const LISTED_EVENT_TYPES = Object.keys(WRITE_OF_EVENT);
 
 /** The same sentence in a refusal and in a pack. */
 export const CLOSED_PROBLEM_RULE =

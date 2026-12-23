@@ -23337,8 +23337,11 @@ describe("committed promotion outbox nudge", () => {
           hypothesisMember("tmp:route", change),
           evidenceMember("tmp:observation", "tmp:route"),
         );
-        expect(res.status).toBe(403);
-        expect(await res.json()).toMatchObject({ code: "WRITE_REFUSED" });
+        // A problem that ended has its own answer; the other three took the right to write.
+        const [status, code] =
+          change === "retirement" ? [422, "CLAIMS_BOARD_LOCKED"] : [403, "WRITE_REFUSED"];
+        expect(res.status).toBe(status);
+        expect(await res.json()).toMatchObject({ code });
         expect(screens).toBe(2);
         for (const table of [
           "events",

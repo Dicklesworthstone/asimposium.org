@@ -31,6 +31,7 @@ import {
   canonicalJson,
   KraterIdempotencyConflictError,
   KraterLedgerPreconditionError,
+  KraterProblemClosedError,
   writeLedgerEvent,
 } from "../krater/krater.ts";
 import { checkedD1Rows } from "../krater/public-content.ts";
@@ -766,7 +767,8 @@ export async function publishSynthesisDraftForSponsor(
         }
         if (
           error instanceof KraterIdempotencyConflictError ||
-          error instanceof KraterLedgerPreconditionError
+          error instanceof KraterLedgerPreconditionError ||
+          error instanceof KraterProblemClosedError
         ) {
           const latestStanding = await readSponsorStanding(db, sponsorId);
           const stillAuthorized =

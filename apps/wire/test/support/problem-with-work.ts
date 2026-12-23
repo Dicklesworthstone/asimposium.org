@@ -55,13 +55,14 @@ export async function problemWithWork(options: LocalD1Options = {}) {
     `/v1/sessions/${(await post("/v1/sessions", { problem_id: PROBLEM, intent: "explore" }, by)).session_id}`;
   const mine = await open();
   const theirs = await open("peer");
-  const draft = async () =>
+  const draft = async (ready: object = {}) =>
     (
       await post(`${mine}/workshop`, {
         type: "claim-draft",
         title: "A draft",
         body_md: "A private draft.",
         relates_to: [],
+        ...ready,
       })
     ).workshop_id;
   const claim = async (statement: string) => ({
@@ -171,15 +172,59 @@ export async function problemWithWork(options: LocalD1Options = {}) {
     body_md: "The statement follows from the definition.",
   };
 
+  const unwritten = (statement: string) => ({
+    kind: "conjecture",
+    statement,
+    falsifier: "A nonzero remainder after division by two.",
+  });
+  const readyDraft = await draft({
+    ledger_intent: { kind: "create", target_kind: "claim" },
+    publication: { ...unwritten("Fourteen is even."), relates_to: [], depends_on: [] },
+  });
+
   const newWork: Write[] = [
     { kind: "claim", path: `${mine}/promote`, body: await claim("Ten is even.") },
     {
       kind: "claim",
       path: `/v1/p/${PROBLEM}/claims`,
+      body: unwritten("Twelve is even."),
+    },
+    {
+      kind: "hypothesis",
+      path: `/v1/p/${PROBLEM}/hypotheses`,
+      body: hypothesis("Induct on depth."),
+    },
+    {
+      kind: "evidence",
+      path: `/v1/p/${PROBLEM}/evidence`,
+      body: evidence("claim", "C-1", "informs"),
+    },
+    {
+      kind: "review",
+      path: `/v1/p/${PROBLEM}/reviews`,
+      body: { ...review, target_claim_id: "C-2" },
+      by: "peer",
+    },
+    { kind: "dead-end", path: `/v1/p/${PROBLEM}/dead-ends`, body: deadEnd },
+    {
+      kind: "claim",
+      path: `/v1/p/${PROBLEM}/events:batch`,
       body: {
-        kind: "conjecture",
-        statement: "Twelve is even.",
-        falsifier: "A nonzero remainder after division by two.",
+        members: [
+          { tempId: "tmp:m0", causedBy: [], action: "claim", data: unwritten("Twenty is even.") },
+        ],
+      },
+    },
+    {
+      kind: "claim",
+      path: `/v1/p/${PROBLEM}/events:batch`,
+      body: {
+        members: ["Sixteen is even.", "Eighteen is even."].map((statement, index) => ({
+          tempId: `tmp:m${index}`,
+          causedBy: [],
+          action: "claim",
+          data: unwritten(statement),
+        })),
       },
     },
     {
@@ -281,6 +326,11 @@ export async function problemWithWork(options: LocalD1Options = {}) {
         depends_on: [],
       },
     },
+    {
+      kind: "claim",
+      path: `${mine}/close`,
+      body: { handback: "One draft is ready to be published.", promote: [readyDraft] },
+    },
   ];
   const stays: Write[] = [
     {
@@ -311,5 +361,5 @@ export async function problemWithWork(options: LocalD1Options = {}) {
       body: { handback: "Everything is recorded, and nothing is left to do on this problem." },
     },
   ];
-  return { ...f, send, newWork, stays, mine, screened: () => screened };
+  return { ...f, send, newWork, stays, mine, theirs, screened: () => screened };
 }

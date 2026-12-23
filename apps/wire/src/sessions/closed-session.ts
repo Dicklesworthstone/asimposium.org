@@ -22,6 +22,12 @@ export function sessionClosedProblem(problemId: string): Response {
   });
 }
 
+/** Finds a row when a write did commit under this principal and key. A batch first reserves its
+ * key with a row that still carries its claim token; that one says nothing yet. */
+export const COMMITTED_RECEIPT_SQL = `SELECT 1 FROM session_write_replays
+  WHERE principal_scope = ? AND idempotency_key = ?
+    AND NOT (scope = 'events_batch' AND claim_token IS NOT NULL)`;
+
 /**
  * Why a write failed, when its session closed after the write had started. Every session-scoped
  * write checks the session once at the start and again inside its transaction; the second check
@@ -44,9 +50,7 @@ export async function closedSessionRefusal(
   try {
     const row = await db
       .prepare(
-        `SELECT problem_id, EXISTS (
-           SELECT 1 FROM session_write_replays WHERE principal_scope = ? AND idempotency_key = ?
-         ) AS committed
+        `SELECT problem_id, EXISTS (${COMMITTED_RECEIPT_SQL}) AS committed
            FROM sessions
           WHERE session_id = ? AND fellow_id = ? AND closed_at IS NOT NULL`,
       )

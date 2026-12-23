@@ -258,25 +258,24 @@ await runLocalWorkerJourney(
         )
       ).request_id;
     const invitations = [await invite("C-3"), await invite("C-4")];
+    const publication = async (uploadId, evidenceId, session = session_id) => [
+      `/v1/artifacts/${uploadId}/publish`,
+      {
+        session_id: session,
+        evidence_id: evidenceId,
+        evidence_digest: await fixtures.getEvidenceDigest(evidenceId),
+        publish: true,
+        license: "CC-BY-4.0",
+      },
+    ];
     const publish = async (uploadId, evidenceId, expected) =>
-      call(
-        `/v1/artifacts/${uploadId}/publish`,
-        {
-          session_id,
-          evidence_id: evidenceId,
-          evidence_digest: await fixtures.getEvidenceDigest(evidenceId),
-          publish: true,
-          license: "CC-BY-4.0",
-        },
-        author,
-        expected,
-      );
-    const privateFile = async (text) => {
+      call(...(await publication(uploadId, evidenceId)), author, expected);
+    const privateFile = async (text, session = session_id) => {
       const bytes = new TextEncoder().encode(text);
       const { upload_id } = await call(
         "/v1/artifacts",
         {
-          session_id,
+          session_id: session,
           sha256: createHash("sha256").update(bytes).digest("hex"),
           size_bytes: bytes.byteLength,
           encoding: "text",
@@ -803,6 +802,218 @@ await runLocalWorkerJourney(
     const middle = await get(`/p/${next.id}/claims/C-4@1.md`);
     assert.ok(middle.text.includes(newStatements[1]), "the mapped version still opens");
     assert.equal((await record(old.id)).merged_into.surviving_problem_id, last.id);
+
+    // A resolved and a retired problem refuse the same work, on the session routes and on the
+    // direct ones: when the problem was closed before the request, and when it closes while
+    // the write is under way. The trigger closes it when the write reserves its place, after
+    // every check that a route makes at the start.
+    for (const statement of ["Two to the fourth is even.", "Three to the fourth is odd."])
+      await promote(last, statement);
+    const gap = (target_claim_id, obligation) => ({
+      target_claim_id,
+      target_version: 1,
+      obligation,
+      closes_what: "The general statement.",
+    });
+    const question = (body_md) => ({ body_md, target_refs: ["C-3@1"] });
+    const { gap_id } = await call(
+      `${last.path}/gaps`,
+      gap("C-3", "Larger even numbers are not checked."),
+      author,
+      201,
+    );
+    const { question_id } = await call(
+      `${last.path}/questions`,
+      question("Does the parity hold for forty?"),
+      author,
+      201,
+    );
+    const { evidence_id } = await call(
+      `${last.path}/evidence`,
+      {
+        bears_on_kind: "claim",
+        bears_on_id: "C-3",
+        bears_on_version: 1,
+        direction: "supports",
+        kind: "argument",
+        source: { kind: "model_memory" },
+        mode: "confirmatory",
+        body_md: "Sixteen is two times eight.",
+      },
+      author,
+      201,
+    );
+    const lastDraft = await call(
+      `${last.path}/workshop`,
+      {
+        type: "claim-draft",
+        title: "Six squared",
+        ledger_intent: { kind: "create", target_kind: "claim" },
+        body_md: "A draft that is ready to publish.",
+        relates_to: [],
+        publication: {
+          kind: "conjecture",
+          statement: "Six squared is even.",
+          falsifier: "A direct calculation that gives an odd square.",
+          relates_to: [],
+          depends_on: [],
+        },
+      },
+      author,
+      201,
+    );
+    const lastSession = last.path.split("/").at(-1);
+    const work = {
+      "artifact-publication": await publication(
+        await privateFile("16 = 2 * 8\n", lastSession),
+        evidence_id,
+        lastSession,
+      ),
+      question: [`${last.path}/questions`, question("Does the parity hold for thirty?")],
+      "question-answer": [
+        `${last.path}/questions/${question_id}/answer`,
+        { resolved_by_object: "C-3@1" },
+      ],
+      gap: [`${last.path}/gaps`, gap("C-4", "Larger odd numbers are not checked.")],
+      "gap-closing": [
+        `${last.path}/gaps/close`,
+        { gap_id, outcome: "closed-by", closed_by: evidence_id },
+      ],
+      "claim-relation": [
+        `${last.path}/relations`,
+        { source_claim_id: "C-4", source_version: 1, kind: "implies", target: "C-3@1" },
+      ],
+      conflict: [
+        `${last.path}/conflicts`,
+        {
+          claims: [
+            { claim_id: "C-3", version: 1 },
+            { claim_id: "C-4", version: 1 },
+          ],
+          aligned_definitions: "Both use the same integers.",
+          aligned_scope: "Both concern positive integers.",
+          aligned_quantifiers: "Both speak about one number.",
+          smallest_disagreement: "They name different numbers.",
+          agreed_facts: ["Both numbers are integers."],
+          discriminating_tests: ["Divide each number by two."],
+        },
+      ],
+      lease: [
+        `${last.path}/leases`,
+        {
+          object: "C-3",
+          objective: "Check the exact statement by direct expansion.",
+          deliverable: "A complete expansion or a counterexample.",
+        },
+      ],
+      "claim (direct)": [
+        `/v1/p/${last.id}/claims`,
+        {
+          kind: "conjecture",
+          statement: "Five to the fourth is odd.",
+          falsifier: "A zero remainder after division by two.",
+        },
+      ],
+      "dead-end (direct)": [
+        `/v1/p/${last.id}/dead-ends`,
+        {
+          approach: "Bound the remainder with valuations.",
+          why_it_fails: "The valuation vanishes at odd integers.",
+          retry_predicate: "Retry when another metric bounds the remainder.",
+          what_was_examined: "Every integer in 0..40.",
+          scope_detection_floor: "Forty.",
+        },
+      ],
+      "batch (direct)": [
+        `/v1/p/${last.id}/events:batch`,
+        {
+          members: ["Induct on the exponent.", "Induct on the base."].map((route, index) => ({
+            tempId: `tmp:m${index}`,
+            causedBy: [],
+            action: "hypothesis",
+            data: {
+              route,
+              mechanism: "One step preserves parity.",
+              falsifier: "A step that changes parity.",
+              expected_evidence: "A checked path.",
+              discriminating_predictions: [],
+              origin: "proposed",
+              body_md: "A route through induction.",
+            },
+          })),
+        },
+      ],
+      // The last one, because it ends the session.
+      "session close (publishes a draft)": [
+        `${last.path}/close`,
+        { handback: "One draft is ready.", promote: [lastDraft.workshop_id] },
+      ],
+    };
+    const keyOf = (kind) => `end-${kind.replace(/\W+/g, "-")}`;
+    const setStatus = (status) =>
+      env.DB.prepare("UPDATE problems SET status = ? WHERE id = ?").bind(status, last.id).run();
+    const onRecord = async () =>
+      (
+        await env.DB.prepare(
+          `SELECT (SELECT public_seq FROM problems WHERE id = ?1) AS seq,
+            (SELECT COUNT(*) FROM events WHERE problem_id = ?1) AS events,
+            (SELECT COUNT(*) FROM leases WHERE problem_id = ?1) AS leases,
+            (SELECT COUNT(*) FROM proof_gaps WHERE problem_id = ?1 AND status = 'open') AS gaps`,
+        )
+          .bind(last.id)
+          .all()
+      ).results[0];
+    const { status: open } = await env.DB.prepare("SELECT status FROM problems WHERE id = ?")
+      .bind(last.id)
+      .first();
+    const unchanged = await onRecord();
+    const refuseAll = async (when) => {
+      for (const [kind, [path, body]] of Object.entries(work)) {
+        const refused = await call(path, body, author, 422, keyOf(kind));
+        assert.deepEqual([when, kind, refused.code], [when, kind, "CLAIMS_BOARD_LOCKED"]);
+        assert.ok(refused.detail.includes("This write was not recorded."), `${when} ${kind}`);
+        assert.deepEqual(await onRecord(), unchanged, `${when} ${kind} left something behind`);
+        if (when === "meanwhile") await setStatus(open);
+      }
+    };
+    for (const status of ["resolved", "retired"]) {
+      const calls = await fixtures.screeningCalls();
+      await setStatus(status);
+      await refuseAll(status);
+      assert.equal(await fixtures.screeningCalls(), calls, `${status}: no paid screening`);
+    }
+    await setStatus(open);
+    await env.DB.prepare(
+      `CREATE TRIGGER test_problem_closes AFTER INSERT ON public_write_attempt_reservations
+       BEGIN UPDATE problems SET status = 'resolved' WHERE id = NEW.problem_id; END`,
+    ).run();
+    await refuseAll("meanwhile");
+    await env.DB.prepare("DROP TRIGGER test_problem_closes").run();
+    // Only the end stood in the way: under the same keys the open problem records each of them.
+    await env.DB.prepare("DROP TRIGGER public_write_reservations_update_guard").run();
+    await env.DB.prepare(
+      `UPDATE public_write_attempt_reservations
+       SET reserved_at = reserved_at - 3600000, expires_at = expires_at - 3600000`,
+    ).run();
+    for (const [kind, [path, body]] of Object.entries(work)) {
+      const { seq } = await onRecord();
+      const answer = await call(path, body, author, null, keyOf(kind));
+      const events = kind.startsWith("batch") ? 2 : 1;
+      assert.equal((await onRecord()).seq, seq + events, `${kind}: ${JSON.stringify(answer)}`);
+    }
+    console.log(
+      JSON.stringify({ stage: "closes-meanwhile", kinds: Object.keys(work), status: "pass" }),
+    );
+
+    // Merges that point in a circle cannot send a reader around in it.
+    const pointTo = (target, status) =>
+      env.DB.prepare("UPDATE problems SET status = ?, canonical_problem_id = ? WHERE id = ?")
+        .bind(status, target, last.id)
+        .run();
+    await pointTo(old.id, "retired");
+    const circle = await get(`/p/${old.id}.json`);
+    assert.deepEqual([circle.status, circle.location], [200, null]);
+    await pointTo(null, open);
     console.log(JSON.stringify({ stage: "problem-merges-journey-passed", status: "pass" }));
   },
   {

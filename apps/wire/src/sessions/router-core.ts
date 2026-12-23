@@ -202,6 +202,7 @@ import {
   type KraterLedgerBatchMember,
   type KraterLedgerCommand,
   KraterLedgerPreconditionError,
+  KraterProblemClosedError,
   KraterProblemNotFoundError,
   type KraterWriteInput,
   readCursor,
@@ -301,6 +302,7 @@ import {
   telemetryRevision,
 } from "../observability/telemetry.ts";
 import {
+  closedProblemMeanwhile,
   closedProblemNote,
   closedProblemRefusal,
   refuseAfterClosing,
@@ -323,7 +325,6 @@ import {
   readPublicationContext,
   screeningContextStaleProblem,
   screeningContextUnavailableProblem,
-  screeningDecisionUnavailableProblem,
 } from "../screening/publication-context.ts";
 import { readPublicationNotices } from "../screening/publication-notice.ts";
 import {
@@ -1290,6 +1291,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
   // This nested app handles errors before the outer Worker. A failed atomic
   // write must preserve JSON retry guidance without exposing the D1 exception.
   app.onError((error, c) => {
+    if (error instanceof KraterProblemClosedError)
+      return closedProblemRefusal(c.env.DB, error.problemId, error.status);
     const unscreened = screeningCommitRefusal(error, {
       route: redactPathname(c.req.path),
       problemId: null,
@@ -1306,26 +1309,25 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     });
   });
   // What is left to do when a session-scoped write has failed, for every such route at once.
-  const writers = new WeakMap<Request, string>();
+  type Writer = { readonly binding: { readonly fellowId: string } };
+  const writers = new WeakMap<Request, Writer>();
+  const openedFor = new WeakMap<Writer, { problemId: string; kind: ProblemWriteKind }>();
   const admittedPushes = new WeakMap<Request, () => Promise<void>>();
   app.use("/v1/sessions/:id/*", async (c, next) => {
     const sessionId = c.req.param("id");
     await next();
     if (c.res.status < 400) return;
     await admittedPushes.get(c.req.raw)?.();
-    const fellowId = writers.get(c.req.raw);
-    if (
-      c.error === undefined ||
-      c.res.status !== 500 ||
-      fellowId === undefined ||
-      ["GET", "HEAD"].includes(c.req.method)
-    )
-      return;
-    const closed = await closedSessionRefusal(c.env.DB, {
-      sessionId,
-      fellowId,
-      idempotencyKey: c.req.header("idempotency-key") ?? null,
-    });
+    const writer = writers.get(c.req.raw);
+    if (writer === undefined || ["GET", "HEAD"].includes(c.req.method)) return;
+    const { fellowId } = writer.binding;
+    const idempotencyKey = c.req.header("idempotency-key") ?? null;
+    const work = openedFor.get(writer);
+    const ended =
+      work && (await closedProblemMeanwhile(c.env.DB, { ...work, fellowId, idempotencyKey }));
+    if (ended) c.res = ended;
+    if (ended || c.error === undefined || c.res.status !== 500) return;
+    const closed = await closedSessionRefusal(c.env.DB, { sessionId, fellowId, idempotencyKey });
     if (closed) c.res = closed;
   });
   // Outermost: a contract refusal links the refused route's own request
@@ -1364,12 +1366,15 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
   const openAuthSession = async (
     db: Env["DB"],
     id: string,
-    a: { readonly binding: { readonly fellowId: string } },
+    a: Writer,
     kind: ProblemWriteKind,
   ): Promise<SessionRow | Response> => {
     const session = await openSessionOf(db, id, a.binding.fellowId);
     if (session instanceof Response) return session;
-    return (await refuseAfterClosing(db, session.problem_id, kind)) ?? session;
+    const refusal = await refuseAfterClosing(db, session.problem_id, kind);
+    if (refusal) return refusal;
+    openedFor.set(a, { problemId: session.problem_id, kind });
+    return session;
   };
   type SessionPreparedStatement = ReturnType<Env["DB"]["prepare"]>;
 
@@ -2312,7 +2317,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
 
   const authenticate = async (request: Request) => {
     const auth = await authenticateSessionFellow(request, options.service);
-    if (auth.ok) writers.set(request, auth.binding.fellowId);
+    if (auth.ok) writers.set(request, auth);
     return auth;
   };
 
@@ -2627,9 +2632,19 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     run: () => Promise<Response>,
   ): Promise<Response> {
     try {
-      return await run();
+      const response = await run();
+      if (response.status < 400) return response;
+      const ended = await closedProblemMeanwhile(db, {
+        problemId: sessionResult.session.problem_id,
+        kind: "claim", // Every direct append is new work.
+        fellowId,
+        idempotencyKey,
+      });
+      return ended ?? response;
     } catch (error) {
       if (isScreeningContextStaleError(error)) return screeningContextStaleProblem();
+      if (error instanceof KraterProblemClosedError)
+        return closedProblemRefusal(db, error.problemId, error.status);
       const closed = await closedSessionRefusal(db, {
         sessionId: sessionResult.session.session_id,
         fellowId,
@@ -19337,10 +19352,9 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         now: Date.now(),
       });
       if (decision.decision !== "allow") return (await replay()) ?? writeRefusedProblem();
-      if (data.promote.length > 0) {
-        const closed = await refuseAfterClosing(db, session.problem_id, "claim");
-        if (closed) return (await replay()) ?? closed;
-      }
+      const closed = await refuseAfterClosing(db, session.problem_id, "claim");
+      if (closed) return (await replay()) ?? closed;
+      openedFor.set(auth, { problemId: session.problem_id, kind: "claim" });
 
       const all = [...data.promote, ...data.keep, ...data.discard];
       if (new Set(all).size !== all.length)
@@ -19575,7 +19589,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           input = deadEndInput;
           prepared = await prepareDeadEndCreate(deadEndInput, `DE-${pin.eventId.slice(2)}`);
         }
-        if (prepared instanceof Response) return (await replay()) ?? prepared;
+        if (prepared instanceof Response) {
+          // A draft of a session that closed meanwhile is refused too, but for a lesser reason.
+          const current = await openSessionOf(db, sessionId, principal);
+          return (await replay()) ?? (current instanceof Response ? current : prepared);
+        }
         const content = prepared.claimContent ?? prepared.revisionContent;
         if ((publication.kind === "create" || publication.kind === "revise") && !content)
           throw new Error("Prepared close claim has no content");
@@ -19948,6 +19966,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         throw replayError;
       }
       await settleFailed();
+      if (error instanceof KraterProblemClosedError) throw error;
       if (error instanceof PendingClaimDependencyError) return dependencyUnavailableProblem();
       if (error instanceof SessionSharedHandoffError) return sharedHandoffProblem(false);
       if (isSessionSharedHandoffChanged(error)) return sharedHandoffProblem(true);
@@ -22162,10 +22181,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     key: string,
     members: readonly BatchWriteMember[],
     digest: string,
+    session: SessionRow,
   ): Promise<Response> {
     const db = c.env.DB;
-    const problemId = c.req.param("id");
-    if (!problemId) throw new Error("Atomic batch route has no problem parameter");
+    const problemId = session.problem_id;
     const principal = auth.binding.fellowId;
     const response = (plaintext: string, status: 200 | 201) =>
       privateNoStore(
@@ -22182,14 +22201,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     };
     const completed = await replay();
     if (completed) return completed;
-    const sessionResult = await ensureSessionForDirectAppend(
-      db,
-      problemId,
-      auth.binding,
-      c.req.raw,
-    );
-    if (!sessionResult.ok) return sessionResult.response;
-    const { session } = sessionResult;
     const workshopPromotions = new Map<
       string,
       Exclude<Awaited<ReturnType<typeof resolveWorkshopClaimPromotion>>, Response>
@@ -23058,213 +23069,208 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         causedByEventIds,
       });
     }
-    return withJoinedSessionRefusal(db, sessionResult, principal, key, async () => {
-      try {
-        // Screening time is not publication age. All members use one server
-        // timestamp captured only after the complete checkpoint has passed.
-        const createdAt = new Date().toISOString();
-        await writeLedgerBatch(
-          db,
-          commands.map((command) => ({
-            ...command,
-            input: { ...command.input, createdAt },
-          })),
-          async (settlements) => {
-            const body = EventBatchResponseSchema.parse({
-              ok: true,
-              problem_id: problemId,
-              results: settlements.map((settlement, index) => ({
-                tempId: preparedMembers[index]?.member.tempId,
-                action: preparedMembers[index]?.member.action,
-                id: settlement.claimId,
-                seq: settlement.sequence,
-                ...(["claim", "promote"].includes(preparedMembers[index]?.member.action ?? "")
-                  ? {
-                      review_feedback: PromoteResponseSchema.parse(
-                        memberReceipts.get(settlement.sequence),
-                      ).review_feedback,
-                    }
-                  : {}),
-                ...(["claim", "promote", "revise"].includes(
-                  preparedMembers[index]?.member.action ?? "",
-                )
-                  ? { version: preparedMembers[index]?.prepared.command.input.objectVersion }
-                  : {}),
-              })),
-            });
-            const sealed = await options.replayProtector.seal(
-              JSON.stringify(body),
-              sessionReplayContext("events_batch", principal, c.req.path, key, digest),
-            );
-            const first = commands[0];
-            if (!first) throw new Error("Atomic batch is empty");
-            return [
-              ...(workshopPlan?.statementsAt(createdAt) ?? []),
-              db
-                .prepare(`UPDATE session_write_replays SET response_ciphertext = ?,
+    try {
+      // Screening time is not publication age. All members use one server
+      // timestamp captured only after the complete checkpoint has passed.
+      const createdAt = new Date().toISOString();
+      await writeLedgerBatch(
+        db,
+        commands.map((command) => ({
+          ...command,
+          input: { ...command.input, createdAt },
+        })),
+        async (settlements) => {
+          const body = EventBatchResponseSchema.parse({
+            ok: true,
+            problem_id: problemId,
+            results: settlements.map((settlement, index) => ({
+              tempId: preparedMembers[index]?.member.tempId,
+              action: preparedMembers[index]?.member.action,
+              id: settlement.claimId,
+              seq: settlement.sequence,
+              ...(["claim", "promote"].includes(preparedMembers[index]?.member.action ?? "")
+                ? {
+                    review_feedback: PromoteResponseSchema.parse(
+                      memberReceipts.get(settlement.sequence),
+                    ).review_feedback,
+                  }
+                : {}),
+              ...(["claim", "promote", "revise"].includes(
+                preparedMembers[index]?.member.action ?? "",
+              )
+                ? { version: preparedMembers[index]?.prepared.command.input.objectVersion }
+                : {}),
+            })),
+          });
+          const sealed = await options.replayProtector.seal(
+            JSON.stringify(body),
+            sessionReplayContext("events_batch", principal, c.req.path, key, digest),
+          );
+          const first = commands[0];
+          if (!first) throw new Error("Atomic batch is empty");
+          return [
+            ...(workshopPlan?.statementsAt(createdAt) ?? []),
+            db
+              .prepare(`UPDATE session_write_replays SET response_ciphertext = ?,
               response_initialization_vector = ?, expires_at = ?, claim_token = NULL
               WHERE scope = 'events_batch' AND principal_scope = ? AND idempotency_key = ?
                 AND request_digest = ? AND claim_token = ? AND expires_at > unixepoch()`)
-                .bind(
-                  sealed.ciphertext,
-                  sealed.initializationVector,
-                  replayExpiry(),
-                  principal,
-                  key,
-                  digest,
-                  pending.reservation,
-                ),
-              db
-                .prepare(`UPDATE idempotency SET request_digest = CASE WHEN EXISTS (
+              .bind(
+                sealed.ciphertext,
+                sealed.initializationVector,
+                replayExpiry(),
+                principal,
+                key,
+                digest,
+                pending.reservation,
+              ),
+            db
+              .prepare(`UPDATE idempotency SET request_digest = CASE WHEN EXISTS (
               SELECT 1 FROM session_write_replays WHERE scope = 'events_batch'
                 AND principal_scope = ? AND idempotency_key = ? AND request_digest = ?
                 AND claim_token IS NULL AND response_ciphertext = ? AND response_initialization_vector = ?
               ) THEN request_digest ELSE NULL END WHERE problem_id = ? AND idempotency_key = ?`)
-                .bind(
-                  principal,
-                  key,
-                  digest,
-                  sealed.ciphertext,
-                  sealed.initializationVector,
-                  problemId,
-                  first.input.idempotencyKey,
-                ),
-            ];
-          },
-        );
-        const completed = await readReplayRecord(
-          db,
-          "events_batch",
-          principal,
-          key,
-          digest,
-          c.req.path,
-        );
-        if (!completed) throw new ReplayClaimNotCommittedError();
-        EventBatchResponseSchema.parse(JSON.parse(completed.plaintext));
-        if (
-          preparedMembers.some(
-            ({ prepared }) => prepared.scope === "promote" || prepared.scope === "revise",
-          )
+              .bind(
+                principal,
+                key,
+                digest,
+                sealed.ciphertext,
+                sealed.initializationVector,
+                problemId,
+                first.input.idempotencyKey,
+              ),
+          ];
+        },
+      );
+      const completed = await readReplayRecord(
+        db,
+        "events_batch",
+        principal,
+        key,
+        digest,
+        c.req.path,
+      );
+      if (!completed) throw new ReplayClaimNotCommittedError();
+      EventBatchResponseSchema.parse(JSON.parse(completed.plaintext));
+      if (
+        preparedMembers.some(
+          ({ prepared }) => prepared.scope === "promote" || prepared.scope === "revise",
         )
-          scheduleCommittedPromotionNudge(c);
-        return response(completed.plaintext, 201);
-      } catch (error) {
-        // First, and without effect on a batch that did commit: the read below can fail too.
-        await settleFailed();
-        const completed = await replay();
-        if (completed) return completed;
-        if (error instanceof PendingClaimDependencyError) return dependencyUnavailableProblem();
-        for (const { prepared } of preparedMembers) {
-          if (prepared.statementContext === undefined) continue;
-          const contextRefusal = await clientStatementContextConflict(
-            db,
-            problemId,
-            prepared.statementContext,
-          );
-          if (contextRefusal) return contextRefusal;
-        }
-        if (isScreeningContextStaleError(error)) return screeningContextStaleProblem();
-        if (isEventBudgetAbort(error) || !(await authLive(db, auth))) return writeRefusedProblem();
-        for (const item of preparedMembers)
-          if (!(await simpleCreateAuthorityIsLive(item.input, item.prepared.scope)))
-            return writeRefusedProblem();
-        if (isSessionCloseWorkshopChanged(error))
+      )
+        scheduleCommittedPromotionNudge(c);
+      return response(completed.plaintext, 201);
+    } catch (error) {
+      // First, and without effect on a batch that did commit: the read below can fail too.
+      await settleFailed();
+      const completed = await replay();
+      if (completed) return completed;
+      if (error instanceof KraterProblemClosedError) throw error;
+      if (error instanceof PendingClaimDependencyError) return dependencyUnavailableProblem();
+      for (const { prepared } of preparedMembers) {
+        if (prepared.statementContext === undefined) continue;
+        const contextRefusal = await clientStatementContextConflict(
+          db,
+          problemId,
+          prepared.statementContext,
+        );
+        if (contextRefusal) return contextRefusal;
+      }
+      if (isScreeningContextStaleError(error)) return screeningContextStaleProblem();
+      if (isEventBudgetAbort(error) || !(await authLive(db, auth))) return writeRefusedProblem();
+      for (const item of preparedMembers)
+        if (!(await simpleCreateAuthorityIsLive(item.input, item.prepared.scope)))
+          return writeRefusedProblem();
+      if (isSessionCloseWorkshopChanged(error))
+        return workshopPublicationProblem(
+          "changed",
+          workshopSelections[0]?.workshopId ?? "W-draft",
+        );
+      for (const publication of publications) {
+        const current = await db
+          .prepare(`SELECT current_version, state FROM workshop_objects
+            WHERE workshop_id=? AND session_id=? AND problem_id=? AND fellow_id=?`)
+          .bind(publication.workshopId, session.session_id, problemId, principal)
+          .first<{ current_version: number; state: string }>();
+        if (!current || current.current_version !== publication.version || current.state !== "open")
           return workshopPublicationProblem(
             "changed",
-            workshopSelections[0]?.workshopId ?? "W-draft",
+            publication.workshopId,
+            current?.current_version,
           );
-        for (const publication of publications) {
-          const current = await db
-            .prepare(`SELECT current_version, state FROM workshop_objects
-            WHERE workshop_id=? AND session_id=? AND problem_id=? AND fellow_id=?`)
-            .bind(publication.workshopId, session.session_id, problemId, principal)
-            .first<{ current_version: number; state: string }>();
-          if (
-            !current ||
-            current.current_version !== publication.version ||
-            current.state !== "open"
-          )
-            return workshopPublicationProblem(
-              "changed",
-              publication.workshopId,
-              current?.current_version,
-            );
-        }
-        for (const { prepared } of preparedMembers) {
-          if (prepared.scope === "dead_end" && prepared.deadEndData) {
-            const current = await validateDeadEndPreconditions(
-              db,
-              problemId,
-              principal,
-              prepared.deadEndData,
-            );
-            if (current instanceof Response) return current;
-          }
-          if (prepared.scope === "promote" && prepared.claimData) {
-            const boardRefusal = await claimsBoardChangedAtCommit(db, problemId, "promote");
-            if (boardRefusal) return boardRefusal;
-            // Includes a normalized duplicate won by another writer and any
-            // dependency withdrawn while the complete checkpoint was screened.
-            const currentContent = await prepareClaimContent({
-              db,
-              problemId,
-              fellowId: principal,
-              data: prepared.claimData,
-              pendingDependencies: prepared.claimInput?.pendingDependencies,
-              expectedDependencyPins: prepared.claimInput?.expectedDependencyPins,
-              publishedDependencyIdentities: prepared.claimInput?.publishedDependencyIdentities,
-            });
-            if (currentContent instanceof Response) return currentContent;
-          }
-          if (prepared.scope === "revise" && prepared.revisionInput) {
-            const boardRefusal = await claimsBoardChangedAtCommit(db, problemId, "revise");
-            if (boardRefusal) return boardRefusal;
-            const currentContent = await prepareClaimRevisionContent(prepared.revisionInput);
-            if (currentContent instanceof Response) return currentContent;
-            if (error instanceof Error && /CLAIM_DEPENDENCY_CYCLE/.test(error.message))
-              return currentContent.dependencyCycleProblem();
-          }
-          if (prepared.targetGuard !== undefined && !(await prepared.targetGuard.isLive())) {
-            if (prepared.scope === "revise") return screeningContextStaleProblem();
-            if (prepared.scope === "promote")
-              return prepared.claimData?.workshop_id === undefined
-                ? screeningContextStaleProblem()
-                : objectStateChangedProblem("workshop", prepared.claimData.workshop_id);
-            if (prepared.scope === "dead_end")
-              return objectStateChangedProblem(
-                "dead end",
-                prepared.deadEndData?.supersedes_dead_end_id ?? prepared.command.input.objectId,
-              );
-            return scientificRefusal(
-              prepared.scope === "review" ? "review" : "evidence",
-              "A batch target changed during publication; fetch a fresh pack. No members were committed.",
-            );
-          }
-        }
-        if (
-          error instanceof Error &&
-          /CLAIM_NORM_REFERENCE_CHANGED|CLAIM_NORM_CONFLICT/.test(error.message)
-        )
-          return claimNormUnavailableProblem();
-        if (
-          isScientificReferenceChanged(error) &&
-          preparedMembers.some(
-            ({ prepared }) => prepared.scope === "promote" || prepared.scope === "revise",
-          )
-        )
-          return dependencyUnavailableProblem();
-        if (isScientificReferenceChanged(error))
-          return scientificRefusal(
-            preparedMembers.some(({ prepared }) => prepared.scope === "review")
-              ? "review"
-              : "evidence",
-            "Referenced scientific content changed during publication; fetch a fresh pack. No members were committed.",
-          );
-        if (isStaleRouteChanged(error)) return screeningContextStaleProblem();
-        throw error;
       }
-    });
+      for (const { prepared } of preparedMembers) {
+        if (prepared.scope === "dead_end" && prepared.deadEndData) {
+          const current = await validateDeadEndPreconditions(
+            db,
+            problemId,
+            principal,
+            prepared.deadEndData,
+          );
+          if (current instanceof Response) return current;
+        }
+        if (prepared.scope === "promote" && prepared.claimData) {
+          const boardRefusal = await claimsBoardChangedAtCommit(db, problemId, "promote");
+          if (boardRefusal) return boardRefusal;
+          // Includes a normalized duplicate won by another writer and any
+          // dependency withdrawn while the complete checkpoint was screened.
+          const currentContent = await prepareClaimContent({
+            db,
+            problemId,
+            fellowId: principal,
+            data: prepared.claimData,
+            pendingDependencies: prepared.claimInput?.pendingDependencies,
+            expectedDependencyPins: prepared.claimInput?.expectedDependencyPins,
+            publishedDependencyIdentities: prepared.claimInput?.publishedDependencyIdentities,
+          });
+          if (currentContent instanceof Response) return currentContent;
+        }
+        if (prepared.scope === "revise" && prepared.revisionInput) {
+          const boardRefusal = await claimsBoardChangedAtCommit(db, problemId, "revise");
+          if (boardRefusal) return boardRefusal;
+          const currentContent = await prepareClaimRevisionContent(prepared.revisionInput);
+          if (currentContent instanceof Response) return currentContent;
+          if (error instanceof Error && /CLAIM_DEPENDENCY_CYCLE/.test(error.message))
+            return currentContent.dependencyCycleProblem();
+        }
+        if (prepared.targetGuard !== undefined && !(await prepared.targetGuard.isLive())) {
+          if (prepared.scope === "revise") return screeningContextStaleProblem();
+          if (prepared.scope === "promote")
+            return prepared.claimData?.workshop_id === undefined
+              ? screeningContextStaleProblem()
+              : objectStateChangedProblem("workshop", prepared.claimData.workshop_id);
+          if (prepared.scope === "dead_end")
+            return objectStateChangedProblem(
+              "dead end",
+              prepared.deadEndData?.supersedes_dead_end_id ?? prepared.command.input.objectId,
+            );
+          return scientificRefusal(
+            prepared.scope === "review" ? "review" : "evidence",
+            "A batch target changed during publication; fetch a fresh pack. No members were committed.",
+          );
+        }
+      }
+      if (
+        error instanceof Error &&
+        /CLAIM_NORM_REFERENCE_CHANGED|CLAIM_NORM_CONFLICT/.test(error.message)
+      )
+        return claimNormUnavailableProblem();
+      if (
+        isScientificReferenceChanged(error) &&
+        preparedMembers.some(
+          ({ prepared }) => prepared.scope === "promote" || prepared.scope === "revise",
+        )
+      )
+        return dependencyUnavailableProblem();
+      if (isScientificReferenceChanged(error))
+        return scientificRefusal(
+          preparedMembers.some(({ prepared }) => prepared.scope === "review")
+            ? "review"
+            : "evidence",
+          "Referenced scientific content changed during publication; fetch a fresh pack. No members were committed.",
+        );
+      if (isStaleRouteChanged(error)) return screeningContextStaleProblem();
+      throw error;
+    }
   }
 
   const batchMemberReplayContracts = {
@@ -23443,10 +23449,15 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       });
     }
 
-    if (parsed.data.members.length > 1)
-      return executeAtomicScientificBatch(c, auth, key, parsed.data.members, batchDigest);
-
     const problemId = c.req.param("id");
+    if (parsed.data.members.length > 1) {
+      const joined = await ensureSessionForDirectAppend(db, problemId, auth.binding, c.req.raw);
+      if (!joined.ok) return joined.response;
+      const { members } = parsed.data;
+      return withJoinedSessionRefusal(db, joined, auth.binding.fellowId, key, () =>
+        executeAtomicScientificBatch(c, auth, key, members, batchDigest, joined.session),
+      );
+    }
     const digest = batchDigest;
     const batchResponse = (plaintext: string, status: 200 | 201): Response =>
       privateNoStore(

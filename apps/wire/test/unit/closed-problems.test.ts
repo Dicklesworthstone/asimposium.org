@@ -2,10 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { ContractProblemSchema, PackResponseSchema } from "@asimposium/contracts";
 import {
   acceptedAfterClosing,
+  eventAcceptedAfterClosing,
+  LISTED_EVENT_TYPES,
   PROBLEM_WRITE_KINDS,
   type ProblemWriteKind,
 } from "@asimposium/contracts/closed-problems";
-import { NEXT, PROBLEM, problemWithWork } from "../support/problem-with-work.ts";
+import { NEXT, PROBLEM, problemWithWork, type Write } from "../support/problem-with-work.ts";
 
 /**
  * What a problem accepts after its end (Fable §6.2, ejsx.82). Every write below is first
@@ -64,17 +66,53 @@ describe("what a problem accepts after its end", () => {
     // A Fellow may publish twenty times an hour on one problem, so a few writes share one.
     const each = 3;
     let sent = 0;
+    const events = new Set<string>();
     for (let start = 0, total = 1; start < total; start += each) {
       const f = await problemWithWork();
       const writes = [...f.newWork, ...f.stays];
       total = writes.length;
-      for (const { path, body, by } of writes.slice(start, start + each)) {
+      const ends = ({ path }: Write) => Number(path === `${f.mine}/close`);
+      const some = writes.slice(start, start + each).sort((a, b) => ends(a) - ends(b));
+      for (const { kind, path, body, by } of some) {
+        const before = await publicSeq(f);
         const response = await f.send(path, body, by);
         expect(response.status, `${path} ${await response.text()}`).toBeLessThan(300);
         sent += 1;
+        // A route decides by the kind of the write, and the log by the type of the event.
+        const { results } = await f.db
+          .prepare("SELECT type FROM events WHERE problem_id = ? AND seq > ?")
+          .bind(PROBLEM, before)
+          .all<{ type: string }>();
+        for (const { type } of results) {
+          events.add(type);
+          expect([kind, type, eventAcceptedAfterClosing(type)]).toEqual([
+            kind,
+            type,
+            acceptedAfterClosing(kind),
+          ]);
+        }
       }
     }
     expect(sent).toBeGreaterThan(30);
+    expect(events.size).toBeGreaterThan(20);
+  });
+
+  test("every event type that the Worker names is in the table", async () => {
+    const source = `${import.meta.dir}/../../src/`;
+    const named = new Set<string>();
+    for (const file of new Bun.Glob("**/*.ts").scanSync(source)) {
+      if (file.endsWith(".test.ts")) continue;
+      const text = await Bun.file(source + file).text();
+      for (const [, type] of text.matchAll(/eventType: "([^"]+)"/g)) named.add(type!);
+    }
+    expect(named.size).toBeGreaterThan(20);
+    const listed = (type: string) =>
+      LISTED_EVENT_TYPES.includes(type) || type.startsWith("problem.");
+    expect([...named].filter((type) => !listed(type))).toEqual([]);
+    // What nobody has listed is new work.
+    expect(
+      ["theorem.proved", "constructor", "problem.retired"].map(eventAcceptedAfterClosing),
+    ).toEqual([false, false, true]);
   });
 
   for (const [state, change] of Object.entries(CLOSED))

@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { ProblemDocumentSchema } from "@asimposium/contracts";
-import { problemWithWork, type Write } from "../support/problem-with-work.ts";
+import { PROBLEM, problemWithWork, type Write } from "../support/problem-with-work.ts";
 
 /**
  * What a Fellow is told when a write is interrupted (ejsx.63). Each write below is sent again
  * and again under one Idempotency-Key. Before the first, the second, the third … database step
- * of the request its session closes, or that step gives no answer, until the write is accepted.
+ * of the request its session closes, or its problem closes (ejsx.82), or that step gives no
+ * answer, until the write is accepted.
  * This is the session router over the SQLite adapter.
  */
 
@@ -50,19 +51,22 @@ async function siteWithSteps() {
       .prepare("UPDATE sessions SET closed_at = ? WHERE session_id = ?")
       .bind(closed ? new Date().toISOString() : null, session)
       .run();
+  const setProblem = (status: string) =>
+    f.db.prepare("UPDATE problems SET status = ? WHERE id = ?").bind(status, PROBLEM).run();
   return {
     ...f,
     grow,
-    /** Send one write. Before step `at` of the request its session closes, or that step
-     * gives no answer. "lose-batch" counts the batches only; after "die-batch" the Worker is
-     * gone, so nothing answers any more. */
+    /** Send one write. Before step `at` of the request its session or its problem closes, or
+     * that step gives no answer. "lose-batch" counts the batches only; after "die-batch" the
+     * Worker is gone, so nothing answers any more. */
     async interrupt(
       write: Write,
       key: string,
       at: number,
-      what: "close" | "lose" | "lose-batch" | "die-batch" = "close",
+      what: "close" | "end-problem" | "lose" | "lose-batch" | "die-batch" = "close",
     ) {
-      const session = (isDirect(write) ? f.mine : write.path).split("/")[3]!;
+      const joined = write.by === "peer" ? f.theirs : f.mine;
+      const session = (isDirect(write) ? joined : write.path).split("/")[3]!;
       const recorded = () =>
         count(
           `SELECT (SELECT COUNT(*) FROM events WHERE COALESCE(actor_session_id, ?1) = ?1)
@@ -80,9 +84,9 @@ async function siteWithSteps() {
         steps += 1;
         if (steps !== at) return;
         gone = what === "die-batch";
-        if (what !== "close") throw lost();
+        if (what !== "close" && what !== "end-problem") throw lost();
         before = await recorded();
-        await setClosed(session, true);
+        await (what === "close" ? setClosed(session, true) : setProblem("resolved"));
       };
       const response = await f.send(write.path, write.body, write.by, key);
       step = undefined;
@@ -96,7 +100,7 @@ async function siteWithSteps() {
             ? undefined
             : `${response.status} ${ProblemDocumentSchema.parse(JSON.parse(text)).code}`,
         steps,
-        /** Something was recorded in the session after it had closed. */
+        /** Something was recorded after the session or the problem had closed. */
         late: before !== undefined && (await recorded()) !== before,
         /** Attempts that still hold their key. */
         held: await count(
@@ -104,6 +108,7 @@ async function siteWithSteps() {
         ),
       };
       await setClosed(session, false);
+      if (what === "end-problem") await setProblem("active");
       return answer;
     },
   };
@@ -112,13 +117,18 @@ async function siteWithSteps() {
 type Site = Awaited<ReturnType<typeof siteWithSteps>>;
 
 /** Every write, four to a site, so that they do not get in each other's way. */
-async function forEachWrite(run: (write: Write, name: string, site: Site) => Promise<void>) {
+async function forEachWrite(
+  run: (write: Write, name: string, site: Site) => Promise<void>,
+  direct: "without direct appends" | "with direct appends" = "without direct appends",
+) {
   for (let start = 0, total = 1; start < total; start += 4) {
     const site = await siteWithSteps();
-    const writes = [...site.newWork, ...site.stays].filter((write) => !isDirect(write));
+    const writes = [...site.newWork, ...site.stays].filter(
+      (write) => direct === "with direct appends" || !isDirect(write),
+    );
     total = writes.length;
     for (const [index, write] of writes.slice(start, start + 4).entries())
-      await run(write, `${start + index}-${write.path.split("/").at(-1)}`, site);
+      await run(write, `${start + index}-${write.path.split(/[/:]/).at(-1)}`, site);
   }
 }
 
@@ -141,8 +151,31 @@ describe("a write that is interrupted", () => {
     });
     expect(wrong).toEqual([]);
     // Each write was refused at least before its session was read and before it was committed.
-    expect(refusals.size).toBe(30);
+    expect(refusals.size).toBe(31);
     expect([...refusals].filter(([, steps]) => steps < 3)).toEqual([]);
+  }, 300_000);
+
+  test("its problem closes: new work is refused and says why, or was recorded before", async () => {
+    const refusals = new Map<string, number>();
+    const wrong: string[] = [];
+    await forEachWrite(async (write, name, { interrupt, stays }) => {
+      const stay = stays.some(({ path, body }) => path === write.path && body === write.body);
+      for (let at = 1; at <= 100; at += 1) {
+        const answer = await interrupt(write, name, at, "end-problem");
+        if (answer.held) wrong.push(`${name}, step ${at}: the attempt keeps its key`);
+        if (answer.waits) wrong.push(`${name}, step ${at}: held for a person`);
+        if (answer.late && !stay) wrong.push(`${name}, step ${at}: recorded after the end`);
+        if (answer.refusal === undefined) return;
+        if (stay || answer.refusal !== "422 CLAIMS_BOARD_LOCKED")
+          wrong.push(`${name}, step ${at}: ${answer.refusal}`);
+        refusals.set(name, at);
+      }
+      wrong.push(`${name}: never accepted`);
+    }, "with direct appends");
+    expect(wrong).toEqual([]);
+    // Each new work was refused at least when its problem was read and when it was committed.
+    expect([...refusals].filter(([, steps]) => steps < 3)).toEqual([]);
+    expect(refusals.size).toBeGreaterThan(15);
   }, 300_000);
 
   test("the database gives no answer: the same key works at once", async () => {
@@ -162,15 +195,16 @@ describe("a write that is interrupted", () => {
         wrong.push(`${name}: never accepted`);
       });
     expect(wrong).toEqual([]);
-    expect(lost.lose.size).toBe(30);
-    expect(lost["lose-batch"].size).toBe(30);
+    expect(lost.lose.size).toBe(31);
+    expect(lost["lose-batch"].size).toBe(31);
   }, 300_000);
 
   test("the Worker is gone: the answer says when the key works again", async () => {
     const left: string[] = [];
     await forEachWrite(async (write, name, site) => {
-      let { held } = await site.interrupt(write, name, 1, "die-batch");
-      if (held === 0) ({ held } = await site.interrupt(write, name, 2, "die-batch"));
+      let held = 0;
+      for (let at = 1; held === 0 && at <= 3; at += 1)
+        ({ held } = await site.interrupt(write, name, at, "die-batch"));
       if (held === 0) return;
       left.push(name);
       const again = () => site.send(write.path, write.body, write.by, name);
@@ -197,31 +231,36 @@ describe("a write that is interrupted", () => {
       expect({ name, status: (await again()).status < 202 }).toEqual({ name, status: true });
     });
     // All but a workshop push, a heartbeat and the end of the session, which reserve nothing here.
-    expect(left.length).toBe(27);
+    expect(left.length).toBe(28);
   }, 300_000);
 
   test("a direct append opens a session of its own, or says that the joined one closed", async () => {
     const site = await siteWithSteps();
-    const direct = site.newWork.find(isDirect)!;
-    const answers: string[] = [];
-    for (let at = 1, steps = 1; at <= steps; at += 1) {
-      const body = {
-        ...(direct.body as object),
-        statement: `The number ${at * 2 + 100} is even.`,
-      };
-      const answer = await site.interrupt({ ...direct, body }, `direct-${at}`, at);
-      steps = answer.steps;
-      expect({ at, late: answer.late, held: answer.held }).toEqual({ at, late: false, held: 0 });
-      answers.push(answer.refusal ?? "accepted");
+    const appends = site.newWork.filter(isDirect);
+    expect(appends.length).toBe(7);
+    let number = 100;
+    for (const direct of appends) {
+      const answers: string[] = [];
+      for (let at = 1, steps = 1; at <= steps; at += 1) {
+        const body = JSON.parse(JSON.stringify(direct.body), (name, value) => {
+          if (!["statement", "route", "approach", "body_md"].includes(name)) return value;
+          number += 2;
+          return `The number ${number} is even.`;
+        });
+        const answer = await site.interrupt({ ...direct, body }, `direct-${number}`, at);
+        steps = answer.steps;
+        expect({ at, late: answer.late, held: answer.held }).toEqual({ at, late: false, held: 0 });
+        answers.push(answer.refusal ?? "accepted");
+      }
+      // Before the session is joined, a new one takes its place. Then every step is refused,
+      // until the claims are recorded.
+      const joined = answers.indexOf("409 SESSION_CLOSED");
+      const recorded = answers.indexOf("accepted", joined);
+      expect(joined).toBeGreaterThan(0);
+      expect(recorded - joined).toBeGreaterThan(10);
+      expect(new Set(answers.slice(0, joined))).toEqual(new Set(["accepted"]));
+      expect(new Set(answers.slice(joined, recorded))).toEqual(new Set(["409 SESSION_CLOSED"]));
+      expect(new Set(answers.slice(recorded))).toEqual(new Set(["accepted"]));
     }
-    // Before the session is joined, a new one takes its place. Then every step is refused, until
-    // the claim is recorded.
-    const joined = answers.indexOf("409 SESSION_CLOSED");
-    const recorded = answers.indexOf("accepted", joined);
-    expect(joined).toBeGreaterThan(0);
-    expect(recorded - joined).toBeGreaterThan(10);
-    expect(new Set(answers.slice(0, joined))).toEqual(new Set(["accepted"]));
-    expect(new Set(answers.slice(joined, recorded))).toEqual(new Set(["409 SESSION_CLOSED"]));
-    expect(new Set(answers.slice(recorded))).toEqual(new Set(["accepted"]));
   }, 300_000);
 });

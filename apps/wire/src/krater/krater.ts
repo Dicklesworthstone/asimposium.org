@@ -8,6 +8,11 @@ import {
   type SponsorPromotionProvenance,
   SponsorPromotionProvenanceSchema,
 } from "@asimposium/contracts";
+import {
+  CLOSED_PROBLEM_STATUSES,
+  eventAcceptedAfterClosing,
+  isClosedProblem,
+} from "@asimposium/contracts/closed-problems";
 import type { D1Database, D1PreparedStatement, D1Result } from "@cloudflare/workers-types";
 import { claimContentDigest } from "./claim-version.ts";
 import type { OutboxJobKind } from "./outbox-consumers.ts";
@@ -295,6 +300,18 @@ export class KraterSequenceExhaustedError extends Error {
 
 export class KraterLedgerPreconditionError extends Error {
   readonly code = "KRATER_LEDGER_PRECONDITION_FAILED";
+}
+
+/** The problem closed before the event was recorded. Nothing of the write remains. */
+export class KraterProblemClosedError extends Error {
+  readonly code = "KRATER_PROBLEM_CLOSED";
+  readonly problemId: string;
+  readonly status: string;
+  constructor(problemId: string, status: string) {
+    super("the problem closed before the event was recorded.");
+    this.problemId = problemId;
+    this.status = status;
+  }
 }
 
 interface IdempotencyRow {
@@ -938,6 +955,57 @@ function isRetryableChainConflict(error: unknown): boolean {
     (/SQLITE_CONSTRAINT/i.test(message) &&
       /(?:claims|events|claim_projections|integrity_checkpoints)/i.test(message))
   );
+}
+
+/**
+ * A route looks at its problem before it starts, and the problem can close meanwhile. So the
+ * log looks once more inside the transaction: this insert breaks a NOT NULL rule when the
+ * problem no longer accepts the event, and D1 then takes the whole batch back. An event that
+ * is already recorded under this key keeps its receipt.
+ */
+function assertStillOpen(
+  db: D1Database,
+  input: {
+    readonly problemId: string;
+    readonly idempotencyKey: string;
+    readonly createdAt: string;
+  },
+  eventType: string,
+): D1PreparedStatement[] {
+  if (eventAcceptedAfterClosing(eventType)) return [];
+  return [
+    statement(
+      db,
+      `INSERT INTO idempotency (problem_id, idempotency_key, request_digest, created_at)
+       SELECT p.id, ?, NULL, ? FROM problems p
+       WHERE p.id = ? AND p.status IN (${CLOSED_PROBLEM_STATUSES.map((status) => `'${status}'`).join(", ")})
+         AND NOT EXISTS (SELECT 1 FROM idempotency i
+           WHERE i.problem_id = p.id AND i.idempotency_key = ? AND i.event_id IS NOT NULL)`,
+      `open-assert:${input.idempotencyKey}`,
+      input.createdAt,
+      input.problemId,
+      input.idempotencyKey,
+    ),
+  ];
+}
+
+async function throwIfClosed(
+  db: D1Database,
+  error: unknown,
+  { problemId, idempotencyKey }: { readonly problemId: string; readonly idempotencyKey: string },
+): Promise<void> {
+  const message = error instanceof Error ? error.message : String(error);
+  if (!/NOT NULL constraint failed: idempotency\.request_digest/i.test(message)) return;
+  // Another request with this key may have recorded it: then its receipt is the answer.
+  const problem = await statement(
+    db,
+    `SELECT status FROM problems p WHERE p.id = ? AND NOT EXISTS (SELECT 1 FROM idempotency i
+       WHERE i.problem_id = p.id AND i.idempotency_key = ? AND i.event_id IS NOT NULL)`,
+    problemId,
+    idempotencyKey,
+  ).first<{ status: string }>();
+  if (problem && isClosedProblem(problem.status))
+    throw new KraterProblemClosedError(problemId, problem.status);
 }
 
 async function readProblemHead(
@@ -1854,6 +1922,7 @@ export async function writeClaim(
           input.problemId,
           input.idempotencyKey,
         ),
+        ...assertStillOpen(db, input, "claim.created"),
         statement(
           db,
           `INSERT INTO events
@@ -1934,6 +2003,7 @@ export async function writeClaim(
         ...companionStatements,
       ]);
     } catch (error) {
+      await throwIfClosed(db, error, input);
       // The atomic replay companion deliberately aborts a same-caller-key
       // loser after another request has won ownership. Its head will differ,
       // but retrying can never make that loser own the replay row. True event
@@ -2450,6 +2520,7 @@ export async function writeClaimRevision(
           requestDigest,
           ...preconditionBindings,
         ),
+        ...assertStillOpen(db, input, "claim.revised"),
         statement(
           db,
           `INSERT INTO events
@@ -2547,6 +2618,7 @@ export async function writeClaimRevision(
         ),
       ]);
     } catch (error) {
+      await throwIfClosed(db, error, input);
       const latestHead = await readProblemHead(db, input.problemId);
       if (
         retryCount < MAX_CHAIN_RETRIES &&
@@ -2895,6 +2967,7 @@ async function prepareLedgerEventStatements(
       input.requestDigest,
       ...preconditionBindings,
     ),
+    ...assertStillOpen(db, input, input.eventType),
     statement(
       db,
       `INSERT INTO events
@@ -3144,6 +3217,7 @@ export async function writeLedgerEvent(
       );
       results = await runKraterBatch<SequenceRow>(db, prepared.statements);
     } catch (error) {
+      await throwIfClosed(db, error, input);
       const latestHead = await readProblemHead(db, input.problemId);
       if (
         retryCount < MAX_CHAIN_RETRIES &&
@@ -3385,6 +3459,7 @@ export async function writeLedgerBatch(
       await runKraterBatch(db, statements);
       return settlements;
     } catch (error) {
+      await throwIfClosed(db, error, first.input);
       const latest = await readProblemHead(db, problemId);
       if (
         retry < MAX_CHAIN_RETRIES &&
@@ -3558,6 +3633,7 @@ export async function writeGapEvent(
           input.problemId,
           input.idempotencyKey,
         ),
+        ...assertStillOpen(db, input, `gap.${input.mode}`),
         ...(input.mode === "filed"
           ? [
               statement(
@@ -3679,6 +3755,7 @@ export async function writeGapEvent(
         })) ?? []),
       ]);
     } catch (error) {
+      await throwIfClosed(db, error, input);
       const latestHead = await readProblemHead(db, input.problemId);
       if (
         retryCount < MAX_CHAIN_RETRIES &&
@@ -3844,6 +3921,7 @@ export async function writeRelationEvent(
           input.problemId,
           input.idempotencyKey,
         ),
+        ...assertStillOpen(db, input, "relation.asserted"),
         statement(
           db,
           `INSERT INTO claim_relations
@@ -3938,6 +4016,7 @@ export async function writeRelationEvent(
         })) ?? []),
       ]);
     } catch (error) {
+      await throwIfClosed(db, error, input);
       const latestHead = await readProblemHead(db, input.problemId);
       if (
         retryCount < MAX_CHAIN_RETRIES &&
@@ -4126,6 +4205,7 @@ export async function writeRelationDisputeEvent(
           input.problemId,
           input.idempotencyKey,
         ),
+        ...assertStillOpen(db, input, "relation.disputed"),
         statement(
           db,
           `UPDATE claim_relations
@@ -4229,6 +4309,7 @@ export async function writeRelationDisputeEvent(
         })) ?? []),
       ]);
     } catch (error) {
+      await throwIfClosed(db, error, input);
       const latestHead = await readProblemHead(db, input.problemId);
       if (
         retryCount < MAX_CHAIN_RETRIES &&

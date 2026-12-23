@@ -1744,8 +1744,11 @@ await runLocalWorkerJourney(
         const afterGovernance = await snapshot();
         await fixtures.releaseScreeningCall();
         const refused = await pending;
-        assert.equal(refused.status, 403);
-        assert.equal(refused.body.code, "WRITE_REFUSED");
+        // The author lost the right to write, or the problem ended: each has its own answer.
+        assert.deepEqual(
+          [refused.status, refused.body.code],
+          change === "role" ? [403, "WRITE_REFUSED"] : [422, "CLAIMS_BOARD_LOCKED"],
+        );
         assert.deepEqual(
           await snapshot(),
           afterGovernance,

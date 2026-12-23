@@ -102,6 +102,7 @@ describe("G-14: P12 direct guard, unified isEnrollmentPath, hiddenFaceTarget, 30
       "/v1/sponsors/transfers/%ZZ/reject",
       "/v1/sponsors/transfers/%ZZ/cancel",
       "/v1/enrollments/%ZZ/decision",
+      "/v1/enrollments/%ZZ/cancel",
       "/v1/fellows/after/%ZZ",
       "/v1/operators/quarantine/%ZZ",
       "/v1/operators/reports/%ZZ",

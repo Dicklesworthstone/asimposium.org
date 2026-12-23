@@ -6,7 +6,11 @@ import { isArchivedProblemWriteError } from "../sessions/problem-archive-admissi
 import { isProblemMembershipAdmissionError } from "../sessions/problem-membership-admission.ts";
 import { type ArtifactEncoding, artifactSha256 } from "./artifact-inspection.ts";
 import { readPublicationBytes } from "./artifact-publication-bytes.ts";
-import type { KraterLedgerEventInput, KraterLedgerProjectionPlan } from "./krater.ts";
+import {
+  type KraterLedgerEventInput,
+  type KraterLedgerProjectionPlan,
+  KraterProblemClosedError,
+} from "./krater.ts";
 
 export const ARTIFACT_PUBLICATION_SCHEMA =
   "https://a.asimposium.org/schemas/artifact-publications.v1.json";
@@ -582,7 +586,12 @@ export async function requestArtifactPublication(
       if (raced.request_digest !== digest) return fail("CONFLICT");
       return publicationReceipt(raced);
     }
-    if (isArchivedProblemWriteError(error) || isProblemMembershipAdmissionError(error)) throw error;
+    if (
+      isArchivedProblemWriteError(error) ||
+      isProblemMembershipAdmissionError(error) ||
+      error instanceof KraterProblemClosedError
+    )
+      throw error;
     return fail("UNAVAILABLE");
   }
   const saved = await db
