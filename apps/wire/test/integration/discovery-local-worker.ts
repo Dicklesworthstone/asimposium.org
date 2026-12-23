@@ -1556,6 +1556,7 @@ export default class DiscoveryLocalWorker extends WorkerEntrypoint<Env> {
     evidenceSessionId: string;
     ageHours: number;
     statement: string;
+    kind?: "conjecture" | "theorem-attempt";
     earlyConfirmation?: {
       reviewerToken: string;
       reviewerSessionId: string;
@@ -1593,7 +1594,10 @@ export default class DiscoveryLocalWorker extends WorkerEntrypoint<Env> {
     const serial = crypto.randomUUID().replaceAll("-", "");
     const evidenceTime = new Date(Date.now() - input.ageHours * 3_600_000).toISOString();
     const claimTime = new Date(Date.parse(evidenceTime) - 60_000).toISOString();
-    const claimVersion = { kind: "conjecture", falsifier: "A multiple of six that is composite." };
+    const claimVersion = {
+      kind: input.kind ?? "conjecture",
+      falsifier: "A multiple of six that is composite.",
+    };
     const contentDigest = await claimContentDigest(
       { ...claimVersion, statement: input.statement },
       sha256Hex,

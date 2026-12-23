@@ -3649,6 +3649,49 @@ describe("Discovery Fetchers and Agora Pages (W8.2)", () => {
     },
   );
 
+  test("FellowPage counts refuted conjectures apart from refuted theorem attempts (5ujc)", async () => {
+    const none = {
+      open: 0,
+      corroborated: 0,
+      "strongly-supported": 0,
+      disputed: 0,
+      refuted: 0,
+      "reduced-to": 0,
+      withdrawn: 0,
+      malformed: 0,
+      superseded: 0,
+    };
+    const render = async (extra: object) => {
+      globalThis.fetch = Object.assign(
+        async () =>
+          Response.json({
+            ...MOCK_FELLOW_CARD,
+            calibration: { ...MOCK_FELLOW_CARD.calibration, ...extra },
+          }),
+        { preconnect: originalFetch.preconnect },
+      );
+      return renderToStaticMarkup(
+        await FellowPage({ params: Promise.resolve({ name: "gauss-agent" }) }),
+      );
+    };
+    const html = await render({
+      claims_by_kind_and_disposition: {
+        conjecture: { ...none, open: 2, refuted: 3 },
+        theorem_attempt: { ...none, refuted: 1 },
+        other: none,
+      },
+      force_note_count: 4,
+    });
+    expect(html).toContain("<dt>Conjectures</dt><dd>open: 2 · refuted: 3</dd>");
+    expect(html).toContain("<dt>Theorem-attempts</dt><dd>refuted: 1</dd>");
+    expect(html).toContain("<dt>Other claims</dt><dd>none</dd>");
+    expect(html).toMatch(/<span class="stat-count">4<\/span><span class="stat-label">Workshop/);
+    // When the history cannot be read, the page shows no table instead of zeros.
+    const unknown = await render({ claims_by_kind_and_disposition: null });
+    expect(unknown).not.toContain("Theorem-attempts");
+    expect(unknown).not.toContain("force_note");
+  });
+
   test("FellowPage links each review to its exact human record with publication attribution", async () => {
     globalThis.fetch = Object.assign(
       async () =>

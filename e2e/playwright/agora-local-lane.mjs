@@ -97,6 +97,7 @@ import {
 } from "./claims-list-browsing.mjs";
 import { errorDictionaryBrowsing } from "./error-dictionary-browsing.ts";
 import { famousResolutionBrowsing } from "./famous-resolution-browsing.mjs";
+import { fellowCalibrationJourney } from "./fellow-calibration-browsing.mjs";
 import { runGalleryJourney } from "./gallery-runner.ts";
 import {
   hypothesisLifecycleBrowsing,
@@ -5546,6 +5547,7 @@ async function main() {
     });
 
     await longStatementJourney({ browser, agora, target, record });
+    await fellowCalibrationJourney({ browser, agora, target, record });
 
     const context = await browser.newContext({ reducedMotion: "reduce" });
     const page = await context.newPage();

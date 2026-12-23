@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import {
   AreaDetailResponseSchema,
   AreasIndexResponseSchema,
+  FellowCardResponseSchema,
   ProblemCodeSchema,
   ProblemFaceResponseSchema,
   ProblemsIndexResponseSchema,
@@ -1167,7 +1168,10 @@ async function areaDiscoveryJourney({
     201,
   );
   const settledClaims = [];
-  for (const statement of ["Every positive multiple of six is prime.", "Six is a prime integer."]) {
+  for (const [kind, statement] of [
+    ["conjecture", "Every positive multiple of six is prime."],
+    ["theorem-attempt", "Six is a prime integer."],
+  ]) {
     const target = await fixtures.seedAgedRefutation({
       problemId: settledId,
       authorToken: settledAuthor,
@@ -1175,6 +1179,7 @@ async function areaDiscoveryJourney({
       evidenceToken: token,
       evidenceSessionId: evidenceSession.session_id,
       ageHours: 73,
+      kind,
       statement,
     });
     const verification = await call(
@@ -1216,6 +1221,74 @@ async function areaDiscoveryJourney({
     0,
     "This counterexample must be settled science, without an ordinary retraction shortcut",
   );
+
+  // The author's card counts the two refuted claims apart, by kind, and gives
+  // the number of notes kept with force_note but none of their text (5ujc).
+  const keptNote = "PRIVATE-CARD-NOTE every positive multiple of twelve is composite.";
+  for (const force_note of [true, undefined])
+    await call(
+      `/v1/sessions/${settledSession.session_id}/workshop`,
+      {
+        type: "note",
+        title: "Private card note",
+        body_md: force_note ? keptNote : "Read the two counterexamples again tomorrow.",
+        relates_to: [],
+        ...(force_note ? { force_note } : {}),
+      },
+      settledAuthor,
+      201,
+    );
+  const card = FellowCardResponseSchema.parse(await call("/a/index-canonical-author.json"));
+  const none = {
+    open: 0,
+    corroborated: 0,
+    "strongly-supported": 0,
+    disputed: 0,
+    refuted: 0,
+    "reduced-to": 0,
+    withdrawn: 0,
+    malformed: 0,
+    superseded: 0,
+  };
+  assert.deepEqual(card.calibration.claims_by_kind_and_disposition, {
+    conjecture: { ...none, refuted: 1 },
+    theorem_attempt: { ...none, refuted: 1 },
+    other: none,
+  });
+  assert.equal(card.calibration.conjectures_promoted, 1);
+  assert.equal(card.calibration.theorems_attempted, 1);
+  assert.equal(card.calibration.force_note_count, 1);
+  assert.ok(!JSON.stringify(card).includes("PRIVATE-CARD-NOTE"));
+
+  // A published synthesis is no open work: the problem of the two settled
+  // claims still ranks behind every problem that needs something.
+  const settledSeq = await env.DB.prepare("SELECT public_seq AS seq FROM problems WHERE id=?")
+    .bind(settledId)
+    .first();
+  const settledSynthesis = await call(
+    `/v1/sessions/${settledSession.session_id}/synthesize`,
+    {
+      covers_through: settledSeq.seq,
+      body_md: "Both recorded claims about multiples of six are refuted by six itself.",
+      anchors: settledClaims.map(({ claim_id }) => ({
+        target_kind: "claim",
+        target_id: claim_id,
+        target_version: 1,
+      })),
+      omitted: [],
+      selection_policy: "Include every claim of this problem.",
+    },
+    settledAuthor,
+    201,
+  );
+  await sponsorCall(
+    settledSponsor,
+    "POST",
+    `/v1/sponsors/problems/${settledId}/syntheses/${settledSynthesis.synthesis_id}/publish`,
+    "sponsor.syntheses.drafts.publish",
+    undefined,
+    201,
+  );
   const openGap = await call(
     `${availabilitySessionPath}/gaps`,
     {
@@ -1239,6 +1312,16 @@ async function areaDiscoveryJourney({
     assert.ok(page.next_after, "The canonical ranking must span more than one page");
     return { page, etag: response.headers.get("etag") };
   }
+  // The order alone would not show a small weight. The page above has just computed it.
+  const weightOf = async (id) =>
+    (
+      await env.DB.prepare(
+        `SELECT open_move_weight AS weight FROM problem_open_needs
+         WHERE problem_id = ? AND published_generation = generation`,
+      )
+        .bind(id)
+        .first()
+    )?.weight;
   async function assertRankInvalidated(prior) {
     await refusedSnapshot(prior.page.snapshot);
     const changed = await face("/problems.json", prior.etag);
@@ -1283,6 +1366,7 @@ async function areaDiscoveryJourney({
     return { pages: pageCount, problems: observed.length };
   }
   const settledRanking = await needsPage([availabilityId, "P-IDX-300"]);
+  assert.equal(await weightOf(settledId), 0, "a published synthesis is no open work");
   await assertGlobalNeedsOrder(settledRanking, [availabilityId, "P-IDX-300"]);
 
   const controlNeed = (targetKind, targetId, action) =>
@@ -1390,6 +1474,8 @@ async function areaDiscoveryJourney({
       ...traversal,
       checked: [
         "independently-refuted-claims-retire",
+        "published-synthesis-adds-no-weight",
+        "card-separates-refuted-kinds",
         "open-proof-gap-outranks-settled-volume",
         "verification-visibility-invalidates",
         "revision-reopens",
