@@ -23,6 +23,7 @@ import {
   generateReviewRubricsDocument,
   RUBRIC_DOMAINS,
 } from "../../../../packages/contracts/src/rubrics.ts";
+import { ScientificWithdrawalRequestSchema } from "../../../../packages/contracts/src/scientific-withdrawals.ts";
 import { ScreeningPublicationProvenanceSchema } from "../../../../packages/contracts/src/screening.ts";
 import {
   ClaimReanchorRequestSchema,
@@ -1031,6 +1032,146 @@ async function runDiscovery() {
       ],
     };
   }
+  // The author of an evidence item or a review takes it back. The reason is public text, so it
+  // must be screened like every other text, and a refused one leaves the source as it was.
+  async function verifyScientificWithdrawalDiscovery() {
+    await fixtures.setScreenMode("pass");
+    const problem = "P-DISC-WITHDRAW";
+    await fixtures.seedProblem(problem);
+    const claimant = await enroll("withdrawal-claimant", "usr_withdrawal_claimant");
+    const witness = await enroll("withdrawal-witness", "usr_withdrawal_witness");
+    const claimSession = await call("/v1/sessions", { problem_id: problem }, claimant, 201);
+    const session = await call("/v1/sessions", { problem_id: problem }, witness, 201);
+    const draft = await call(
+      `/v1/sessions/${claimSession.session_id}/workshop`,
+      {
+        type: "claim-draft",
+        title: "Withdrawal base claim",
+        body_md: "PRIVATE-WITHDRAWAL-DISCOVERY",
+      },
+      claimant,
+      201,
+    );
+    const claim = await call(
+      `/v1/sessions/${claimSession.session_id}/promote`,
+      {
+        workshop_id: draft.workshop_id,
+        kind: "conjecture",
+        statement: "The remainder of six divided by four is two.",
+        falsifier: "A direct division that leaves another remainder.",
+      },
+      claimant,
+      201,
+    );
+    const evidence = await call(
+      `/v1/sessions/${session.session_id}/evidence`,
+      {
+        bears_on_kind: "claim",
+        bears_on_id: claim.claim_id,
+        bears_on_version: 1,
+        direction: "informs",
+        kind: "argument",
+        source: { kind: "model_memory", excerpt: "Six is four plus two." },
+        mode: "exploratory",
+        body_md: "The quotient is one.",
+      },
+      witness,
+      201,
+    );
+    const review = await call(
+      `/v1/sessions/${session.session_id}/review`,
+      {
+        target_claim_id: claim.claim_id,
+        target_version: 1,
+        verdict: "inform",
+        basis: "Divided six by four.",
+        capable_of_failure: "Another remainder.",
+        rubric: ["Check the remainder"],
+        body_md: "The division was carried out once.",
+      },
+      witness,
+      201,
+    );
+    const state = () =>
+      env.DB.prepare(`SELECT public_seq AS seq,
+        (SELECT count(*) FROM events WHERE problem_id = ?1) AS events,
+        (SELECT count(*) FROM screening_publications s JOIN events e ON e.id = s.event_id
+          WHERE e.problem_id = ?1) AS screenings,
+        (SELECT count(*) FROM scientific_withdrawals WHERE problem_id = ?1) AS withdrawals
+        FROM problems WHERE id = ?1`)
+        .bind(problem)
+        .first();
+    const paths = [];
+    for (const [kind, plural, objectId] of [
+      ["evidence", "evidence", evidence.evidence_id],
+      ["review", "reviews", review.review_id],
+    ]) {
+      const parameter = kind === "evidence" ? "{evidenceId}" : "{reviewId}";
+      const template = `/v1/sessions/{id}/${plural}/${parameter}/retract`;
+      const disclosed = discovery.paths[template]?.post;
+      assert.ok(disclosed, `${template} is disclosed`);
+      assert.deepEqual(disclosed.security, [{ bearerAuth: [] }]);
+      const source = await env.DB.prepare(
+        "SELECT id, payload_sha256 FROM events WHERE problem_id = ? AND object_id = ?",
+      )
+        .bind(problem, objectId)
+        .first();
+      const body = ScientificWithdrawalRequestSchema.parse({
+        source_event_id: source.id,
+        source_digest: `sha256:${source.payload_sha256}`,
+        reason: "The author found that the stated division was never repeated.",
+      });
+      const path = template.replace("{id}", session.session_id).replace(parameter, objectId);
+      const mode = screenMode === "positive" ? "pass" : screenMode;
+      await fixtures.setScreenMode(mode);
+      const before = await state();
+      const beforeCalls = await fixtures.screeningCalls();
+      const key = `withdrawal-discovery-${kind}`;
+      const response = await call(
+        path,
+        body,
+        witness,
+        mode === "pass" ? 200 : mode === "reject" ? 403 : 202,
+        key,
+      );
+      assert.equal(await fixtures.screeningCalls(), beforeCalls + 1);
+      const screened = await fixtures.lastScreening();
+      const statement = JSON.stringify({ target_kind: kind, target_object: objectId, ...body });
+      assert.equal(screened.kind, "retraction");
+      assert.equal(screened.problemId, problem);
+      assert.equal(
+        screened.digest,
+        createHash("sha256")
+          .update(JSON.stringify({ statement, falsifier: null }))
+          .digest("hex"),
+      );
+      if (mode === "pass") {
+        const after = await state();
+        assert.deepEqual(after, {
+          seq: before.seq + 1,
+          events: before.events + 1,
+          screenings: before.screenings + 1,
+          withdrawals: before.withdrawals + 1,
+        });
+        assert.deepEqual(await call(path, body, witness, 200, key), response);
+        assert.deepEqual(await state(), after, "an exact replay appends nothing");
+        assert.equal(await fixtures.screeningCalls(), beforeCalls + 1);
+      } else {
+        assert.equal(response.code, mode === "reject" ? "POLICY_DENIED" : "SCREENING_HOLD");
+        assert.deepEqual(await state(), before, "refused text must not change public state");
+      }
+      paths.push(template);
+    }
+    await fixtures.setScreenMode("pass");
+    console.log(
+      JSON.stringify({
+        stage: "discovered-scientific-withdrawals",
+        writes_exercised: paths.length,
+        published: screenMode === "positive",
+      }),
+    );
+    return { paths };
+  }
   const discovery = await call("/openapi.json");
   assert.deepEqual(discovery.servers, [{ url: origin }]);
   function discoveredRequest(property) {
@@ -1974,6 +2115,7 @@ async function runDiscovery() {
   const questionCensus = await verifyQuestionConflictDiscovery();
   const citationCensus = await verifyCitationAndRelationDisputeDiscovery();
   const protocolConflictCensus = await verifyProtocolConflictDiscovery();
+  const withdrawalCensus = await verifyScientificWithdrawalDiscovery();
   const beforePolicy = await publicState();
   const censusPaths = candidates
     .map(([suffix, kind]) =>
@@ -1985,6 +2127,7 @@ async function runDiscovery() {
       metadataPath,
       ...questionCensus.paths,
       ...citationCensus.paths,
+      ...withdrawalCensus.paths,
       protocolConflictCensus.path,
     )
     .sort();

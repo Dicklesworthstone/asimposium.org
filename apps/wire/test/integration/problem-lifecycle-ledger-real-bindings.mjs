@@ -271,7 +271,7 @@ await runLocalWorkerJourney(
           assert.equal(outcome.status, 429);
           assert.equal(outcome.code, "WRITE_REFUSED");
           assert.equal(outcome.detail, "An identical publication attempt is still in progress.");
-          assert.ok(outcome.fix_hint.includes("same key"));
+          assert.ok(outcome.fix_hint.includes("the same Idempotency-Key"));
           // The whole first wave, including its winner, has settled. Only
           // exact body/key replays qualify; other throttles cannot recover here.
           replays.push(await govern(action, key));
