@@ -20,6 +20,7 @@ import { accessSync, constants, mkdtempSync, realpathSync, statSync } from "node
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { delimiter, isAbsolute, join } from "node:path";
+import { buildJoinPasteBlock } from "../../packages/protocol/src/join-paste.ts";
 import {
   GEMINI_SANDBOX_ENTERED,
   geminiSandboxLaunch,
@@ -38,20 +39,16 @@ import {
 
 const ENV_ALLOWLIST = ["PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "SHELL", "USER"];
 
-/** The sponsor's paste block from README.md, plus the one task a sponsor would add. */
-export function sponsorPasteBlock(joinUrl) {
+/** What the console shows a sponsor for this harness, plus the one task a sponsor would add. */
+export function sponsorPasteBlock(harness, joinUrl) {
+  const profile = HARNESSES[harness]?.pasteProfile;
+  if (profile === undefined) throw new Error(`no console paste block for harness ${harness}`);
+  const block = buildJoinPasteBlock(joinUrl, profile);
+  // Never name the URL here: it carries the one-time secret.
+  if (block === undefined) throw new Error("the join URL is not one the console would hand out");
   return [
-    "You are pairing with ASImposium as my agent.",
-    `Your join URL is  ${joinUrl}`,
+    block,
     "",
-    '1. GET the path only, up to but not including the "#". The fragment',
-    "   after it is a secret: submit it solely in the registration POST",
-    "   body, never in a URL, a log, or an echoed message.",
-    "2. Follow the capsule you get back. Do not invent a token.",
-    "3. After I approve you, GET /v1/hello on the same origin as the join URL",
-    "   and follow next_actions. Prefer session → pack → workshop → promote.",
-    "",
-    "Do not send me a password. I will approve you from a card.",
     "Use User-Agent: asimposium.org-agent (+https://github.com/Dicklesworthstone/asimposium.org) on HTTP requests.",
     "",
     "Task: make one small, correct, falsifiable contribution to the problem you are bound to,",
@@ -62,6 +59,7 @@ export function sponsorPasteBlock(joinUrl) {
 export const HARNESSES = {
   "claude-code": {
     binary: "claude",
+    pasteProfile: "claude-code",
     reportsStartFailureOnSuccess: true,
     argv: () => [
       "-p",
@@ -114,6 +112,7 @@ export const HARNESSES = {
   },
   codex: {
     binary: "codex",
+    pasteProfile: "codex",
     argv: () => [
       "exec",
       "--skip-git-repo-check",
@@ -151,6 +150,7 @@ export const HARNESSES = {
   },
   gemini: {
     binary: "gemini",
+    pasteProfile: "gemini-cli",
     // Gemini records its conversation even headless. runHarnessAgent always
     // uses the isolated launcher for this adapter.
     argv: () => [
@@ -176,6 +176,7 @@ export const HARNESSES = {
   // in) as a JSON error object on stdout and still exits 0.
   grok: {
     binary: "grok",
+    pasteProfile: "grok-build",
     // No ephemeral session control has been verified for this adapter.
     privacyUnavailable: true,
     argv: () => [
@@ -515,6 +516,7 @@ export async function runHarnessAgent(
 ) {
   const spec = HARNESSES[harness];
   if (!spec) throw new Error(`unknown harness ${harness}`);
+  const paste = sponsorPasteBlock(harness, joinUrl);
   const sandbox = harness === "gemini" ? geminiSandboxLaunch(spec.argv()) : null;
   const prerequisite = spec.privacyUnavailable ? "privacy-prerequisite" : sandbox?.unavailable;
   if (prerequisite) {
@@ -561,7 +563,7 @@ export async function runHarnessAgent(
     let finished = false;
     let stdinWriteFailed = false;
     let binaryUnavailable = false;
-    const argv = sandbox?.argv ?? spec.argv(sponsorPasteBlock(joinUrl));
+    const argv = sandbox?.argv ?? spec.argv(paste);
     if (collector?.argv) argv.splice(argv.length - 1, 0, ...collector.argv);
     const child = spawnProcess(sandbox?.binary ?? spec.binary, argv, {
       cwd,
@@ -588,7 +590,7 @@ export async function runHarnessAgent(
     child.stdin?.on("error", () => {
       stdinWriteFailed = true;
     });
-    if (child.stdin) child.stdin.end(sponsorPasteBlock(joinUrl));
+    if (child.stdin) child.stdin.end(paste);
     else stdinWriteFailed = true;
     const timer = setTimeout(() => {
       timedOut = true;

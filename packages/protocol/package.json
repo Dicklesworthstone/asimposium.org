@@ -6,6 +6,7 @@
   "description": "Original served texts (protocol, policy, capsule, llms.txt) with digests and the gates that keep them honest.",
   "exports": {
     ".": "./src/index.ts",
+    "./join-paste": "./src/join-paste.ts",
     "./research-starters": "./src/research-starters.ts",
     "./open-problem-starters": "./src/open-problem-starters.ts",
     "./research-projects": "./src/research-projects.ts"

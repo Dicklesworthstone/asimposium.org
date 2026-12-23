@@ -23,6 +23,12 @@ import {
   rememberBriefHandoff,
   type ApprovedBriefHandoff,
 } from "./brief-assignment-card";
+import {
+  buildJoinPasteBlock,
+  JOIN_HARNESS_LABELS,
+  JOIN_HARNESS_PROFILES,
+  type JoinHarnessProfile,
+} from "@asimposium/protocol/join-paste";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore, useTransition } from "react";
@@ -60,12 +66,8 @@ import {
   type UnusedLinksView,
 } from "./join-links";
 import {
-  buildJoinPasteBlock,
   initialMintFirstDirective,
   initialMintProblemBinding,
-  JOIN_HARNESS_LABELS,
-  JOIN_HARNESS_PROFILES,
-  type JoinHarnessProfile,
   onboardingProblemFromQuery,
 } from "./join-paste";
 

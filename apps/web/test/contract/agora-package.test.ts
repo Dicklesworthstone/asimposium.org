@@ -218,9 +218,9 @@ describe("sponsor console trust boundary", () => {
 
   test("the client join handoff uses the runtime-tested validated-origin renderer", () => {
     const cards = readPackageFile("app/console/cards.tsx");
-    const joinPaste = readPackageFile("app/console/join-paste.ts");
+    const joinPaste = readPackageFile("../../packages/protocol/src/join-paste.ts");
     expect(cards).toMatch(
-      /import\s*\{[^}]*\bbuildJoinPasteBlock\b[^}]*\}\s*from\s*["']\.\/join-paste["']/,
+      /import\s*\{[^}]*\bbuildJoinPasteBlock\b[^}]*\}\s*from\s*["']@asimposium\/protocol\/join-paste["']/,
     );
     expect(cards).toContain("const pasteBlock = buildJoinPasteBlock(joinUrl, selectedHarness)");
     expect(cards).not.toContain("https://a.asimposium.org/v1/hello");

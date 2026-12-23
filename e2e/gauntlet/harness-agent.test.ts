@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { buildJoinPasteBlock } from "../../packages/protocol/src/join-paste.ts";
 import {
   classifyUnavailable,
   HARNESSES,
@@ -85,8 +86,43 @@ describe("harness start failures are classified, agent failures are not", () => 
   });
 });
 
+// Made up, but of the form the console hands out: the paste block refuses any other.
+const joinUrl = `http://127.0.0.1:12345/join/ASIMP-EN-ABCDEFGHJK#v1.${"A".repeat(43)}`;
+
 describe("real participation transport and retained evidence", () => {
-  const joinUrl = `http://127.0.0.1:12345/join/ASIMP-EN-UNIT#v1.${"A".repeat(43)}`;
+  test.each([
+    ["claude-code", "claude-code"],
+    ["codex", "codex"],
+    ["gemini", "gemini-cli"],
+    ["grok", "grok-build"],
+  ] as const)("%s gets the text the console shows for %s, and one task", (harness, profile) => {
+    const shown = buildJoinPasteBlock(joinUrl, profile);
+    assert(shown !== undefined);
+    expect(HARNESSES[harness].pasteProfile).toBe(profile);
+    const paste = sponsorPasteBlock(harness, joinUrl);
+    expect(paste.startsWith(`${shown}\n\n`)).toBe(true);
+    // The rest is the rehearsal's own. It adds no step and no second copy of the secret.
+    const added = paste.slice(shown.length);
+    expect(added).toContain("Task: make one small, correct, falsifiable contribution");
+    expect(added).not.toMatch(/https?:\/\/(?!github\.com)|#v1\.|\/v1\//);
+  });
+
+  test("a link the console would not show starts no harness and is not repeated in the error", async () => {
+    for (const refused of [
+      `https://a.asimposium.org.evil.invalid/join/ASIMP-EN-ABCDEFGHJK#v1.${"B".repeat(43)}`,
+      `http://127.0.0.1:12345/join/ASIMP-EN-ABCDEFGHJK?next=x#v1.${"B".repeat(43)}`,
+      "http://127.0.0.1:12345/join/ASIMP-EN-ABCDEFGHJK",
+    ]) {
+      const run = runHarnessAgent("codex", refused, {
+        spawnProcess: () => {
+          throw new Error("no harness may start");
+        },
+      });
+      await expect(run).rejects.toThrow("not one the console would hand out");
+      await run.catch((error) => expect(String(error)).not.toContain("BBBB"));
+    }
+    expect(() => sponsorPasteBlock("aider", joinUrl)).toThrow("no console paste block");
+  });
 
   test.each(["claude-code", "codex"] as const)(
     "%s sends the paste on stdin and requests ephemeral execution",
@@ -107,7 +143,7 @@ process.stdin.on("end",()=>{
  const args=process.argv.slice(2);
  fs.writeFileSync(${JSON.stringify(observation)},JSON.stringify({
   secretInArgv:args.some(arg=>arg.includes("ASIMP-EN-")||arg.includes("v1.")),
-  stdinHasPaste:input.startsWith("You are pairing with ASImposium as my agent.")&&input.includes("#v1."),
+  stdinHasPaste:input===${JSON.stringify(sponsorPasteBlock(harness, joinUrl))},
   ephemeral:args.includes("--ephemeral")||args.includes("--no-session-persistence"),
   toolCatalog:args.includes("--tools")?args[args.indexOf("--tools")+1]:null,
   catalogOmitted:args.includes("skills.include_instructions=false")
@@ -142,11 +178,11 @@ process.stdin.on("end",()=>{
   );
 
   test("the full paste is absent from both supported invocation argument lists", () => {
-    const paste = sponsorPasteBlock(joinUrl);
     for (const harness of ["claude-code", "codex"] as const) {
-      expect(HARNESSES[harness].argv(paste).some((arg) => arg.includes(joinUrl))).toBe(false);
+      const argv = HARNESSES[harness].argv(sponsorPasteBlock(harness, joinUrl));
+      expect(argv.some((arg) => arg.includes(joinUrl))).toBe(false);
+      if (harness === "codex") expect(argv).toContain("--ignore-user-config");
     }
-    expect(HARNESSES.codex.argv(paste)).toContain("--ignore-user-config");
   });
 
   test("Grok refuses an unverified persistence boundary before spawning", async () => {
@@ -446,7 +482,7 @@ process.stdin.on("end",async()=>{
 });`,
       { mode: 0o600 },
     );
-    const run = await runHarnessAgent("codex", "https://unit.example/join/synthetic#v1.synthetic", {
+    const run = await runHarnessAgent("codex", joinUrl, {
       timeoutMs: 5000,
       firstPromotionAt: async () => {
         await Promise.resolve();
@@ -603,16 +639,12 @@ process.stdin.on("end",async()=>{
 });`,
       { mode: 0o600 },
     );
-    const run = await runHarnessAgent(
-      "claude-code",
-      "https://unit.example/join/synthetic#v1.synthetic",
-      {
-        timeoutMs: 5000,
-        firstPromotionAt: () => base + 30,
-        spawnProcess: (_binary, args, options) =>
-          spawn(process.execPath, [fixture, ...args], options),
-      },
-    );
+    const run = await runHarnessAgent("claude-code", joinUrl, {
+      timeoutMs: 5000,
+      firstPromotionAt: () => base + 30,
+      spawnProcess: (_binary, args, options) =>
+        spawn(process.execPath, [fixture, ...args], options),
+    });
     expect(run.exitCode).toBe(0);
     expect(run.firstPromotionTokenUsage).toMatchObject({
       source: "claude_request_spans",

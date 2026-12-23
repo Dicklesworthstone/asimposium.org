@@ -1,12 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { EnrollmentFlowPollRequestSchema, FellowRegistrationRequestSchema } from "@asimposium/contracts";
-
 import {
   buildJoinPasteBlock,
-  enrollmentNoticeFromQuery,
-  initialMintProblemBinding,
   JOIN_HARNESS_LABELS,
   JOIN_HARNESS_PROFILES,
+} from "@asimposium/protocol/join-paste";
+
+import {
+  enrollmentNoticeFromQuery,
+  initialMintProblemBinding,
   onboardingProblemFromQuery,
 } from "../../app/console/join-paste.ts";
 

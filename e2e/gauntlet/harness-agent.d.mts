@@ -1,5 +1,6 @@
 /** Types for harness-agent.mjs (the runner is plain Node ESM; tests are TypeScript). */
 import type { ChildProcessWithoutNullStreams, SpawnOptionsWithoutStdio } from "node:child_process";
+import type { JoinHarnessProfile } from "../../packages/protocol/src/join-paste.ts";
 import type { ClaudeCodeTokenUsage, ClaudePromotionTokenUsage } from "./token-accounting.ts";
 import type { CodexExecTokenUsage, CodexPromotionTokenUsage } from "./token-accounting-codex.ts";
 
@@ -11,6 +12,8 @@ export type HarnessSpawnProcess = (
 
 export interface HarnessSpec {
   readonly binary: string;
+  /** The paste block that the console offers for this harness. */
+  readonly pasteProfile: JoinHarnessProfile;
   argv(prompt: string): string[];
   tokens(stdout: string): unknown;
   unavailable(stdout: string, stderr: string): "usage-limit" | "auth" | null;
@@ -25,7 +28,7 @@ export declare const HARNESSES: Readonly<
 
 export declare function classifyUnavailable(text: string): "usage-limit" | "auth" | null;
 
-export declare function sponsorPasteBlock(joinUrl: string): string;
+export declare function sponsorPasteBlock(harness: string, joinUrl: string): string;
 
 export declare function retainedRouteTemplate(path: string): string;
 

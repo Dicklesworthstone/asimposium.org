@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
+import {
+  buildJoinPasteBlock,
+  JOIN_HARNESS_LABELS,
+  JOIN_HARNESS_PROFILES,
+} from "../../packages/protocol/src/join-paste.ts";
 import { fellowPost } from "../gauntlet/local-product-flow.mjs";
 
 const SPONSOR = "usr_agora_join_links";
 const OUTAGE_SPONSOR = "usr_agora_join_links_outage";
+const PASTE_SPONSOR = "usr_agora_join_links_paste";
+const NEXT_ACCOUNT = "usr_agora_join_links_next_account";
 const LIST = "/v1/enrollments/links";
 const CANCEL = "/v1/enrollments/:enrollmentId/cancel";
 const DEAD_TEXT =
@@ -11,23 +18,25 @@ const DEAD_TEXT =
 /** One sponsor's console on a phone, and the ways to read its links. */
 async function linkConsole({ browser, agora, authSecret, sessionCookie, encode }, sponsor) {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
-  await context.addCookies([
-    {
-      name: sessionCookie,
-      value: await encode({
-        token: {
-          sub: sponsor,
-          name: "Local join link sponsor",
-          authTime: Math.floor(Date.now() / 1000),
-        },
-        secret: authSecret,
-        salt: sessionCookie,
-      }),
-      url: agora.origin,
-      httpOnly: true,
-      sameSite: "Lax",
-    },
-  ]);
+  const signInAs = async (sub) =>
+    context.addCookies([
+      {
+        name: sessionCookie,
+        value: await encode({
+          token: {
+            sub,
+            name: "Local join link sponsor",
+            authTime: Math.floor(Date.now() / 1000),
+          },
+          secret: authSecret,
+          salt: sessionCookie,
+        }),
+        url: agora.origin,
+        httpOnly: true,
+        sameSite: "Lax",
+      },
+    ]);
+  await signInAs(sponsor);
   const page = await context.newPage();
   const cancelButtons = page.getByRole("button", { name: /^Cancel link / });
   const block = page.locator("pre.join-url");
@@ -38,6 +47,7 @@ async function linkConsole({ browser, agora, authSecret, sessionCookie, encode }
     page,
     block,
     words,
+    signInAs,
     alert: page.locator("main").getByRole("alert"),
     status: page.locator("main").getByRole("status"),
     button: (name) => page.getByRole("button", { name, exact: true }),
@@ -189,11 +199,94 @@ async function linkOutageJourney(lane) {
   }
 }
 
+/** The text for each agent program, picked and copied with the keyboard alone. */
+async function pasteBlockJourney(lane) {
+  const { record } = lane;
+  const { context, page, block, button, open, shown, signInAs } = await linkConsole(
+    lane,
+    PASTE_SPONSOR,
+  );
+  try {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await open();
+    await button("Mint a join URL").click();
+    const { secret } = await shown();
+    const [, url] = /Your join URL is\s+(\S+)/.exec(await block.textContent()) ?? [];
+    const choices = page.getByRole("group", { name: "Choose your agent harness" });
+    const pressed = async () =>
+      (await choices.getByRole("button", { pressed: true }).allTextContents()).join();
+    const before = await pressed();
+    const texts = new Set();
+    const wrong = [];
+    for (const profile of JOIN_HARNESS_PROFILES) {
+      const label = JOIN_HARNESS_LABELS[profile];
+      await choices.getByRole("button", { name: label, exact: true }).focus();
+      await page.keyboard.press("Enter");
+      await choices.getByRole("button", { name: label, exact: true, pressed: true }).waitFor();
+      const text = await block.textContent();
+      texts.add(text);
+      await button("Copy the block").focus();
+      await page.keyboard.press("Enter");
+      const copied = await page
+        .waitForFunction(
+          async (expected) => (await navigator.clipboard.readText()) === expected,
+          text,
+          { timeout: 10_000 },
+        )
+        .then(
+          () => true,
+          () => false,
+        );
+      // The same function writes the text that the Gauntlet gives to its agents.
+      if (text !== buildJoinPasteBlock(url, profile)) wrong.push(`${profile}: text`);
+      if (!copied) wrong.push(`${profile}: copy`);
+      if ((await pressed()) !== label) wrong.push(`${profile}: choice`);
+      if (!(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)))
+        wrong.push(`${profile}: width`);
+    }
+    record(
+      "join links: each agent program has its own text, and the keyboard is enough to pick and copy it",
+      before === JOIN_HARNESS_LABELS.generic &&
+        wrong.length === 0 &&
+        texts.size === JOIN_HARNESS_PROFILES.length,
+      { wrong, texts: texts.size },
+    );
+    const elsewhere = await page.evaluate(() => {
+      const copy = document.documentElement.cloneNode(true);
+      copy.querySelector("pre.join-url")?.remove();
+      return JSON.stringify([
+        copy.outerHTML,
+        { ...sessionStorage },
+        { ...localStorage },
+        document.cookie,
+        location.href,
+        history.state,
+      ]);
+    });
+    record(
+      "join links: after every choice the secret is in the block and nowhere else in the browser",
+      (await block.textContent()).includes(secret) && !elsewhere.includes(secret),
+    );
+
+    await signInAs(NEXT_ACCOUNT);
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await block.waitFor({ state: "detached", timeout: 20_000 });
+    await page.locator(`main[data-sponsor-id="${NEXT_ACCOUNT}"]`).waitFor({ timeout: 20_000 });
+    record(
+      "join links: the next account in the same browser does not see the block",
+      (await block.count()) === 0 && !(await page.content()).includes(secret),
+    );
+  } finally {
+    await context.close();
+  }
+}
+
 /** A sponsor makes, loses, replaces and cancels join links in a real browser.
  * No check prints a link: its last part is the secret. */
 export async function joinLinksJourney(lane) {
   const { agora, target, record } = lane;
   await linkOutageJourney(lane);
+  await pasteBlockJourney(lane);
   const {
     context,
     page,
