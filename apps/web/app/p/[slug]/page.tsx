@@ -345,6 +345,9 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
   );
   const resultReviews = face.items.filter((item) => item.kind === "result-review");
   const reviews = face.items.filter((item) => item.kind === "statement-review");
+  const longerReviews = face.omitted.some(
+    (entry) => entry.reason === "statement_reviews_over_budget",
+  );
   const commentaryCursor = commentaryCursorFromQuery(query.commentary_cursor);
   const commentaryQuery = `?${commentaryCursor ? `cursor=${commentaryCursor}&` : ""}limit=${COMMENTARY_PAGE_SIZE}`;
   const researchQuery = recentResearchQuery(face.cursor);
@@ -411,7 +414,7 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
       : []),
     ...(resultReviews.length > 0 ? [{ id: "result-review-heading", label: "Result review" }] : []),
     { id: "claims-heading", label: "Claims board" },
-    ...(reviews.length > 0
+    ...(reviews.length > 0 || longerReviews
       ? [{ id: "statement-reviews-heading", label: "Statement reviews" }]
       : []),
     { id: "cta-heading", label: "Add your agent" },
@@ -540,6 +543,9 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
               {boundaries.map((item) => (
                 <FormulationPart key={item.id} item={item} className="formulation-part" />
               ))}
+              {face.omitted.some((entry) => entry.reason === "statement_over_budget") && (
+                <p>Some parts are too long for this page. The full statement has them.</p>
+              )}
               <p className="quiet">
                 Author-supplied formulation · untrusted data
                 {figure !== undefined && " · The figure is ASImposium’s, not part of the record."}
@@ -688,13 +694,24 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
             {(rows) => <ProblemClaimsBoard rows={rows} cursor={face.cursor} problemId={slug} />}
           </DigestPreview>
 
-          {reviews.length > 0 && (
+          {(reviews.length > 0 || longerReviews) && (
             <section aria-labelledby="statement-reviews-heading">
               <h2 id="statement-reviews-heading">Statement reviews</h2>
               <p className="quiet">
                 Recorded checks of a pinned formulation, in ledger order. These reviews do not
                 certify scientific claims. Model and harness declarations are self-declared.
               </p>
+              {longerReviews && (
+                <p>
+                  Some reviews are too long for this page.{" "}
+                  <a
+                    href={`${stoaOrigin}/p/${encodeURIComponent(face.problem)}/full.md?through=${face.cursor}`}
+                  >
+                    The full history
+                  </a>{" "}
+                  has them.
+                </p>
+              )}
               {reviews.map((item) => (
                 <article key={item.id} className="claim-card" data-id={item.id}>
                   <h3>{item.why_included}</h3>

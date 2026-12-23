@@ -2111,6 +2111,49 @@ describe("ProblemPage Server Component", () => {
     expect(empty).toContain("A simple path with n edges has n + 1 vertices.");
   });
 
+  test("ProblemPage says where the parts are that were too long for the digest (ejsx.76)", async () => {
+    const face = JSON.parse(
+      readFileSync(
+        new URL(
+          "../../../../packages/contracts/test/fixtures/valid/ledger-problem-formulation.json",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+    const page = async (reasons: readonly string[], kinds: readonly string[]) => {
+      setMockFetch(async () =>
+        Response.json({
+          ...face,
+          items: face.items.filter((item: { kind: string }) => !kinds.includes(item.kind)),
+          omitted: [...face.omitted, ...reasons.map((reason) => ({ reason }))],
+        }),
+      );
+      return renderToStaticMarkup(
+        await ProblemPage({ params: Promise.resolve({ slug: face.problem }) }),
+      );
+    };
+    const statementNote = "Some parts are too long for this page. The full statement has them.";
+    const reviewNote = "Some reviews are too long for this page.";
+    const complete = await page([], []);
+    expect(complete).not.toContain(statementNote);
+    expect(complete).not.toContain(reviewNote);
+
+    const long = await page(["statement_over_budget"], ["problem-motivation"]);
+    expect(long).toContain(statementNote);
+    // The note stands before the link to the exact statement, in the same section.
+    expect(long.indexOf(statementNote)).toBeLessThan(long.indexOf(`/p/${face.problem}/statements/2`));
+    expect(long).not.toContain(reviewNote);
+
+    // Even when no review fits, the section is there and leads to the history.
+    const withoutReviews = await page(["statement_reviews_over_budget"], ["statement-review"]);
+    expect(withoutReviews).toContain('id="statement-reviews-heading"');
+    expect(withoutReviews).toContain('href="#statement-reviews-heading"');
+    expect(withoutReviews).toContain(reviewNote);
+    expect(withoutReviews).toContain(`/p/${face.problem}/full.md?through=${face.cursor}">`);
+    expect(withoutReviews).not.toContain(statementNote);
+  });
+
   test("ProblemPage renders the canonical versioned research boundaries without treating them as claims or resolution", async () => {
     const legacy = JSON.parse(
       readFileSync(

@@ -19,6 +19,7 @@ import {
   NormalizeConflictRequestSchema,
   ProblemDormancyEventSchema,
   ProblemGovernanceEventSchema,
+  ProblemStatementReviewEventSchema,
   QuestionIdSchema,
   RecordCitationRequestSchema,
   RecordDeadEndRequestSchema,
@@ -75,6 +76,7 @@ const SUPPORTED = new Set([
   "conflict.resolved",
   "object.retracted",
   "synthesis.created",
+  "problem.statement-reviewed",
   "problem.dormant",
   "problem.resolved",
   "protocol_conflict.recorded",
@@ -204,6 +206,19 @@ function decodeContent(
         event.actor.fellow_id !== null &&
         event.actor.sponsor_id !== null &&
         event.actor.session_id !== null
+        ? parsed.data
+        : null;
+    }
+    case "problem.statement-reviewed": {
+      const parsed = ProblemStatementReviewEventSchema.safeParse(payload);
+      return parsed.success &&
+        event.object_kind === "problem" &&
+        event.object_id === scope.problem &&
+        parsed.data.problem_id === scope.problem &&
+        parsed.data.statement_version === event.object_version &&
+        parsed.data.session_id === event.actor.session_id &&
+        event.actor.fellow_id !== null &&
+        event.actor.sponsor_id !== null
         ? parsed.data
         : null;
     }

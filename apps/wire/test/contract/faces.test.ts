@@ -3677,7 +3677,17 @@ describe("W6.1 public faces: TOON, full pack, orders/moves, and claims", () => {
         const item = bounded.items.find((entry) => entry.kind === kind);
         if (item !== undefined) expect(item.body).toBe(large[field]);
       }
-      expect(bounded.items.some((item) => item.kind === "claim")).toBe(false);
+      // The claims stay, however long the authored text is. What gives way is named (ejsx.76).
+      const claims = (items: typeof bounded.items) =>
+        items.filter((item) => item.kind === "claim").map((item) => item.id);
+      expect(claims(bounded.items)).toEqual(["C-1", "C-2"]);
+      const shown = new Set(bounded.items.map((item) => item.kind));
+      const longFields = ["statement", "scope", "out-of-scope", "success-criteria"] as const;
+      const leftOut = longFields.filter((field) => !shown.has(`problem-${field}`));
+      expect(leftOut.length).toBeGreaterThan(0);
+      expect(
+        bounded.omitted.find((entry) => entry.reason === "statement_over_budget")?.detail,
+      ).toContain(`left out for length (${leftOut.join(", ")}).`);
     } finally {
       db.close();
     }

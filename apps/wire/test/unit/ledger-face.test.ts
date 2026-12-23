@@ -38,6 +38,7 @@ function formulationEnv(
   },
   rosterRows?: Record<string, unknown>[],
   rosterSponsorship?: () => string | null | undefined,
+  claimRows?: readonly Record<string, unknown>[],
 ): Env {
   return {
     DB: {
@@ -63,8 +64,15 @@ function formulationEnv(
                 ),
               };
             }
+            if (claimRows !== undefined && query.includes("s.provenance_json"))
+              return { success: true, results: [] };
             if (!query.includes("FROM problems p JOIN events e ON e.id = (")) {
-              return { results: [{ roster_sponsorship_json: "[]", ...row }] };
+              const head = { roster_sponsorship_json: "[]", ...row };
+              return {
+                results: claimRows?.length
+                  ? claimRows.map((claim) => ({ ...head, ...claim }))
+                  : [head],
+              };
             }
             const formulation = JSON.parse(row.formulation_json);
             const version = formulation.current_statement_version;
@@ -196,6 +204,268 @@ test("formulation fields share the untrusted renderer and whole-item byte budget
   expect(legacyFace.items).toEqual([]);
   expect(legacyFace.omitted).toContainEqual(
     expect.objectContaining({ reason: "formulation_unavailable" }),
+  );
+});
+
+/** One problem whose fields, statement reviews and claims are as long and as
+ * many as asked. Every review has a real payload and its real hash. */
+async function digestOf(options: {
+  readonly fields: Readonly<Record<"statement" | "falsifier" | "motivation", number>>;
+  readonly reviews: number;
+  readonly claims: number;
+  readonly claimLength?: number;
+  readonly basisLength?: number;
+  /** The words of the newest review, when they are not like the others. */
+  readonly newestBasis?: string;
+  /** The reviews from this one on are about the current statement version. */
+  readonly currentFrom?: number;
+}) {
+  const at = "2026-12-23T00:00:00.000Z";
+  const head = options.reviews + options.claims + 2;
+  const reviews = await Promise.all(
+    Array.from({ length: options.reviews }, async (_, index) => {
+      const payload = {
+        problem_id: "P-LONG",
+        session_id: "S-abcdefghijklmnopqrstuvwxyz",
+        statement_version: index >= (options.currentFrom ?? 0) ? 2 : 1,
+        verdict: "statement-clear",
+        basis:
+          (index === options.reviews - 1 ? options.newestBasis : undefined) ??
+          `Review ${index + 1}. ${"b".repeat(options.basisLength ?? 200)}`,
+        previous_status: "active",
+        status: "active",
+      };
+      const payload_json = JSON.stringify(payload);
+      return {
+        version: payload.statement_version,
+        reviewer: `F-${index}`,
+        verdict: payload.verdict,
+        basis: payload.basis,
+        created_at: at,
+        event_created_at: at,
+        event_id: `E-${index}`,
+        seq: index + 2,
+        fellow: `F-${index}`,
+        sponsor: "usr_reviewer",
+        session: payload.session_id,
+        model: "example-model",
+        harness: "example-harness",
+        payload_json,
+        payload_sha256: await sha256Hex(payload_json),
+      };
+    }),
+  );
+  const words = (length: number) => "An edge count. ".repeat(length / 15 + 1).slice(0, length);
+  const env = formulationEnv(
+    {
+      problem_id: "P-LONG",
+      public_seq: head,
+      status: "active",
+      unlisted: 0,
+      current_statement_version: 2,
+      formulation_json: JSON.stringify({
+        title: "A long formulation",
+        current_statement_version: 2,
+        statement: words(options.fields.statement),
+        falsifier: words(options.fields.falsifier),
+        motivation: words(options.fields.motivation),
+      }),
+      claim_id: null,
+      statement: null,
+      source_seq: null,
+      // As the query answers: the newest first, and one more than is shown.
+      statement_reviews_json: JSON.stringify(reviews.toReversed().slice(0, 21)),
+    } as Parameters<typeof formulationEnv>[0],
+    undefined,
+    undefined,
+    Array.from({ length: options.claims }, (_, index) => ({
+      claim_id: `C-${index + 1}`,
+      statement: words(options.claimLength ?? 120),
+      source_seq: options.reviews + index + 2,
+    })),
+  );
+  const app = createLedgerFaceRoutes();
+  const read = async (suffix: string) => {
+    const response = await app.request(`https://a.asimposium.org/p/P-LONG.${suffix}`, {}, env);
+    const body = await response.text();
+    expect(response.status, body.slice(0, 300)).toBe(200);
+    expect(new TextEncoder().encode(body).byteLength).toBeLessThanOrEqual(16_000);
+    return body;
+  };
+  const [json, markdown, again] = [await read("json"), await read("md"), await read("json")];
+  expect(again).toBe(json);
+  const face = ProblemFaceResponseSchema.parse(JSON.parse(json));
+  for (const item of face.items) expect(markdown).toContain(` id=${item.id} `);
+  const ids = (kind: (value: string) => boolean) =>
+    face.items.filter((item) => kind(item.kind)).map((item) => item.id);
+  return {
+    face,
+    markdown,
+    fields: ids((kind) => kind.startsWith("problem-")).map((id) => id.slice("S@2-".length)),
+    reviews: ids((kind) => kind === "statement-review"),
+    claims: ids((kind) => kind === "claim"),
+    overflow: Object.fromEntries(
+      face.omitted
+        .filter((entry) => entry.reason.endsWith("_over_budget"))
+        .map((entry) => [entry.reason, entry.detail ?? ""]),
+    ),
+  };
+}
+
+test("a long formulation leaves room for the newest review and the first claims (unit row double)", async () => {
+  const names = ["statement", "falsifier", "motivation"] as const;
+  for (const length of [600, 1_500, 3_000, 6_000, 8_192])
+    for (const reviews of [0, 1, 20])
+      for (const claims of [0, 1, 40]) {
+        const label = `${length} characters, ${reviews} reviews, ${claims} claims`;
+        const digest = await digestOf({
+          fields: { statement: length, falsifier: length, motivation: length },
+          reviews,
+          claims,
+        });
+        expect(digest.fields.slice(0, 2), label).toEqual(["title", "statement"]);
+        if (reviews > 0) expect(digest.reviews.at(-1), label).toBe(`SR-${reviews + 1}`);
+        expect(digest.claims, label).toEqual(
+          Array.from({ length: digest.claims.length }, (_, index) => `C-${index + 1}`),
+        );
+        expect(digest.claims.length, label).toBeGreaterThanOrEqual(Math.min(claims, 5));
+        // Every count adds up, and a part that is complete is not mentioned.
+        const missing = {
+          statement: names.filter((name) => !digest.fields.includes(name)),
+          reviews: reviews - digest.reviews.length,
+          claims: claims - digest.claims.length,
+        };
+        const expected: Record<string, string> = {};
+        const { cursor } = digest.face;
+        let firstMissing = 2;
+        while (digest.reviews.includes(`SR-${firstMissing}`)) firstMissing += 1;
+        if (missing.statement.length > 0)
+          expected.statement_over_budget = `${missing.statement.length} of 4 parts of the statement left out for length (${missing.statement.join(", ")}). Read in full: /p/P-LONG/statements/2.json?through=${cursor}`;
+        if (missing.reviews > 0)
+          expected.statement_reviews_over_budget = `${missing.reviews} of ${reviews} statement reviews left out for length. Read in full: /p/P-LONG/full.md?through=${cursor}&after=${firstMissing - 1}`;
+        if (missing.claims > 0)
+          expected.claims_over_budget = `${missing.claims} of ${claims} claims left out for length. Read in full: /p/P-LONG/claims.json?through=${cursor}`;
+        expect(digest.overflow, label).toEqual(expected);
+        expect(
+          digest.face.omitted.some((entry) => entry.reason === "budget_exceeded"),
+          label,
+        ).toBe(Object.keys(expected).length > 0);
+        for (const detail of Object.values(expected)) expect(digest.markdown).toContain(detail);
+        // Every link is one that the digest also offers as an action. Only the
+        // full history is opened further in, at the first missing review.
+        for (const detail of Object.values(expected))
+          expect(digest.face.next_actions.map((action) => action.url)).toContain(
+            detail.slice(detail.indexOf("/p/")).replace(/&after=\d+$/, ""),
+          );
+      }
+});
+
+test("a digest that is too long keeps whole parts and the fewest losses (unit row double)", async () => {
+  // Only the longest part gives way, and never the statement before another.
+  const falsifier = await digestOf({
+    fields: { statement: 5_000, falsifier: 8_000, motivation: 700 },
+    reviews: 1,
+    claims: 3,
+  });
+  expect(falsifier.fields).toEqual(["title", "statement", "motivation"]);
+  expect(falsifier.claims).toHaveLength(3);
+  const statement = await digestOf({
+    fields: { statement: 8_192, falsifier: 5_000, motivation: 700 },
+    reviews: 1,
+    claims: 3,
+  });
+  expect(statement.fields).toEqual(["title", "statement", "motivation"]);
+  // Each of the two would fit alone, and the shorter one is kept.
+  const either = await digestOf({
+    fields: { statement: 3_000, falsifier: 5_500, motivation: 4_500 },
+    reviews: 1,
+    claims: 3,
+  });
+  expect(either.fields).toEqual(["title", "statement", "motivation"]);
+  const longerAlone = await digestOf({
+    fields: { statement: 3_000, falsifier: 5_500, motivation: 8_192 },
+    reviews: 1,
+    claims: 3,
+  });
+  expect(longerAlone.fields).toEqual(["title", "statement", "falsifier"]);
+  // Only the later claims are too much: nothing else gives way.
+  const claims = await digestOf({
+    fields: { statement: 900, falsifier: 900, motivation: 900 },
+    reviews: 3,
+    claims: 60,
+  });
+  expect(claims.fields).toEqual(["title", "statement", "falsifier", "motivation"]);
+  expect(claims.reviews).toEqual(["SR-2", "SR-3", "SR-4"]);
+  expect(Object.keys(claims.overflow)).toEqual(["claims_over_budget"]);
+  // Of several reviews the newest one is kept, beside the claims.
+  const newest = await digestOf({
+    fields: { statement: 8_000, falsifier: 700, motivation: 700 },
+    reviews: 6,
+    claims: 2,
+    basisLength: 1_500,
+  });
+  expect(newest.reviews.at(-1)).toBe("SR-7");
+  expect(newest.claims).toEqual(["C-1", "C-2"]);
+  // Room is kept for a review of the current statement only. One of an
+  // earlier statement gives way to the parts of the current one.
+  for (const [currentFrom, fields, reviews] of [
+    [0, ["title", "statement", "motivation"], ["SR-2"]],
+    [1, ["title", "statement", "falsifier", "motivation"], []],
+  ] as const) {
+    const reviewed = await digestOf({
+      fields: { statement: 4_000, falsifier: 4_000, motivation: 700 },
+      reviews: 1,
+      claims: 2,
+      basisLength: 4_000,
+      currentFrom,
+    });
+    expect([reviewed.fields, reviewed.reviews]).toEqual([[...fields], [...reviews]]);
+  }
+  // A review longer than the reserved part is still shown when it fits.
+  const long = await digestOf({
+    fields: { statement: 3_000, falsifier: 6_000, motivation: 6_000 },
+    reviews: 1,
+    claims: 2,
+    basisLength: 6_000,
+  });
+  expect(long.reviews).toEqual(["SR-2"]);
+  expect(long.fields).toEqual(["title", "statement"]);
+  // One that fits on no page, the longest one permitted, leaves the ones before it.
+  const tooLong = await digestOf({
+    fields: { statement: 600, falsifier: 600, motivation: 600 },
+    reviews: 4,
+    claims: 2,
+    newestBasis: "漢".repeat(8_192),
+  });
+  expect(tooLong.reviews).toEqual(["SR-2", "SR-3", "SR-4"]);
+  expect(tooLong.overflow.statement_reviews_over_budget).toStartWith(
+    "1 of 4 statement reviews left out for length",
+  );
+  expect(tooLong.claims).toEqual(["C-1", "C-2"]);
+  expect(tooLong.fields).toHaveLength(4);
+  // A very long first claim does not replace the statement it is about.
+  const longClaim = await digestOf({
+    fields: { statement: 7_000, falsifier: 500, motivation: 500 },
+    reviews: 1,
+    claims: 2,
+    claimLength: 7_000,
+  });
+  expect(longClaim.fields).toHaveLength(4);
+  expect(longClaim.claims).toEqual([]);
+  expect(longClaim.overflow.claims_over_budget).toStartWith("2 of 2 claims left out for length");
+});
+
+test("the newest twenty statement reviews are considered (unit row double)", async () => {
+  const digest = await digestOf({
+    fields: { statement: 300, falsifier: 300, motivation: 300 },
+    reviews: 30,
+    claims: 0,
+    basisLength: 10,
+  });
+  expect(digest.reviews.at(-1)).toBe("SR-31");
+  expect(digest.reviews).not.toContain("SR-11");
+  expect(digest.face.omitted).toContainEqual(
+    expect.objectContaining({ reason: "statement_review_limit" }),
   );
 });
 
@@ -381,7 +651,7 @@ test("maximum roster identities and uncertain histories preserve the 4K digest e
   // The full science exceeds the envelope, but its long statement fits when
   // the roster is omitted. Restoring even one large member before tail fitting
   // must not displace that scientific item.
-  const longStatement = "漢".repeat(3800);
+  const longStatement = "漢".repeat(3650);
   row.formulation_json = JSON.stringify({
     ...JSON.parse(row.formulation_json),
     statement: longStatement,

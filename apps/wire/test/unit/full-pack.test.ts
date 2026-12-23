@@ -60,6 +60,38 @@ describe("anonymous full Markdown pages", () => {
     };
   }
 
+  test("the longest statement review fits one public page (ejsx.76)", async () => {
+    const f = fixture();
+    try {
+      const basis = "漢".repeat(8192);
+      const session = "S-abcdefghijklmnopqrstuvwxyz";
+      await f.append("claim.created", "claim", "C-1", claim("C-1", "A claim before the review."));
+      await f.append(
+        "problem.statement-reviewed",
+        "problem",
+        "P-DEMO",
+        {
+          problem_id: "P-DEMO",
+          session_id: session,
+          statement_version: 1,
+          verdict: "statement-unclear",
+          basis,
+          previous_status: "sharpening",
+          status: "sharpening",
+        },
+        1,
+      );
+      f.sql.exec(`UPDATE events SET actor_session_id='${session}'`);
+      const response = await routes(f)("?through=2&after=1");
+      expect(response.status).toBe(200);
+      const [record] = decoded(await response.text()).records;
+      expect(record.content_omitted).toBeNull();
+      expect(record.content.basis).toBe(basis);
+    } finally {
+      f.sql.close();
+    }
+  });
+
   test("public continuations traverse immutable records without session authority or mutable claim tables", async () => {
     const f = fixture();
     try {
@@ -898,6 +930,63 @@ describe("full public ledger packs", () => {
       f.sql.close();
     }
   });
+
+  const statementReview = {
+    problem_id: "P-DEMO",
+    session_id: "S-abcdefghijklmnopqrstuvwxyz",
+    statement_version: 2,
+    verdict: "statement-unclear",
+    basis: "The domain of n is not stated.",
+    previous_status: "sharpening",
+    status: "sharpening",
+  };
+
+  test("a statement review is in the full history with its whole text (ejsx.76)", async () => {
+    const f = fixture();
+    try {
+      await f.append("problem.statement-reviewed", "problem", "P-DEMO", statementReview, 2);
+      f.sql.exec("UPDATE events SET actor_session_id='S-abcdefghijklmnopqrstuvwxyz'");
+      const [record] = (await f.read()).records;
+      expect(record.content).toEqual(statementReview);
+      expect(record.content_omitted).toBeNull();
+      expect(record.publication.actor.fellow_id).toBe("F-AUTHOR");
+      // An operator's control on the review withholds it here as well.
+      f.control("#1", "hidden");
+      const [hidden] = (await f.read()).records;
+      expect([hidden.content, hidden.content_omitted]).toEqual([null, "content_unavailable"]);
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  // Each of these belongs to another record, so the text is not shown as this one's.
+  for (const [name, change, session] of [
+    ["another problem", { problem_id: "P-OTHER" }, statementReview.session_id],
+    ["another version", { statement_version: 1 }, statementReview.session_id],
+    ["another session", {}, "S-bcdefghijklmnopqrstuvwxyza"],
+    ["an unknown field", { private_note: PRIVATE }, statementReview.session_id],
+  ] as const) {
+    test(`a statement review with ${name} is withheld from the full history (ejsx.76)`, async () => {
+      const f = fixture();
+      try {
+        await f.append(
+          "problem.statement-reviewed",
+          "problem",
+          "P-DEMO",
+          { ...statementReview, ...change },
+          2,
+        );
+        f.sql.exec(`UPDATE events SET actor_session_id='${session}'`);
+        const result = await f.read();
+        expect(result.records[0].content).toBeNull();
+        expect(result.records[0].content_omitted).toBe("content_unavailable");
+        expect(result.body).not.toContain(statementReview.basis);
+        expect(result.body).not.toContain(PRIVATE);
+      } finally {
+        f.sql.close();
+      }
+    });
+  }
 
   test("dormancy receipts retain the platform decision and its exact quiet interval", async () => {
     const f = fixture();

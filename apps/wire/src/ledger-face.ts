@@ -233,6 +233,11 @@ const PROBLEM_DIGEST_CANDIDATE_LIMIT = 200;
 const PROBLEM_DIGEST_TOKEN_BUDGET = 4_000;
 // Coordination gets at most one quarter of the unchanged 4K-token digest.
 const PROBLEM_ROSTER_BYTE_BUDGET = PROBLEM_DIGEST_TOKEN_BUDGET * 4 * 0.25;
+// Where the problem stands gets as much when the authored text is long. A
+// quarter holds a review of ordinary length and about six short claims. It takes
+// nothing from the problems of ours: the longest formulation among the starters
+// and the seeds has 1.9 KB.
+const PROBLEM_STANDING_BYTE_BUDGET = PROBLEM_DIGEST_TOKEN_BUDGET * 4 * 0.25;
 const LEDGER_ITEM_ID_SUFFIX = "[0-9A-HJKMNP-TV-Z]{1,78}";
 const PUBLIC_EVIDENCE_ID = new RegExp(`^E-${LEDGER_ITEM_ID_SUFFIX}$`);
 const STATEMENT_REVIEW_LIMIT = 20;
@@ -276,7 +281,7 @@ const PROBLEM_DIGEST_SELECT = `SELECT
       LEFT JOIN event_content c ON c.event_id = e.id
       LEFT JOIN screening_publications screening ON screening.event_id = e.id
       WHERE r.problem_id = p.id
-      ORDER BY e.seq IS NULL, e.seq ASC, r.version ASC, r.reviewer_fellow_id ASC
+      ORDER BY e.seq IS NULL, e.seq DESC, r.version DESC, r.reviewer_fellow_id DESC
       LIMIT ${STATEMENT_REVIEW_LIMIT + 1}
     )
   ) END AS statement_reviews_json,
@@ -478,8 +483,10 @@ async function statementReviewCandidates(first: ProblemDigestRow, currentVersion
   const rows: StatementReviewRow[] = JSON.parse(first.statement_reviews_json ?? "[]");
   const candidates: ProblemFaceCandidate[] = [];
   const reasons = new Set<string>();
+  let newestOfCurrent: string | undefined;
   if (rows.length > STATEMENT_REVIEW_LIMIT) reasons.add("statement_review_limit");
-  for (const row of rows.slice(0, STATEMENT_REVIEW_LIMIT)) {
+  // The query selects the newest rows. They are shown in ledger order.
+  for (const row of rows.slice(0, STATEMENT_REVIEW_LIMIT).reverse()) {
     if (row.event_id === null) {
       reasons.add("statement_review_attribution_unavailable");
       continue;
@@ -562,13 +569,14 @@ async function statementReviewCandidates(first: ProblemDigestRow, currentVersion
               : `review of earlier statement S@${row.version}; current formulation is S@${currentVersion}`,
         stable_prefix: 4 + candidates.length,
       });
+      if (row.version === currentVersion) newestOfCurrent = `SR-${row.seq}`;
     } catch (error) {
       if (!(error instanceof ScientificInputError)) throw error;
       reasons.add("statement_review_source_mismatch");
     }
   }
   const detail: Record<string, string> = {
-    statement_review_limit: `Only the first ${STATEMENT_REVIEW_LIMIT} statement reviews are considered, in ledger sequence order; legacy rows follow attributed events.`,
+    statement_review_limit: `Only the newest ${STATEMENT_REVIEW_LIMIT} statement reviews are considered, shown in ledger sequence order; legacy rows count as the oldest.`,
     statement_review_attribution_unavailable:
       "Statement reviews without a complete matching publication attribution are omitted, including legacy projection-only rows.",
     statement_review_content_unavailable:
@@ -580,6 +588,7 @@ async function statementReviewCandidates(first: ProblemDigestRow, currentVersion
   };
   return {
     candidates,
+    newestOfCurrent,
     omitted: [...reasons].sort().map((reason) => ({ reason, detail: detail[reason] })),
   };
 }
@@ -748,20 +757,117 @@ async function strongEtag(face: string, body: string): Promise<string> {
   return `"${hex}"`;
 }
 
+/** Everything a digest could show, in the order in which it is shown. */
+interface ProblemDigest {
+  readonly composed: ComposedPack;
+  readonly candidates: readonly ProblemFaceCandidate[];
+  readonly newestReview: string | undefined;
+  readonly statementVersion: number | undefined;
+  readonly status: NonNullable<Projection["problem_status"]>;
+  readonly hasFamousGuardrail: boolean;
+}
+
+type DigestPart = "result" | "statement" | "guardrail" | "review" | "claim";
+function digestPart(item: ProblemFaceCandidate): DigestPart {
+  if (item.kind === "claim") return "claim";
+  if (item.kind === "statement-review") return "review";
+  if (item.kind.startsWith("guardrail-")) return "guardrail";
+  return item.kind === "problem-resolution" || item.kind === "result-review"
+    ? "result"
+    : "statement";
+}
+
+/** How much of each part this digest leaves out for want of room, and where all
+ * of it can be read at the same cursor. */
+function digestOverflow(
+  digest: ProblemDigest,
+  shown: ReadonlySet<string>,
+): Projection["omitted"][number][] {
+  const { problem, cursor } = digest.composed;
+  const encoded = encodeURIComponent(problem);
+  const through = { through: cursor };
+  const record = `/v1/problems/${encoded}`;
+  const firstMissingReview = Number(
+    digest.candidates
+      .find((item) => digestPart(item) === "review" && !shown.has(item.id))
+      ?.id.slice("SR-".length) ?? 1,
+  );
+  const entry = (
+    part: DigestPart,
+    reason: string,
+    one: string,
+    many: string,
+    where: string,
+  ): Projection["omitted"][number][] => {
+    const all = digest.candidates.filter((item) => digestPart(item) === part);
+    const missing = all.filter((item) => !shown.has(item.id));
+    if (missing.length === 0) return [];
+    const names =
+      part === "statement"
+        ? ` (${missing.map((item) => item.kind.slice("problem-".length)).join(", ")})`
+        : "";
+    return [
+      {
+        reason,
+        detail: `${missing.length} of ${all.length} ${all.length === 1 ? one : many} left out for length${names}. Read in full: ${where}`,
+      },
+    ];
+  };
+  return [
+    ...entry(
+      "claim",
+      "claims_over_budget",
+      "claim",
+      "claims",
+      claimsListPath(problem, "json", through),
+    ),
+    ...entry(
+      "guardrail",
+      "guardrail_over_budget",
+      "part of the famous-problem guardrail",
+      "parts of the famous-problem guardrail",
+      record,
+    ),
+    ...entry(
+      "result",
+      "result_over_budget",
+      "record of the problem's result",
+      "records of the problem's result",
+      record,
+    ),
+    ...(digest.statementVersion === undefined
+      ? []
+      : entry(
+          "statement",
+          "statement_over_budget",
+          "part of the statement",
+          "parts of the statement",
+          statementVersionPath(problem, digest.statementVersion, "json", through),
+        )),
+    ...entry(
+      "review",
+      "statement_reviews_over_budget",
+      "statement review",
+      "statement reviews",
+      // The full history, opened at the first review that is missing here.
+      `/p/${encoded}/full.md?through=${cursor}&after=${firstMissingReview - 1}`,
+    ),
+  ];
+}
+
 function problemFaceProjection(
-  composed: ComposedPack,
-  itemCount: number,
-  forceBudgetOmission: boolean,
-  status: NonNullable<Projection["problem_status"]>,
+  digest: ProblemDigest,
+  shown: ReadonlySet<string>,
   roster: PublicProblemRoster,
-  hasFamousGuardrail: boolean,
+  rosterShortened: boolean,
 ): Projection {
-  const omitted =
-    forceBudgetOmission && !composed.omitted.some((entry) => entry.reason === "budget_exceeded")
-      ? [...composed.omitted, { reason: "budget_exceeded" }].sort((left, right) =>
-          left.reason < right.reason ? -1 : left.reason > right.reason ? 1 : 0,
-        )
-      : composed.omitted;
+  const { composed, status, hasFamousGuardrail } = digest;
+  const overflow = digestOverflow(digest, shown);
+  const omitted = [
+    ...composed.omitted.filter((entry) => entry.reason !== "budget_exceeded"),
+    ...overflow,
+    ...(overflow.length > 0 || rosterShortened ? [{ reason: "budget_exceeded" }] : []),
+  ].sort((left, right) => (left.reason < right.reason ? -1 : left.reason > right.reason ? 1 : 0));
   return {
     schema: "asimposium.problem-face.v1",
     kind: "problem-face",
@@ -773,15 +879,17 @@ function problemFaceProjection(
     cursor: composed.cursor,
     title: `${composed.problem} — ${composed.profile === "full" ? "full problem pack" : "public ledger digest"}`,
     preamble: composed.preamble,
-    items: composed.items.slice(0, itemCount).map((item) => ({
-      kind: item.kind,
-      id: item.id,
-      scope: item.scope,
-      untrusted: item.untrusted,
-      body: item.body,
-      why_included: item.why_included,
-      ...(item.screening_notice === undefined ? {} : { screening_notice: item.screening_notice }),
-    })),
+    items: digest.candidates
+      .filter((item) => shown.has(item.id))
+      .map((item) => ({
+        kind: item.kind,
+        id: item.id,
+        scope: item.scope,
+        untrusted: item.untrusted,
+        body: item.body,
+        why_included: item.why_included,
+        ...(item.screening_notice === undefined ? {} : { screening_notice: item.screening_notice }),
+      })),
     omitted,
     next_actions: composed.next_actions,
     degraded: composed.degraded,
@@ -831,75 +939,150 @@ function boundedRosterForDigest(
   return bounded;
 }
 
+/** The least that this needs in a page: the page adds escapes and white space. */
+const leastBytes = (value: unknown): number =>
+  new TextEncoder().encode(JSON.stringify(value)).byteLength;
+
+/** The first claims that the reserved part holds beside this review. */
+function claimsWithinStanding(
+  claims: readonly ProblemFaceCandidate[],
+  review: readonly ProblemFaceCandidate[],
+): readonly ProblemFaceCandidate[] {
+  let left = PROBLEM_STANDING_BYTE_BUDGET - leastBytes(review);
+  const end = claims.findIndex((claim) => {
+    left -= leastBytes(claim);
+    return left < 0;
+  });
+  return end === -1 ? claims : claims.slice(0, end);
+}
+
 /**
- * composePack gives us its validated, stable-prefix O(n) selector. The served
- * problem projection has a different envelope and Markdown can be larger than
- * JSON, so measure the actual pair and use a logarithmic tail drop if needed.
+ * What a digest shows when not everything fits. An item is shown whole or not
+ * at all. A reader must learn what the problem is and where it stands, so the
+ * newest review of the current statement and the first claims come before the
+ * falsifier, the motivation and the boundaries, which keep their link.
+ */
+function chooseDigestItems(
+  digest: ProblemDigest,
+  fits: (shown: ReadonlySet<string>) => boolean,
+): ReadonlySet<string> {
+  let shown: ReadonlySet<string> = new Set();
+  const withItems = (items: readonly ProblemFaceCandidate[]) =>
+    new Set([...shown, ...items.map((item) => item.id)]);
+  const add = (items: readonly ProblemFaceCandidate[]): boolean => {
+    const next = withItems(items);
+    if (!fits(next)) return false;
+    shown = next;
+    return true;
+  };
+  /** As many of these as fit, from the first one on. True when all of them do. */
+  const addPrefix = (items: readonly ProblemFaceCandidate[]): boolean => {
+    if (items.every((item) => shown.has(item.id)) || add(items)) return true;
+    let low = 1;
+    let high = items.length - 1;
+    let best = 0;
+    while (low <= high) {
+      const middle = Math.floor((low + high) / 2);
+      if (fits(withItems(items.slice(0, middle)))) {
+        best = middle;
+        low = middle + 1;
+      } else {
+        high = middle - 1;
+      }
+    }
+    shown = withItems(items.slice(0, best));
+    return false;
+  };
+  const part = (name: DigestPart) => digest.candidates.filter((item) => digestPart(item) === name);
+  const [statement, guardrail, reviews, claims] = [
+    part("statement"),
+    part("guardrail"),
+    part("review"),
+    part("claim"),
+  ];
+  const newest = reviews.filter((item) => item.id === digest.newestReview);
+  const standing = claimsWithinStanding(claims, newest);
+  // Usually only the later claims are too much, and then nothing else gives way.
+  const all = [...part("result"), ...statement, ...guardrail, ...reviews, ...standing];
+  if (!add(all)) {
+    const size = (item: ProblemFaceCandidate) => item.body.length;
+    const essential = (item: ProblemFaceCandidate) => item.kind === "problem-statement";
+    const first = [
+      ...statement.filter((item) => item.kind === "problem-title"),
+      ...part("result"),
+      ...newest,
+      ...standing.slice(0, 1),
+    ];
+    if (!add(first)) for (const item of first) add([item]);
+    for (const item of statement.filter(essential)) add([item]);
+    const everyStanding = addPrefix(standing);
+    for (const item of guardrail) add([item]);
+    // Shortest first, so that the fewest parts are missing.
+    for (const item of statement
+      .filter((item) => !shown.has(item.id) && !essential(item))
+      .toSorted((left, right) => size(left) - size(right)))
+      add([item]);
+    // The newest one can be too long for any page. Then the ones before it count.
+    addPrefix(reviews.filter((item) => shown.has(item.id) || !newest.includes(item)).toReversed());
+    if (!everyStanding) return shown;
+  }
+  addPrefix(claims);
+  return shown;
+}
+
+/**
+ * The served problem projection has a different envelope than a pack and
+ * Markdown can be larger than JSON, so the actual pair is measured.
  */
 function renderBudgetedProblemFace(
-  composed: ComposedPack,
-  status: NonNullable<Projection["problem_status"]>,
+  digest: ProblemDigest,
   roster: PublicProblemRoster,
-  hasFamousGuardrail: boolean,
 ): ProblemFaceFaces {
+  const { composed } = digest;
   const boundedRoster = boundedRosterForDigest(roster, composed.problem, composed.cursor);
+  const everything = new Set(digest.candidates.map((item) => item.id));
   let displayedRoster = boundedRoster;
   // Preserve all scientific items whenever a shorter coordination prefix can
   // make them fit. Empty due to budget is explicit, never an empty membership.
-  for (;;) {
+  // A list that the composer had to cut is too long to try.
+  while (composed.items.length === digest.candidates.length) {
     const initial = renderProblemFacePair(
-      problemFaceProjection(
-        composed,
-        composed.items.length,
-        displayedRoster !== roster,
-        status,
-        displayedRoster,
-        hasFamousGuardrail,
-      ),
+      problemFaceProjection(digest, everything, displayedRoster, displayedRoster !== roster),
     );
     if (facesFitDigestBudget(initial)) return initial;
     if (displayedRoster.members.length === 0) break;
     displayedRoster = omitRosterTail(displayedRoster);
   }
 
-  // Find the largest scientific prefix without spending its remaining space
-  // on participants. Only then refill the roster at that same scientific cut.
-  let low = 0;
-  let high = composed.items.length - 1;
-  let best: ProblemFaceFaces | undefined;
-  let scientificItemCount = 0;
-  while (low <= high) {
-    const middle = Math.floor((low + high) / 2);
-    const candidate = renderProblemFacePair(
-      problemFaceProjection(composed, middle, true, status, displayedRoster, hasFamousGuardrail),
+  // Choose the scientific items without spending their space on participants.
+  // Only then refill the roster beside that same choice.
+  let emptyRoster = boundedRoster;
+  while (emptyRoster.members.length > 0) emptyRoster = omitRosterTail(emptyRoster);
+  const render = (shown: ReadonlySet<string>, beside: PublicProblemRoster) =>
+    renderProblemFacePair(problemFaceProjection(digest, shown, beside, true));
+  const envelope = leastBytes([composed.preamble, composed.next_actions]);
+  const itemBytes = new Map(
+    digest.candidates.map((item) => [
+      item.id,
+      leastBytes([item.kind, item.id, item.body, item.why_included]),
+    ]),
+  );
+  const shown = chooseDigestItems(digest, (items) => {
+    // The texts alone can be megabytes. Only a page that may fit is rendered.
+    let bytes = envelope;
+    for (const id of items) bytes += itemBytes.get(id) ?? 0;
+    return (
+      bytes <= PROBLEM_DIGEST_TOKEN_BUDGET * 4 && facesFitDigestBudget(render(items, emptyRoster))
     );
-    if (facesFitDigestBudget(candidate)) {
-      best = candidate;
-      scientificItemCount = middle;
-      low = middle + 1;
-    } else {
-      high = middle - 1;
-    }
-  }
-  if (best === undefined) {
-    throw new Error("the mandatory problem-face envelope exceeds its public digest budget");
-  }
-  let remainingRoster = boundedRoster;
-  while (remainingRoster.members.length > 0) {
-    const candidate = renderProblemFacePair(
-      problemFaceProjection(
-        composed,
-        scientificItemCount,
-        true,
-        status,
-        remainingRoster,
-        hasFamousGuardrail,
-      ),
-    );
+  });
+  for (let beside = boundedRoster; beside.members.length > 0; beside = omitRosterTail(beside)) {
+    const candidate = render(shown, beside);
     if (facesFitDigestBudget(candidate)) return candidate;
-    remainingRoster = omitRosterTail(remainingRoster);
   }
-  return best;
+  const chosen = render(shown, emptyRoster);
+  if (!facesFitDigestBudget(chosen))
+    throw new Error("the mandatory problem-face envelope exceeds its public digest budget");
+  return chosen;
 }
 
 /**
@@ -1044,6 +1227,30 @@ async function loadProblemFace(
   );
   const formulationItems = [...statementItems, ...guardrailItems];
   const candidateTruncated = rows.length > PROBLEM_DIGEST_CANDIDATE_LIMIT;
+  const candidates: readonly ProblemFaceCandidate[] = [
+    ...headerCandidates,
+    ...formulationItems,
+    ...reviews.candidates.map((candidate, index) => ({
+      ...candidate,
+      stable_prefix: index + formulationItems.length + headerCandidates.length,
+    })),
+    ...claims.slice(0, PROBLEM_DIGEST_CANDIDATE_LIMIT).map((claim, index) => ({
+      kind: "claim" as const,
+      id: claim.id,
+      scope: "ledger" as const,
+      tokens: 1,
+      untrusted: true,
+      body: `${claim.id} (seq ${claim.seq}): ${claim.statement}`,
+      ...(screeningNotices.has(claim.seq)
+        ? { screening_notice: screeningNotices.get(claim.seq)! }
+        : {}),
+      why_included: "a public claim on this problem in ledger sequence order",
+      stable_prefix:
+        index + formulationItems.length + reviews.candidates.length + headerCandidates.length,
+    })),
+  ];
+  // It checks every candidate and action. What fits is chosen below, from the
+  // size of the page that is served.
   const composed = composePack({
     schema: "asimposium.problem-face.v1",
     session: "PUBLIC-FACE",
@@ -1052,28 +1259,7 @@ async function loadProblemFace(
     cursor: first.public_seq,
     requested_max_tokens: PROBLEM_DIGEST_TOKEN_BUDGET,
     viewer: { audience: "public", membership: "none", effective_permissions: [] },
-    candidates: [
-      ...headerCandidates,
-      ...formulationItems,
-      ...reviews.candidates.map((candidate, index) => ({
-        ...candidate,
-        stable_prefix: index + formulationItems.length + headerCandidates.length,
-      })),
-      ...claims.slice(0, PROBLEM_DIGEST_CANDIDATE_LIMIT).map((claim, index) => ({
-        kind: "claim" as const,
-        id: claim.id,
-        scope: "ledger" as const,
-        tokens: 1,
-        untrusted: true,
-        body: `${claim.id} (seq ${claim.seq}): ${claim.statement}`,
-        ...(screeningNotices.has(claim.seq)
-          ? { screening_notice: screeningNotices.get(claim.seq)! }
-          : {}),
-        why_included: "a public claim on this problem in ledger sequence order",
-        stable_prefix:
-          index + formulationItems.length + reviews.candidates.length + headerCandidates.length,
-      })),
-    ] satisfies readonly ProblemFaceCandidate[],
+    candidates,
     action_candidates: [
       ...resolution.actions,
       ...resultReview.actions,
@@ -1194,15 +1380,20 @@ async function loadProblemFace(
   const unlisted = first.unlisted === 1;
   const faces = renderBudgetedProblemFace(
     {
-      ...composed,
-      preamble:
-        (unlisted ? `${UNLISTED_NOTICE} ` : "") +
-        composed.preamble +
-        " Statement reviews describe a pinned formulation, not a proof of its claims. Model and harness declarations are self-declared.",
+      composed: {
+        ...composed,
+        preamble:
+          (unlisted ? `${UNLISTED_NOTICE} ` : "") +
+          composed.preamble +
+          " Statement reviews describe a pinned formulation, not a proof of its claims. Model and harness declarations are self-declared.",
+      },
+      candidates,
+      newestReview: reviews.newestOfCurrent,
+      statementVersion: formulation?.current_statement_version,
+      status,
+      hasFamousGuardrail: guarded,
     },
-    status,
     rosterSnapshot.roster,
-    guarded,
   );
   ProblemFaceResponseSchema.parse(JSON.parse(faces.json.body));
   return { ...faces, unlisted, formulationUnavailable: formulation === null };

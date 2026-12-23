@@ -50,6 +50,7 @@ const LANES = [
   "operator-step-up",
   "private-problem-pack",
   "problem-boundaries",
+  "problem-digest",
   "problem-dormancy",
   "problem-duplicate-privacy",
   "problem-lifecycle",
