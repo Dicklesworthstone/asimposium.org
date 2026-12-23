@@ -2132,6 +2132,7 @@ describe("ProblemPage Server Component", () => {
         "utf8",
       ),
     );
+    face.items = [...face.items, ...MOCK_PROBLEM_FACE.items];
     const page = async (reasons: readonly string[], kinds: readonly string[]) => {
       setMockFetch(async () =>
         Response.json({
@@ -2163,6 +2164,30 @@ describe("ProblemPage Server Component", () => {
     expect(withoutReviews).toContain(reviewNote);
     expect(withoutReviews).toContain(`/p/${face.problem}/full.md?through=${face.cursor}">`);
     expect(withoutReviews).not.toContain(statementNote);
+    expect(withoutReviews).toContain("0 statement reviews on this page");
+    // An older review that is shown alone is not the latest one, and the page says so.
+    const newestNote = "The newest review of the current statement is too long for this page.";
+    expect(withoutReviews).not.toContain(newestNote);
+    const newestMissing = await page(
+      ["statement_reviews_over_budget", "newest_statement_review_over_budget"],
+      [],
+    );
+    expect(newestMissing).toContain(newestNote);
+    expect(newestMissing).not.toContain(reviewNote);
+
+    // Claims that exist but are too long are not reported as claims that do not exist.
+    const noRoom = "The public claims are too long for this page. The claim pages have them.";
+    const later = "This page does not show every claim. The claim pages have them all.";
+    const withoutClaims = await page(["claims_over_budget"], ["claim"]);
+    expect(withoutClaims).toContain(noRoom);
+    expect(withoutClaims).not.toContain("No readable public claims are available");
+    const someClaims = await page(["claims_over_budget"], []);
+    expect(someClaims).toContain(later);
+    expect(someClaims).not.toContain(noRoom);
+    const noClaims = await page([], ["claim"]);
+    expect(noClaims).toContain("No readable public claims are available in this digest.");
+    for (const note of [noRoom, later]) expect(noClaims).not.toContain(note);
+
     // The same note and link for reviews that are older than the newest twenty.
     const older = await page(["statement_review_limit"], []);
     expect(older).toContain(reviewNote);

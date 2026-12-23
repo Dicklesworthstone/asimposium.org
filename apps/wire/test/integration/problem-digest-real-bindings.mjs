@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { ProblemFaceResponseSchema } from "@asimposium/contracts";
 import { ClaimsListResponseSchema } from "@asimposium/contracts/claims-list";
+import { ensureProblem } from "../../src/krater/krater.ts";
+import { appendClaimsListFixture } from "../support/claims-list-fixture.ts";
 import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 
 // The digest of a problem with short and with long texts, on local Workerd and
@@ -9,6 +11,8 @@ import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 
 const LIMIT_BYTES = 16_000;
 const FIELDS = ["statement", "falsifier", "motivation"];
+/** Its 205 claims are inserted directly, without the columns that only a real write fills. */
+const MANY_CLAIMS = "P-DIGEST-MANY";
 
 /** Prose of exactly this many characters, different for every size and field. */
 function prose(field, characters) {
@@ -18,7 +22,7 @@ function prose(field, characters) {
   return `${text.slice(0, characters - 1).trimEnd()}.`.padEnd(characters, ".");
 }
 
-await runLocalWorkerJourney(async (lane) => {
+async function digestJourney(lane) {
   const { call, enroll, sponsorCall, worker, env, origin, userAgent } = lane;
   const read = async (path) => {
     const response = await worker.fetch(`${origin}${path}`, {
@@ -31,15 +35,21 @@ await runLocalWorkerJourney(async (lane) => {
     };
   };
 
-  /** A public problem with statement reviews, oldest first, and claims. */
-  async function problemWith(characters, bases, claimCount, claimDetail = 0) {
-    const owner = `usr_digest_owner_${characters}`;
-    const author = await enroll(`digest-author-${characters}`, owner);
-    const texts = Object.fromEntries(FIELDS.map((field) => [field, prose(field, characters)]));
+  let problems = 0;
+  /** A public problem with statement reviews, oldest first, and claims. Every length is one
+   * number for all fields or claims, or one for each. */
+  async function problemWith(lengths, bases, claimCount, claimDetail = 0) {
+    problems += 1;
+    const n = problems;
+    const owner = `usr_digest_owner_${n}`;
+    const author = await enroll(`digest-author-${n}`, owner);
+    const texts = Object.fromEntries(
+      FIELDS.map((field) => [field, prose(`${field} number ${n}`, lengths[field] ?? lengths)]),
+    );
     const problem = (
       await call(
         "/v1/problems",
-        { title: `Path counts, ${characters} characters`, ...texts, areas: ["combinatorics"] },
+        { title: `Path counts, problem ${n}`, ...texts, areas: ["combinatorics"] },
         author,
         201,
       )
@@ -53,8 +63,8 @@ await runLocalWorkerJourney(async (lane) => {
     );
     for (const [index, basis] of bases.entries()) {
       const reviewer = await enroll(
-        `digest-reviewer-${characters}-${index}`,
-        `usr_digest_reviewer_${characters}_${index}`,
+        `digest-reviewer-${n}-${index}`,
+        `usr_digest_reviewer_${n}_${index}`,
       );
       const session = await call(
         "/v1/sessions",
@@ -79,6 +89,7 @@ await runLocalWorkerJourney(async (lane) => {
     ).session_id;
     const claims = [];
     for (let edges = 1; edges <= claimCount; edges += 1) {
+      const detail = Array.isArray(claimDetail) ? claimDetail[edges - 1] : claimDetail;
       const draft = await call(
         `/v1/sessions/${session}/workshop`,
         { type: "claim-draft", title: "Path count", body_md: `The path with ${edges} edges.` },
@@ -90,7 +101,7 @@ await runLocalWorkerJourney(async (lane) => {
         {
           workshop_id: draft.workshop_id,
           kind: "conjecture",
-          statement: `For length ${characters}, a simple path with ${edges} edges has ${edges + 1} vertices.${claimDetail === 0 ? "" : ` ${prose(`claim about ${edges} edges`, claimDetail)}`}`,
+          statement: `In problem ${n}, a simple path with ${edges} edges has ${edges + 1} vertices.${detail === 0 ? "" : ` ${prose(`claim about ${edges} edges`, detail)}`}`,
           falsifier: `A simple path with ${edges} edges and another number of vertices.`,
         },
         author,
@@ -208,29 +219,54 @@ await runLocalWorkerJourney(async (lane) => {
     assert.ok(full.body.includes(olderBasis));
   }
 
-  // Whatever the length of the newest review: the statement and a claim stay,
-  // and a review that does not fit is named with a link that has it.
-  for (const [extra, length] of [3_200, 3_300, 3_400, 8_192].entries()) {
-    const basis = prose("newest review", length);
-    const { problem, texts, claims } = await problemWith(2_901 + extra, [basis], 3, 600);
+  // Whatever the length of the newest review or of the first claim: the statement, a claim and a
+  // review stay. The newest review that does not fit is named, with a link that has it.
+  const older = "An older reading: the finite path domain is explicit.";
+  const usual = { statement: 6_000, falsifier: 900, motivation: 900 };
+  const third = { statement: 3_000, falsifier: 3_000, motivation: 3_000 };
+  for (const { lengths, review, firstClaim = 0, newest = true, first = true } of [
+    { lengths: usual, review: 3_200 },
+    { lengths: usual, review: 3_300 },
+    { lengths: usual, review: 3_400 },
+    // It would fit alone, but then no claim would.
+    { lengths: usual, review: 4_450, newest: false },
+    { lengths: usual, review: 8_192, newest: false },
+    { lengths: third, review: 300, firstClaim: 3_800 },
+    { lengths: third, review: 300, firstClaim: 5_900 },
+    { lengths: { ...third, statement: 6_000 }, review: 300, firstClaim: 7_900, first: false },
+    { lengths: { ...usual, statement: 8_000 }, review: 3_000, newest: false },
+  ]) {
+    const basis = prose("newest review", review);
+    const { problem, texts, claims } = await problemWith(lengths, [older, basis], 3, [
+      firstClaim,
+      0,
+      0,
+    ]);
     const { face, sizes } = await digestOf(problem);
-    const shown = face.items.filter((item) => item.kind === "statement-review");
+    const label = JSON.stringify({ lengths, review, firstClaim });
     console.log(
       JSON.stringify({
-        stage: "problem-digest-review-length",
-        review: length,
+        stage: "problem-digest-long-item",
+        review,
+        first_claim: firstClaim,
         json_bytes: sizes[0],
         markdown_bytes: sizes[1],
-        kinds: face.items.map((item) => item.kind),
+        items: face.items.map((item) => item.id),
       }),
     );
     assert.ok(face.items.some((item) => item.body === texts.statement));
-    assert.equal(idsOf(face, "claim")[0], claims[0]);
-    if (shown.length > 0) {
-      assert.ok(shown[0].body.includes(basis), "a shown review is whole");
-      continue;
-    }
-    const whole = await read(linkOf(face, "statement_reviews_over_budget"));
+    // A claim that has no room is left out, and the shorter ones behind it stay.
+    assert.deepEqual(idsOf(face, "claim").slice(0, 1), [claims[first ? 0 : 1]], label);
+    const reviews = face.items.filter((item) => item.kind === "statement-review");
+    const link = linkOf(face, "newest_statement_review_over_budget");
+    assert.equal(
+      reviews.some((item) => item.body.includes(basis)),
+      newest,
+      label,
+    );
+    assert.equal(link === undefined, newest, label);
+    if (newest) continue;
+    const whole = await read(link);
     assert.equal(whole.status, 200);
     assert.ok(whole.body.includes(basis));
   }
@@ -270,6 +306,22 @@ await runLocalWorkerJourney(async (lane) => {
   }
   assert.deepEqual(listed, crowded.claims);
 
+  // More claims than the digest considers: the number is that of all missing ones.
+  await ensureProblem(env.DB, MANY_CLAIMS, "2026-12-23T00:00:00.000Z");
+  await env.DB.prepare("UPDATE problems SET title = 'Many claims', status = 'active' WHERE id = ?")
+    .bind(MANY_CLAIMS)
+    .run();
+  for (let number = 1; number <= 205; number += 1)
+    await appendClaimsListFixture(env.DB, MANY_CLAIMS, number);
+  const read205 = await digestOf(MANY_CLAIMS);
+  const shown205 = idsOf(read205.face, "claim").length;
+  assert.ok(shown205 > 5);
+  assert.ok(
+    read205.face.omitted
+      .find((entry) => entry.reason === "claims_over_budget")
+      .detail.startsWith(`${205 - shown205} of 205 claims left out for length.`),
+  );
+
   // More reviews than the digest considers: the newest ones count, and the first
   // one is left out with a reason. The full history still has it.
   const bases = Array.from({ length: 21 }, (_, index) => `Reading number ${index + 1} of 21.`);
@@ -285,6 +337,11 @@ await runLocalWorkerJourney(async (lane) => {
   const history = await read(linkOf(read21.face, "statement_review_limit"));
   assert.equal(history.status, 200);
   assert.ok(history.body.includes(bases[0]));
+  assert.ok(
+    read21.face.omitted
+      .find((entry) => entry.reason === "statement_reviews_over_budget")
+      .detail.startsWith(`${21 - seen.length} of 21 statement reviews left out for length.`),
+  );
 
   // One text with a character that no page can show would stop this page and most packs. No
   // write accepts one, neither from a Fellow nor in a signed request of a sponsor.
@@ -349,4 +406,8 @@ await runLocalWorkerJourney(async (lane) => {
   await push("The rate is $\\beta$ with 🧮,\n\tand a second line.", 201);
   await digestOf(problem.id);
   console.log(JSON.stringify({ stage: "problem-digest-passed" }));
+}
+
+await runLocalWorkerJourney(digestJourney, {
+  projectionParitySeeded: (id) => id === MANY_CLAIMS,
 });

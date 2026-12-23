@@ -314,7 +314,16 @@ const PROBLEM_DIGEST_SELECT = `SELECT
   ) END AS result_review_json,
   claims.id AS claim_id,
   CASE WHEN ${PUBLIC_CLAIM_CONTENT_AVAILABLE_SQL} THEN claims.statement END AS statement,
-  claims.source_seq AS source_seq
+  claims.source_seq AS source_seq,
+  -- Only a problem with more claims than the digest considers is counted, on its last row.
+  CASE WHEN ROW_NUMBER() OVER (ORDER BY claims.source_seq ASC, claims.id ASC)
+    = ${PROBLEM_DIGEST_CANDIDATE_LIMIT + 1} THEN (
+    SELECT COUNT(*) FROM claims counted
+    WHERE counted.problem_id = p.id AND counted.source_seq <= p.public_seq
+  ) END AS claim_total,
+  CASE WHEN ROW_NUMBER() OVER (ORDER BY claims.source_seq ASC, claims.id ASC) = 1 THEN (
+    SELECT COUNT(*) FROM problem_statement_reviews counted WHERE counted.problem_id = p.id
+  ) END AS statement_review_total
 FROM problems p
 LEFT JOIN claims
   ON claims.problem_id = p.id
@@ -338,6 +347,8 @@ interface ProblemDigestRow {
   readonly claim_id: string | null;
   readonly statement: string | null;
   readonly source_seq: number | null;
+  readonly claim_total: number | null;
+  readonly statement_review_total: number | null;
 }
 
 interface ProblemFaceFaces {
@@ -765,6 +776,8 @@ interface ProblemDigest {
   readonly composed: ComposedPack;
   readonly candidates: readonly ProblemFaceCandidate[];
   readonly newestReview: string | undefined;
+  /** How many more there are than the digest considers. */
+  readonly beyond: Readonly<Partial<Record<DigestPart, number>>>;
   readonly statementVersion: number | undefined;
   readonly status: NonNullable<Projection["problem_status"]>;
   readonly hasFamousGuardrail: boolean;
@@ -790,11 +803,14 @@ function digestOverflow(
   const encoded = encodeURIComponent(problem);
   const through = { through: cursor };
   const record = `/v1/problems/${encoded}`;
-  const firstMissingReview = Number(
-    digest.candidates
-      .find((item) => digestPart(item) === "review" && !shown.has(item.id))
-      ?.id.slice("SR-".length) ?? 1,
-  );
+  // The full history, opened at this review.
+  const historyAt = (review: string | undefined) =>
+    `/p/${encoded}/full.md?through=${cursor}` +
+    (review === undefined ? "" : `&after=${Number(review.slice("SR-".length)) - 1}`);
+  const missingReviews = digest.candidates
+    .filter((item) => digestPart(item) === "review" && !shown.has(item.id))
+    .map((item) => item.id);
+  const newestMissing = missingReviews.find((id) => id === digest.newestReview);
   const entry = (
     part: DigestPart,
     reason: string,
@@ -804,7 +820,9 @@ function digestOverflow(
   ): Projection["omitted"][number][] => {
     const all = digest.candidates.filter((item) => digestPart(item) === part);
     const missing = all.filter((item) => !shown.has(item.id));
-    if (missing.length === 0) return [];
+    const beyond = digest.beyond[part] ?? 0;
+    const [left, total] = [missing.length + beyond, all.length + beyond];
+    if (left === 0) return [];
     const names =
       part === "statement"
         ? ` (${missing.map((item) => item.kind.slice("problem-".length)).join(", ")})`
@@ -812,7 +830,7 @@ function digestOverflow(
     return [
       {
         reason,
-        detail: `${missing.length} of ${all.length} ${all.length === 1 ? one : many} left out for length${names}. Read in full: ${where}`,
+        detail: `${left} of ${total} ${total === 1 ? one : many} left out for length${names}. Read in full: ${where}`,
       },
     ];
   };
@@ -852,9 +870,18 @@ function digestOverflow(
       "statement_reviews_over_budget",
       "statement review",
       "statement reviews",
-      // The full history, opened at the first review that is missing here.
-      `/p/${encoded}/full.md?through=${cursor}&after=${firstMissingReview - 1}`,
+      // Those that the digest does not consider are the oldest ones.
+      historyAt(digest.beyond.review ? undefined : missingReviews[0]),
     ),
+    // An older review that stands alone would look like the latest one.
+    ...(newestMissing === undefined
+      ? []
+      : [
+          {
+            reason: "newest_statement_review_over_budget",
+            detail: `${newestMissing}, the newest review of the current statement, is too long for this digest. Read in full: ${historyAt(newestMissing)}`,
+          },
+        ]),
   ];
 }
 
@@ -947,8 +974,8 @@ const leastBytes = (value: unknown): number =>
   new TextEncoder().encode(JSON.stringify(value)).byteLength;
 
 /**
- * The first claims that the reserved part holds beside this review. A long review takes the
- * room of the later claims, never that of the first one.
+ * The claims that the reserved part holds beside this review, and at least the first one: a long
+ * review and a long first claim take the room of the later claims.
  */
 function claimsWithinStanding(
   claims: readonly ProblemFaceCandidate[],
@@ -959,18 +986,57 @@ function claimsWithinStanding(
     left -= leastBytes(claim);
     return left < 0;
   });
-  if (end !== 0) return end === -1 ? claims : claims.slice(0, end);
-  return claims.slice(0, 1).filter((claim) => leastBytes(claim) <= PROBLEM_STANDING_BYTE_BUDGET);
+  return end === -1 ? claims : claims.slice(0, Math.max(end, 1));
+}
+
+/**
+ * The place of the first item that has room, or -1. Every trial renders a page, so they are not
+ * tried one by one: what is at least as long as one without room has none either.
+ */
+function firstWithRoom(
+  items: readonly ProblemFaceCandidate[],
+  bytesOf: (item: ProblemFaceCandidate) => number,
+  hasRoom: (item: ProblemFaceCandidate) => boolean,
+): number {
+  const hasRoomAt = (place: number) => {
+    const item = items[place];
+    return item !== undefined && hasRoom(item);
+  };
+  if (hasRoomAt(0)) return 0;
+  const bytes = items.map(bytesOf);
+  const sizes = [...new Set(bytes)]
+    .filter((size) => size < (bytes[0] ?? 0))
+    .toSorted((left, right) => left - right);
+  let longest = -1;
+  let low = 0;
+  let high = sizes.length - 1;
+  while (low <= high) {
+    const middle = Math.floor((low + high) / 2);
+    const place = bytes.indexOf(sizes[middle] ?? 0);
+    if (hasRoomAt(place)) {
+      longest = place;
+      low = middle + 1;
+    } else {
+      high = middle - 1;
+    }
+  }
+  if (longest === -1) return -1;
+  // Escapes differ from text to text, so an earlier and shorter one is tried itself.
+  const first = bytes.findIndex((size) => size <= (bytes[longest] ?? 0));
+  return first !== longest && hasRoomAt(first) ? first : longest;
 }
 
 /**
  * What a digest shows when not everything fits. An item is shown whole or not
  * at all. A reader must learn what the problem is and where it stands, so the
  * statement comes first, and its newest review and the first claims come before
- * the falsifier, the motivation and the boundaries, which keep their link.
+ * the falsifier, the motivation and the boundaries, which keep their link. A
+ * review that finds no room beside a very long statement is the one that gives
+ * way, because it is about that statement; the answer then names it.
  */
 function chooseDigestItems(
   digest: ProblemDigest,
+  bytesOf: (item: ProblemFaceCandidate) => number,
   fits: (shown: ReadonlySet<string>) => boolean,
 ): ReadonlySet<string> {
   let shown: ReadonlySet<string> = new Set();
@@ -1008,9 +1074,15 @@ function chooseDigestItems(
     part("claim"),
   ];
   const newest = reviews.filter((item) => item.id === digest.newestReview);
-  const standing = claimsWithinStanding(claims, newest);
+  let considered: readonly ProblemFaceCandidate[] = claims;
   // Usually only the later claims are too much, and then nothing else gives way.
-  const all = [...part("result"), ...statement, ...guardrail, ...reviews, ...standing];
+  const all = [
+    ...part("result"),
+    ...statement,
+    ...guardrail,
+    ...reviews,
+    ...claimsWithinStanding(claims, newest),
+  ];
   if (!add(all)) {
     const size = (item: ProblemFaceCandidate) => item.body.length;
     const essential = (item: ProblemFaceCandidate) => item.kind === "problem-statement";
@@ -1020,12 +1092,23 @@ function chooseDigestItems(
       ...statement.filter(essential),
     ];
     if (!add(first)) for (const item of first) add([item]);
-    // The shorter one first: a long review keeps no claim away, and a long claim no review.
-    for (const item of [...newest, ...standing.slice(0, 1)].toSorted(
+    // The first claim that has room beside the newest review. A longer one before it is left
+    // out. If none has, the shorter of the two is shown: a long review keeps no claim away.
+    const from = (others: readonly ProblemFaceCandidate[]) =>
+      firstWithRoom(claims, bytesOf, (claim) => fits(withItems([...others, claim])));
+    const beside = from(newest);
+    const start = beside === -1 && newest.length > 0 ? from([]) : beside;
+    considered = start === -1 ? [] : claims.slice(start);
+    for (const item of [...newest, ...considered.slice(0, 1)].toSorted(
       (left, right) => size(left) - size(right),
     ))
       add([item]);
-    const everyStanding = addPrefix(standing);
+    const everyStanding = addPrefix(
+      claimsWithinStanding(
+        considered,
+        newest.filter((item) => shown.has(item.id)),
+      ),
+    );
     for (const item of guardrail) add([item]);
     // Shortest first, so that the fewest parts are missing.
     for (const item of statement
@@ -1036,7 +1119,7 @@ function chooseDigestItems(
     addPrefix(reviews.filter((item) => shown.has(item.id) || !newest.includes(item)).toReversed());
     if (!everyStanding) return shown;
   }
-  addPrefix(claims);
+  addPrefix(considered);
   return shown;
 }
 
@@ -1077,7 +1160,8 @@ function renderBudgetedProblemFace(
       leastBytes([item.kind, item.id, item.body, item.why_included]),
     ]),
   );
-  const shown = chooseDigestItems(digest, (items) => {
+  const bytesOf = (item: ProblemFaceCandidate) => itemBytes.get(item.id) ?? 0;
+  const shown = chooseDigestItems(digest, bytesOf, (items) => {
     // The texts alone can be megabytes. Only a page that may fit is rendered.
     let bytes = envelope;
     for (const id of items) bytes += itemBytes.get(id) ?? 0;
@@ -1237,6 +1321,8 @@ async function loadProblemFace(
   );
   const formulationItems = [...statementItems, ...guardrailItems];
   const candidateTruncated = rows.length > PROBLEM_DIGEST_CANDIDATE_LIMIT;
+  const past = (total: number | null | undefined, limit: number) =>
+    Math.max(0, (total ?? 0) - limit);
   const candidates: readonly ProblemFaceCandidate[] = [
     ...headerCandidates,
     ...formulationItems,
@@ -1407,6 +1493,10 @@ async function loadProblemFace(
       // The composer has already named the others in `omitted`.
       candidates: candidates.filter((item) => unservableBody(item.body) === undefined),
       newestReview: reviews.newestOfCurrent,
+      beyond: {
+        claim: past(rows.at(-1)?.claim_total, PROBLEM_DIGEST_CANDIDATE_LIMIT),
+        review: past(first.statement_review_total, STATEMENT_REVIEW_LIMIT),
+      },
       statementVersion: formulation?.current_statement_version,
       status,
       hasFamousGuardrail: guarded,

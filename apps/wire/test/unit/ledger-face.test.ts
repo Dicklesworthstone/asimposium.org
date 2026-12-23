@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import {
   ClaimCitationCslSchema,
   ClaimFaceResponseSchema,
@@ -213,7 +213,7 @@ async function digestOf(options: {
   readonly fields: Readonly<Record<"statement" | "falsifier" | "motivation", number>>;
   readonly reviews: number;
   readonly claims: number;
-  readonly claimLength?: number;
+  readonly claimLength?: number | ((index: number) => number);
   readonly basisLength?: number;
   /** The words of the newest review, when they are not like the others. */
   readonly newestBasis?: string;
@@ -277,14 +277,21 @@ async function digestOf(options: {
       source_seq: null,
       // As the query answers: the newest first, and one more than is shown.
       statement_reviews_json: JSON.stringify(reviews.toReversed().slice(0, 21)),
+      statement_review_total: options.reviews,
     } as Parameters<typeof formulationEnv>[0],
     undefined,
     undefined,
-    Array.from({ length: options.claims }, (_, index) => ({
+    Array.from({ length: Math.min(options.claims, 201) }, (_, index) => ({
       claim_id: `C-${index + 1}`,
       statement:
-        (index === 0 ? options.firstStatement : undefined) ?? words(options.claimLength ?? 120),
+        (index === 0 ? options.firstStatement : undefined) ??
+        words(
+          typeof options.claimLength === "function"
+            ? options.claimLength(index)
+            : (options.claimLength ?? 120),
+        ),
       source_seq: options.reviews + index + 2,
+      claim_total: index === 200 ? options.claims : null,
     })),
   );
   const app = createLedgerFaceRoutes();
@@ -471,6 +478,9 @@ test("a digest that is too long keeps whole parts and the fewest losses (unit ro
   expect(tooLong.overflow.statement_reviews_over_budget).toStartWith(
     "1 of 4 statement reviews left out for length",
   );
+  expect(tooLong.overflow.newest_statement_review_over_budget).toBe(
+    "SR-5, the newest review of the current statement, is too long for this digest. Read in full: /p/P-LONG/full.md?through=8&after=4",
+  );
   expect(tooLong.claims).toEqual(["C-1", "C-2"]);
   expect(tooLong.fields).toHaveLength(4);
   // A very long first claim does not replace the statement it is about.
@@ -502,9 +512,87 @@ test("every length of the newest review leaves the statement and a claim (unit r
       const together = fields.statement + basisLength;
       if (together <= 10_200) expect(digest.reviews, label).toContain("SR-3");
       if (together >= 10_800) expect(digest.reviews, label).not.toContain("SR-3");
-      if (!digest.reviews.includes("SR-3"))
+      // An older review that stands alone would look like the latest one.
+      expect("newest_statement_review_over_budget" in digest.overflow, label).toBe(
+        !digest.reviews.includes("SR-3"),
+      );
+      if (digest.reviews.length < 2)
         expect(digest.overflow.statement_reviews_over_budget, label).toContain("/full.md?through=");
     }
+});
+
+test("a first claim of every length leaves a claim, the statement and the newest review (unit row double)", async () => {
+  // Up to the 8,192 characters that the contract allows. The two claims behind it are
+  // short, and the second of them is the longer one.
+  const lengths = Array.from({ length: 41 }, (_, index) => index * 200 + 192);
+  const claim = "A cycle is even. ".repeat(500);
+  for (const fields of [
+    { statement: 3_000, falsifier: 3_000, motivation: 3_000 },
+    { statement: 1_500, falsifier: 4_000, motivation: 4_000 },
+    { statement: 900, falsifier: 900, motivation: 900 },
+    { statement: 7_500, falsifier: 900, motivation: 900 },
+  ])
+    for (const length of lengths) {
+      const label = `statement ${fields.statement}, first claim ${length}`;
+      const digest = await digestOf({
+        fields,
+        reviews: 1,
+        claims: 3,
+        basisLength: 300,
+        claimLength: (index) => index * 120,
+        firstStatement: claim.slice(0, length),
+      });
+      expect(digest.fields.slice(0, 2), label).toEqual(["title", "statement"]);
+      expect(digest.reviews, label).toEqual(["SR-2"]);
+      // The first one stays as long as it has room beside the statement and the review.
+      const together = fields.statement + length;
+      if (together <= 10_600) expect(digest.claims[0], label).toBe("C-1");
+      if (together >= 11_400) expect(digest.claims, label).toEqual(["C-2", "C-3"]);
+      expect(digest.claims.length, label).toBeGreaterThan(0);
+      if (digest.claims.length < 3)
+        expect(digest.overflow.claims_over_budget, label).toBe(
+          `${3 - digest.claims.length} of 3 claims left out for length. Read in full: /p/P-LONG/claims.json?through=${digest.face.cursor}`,
+        );
+    }
+});
+
+test("the numbers of missing claims and reviews include those that a digest does not consider (unit row double)", async () => {
+  const fields = { statement: 300, falsifier: 300, motivation: 300 };
+  const claims = await digestOf({ fields, reviews: 1, claims: 205 });
+  expect(claims.claims.length).toBeGreaterThan(5);
+  expect(claims.overflow.claims_over_budget).toStartWith(
+    `${205 - claims.claims.length} of 205 claims left out for length.`,
+  );
+  const reviews = await digestOf({ fields, reviews: 30, claims: 0, basisLength: 10 });
+  // The oldest ones are missing, so the history is opened at its beginning.
+  expect(reviews.overflow.statement_reviews_over_budget).toBe(
+    `${30 - reviews.reviews.length} of 30 statement reviews left out for length. Read in full: /p/P-LONG/full.md?through=32`,
+  );
+});
+
+test("a page is rendered only a few times to find a claim that has room (unit row double)", async () => {
+  const stringify = spyOn(JSON, "stringify");
+  try {
+    // Each of these is a little too long and shorter than the one before it.
+    const digest = await digestOf({
+      fields: { statement: 6_000, falsifier: 900, motivation: 900 },
+      reviews: 1,
+      claims: 201,
+      basisLength: 300,
+      claimLength: (index) => 7_600 - index * 4,
+    });
+    expect(digest.claims).toEqual([]);
+    // One rendering writes the page once with line breaks. Its hashes are written without them.
+    const rendered = stringify.mock.calls.filter(
+      ([value, , indent]) =>
+        indent === 2 && (value as { kind?: unknown } | null)?.kind === "problem-face",
+    );
+    // The helper reads the page three times. One by one it would be up to 400 for each.
+    expect(rendered.length / 3).toBeGreaterThan(5);
+    expect(rendered.length / 3).toBeLessThan(25);
+  } finally {
+    stringify.mockRestore();
+  }
 });
 
 test("a long first claim leaves the statement and the newest review (unit row double)", async () => {

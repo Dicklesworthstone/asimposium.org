@@ -8,18 +8,30 @@ interface ProblemClaimsBoardProps {
   readonly problemId: string;
   readonly rows: readonly ClaimBoardRow[];
   readonly cursor: number;
+  /** The digest says that it had no room for some claims. */
+  readonly incomplete?: boolean;
 }
 
 /** Server-rendered canonical facts, with unknown standing kept visibly unknown. */
-export function ProblemClaimsBoard({ rows, cursor, problemId }: ProblemClaimsBoardProps) {
+export function ProblemClaimsBoard({
+  rows,
+  cursor,
+  problemId,
+  incomplete = false,
+}: ProblemClaimsBoardProps) {
   const includesStandingReads = rows.some((row) => row.standing.state !== "not_loaded");
   return (
     <section className="claims-section" aria-labelledby="claims-heading">
       <h2 id="claims-heading">Claims board</h2>
       <p className="quiet">
-        {rows.length === 0
-          ? "No readable public claims are available in this digest."
-          : `${rows.length} public ${rows.length === 1 ? "claim" : "claims"} in this digest preview, ordered by ledger sequence:`}
+        {rows.length > 0
+          ? `${rows.length} public ${rows.length === 1 ? "claim" : "claims"} in this digest preview, ordered by ledger sequence:`
+          : incomplete
+            ? "The public claims are too long for this page. The claim pages have them."
+            : "No readable public claims are available in this digest."}
+        {rows.length > 0 &&
+          incomplete &&
+          " This page does not show every claim. The claim pages have them all."}
       </p>
       <p>
         <Link href="/reviews" prefetch={false}>

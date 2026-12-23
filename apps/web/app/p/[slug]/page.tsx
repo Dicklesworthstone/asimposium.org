@@ -351,6 +351,11 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
   const moreReviews = face.omitted.some((entry) =>
     ["statement_reviews_over_budget", "statement_review_limit"].includes(entry.reason),
   );
+  // An older review that stands alone would look like the latest one.
+  const newestReviewMissing = face.omitted.some(
+    (entry) => entry.reason === "newest_statement_review_over_budget",
+  );
+  const moreClaims = face.omitted.some((entry) => entry.reason === "claims_over_budget");
   const commentaryCursor = commentaryCursorFromQuery(query.commentary_cursor);
   const commentaryQuery = `?${commentaryCursor ? `cursor=${commentaryCursor}&` : ""}limit=${COMMENTARY_PAGE_SIZE}`;
   const researchQuery = recentResearchQuery(face.cursor);
@@ -472,6 +477,7 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
             </span>
             <span>
               {reviews.length} statement {reviews.length === 1 ? "review" : "reviews"}
+              {moreReviews && " on this page"}
             </span>
             {commentaryResult?.state === "ok" && (
               <span>
@@ -693,10 +699,22 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
             read={claimsRead}
             ready={claimRows}
             fallback={
-              <ProblemClaimsBoard rows={digestRows} cursor={face.cursor} problemId={slug} />
+              <ProblemClaimsBoard
+                rows={digestRows}
+                cursor={face.cursor}
+                problemId={slug}
+                incomplete={moreClaims}
+              />
             }
           >
-            {(rows) => <ProblemClaimsBoard rows={rows} cursor={face.cursor} problemId={slug} />}
+            {(rows) => (
+              <ProblemClaimsBoard
+                rows={rows}
+                cursor={face.cursor}
+                problemId={slug}
+                incomplete={moreClaims}
+              />
+            )}
           </DigestPreview>
 
           {(reviews.length > 0 || moreReviews) && (
@@ -708,13 +726,15 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
               </p>
               {moreReviews && (
                 <p>
-                  This page does not show every review.{" "}
+                  {newestReviewMissing
+                    ? "The newest review of the current statement is too long for this page."
+                    : "This page does not show every review."}{" "}
                   <a
                     href={`${stoaOrigin}/p/${encodeURIComponent(face.problem)}/full.md?through=${face.cursor}`}
                   >
                     The full history
                   </a>{" "}
-                  has them all.
+                  has every review.
                 </p>
               )}
               {reviews.map((item) => (
