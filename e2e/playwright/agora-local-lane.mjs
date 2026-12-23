@@ -56,6 +56,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { SITE } from "../../apps/web/lib/site.ts";
+import { PROBLEM_NEEDS_VISIBLE_SCOPE_SQL } from "../../apps/wire/src/discovery/problem-needs-sql.ts";
 import {
   PUBLIC_EXPORT_FORMAT,
   PUBLIC_EXPORT_OMISSION_FORMAT,
@@ -4284,11 +4285,26 @@ async function main() {
         return (await response.json()).items ?? [];
       };
       const directiveCard = sponsorPage.locator('section[aria-labelledby="directives-title"]');
-      // Not every event moves the public cursor, so the events are counted as well.
+      // Not every event moves the public cursor, so the events are counted as well. The cursor
+      // also moves without an event when the directory counts the open needs of a problem again,
+      // so the requests for such a count are part of the comparison.
       const published = () =>
         target.env.DB.prepare(
-          "SELECT cursor, (SELECT COUNT(*) FROM events) AS events FROM public_cursor WHERE singleton = 1",
+          `SELECT cursor, (SELECT COUNT(*) FROM events) AS events,
+             (SELECT SUM(generation) FROM problem_open_needs) AS counts_requested,
+             (SELECT COUNT(*) FROM problem_open_needs needs
+               JOIN problems ON problems.id = needs.problem_id
+               WHERE needs.generation > needs.published_generation
+                 AND ${PROBLEM_NEEDS_VISIBLE_SCOPE_SQL}) AS counts_pending
+           FROM public_cursor WHERE singleton = 1`,
         ).first();
+      // The publications above asked for one. The next reader of the directory finishes it, so
+      // read it here, before the comparison starts.
+      const beforeReading = await published();
+      for (let tries = 0; tries < 10 && (await published()).counts_pending > 0; tries += 1)
+        await fetch(`${target.origin}/problems.json?format=json`, {
+          headers: { "user-agent": USER_AGENT, "cache-control": "no-cache" },
+        });
       const beforeDirectives = await published();
       await directiveCard.locator("select").first().selectOption({ label: "lane-author" });
       await directiveCard.locator("textarea").fill(DIRECTIVE_TEXT);
@@ -4412,10 +4428,11 @@ async function main() {
       const cardText = await directiveCard.innerText();
       record("directive: sending three, one about a problem, publishes nothing, as the card says",
         namingProblem.length === 1 && beforeDirectives.cursor > 0 && beforeDirectives.events > 0 &&
-          afterDirectives.cursor === beforeDirectives.cursor &&
-          afterDirectives.events === beforeDirectives.events &&
+          beforeDirectives.counts_pending === 0 &&
+          JSON.stringify(afterDirectives) === JSON.stringify(beforeDirectives) &&
           cardText.includes("Sending a directive publishes no marker and no text."),
-        { before: beforeDirectives, after: afterDirectives, naming_problem: namingProblem.length });
+        { earlier: beforeReading, before: beforeDirectives, after: afterDirectives,
+          naming_problem: namingProblem.length });
       record("directive: the card says that a later directive can change what readers see",
         /can set it back to unresolved, and every reader sees that too\./.test(cardText));
       const sponsorInboxPath = `/console/inbox/${encodeURIComponent(fellowId)}`;

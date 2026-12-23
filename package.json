@@ -15,7 +15,7 @@
     "e2e/*"
   ],
   "patchedDependencies": {
-    "next@16.4.5": "patches/next@16.4.5.patch"
+    "next@16.5.3": "patches/next@16.5.3.patch"
   },
   "scripts": {
     "suite": "bun scripts/suite/cli.ts",

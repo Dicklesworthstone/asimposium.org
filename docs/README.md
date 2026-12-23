@@ -5157,6 +5157,8 @@ other error shells remain byte-identical. This is a local dependency patch,
 not an upstream release fix or a claim about development, webpack, experimental
 rendering or global-not-found. Retire it only after a clean upstream install
 passes the original JavaScript-disabled recovery and privacy journey.
+Since 2026-12-23 the same change is `patches/next@16.5.3.patch`: Next 16.5.3 still
+builds that empty shell.
 
 A first frozen patched install in a private checkout passes all 438 browser
 checks, including stronger 404/status/noindex/root-layout assertions. Three
