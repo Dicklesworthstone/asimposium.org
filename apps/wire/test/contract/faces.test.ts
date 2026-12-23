@@ -503,7 +503,8 @@ function problemIndexRowsUnitDb(read: (query: string) => unknown[]): Env["DB"] {
         {
           cursor: 0,
           availability_ready: 1,
-          needs_pending: 0,
+          changed_problems: 0,
+          uncounted_problems: 0,
           unavailable_claims: 0,
           budget_exceeded_claims: 0,
         },
@@ -2022,22 +2023,116 @@ describe("face wire format", () => {
 
       // These new problems sort beyond the entire returned page. Nine pending
       // scopes exceed one read's eight-page repair budget; inspecting only the
-      // fetched 200 rows would incorrectly release an apparently current page.
+      // fetched 200 rows would incorrectly call the order current. The list is
+      // served all the same and says that one problem is not counted (ejsx.101).
       for (let i = 0; i < 9; i++)
         insert.run(`P-ZPENDING-${i}`, 0, "2026-08-19T00:00:00.000Z", "2026-08-19T00:00:00.000Z");
       const pending = await fetchFace("/problems.json", jsonEtag ?? undefined);
-      expect(pending.status).toBe(503);
-      expect(pending.headers.get("cache-control")).toBe("private, no-store");
-      expect(pending.headers.get("retry-after")).toBe("5");
-      expect(pending.headers.get("etag")).toBeNull();
-      expect(ProblemDocumentSchema.parse(await pending.json()).code).toBe("INTERNAL_ERROR");
-      const repaired = await fetchFace("/problems.json", jsonEtag ?? undefined);
+      expect(pending.status).toBe(200);
+      expect(pending.headers.get("etag")).not.toBe(jsonEtag);
+      const pendingIndex = ProblemsIndexResponseSchema.parse(await pending.json());
+      expect(pendingIndex.problems.map(({ id }) => id)).toEqual(expectedIds);
+      expect(pendingIndex.omitted).toContain(
+        "the open needs of 1 problem: not counted yet, so it stands at the end of the order",
+      );
+      const repaired = await fetchFace("/problems.json", pending.headers.get("etag") ?? undefined);
       expect(repaired.status).toBe(200);
       const repairedIndex = ProblemsIndexResponseSchema.parse(await repaired.json());
       if (repairedIndex.snapshot === undefined)
         throw new Error("Repaired directory page omitted its snapshot");
       expect(repairedIndex.problems.map(({ id }) => id)).toEqual(expectedIds);
-      expect(repairedIndex.snapshot).toBeGreaterThan(index.snapshot);
+      expect(repairedIndex.omitted.join()).not.toContain("counted");
+      expect(repairedIndex.snapshot).toBeGreaterThan(pendingIndex.snapshot ?? Infinity);
+    } finally {
+      db.close();
+    }
+  });
+
+  test("a problem whose open needs are still being counted hides no other problem (ejsx.101)", async () => {
+    const db = new Database(":memory:");
+    try {
+      setupProblemIndexTables(db);
+      const insertProblem = db.prepare(
+        "INSERT INTO problems (id, created_at, updated_at, title) VALUES (?, '2026-08-19T00:00:00.000Z', '2026-08-20T00:00:00.000Z', 'A problem')",
+      );
+      const file = (problem: string, gap: number) => {
+        db.prepare(
+          "INSERT INTO events (id, problem_id, object_id, object_kind, type, seq) VALUES (?, ?, ?, 'gap', 'gap.filed', ?)",
+        ).run(`${problem}-${gap}`, problem, `G-${gap}`, gap);
+        db.prepare(
+          "INSERT INTO event_content (event_id, payload_sha256) VALUES (?, 'fixture-digest')",
+        ).run(`${problem}-${gap}`);
+        db.prepare("UPDATE problems SET public_seq = ? WHERE id = ?").run(gap, problem);
+      };
+      for (const id of ["P-BUSY", "P-CALM", "P-QUIET"]) insertProblem.run(id);
+      for (const gap of [1, 2, 3]) file("P-BUSY", gap);
+      file("P-CALM", 1);
+      const env = {
+        DB: problemIndexUnitDb((query, values) => db.query(query).all(...values)),
+      } as Env;
+      const routes = createLedgerFaceRoutes();
+      const read = async (path: string) => {
+        const response = await routes.fetch(new Request(`https://a.asimposium.org${path}`), env);
+        const text = await response.text();
+        expect(response.status, text).toBe(200);
+        return text;
+      };
+      const list = async (query = "") => {
+        const index = ProblemsIndexResponseSchema.parse(
+          JSON.parse(await read(`/problems.json${query}`)),
+        );
+        return { ...index, ids: index.problems.map(({ id }) => id) };
+      };
+      const counted = await list();
+      expect(counted.ids).toEqual(["P-BUSY", "P-CALM", "P-QUIET"]);
+      expect(counted.omitted.join()).not.toContain("counted");
+
+      // Two counts that do not finish in this read: one of a problem that was counted
+      // before, and one of a new problem whose id would put it first.
+      file("P-CALM", 2);
+      file("P-CALM", 3);
+      file("P-CALM", 4);
+      insertProblem.run("P-AAA");
+      file("P-AAA", 1);
+      const later = db.prepare(
+        "UPDATE problem_open_needs SET retry_at = 9007199254740991 WHERE problem_id = ?",
+      );
+      for (const id of ["P-CALM", "P-AAA"]) later.run(id);
+      const notes = [
+        "the latest changes of 1 problem: still being counted, so the order uses the last complete count of open needs",
+        "the open needs of 1 problem: not counted yet, so it stands at the end of the order",
+      ];
+      const running = await list();
+      expect(running.ids).toEqual(["P-BUSY", "P-CALM", "P-QUIET", "P-AAA"]);
+      for (const note of notes) {
+        expect(running.omitted).toContain(note);
+        expect(note.length).toBeLessThanOrEqual(160);
+        expect(await read("/problems.md")).toContain(note);
+        expect(await read("/problems.toon")).toContain(note);
+      }
+      expect((await list(`?after=P-QUIET&snapshot=${running.snapshot}`)).ids).toEqual(["P-AAA"]);
+
+      // The count itself is broken: the list stays, with the same notes.
+      db.run(
+        "UPDATE problem_open_needs SET retry_at = 0, requested_at = 9007199254740991 WHERE problem_id = 'P-CALM'",
+      );
+      const broken = await list();
+      expect(broken.ids).toEqual(running.ids);
+      expect(broken.omitted).toEqual(running.omitted);
+
+      db.run("UPDATE problem_open_needs SET retry_at = 0, requested_at = 1");
+      const finished = await list();
+      expect(finished.ids).toEqual(["P-CALM", "P-BUSY", "P-AAA", "P-QUIET"]);
+      expect(finished.omitted.join()).not.toContain("counted");
+      expect(finished.snapshot).toBeGreaterThan(running.snapshot ?? Infinity);
+
+      // Only a directory that cannot be read is refused.
+      db.run("DROP TABLE problem_open_needs");
+      const refused = await routes.fetch(
+        new Request("https://a.asimposium.org/problems.json"),
+        env,
+      );
+      expect(refused.status).toBeGreaterThanOrEqual(500);
     } finally {
       db.close();
     }

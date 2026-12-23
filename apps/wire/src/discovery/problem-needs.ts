@@ -61,6 +61,7 @@ interface PendingProblem {
   build_budget_exceeded: number;
   requested_at: number;
   attempts: number;
+  evaluator_witness: string;
   public_seq: number;
   status: string;
   admission_mode: string;
@@ -78,30 +79,42 @@ const CHECKPOINT_SQL = `UPDATE problem_open_needs
     build_cursor = ?, build_after = ?, build_claim_weight = ?,
     build_unavailable = ?, build_budget_exceeded = ?,
     requested_at = MAX(requested_at + 1, ?), retry_at = 0, attempts = 0
-  WHERE problem_id = ? AND generation = ? AND build_revision = ?
+  WHERE problem_id = ? AND build_revision = ?
     AND published_generation < generation
   RETURNING problem_id`;
 
 // The nonclaim counters are materialized only after the complete claim census.
-// Source changes and publication are serialized by D1; the generation CAS
-// rejects any relevant change that raced the separate canonical read.
+// published_generation names the generation that was counted. It equals
+// generation only when nothing relevant changed since the count began; after a
+// change the row stays pending, and its next count begins at the first claim.
 const PUBLISH_SQL = `UPDATE problem_open_needs
   SET build_generation = ?, build_revision = build_revision + 1,
     evaluator_witness = '${PROBLEM_NEEDS_EVALUATOR}:' || (build_revision + 1),
     build_cursor = ?, build_after = NULL, build_claim_weight = ?,
     build_unavailable = ?, build_budget_exceeded = ?,
-    published_generation = generation, published_cursor = ?,
+    published_generation = ?, published_cursor = ?,
+    requested_at = MAX(requested_at + 1, ?),
     open_move_weight = ? + (
       SELECT ${NONCLAIM_OPEN_MOVE_WEIGHT_EXPR} FROM problems WHERE id = problem_open_needs.problem_id
     ), unavailable_claims = ?, budget_exceeded_claims = ?, retry_at = 0, attempts = 0
-  WHERE problem_id = ? AND generation = ? AND build_revision = ?
+  WHERE problem_id = ? AND build_revision = ?
     AND published_generation < generation
     AND EXISTS (SELECT 1 FROM problems WHERE id = problem_open_needs.problem_id
       AND public_seq >= ? AND ${PROBLEM_NEEDS_VISIBLE_SCOPE_SQL})
   RETURNING problem_id`;
 
+// problem_needs_publish moves the public cursor when a count is current. One
+// that was overtaken changes the order too, so the same batch moves it here.
+const OVERTAKEN_CURSOR_SQL = `UPDATE public_cursor SET cursor = cursor + 1
+  WHERE singleton = 1 AND changes() = 1 AND EXISTS (
+    SELECT 1 FROM problem_open_needs
+    WHERE problem_id = ? AND published_generation < generation)`;
+
+// After a failed page only a count of the present state goes on from where it was.
+// An overtaken one begins again, so a page that can no longer be read cannot hold it.
 const RETRY_SQL = `UPDATE problem_open_needs
   SET retry_at = ?, attempts = MIN(attempts + 1, 16), build_revision = build_revision + 1,
+    build_after = CASE WHEN ? = 1 THEN build_after END,
     evaluator_witness = '${PROBLEM_NEEDS_EVALUATOR}:' || (build_revision + 1)
   WHERE problem_id = ? AND generation = ? AND build_revision = ?
     AND published_generation < generation
@@ -188,8 +201,10 @@ function pageCounts(
 
 /** Complete a bounded number of admission pages, never a truncated scientific
  * census. A checkpoint revision prevents competing consumers from adding the
- * same page twice. Semantic generations restart a changed read; ordinary
- * session/roster traffic does not prevent a large problem from finishing. */
+ * same page twice. A count that is under way is finished at its own cursor, also
+ * when the problem changes meanwhile: starting again at the first claim would keep
+ * a large problem that people work on from ever being counted. The change is then
+ * counted by the next one. */
 export async function projectProblemNeeds(
   db: D1Database,
   readPage: ProblemNeedsPageReader,
@@ -262,8 +277,11 @@ export async function projectProblemNeeds(
       if (row === undefined) break;
       if (!validPending(row)) throw new Error("PROBLEM_NEEDS_QUEUE_INVALID");
       report.scanned++;
+      const continuing =
+        row.build_after !== null &&
+        row.build_generation > row.published_generation &&
+        row.evaluator_witness === `${PROBLEM_NEEDS_EVALUATOR}:${row.build_revision}`;
       try {
-        const continuing = row.build_generation === row.generation;
         const cursor = continuing ? row.build_cursor : row.public_seq;
         const after = continuing ? (row.build_after ?? undefined) : undefined;
         parseReviewQueueAfter(after);
@@ -271,6 +289,8 @@ export async function projectProblemNeeds(
         const terminal =
           ["resolved", "retired", "archived"].includes(row.status) ||
           row.admission_mode === "archived-read-only";
+        // A terminal problem needs no claims read: its count is of this moment.
+        const counted = continuing && !terminal ? row.build_generation : row.generation;
         const page = terminal
           ? { next: null, weight: 0, unavailable: 0, budgetExceeded: 0 }
           : pageCounts(
@@ -291,41 +311,51 @@ export async function projectProblemNeeds(
           continuing && !terminal ? row.build_budget_exceeded : 0,
           page.budgetExceeded,
         );
-        const statement =
+        const statements =
           page.next === null
-            ? db
-                .prepare(PUBLISH_SQL)
-                .bind(
-                  row.generation,
-                  cursor,
-                  weight,
-                  unavailable,
-                  budgetExceeded,
-                  cursor,
-                  weight,
-                  unavailable,
-                  budgetExceeded,
-                  row.problem_id,
-                  row.generation,
-                  row.build_revision,
-                  cursor,
-                )
-            : db
-                .prepare(CHECKPOINT_SQL)
-                .bind(
-                  row.generation,
-                  cursor,
-                  page.next,
-                  weight,
-                  unavailable,
-                  budgetExceeded,
-                  time(),
-                  row.problem_id,
-                  row.generation,
-                  row.build_revision,
-                );
-        const saved = await bounded(() => statement.all<{ problem_id: string }>());
-        if (!saved.success || saved.results.length > 1)
+            ? [
+                db
+                  .prepare(PUBLISH_SQL)
+                  .bind(
+                    counted,
+                    cursor,
+                    weight,
+                    unavailable,
+                    budgetExceeded,
+                    counted,
+                    cursor,
+                    time(),
+                    weight,
+                    unavailable,
+                    budgetExceeded,
+                    row.problem_id,
+                    row.build_revision,
+                    cursor,
+                  ),
+                db.prepare(OVERTAKEN_CURSOR_SQL).bind(row.problem_id),
+              ]
+            : [
+                db
+                  .prepare(CHECKPOINT_SQL)
+                  .bind(
+                    counted,
+                    cursor,
+                    page.next,
+                    weight,
+                    unavailable,
+                    budgetExceeded,
+                    time(),
+                    row.problem_id,
+                    row.build_revision,
+                  ),
+              ];
+        const written = await bounded(() => db.batch<{ problem_id: string }>(statements));
+        const saved = written[0];
+        if (
+          saved === undefined ||
+          written.some(({ success }) => !success) ||
+          saved.results.length > 1
+        )
           throw new Error("PROBLEM_NEEDS_CHECKPOINT_UNAVAILABLE");
         if (saved.results.length === 0) report.superseded++;
         else if (page.next === null) report.published++;
@@ -338,7 +368,13 @@ export async function projectProblemNeeds(
         const retried = await bounded(() =>
           db
             .prepare(RETRY_SQL)
-            .bind(retryAt, row.problem_id, row.generation, row.build_revision)
+            .bind(
+              retryAt,
+              continuing && row.build_generation === row.generation ? 1 : 0,
+              row.problem_id,
+              row.generation,
+              row.build_revision,
+            )
             .all<{ problem_id: string }>(),
         );
         if (!retried.success) throw new Error("PROBLEM_NEEDS_RETRY_UNAVAILABLE");

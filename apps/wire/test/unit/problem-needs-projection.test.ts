@@ -513,7 +513,7 @@ describe("bounded problem-needs projection on real SQLite", () => {
     }
   });
 
-  test("a scientific change restarts the census and defeats an older final acknowledgement", async () => {
+  test("a scientific change lets the running census finish, and the next one counts it from the start (ejsx.101)", async () => {
     const f = fixture();
     const entered = deferred<void>();
     const slow = deferred<ReviewQueueResponse>();
@@ -525,6 +525,7 @@ describe("bounded problem-needs projection on real SQLite", () => {
         { maxPages: 1, now: () => NOW },
       );
       const oldGeneration = f.row().generation;
+      const snapshot = f.snapshot();
       const older = projectProblemNeeds(
         f.db,
         async (_db, _problem, cursor, boundary) => {
@@ -538,28 +539,147 @@ describe("bounded problem-needs projection on real SQLite", () => {
       await entered.promise;
       f.event("review.created", "review");
       assert.ok(f.row().generation > oldGeneration);
-      const winner = await projectProblemNeeds(
+      const finished = await projectProblemNeeds(
         f.db,
         async (_db, problem, cursor, boundary) => {
-          assert.equal(cursor, 11);
-          assert.equal(
-            boundary,
-            undefined,
-            "a new source generation cannot reuse its predecessor's prefix",
-          );
-          return page(problem, cursor, { count: 1 });
+          assert.equal(cursor, 10, "the running census keeps its own cut");
+          assert.equal(boundary, after(width));
+          return page(problem, cursor, { count: 1, start: width + 1 });
         },
         { maxPages: 1, now: () => NOW },
       );
-      assert.equal(winner.published, 1);
-      const published = f.row();
-      assert.equal(published.open_move_weight, 3);
-      assert.equal(published.published_cursor, 11);
+      assert.equal(finished.published, 1);
+      const overtaken = f.row();
+      assert.equal(overtaken.open_move_weight, (width + 1) * 3);
+      assert.equal(overtaken.published_cursor, 10);
+      assert.equal(overtaken.published_generation, oldGeneration);
+      assert.ok(overtaken.generation > oldGeneration, "the change is still waiting");
+      assert.equal(f.snapshot(), snapshot + 1, "a new order needs a new snapshot");
       slow.resolve(page(PROBLEM_ID, 10, { count: width, start: width + 1 }));
       assert.equal((await older).superseded, 1);
-      assert.deepEqual(f.row(), published);
+      assert.deepEqual(f.row(), overtaken);
+      const current = await projectProblemNeeds(
+        f.db,
+        async (_db, problem, cursor, boundary) => {
+          assert.equal(cursor, 11);
+          assert.equal(boundary, undefined, "a new census takes nothing from the one before");
+          return page(problem, cursor, { count: 1 });
+        },
+        { now: () => NOW },
+      );
+      assert.equal(current.published, 1);
+      assert.equal(f.row().open_move_weight, 3);
+      assert.equal(f.row().published_cursor, 11);
+      assert.equal(f.row().published_generation, f.row().generation);
+      assert.equal(f.snapshot(), snapshot + 2);
     } finally {
       slow.resolve(page(PROBLEM_ID, 10));
+      f.sql.close();
+    }
+  });
+
+  test("a problem that changes before every page is still counted, again and again (ejsx.101)", async () => {
+    const f = fixture();
+    try {
+      const width = REVIEW_QUEUE_PAGE_SIZE;
+      const pages = 4;
+      const cuts: number[] = [];
+      let changes = 0;
+      const busy: ProblemNeedsPageReader = async (_db, problem, cursor, boundary) => {
+        f.event("claim.created", "claim", { object: `C-${++changes}` });
+        const position =
+          boundary === undefined
+            ? 0
+            : [1, 2, 3].findIndex((n) => after(width * n) === boundary) + 1;
+        if (position === 0) cuts.push(cursor);
+        return page(problem, cursor, {
+          count: width,
+          start: width * position + 1,
+          ...(position === pages - 1 ? {} : { next: after(width * (position + 1)) }),
+        });
+      };
+      let published = 0;
+      for (let read = 0; read < pages * 3; read++)
+        published += (await projectProblemNeeds(f.db, busy, { maxPages: 1, now: () => NOW }))
+          .published;
+      assert.equal(published, 3, "each complete census is published, although none is current");
+      assert.deepEqual(cuts, [10, 10 + pages, 10 + pages * 2], "each begins at the latest state");
+      assert.equal(f.row().open_move_weight, width * pages * 3);
+      assert.ok(f.row().published_generation < f.row().generation);
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("after a failed page only a census of the present state keeps its prefix (ejsx.101)", async () => {
+    for (const changed of [false, true]) {
+      const f = fixture();
+      try {
+        const width = REVIEW_QUEUE_PAGE_SIZE;
+        await projectProblemNeeds(
+          f.db,
+          async (_db, problem, cursor) =>
+            page(problem, cursor, { count: width, next: after(width) }),
+          { maxPages: 1, now: () => NOW },
+        );
+        if (changed) f.event("review.created", "review");
+        const failed = await projectProblemNeeds(
+          f.db,
+          async () => {
+            throw new Error("PLANTED_PAGE_FAILURE");
+          },
+          { maxPages: 1, now: () => NOW },
+        );
+        assert.equal(failed.retry, 1);
+        const boundaries: (string | undefined)[] = [];
+        await projectProblemNeeds(
+          f.db,
+          async (_db, problem, cursor, boundary) => {
+            boundaries.push(boundary);
+            return page(problem, cursor, { count: 1, start: width + 1 });
+          },
+          { maxPages: 1, now: () => NOW + 60_000 },
+        );
+        assert.deepEqual(boundaries, [changed ? undefined : after(width)]);
+      } finally {
+        f.sql.close();
+      }
+    }
+  });
+
+  test("a prefix of an earlier evaluator is not taken over by a failed page (ejsx.101)", async () => {
+    const f = fixture();
+    try {
+      const width = REVIEW_QUEUE_PAGE_SIZE;
+      await projectProblemNeeds(
+        f.db,
+        async (_db, problem, cursor) => page(problem, cursor, { count: width, next: after(width) }),
+        { maxPages: 1, now: () => NOW },
+      );
+      // What the migration of a new counting rule leaves of a running census.
+      f.sql.exec(
+        "UPDATE problem_open_needs SET generation = generation + 1, evaluator_witness = 'an-earlier-rule'",
+      );
+      await projectProblemNeeds(
+        f.db,
+        async (_db, _problem, _cursor, boundary) => {
+          assert.equal(boundary, undefined);
+          throw new Error("PLANTED_PAGE_FAILURE");
+        },
+        { maxPages: 1, now: () => NOW },
+      );
+      const boundaries: (string | undefined)[] = [];
+      await projectProblemNeeds(
+        f.db,
+        async (_db, problem, cursor, boundary) => {
+          boundaries.push(boundary);
+          return page(problem, cursor, { count: 1 });
+        },
+        { maxPages: 1, now: () => NOW + 60_000 },
+      );
+      assert.deepEqual(boundaries, [undefined]);
+      assert.equal(f.row().open_move_weight, 3);
+    } finally {
       f.sql.close();
     }
   });

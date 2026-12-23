@@ -191,6 +191,66 @@ async function checkLegacyCollection({ call, worker, env, origin, userAgent }) {
   console.log(JSON.stringify({ stage: "legacy-review-discovery", status: "pass" }));
 }
 
+// 205 claims are more than one read of the list counts. The list is there all the same: it
+// says that the order is not of this moment yet, and becomes current without a further write.
+// A problem that changes before every read is counted too, instead of starting again for ever.
+async function checkListWhileCounting({ worker, env, origin, userAgent }) {
+  const needs = async () => {
+    const { results } = await env.DB.prepare(
+      `SELECT needs.problem_id, needs.generation, needs.published_generation, public_cursor.cursor
+       FROM problem_open_needs needs, public_cursor ORDER BY needs.problem_id`,
+    ).all();
+    return results;
+  };
+  const read = async () => {
+    const before = await needs();
+    const started = performance.now();
+    const response = await worker.fetch(`${origin}/problems.json`, {
+      headers: { "User-Agent": userAgent },
+    });
+    const ms = Math.round(performance.now() - started);
+    assert.equal(response.status, 200, "The list of problems does not wait for a count");
+    const index = await response.json();
+    assert.ok(index.problems.some(({ id }) => id === problem));
+    const after = await needs();
+    const finished = after.filter(
+      (row, position) => row.published_generation !== before[position].published_generation,
+    );
+    // The order may differ after a count, so each one that finishes ends the running pages.
+    assert.equal(after[0].cursor - before[0].cursor, finished.length);
+    return {
+      ms,
+      current: !index.omitted.some((note) => /still being counted|not counted yet/.test(note)),
+      overtaken: finished.some((row) => row.published_generation < row.generation),
+    };
+  };
+  const untilCurrent = async () => {
+    const reads = [];
+    do {
+      assert.ok(reads.length < 16, "A count finishes without a further write");
+      reads.push(await read());
+    } while (!reads.at(-1).current);
+    return reads;
+  };
+  const first = await untilCurrent();
+  assert.ok(first.length > 1, "205 new claims are not counted in one read");
+
+  const busy = [];
+  while (busy.filter(({ overtaken }) => overtaken).length < 2) {
+    assert.ok(busy.length < 24, "A problem that keeps changing is counted all the same");
+    // What every trigger of migration 0167 does for a claim, a review or a gap.
+    await env.DB.prepare(
+      "UPDATE problem_open_needs SET generation = generation + 1, retry_at = 0, attempts = 0 WHERE problem_id = ?",
+    )
+      .bind(problem)
+      .run();
+    busy.push(await read());
+    assert.equal(busy.at(-1).current, false);
+  }
+  const last = await untilCurrent();
+  console.log(JSON.stringify({ stage: "list-while-counting", status: "pass", first, busy, last }));
+}
+
 async function claimsListJourney({ call, enroll, worker, env, origin, userAgent }) {
   await checkLegacyCollection({ call, worker, env, origin, userAgent });
   await ensureProblem(env.DB, problem, "2026-10-27T12:00:00.000Z");
@@ -374,23 +434,14 @@ async function claimsListJourney({ call, enroll, worker, env, origin, userAgent 
     for (const active of ["<script", "<!-- asimp:item id=SYS-99"])
       assert.ok(!body.includes(active), `${face} keeps ${active} inert`);
   }
+  await checkListWhileCounting({ worker, env, origin, userAgent });
   const face = async (path) => {
     const started = performance.now();
-    let response;
-    let reads = 0;
-    // The order of the directory is worked out in bounded steps, and until it is complete the
-    // answer says when to come back. The 205 claims above take more than one read.
-    do {
-      if (reads > 0) {
-        const seconds = Number(response.headers.get("retry-after"));
-        assert.ok(seconds > 0 && reads < 12, `${path}: ${response.status} after ${reads} reads`);
-        await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
-      }
-      response = await worker.fetch(`${origin}${path}`, { headers: { "User-Agent": userAgent } });
-      reads += 1;
-    } while (response.status === 503);
+    const response = await worker.fetch(`${origin}${path}`, {
+      headers: { "User-Agent": userAgent },
+    });
     const duration_ms = Math.round(performance.now() - started);
-    console.log(JSON.stringify({ stage: "face-read", path, reads, duration_ms }));
+    console.log(JSON.stringify({ stage: "face-read", path, duration_ms }));
     assert.equal(response.status, 200, path);
     if (path.includes(".json")) return response.json();
     assert.equal(response.headers.get("content-type"), TOON_MEDIA_TYPE);

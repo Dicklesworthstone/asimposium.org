@@ -85,7 +85,6 @@ import {
   SCHEMA_BASE,
   STRICT_HTML_CSP,
 } from "./http/envelope";
-import { PassingReadError } from "./http/passing-read";
 import { ifNoneMatchMatches, selectMediaFace } from "./http/representation";
 import { readFailure } from "./http/storage-failure";
 import {
@@ -203,12 +202,17 @@ const PROBLEM_INDEX_TERMINAL_SQL = `problems.status IN ('resolved','retired','ar
 // The complete eligible set is ordered in SQL over materialized scientific
 // needs. No per-row scientific fold or first-page reranking can establish a
 // global order. Current privacy still applies before every conditional read.
+// A problem that changed since its last complete count keeps the weight of that
+// count, and one that was never counted stands last. omitted[] says how many.
 const PROBLEM_INDEX_CTE = `WITH open_needs AS (
   SELECT ${PROBLEM_INDEX_MARKDOWN_FIELD_DESCRIPTORS.map(({ key }) => `problems.${key}`).join(", ")},
-    CASE WHEN ${PROBLEM_INDEX_TERMINAL_SQL} THEN 0 ELSE needs.open_move_weight END AS open_move_weight,
     CASE WHEN ${PROBLEM_INDEX_TERMINAL_SQL} THEN 0
-      WHEN needs.problem_id IS NULL OR needs.generation <> needs.published_generation THEN 1
-      ELSE 0 END AS needs_pending,
+      WHEN COALESCE(needs.published_generation,0) = 0 THEN -1
+      ELSE needs.open_move_weight END AS open_move_weight,
+    CASE WHEN ${PROBLEM_INDEX_TERMINAL_SQL} THEN 'counted'
+      WHEN COALESCE(needs.published_generation,0) = 0 THEN 'uncounted'
+      WHEN needs.generation <> needs.published_generation THEN 'changed'
+      ELSE 'counted' END AS needs_state,
     CASE WHEN ${PROBLEM_INDEX_TERMINAL_SQL} THEN 0 ELSE COALESCE(needs.unavailable_claims,0) END AS unavailable_claims,
     CASE WHEN ${PROBLEM_INDEX_TERMINAL_SQL} THEN 0 ELSE COALESCE(needs.budget_exceeded_claims,0) END AS budget_exceeded_claims
   FROM problems LEFT JOIN problem_open_needs needs ON needs.problem_id = problems.id
@@ -2256,25 +2260,21 @@ const claimsListMedia = { ...problemIndexMedia, html: "text/html" } as const;
 
 class ProblemIndexContinuationError extends Error {}
 class ProblemIndexUnavailableError extends Error {}
-/** The ranking is being computed. A later request finds it complete. */
-class ProblemIndexPendingError extends PassingReadError {
-  constructor() {
-    super("PROBLEM_INDEX_PENDING");
-  }
-}
 
 // Every request rechecks current visibility, including conditional requests.
 const PROBLEM_INDEX_CACHE_CONTROL = "public, max-age=0, must-revalidate";
 
+/** pending: the open needs of some problem are not counted for its present state. */
 async function loadIndex(
   db: Env["DB"],
   { after, snapshot }: ProblemIndexQuery,
-): Promise<ProblemsIndexResponse> {
+): Promise<{ readonly page: ProblemsIndexResponse; readonly pending: boolean }> {
   if (!(await problemNeedsSchemaReady(db))) throw new ProblemIndexUnavailableError();
   // Fable §8.1 / §9.4 / §9.6: canonical actionable claim needs and the
   // materialized nonclaim lifecycle counters, with deterministic id ties.
   // Incomplete scientific histories are disclosed, never called completed
-  // science. A still-building projection cannot establish any global page.
+  // science. A count that is still running keeps no problem from the list: one
+  // busy problem would otherwise hide all others for as long as it is worked on.
   //
   // One row over the face limit decides whether the index is complete; when it
   // is not, omitted[] says so rather than silently truncating.
@@ -2303,7 +2303,7 @@ ORDER BY open_move_weight DESC, id ASC LIMIT 202`,
   // boundary yields no rows and must never fall back to weight zero: that
   // silently loses every remaining positive-weight problem.
   const results = await db.batch([
-    db.prepare(`${PROBLEM_INDEX_CTE}\nSELECT cursor, (
+    db.prepare(`${PROBLEM_INDEX_CTE}\nSELECT public_cursor.cursor, (
       SELECT COUNT(*) FROM sqlite_master
       WHERE (type = 'table' AND name = 'public_content_removals')
          OR (type = 'trigger' AND name IN (
@@ -2311,11 +2311,14 @@ ORDER BY open_move_weight DESC, id ASC LIMIT 202`,
            'event_content_delete_public_cursor',
            'event_content_restore_public_cursor'
          ))
-    ) = 4 AS availability_ready,
-    EXISTS (SELECT 1 FROM open_needs WHERE needs_pending <> 0) AS needs_pending,
-    COALESCE((SELECT SUM(unavailable_claims) FROM open_needs),0) AS unavailable_claims,
-    COALESCE((SELECT SUM(budget_exceeded_claims) FROM open_needs),0) AS budget_exceeded_claims
-    FROM public_cursor WHERE singleton = 1`),
+    ) = 4 AS availability_ready, needs.*
+    FROM public_cursor JOIN (
+      SELECT COALESCE(SUM(needs_state = 'changed'),0) AS changed_problems,
+        COALESCE(SUM(needs_state = 'uncounted'),0) AS uncounted_problems,
+        COALESCE(SUM(unavailable_claims),0) AS unavailable_claims,
+        COALESCE(SUM(budget_exceeded_claims),0) AS budget_exceeded_claims
+      FROM open_needs
+    ) needs WHERE public_cursor.singleton = 1`),
     selection,
   ]);
   if (results.some((result) => !result.success)) throw new Error("Problem directory read failed");
@@ -2323,7 +2326,8 @@ ORDER BY open_move_weight DESC, id ASC LIMIT 202`,
     | {
         cursor: number;
         availability_ready: number;
-        needs_pending: number;
+        changed_problems: number;
+        uncounted_problems: number;
         unavailable_claims: number;
         budget_exceeded_claims: number;
       }[]
@@ -2350,13 +2354,14 @@ ORDER BY open_move_weight DESC, id ASC LIMIT 202`,
   }
   const metadata = cursorRows?.[0];
   if (metadata === undefined) throw new ProblemIndexUnavailableError();
-  if (metadata.needs_pending === 1) throw new ProblemIndexPendingError();
+  const { changed_problems, uncounted_problems } = metadata;
   if (
-    metadata.needs_pending !== 0 ||
-    !Number.isSafeInteger(metadata.unavailable_claims) ||
-    metadata.unavailable_claims < 0 ||
-    !Number.isSafeInteger(metadata.budget_exceeded_claims) ||
-    metadata.budget_exceeded_claims < 0
+    [
+      changed_problems,
+      uncounted_problems,
+      metadata.unavailable_claims,
+      metadata.budget_exceeded_claims,
+    ].some((count) => !Number.isSafeInteger(count) || count < 0)
   )
     throw new ProblemIndexUnavailableError();
   const pageRows = after === undefined ? rows.results : rows.results.slice(1);
@@ -2369,6 +2374,16 @@ ORDER BY open_move_weight DESC, id ASC LIMIT 202`,
   }));
   const omitted = [
     ...OMITTED,
+    ...(changed_problems === 0
+      ? []
+      : [
+          `the latest changes of ${changed_problems} problem${changed_problems === 1 ? "" : "s"}: still being counted, so the order uses the last complete count of open needs`,
+        ]),
+    ...(uncounted_problems === 0
+      ? []
+      : [
+          `the open needs of ${uncounted_problems} problem${uncounted_problems === 1 ? "" : "s"}: not counted yet, so ${uncounted_problems === 1 ? "it stands" : "they stand"} at the end of the order`,
+        ]),
     ...(metadata.unavailable_claims === 0
       ? []
       : [
@@ -2393,12 +2408,15 @@ ORDER BY open_move_weight DESC, id ASC LIMIT 202`,
       ? ["some legacy problems have no saved title"]
       : []),
   ];
-  return ProblemsIndexResponseSchema.parse({
-    problems,
-    snapshot: cursor,
-    ...(truncated ? { next_after: problems[problems.length - 1]?.id } : {}),
-    omitted,
-  });
+  return {
+    page: ProblemsIndexResponseSchema.parse({
+      problems,
+      snapshot: cursor,
+      ...(truncated ? { next_after: problems[problems.length - 1]?.id } : {}),
+      omitted,
+    }),
+    pending: changed_problems + uncounted_problems > 0,
+  };
 }
 
 function problemIndexCursorRefusal(request: Request, invalidQuery = false): Response {
@@ -2428,16 +2446,18 @@ async function readProblemIndex(
   query: ProblemIndexQuery,
 ): Promise<ProblemsIndexResponse | Response> {
   try {
+    const found = await loadIndex(c.env.DB, query);
+    if (!found.pending) return found.page;
+    // A short count is finished here, so that the order is of this moment. A longer
+    // one goes on after the next write and in the scheduled sweep. The reader does not
+    // wait for it, and a count that fails takes nothing from the list.
     try {
-      return await loadIndex(c.env.DB, query);
-    } catch (error) {
-      if (!(error instanceof ProblemIndexPendingError)) throw error;
+      await refreshProblemNeeds(c.env.DB, { maxPages: 8, deadlineMs: 2_000 });
+    } catch {
+      console.warn("PROBLEM_NEEDS_READ_REPAIR_DEFERRED");
+      return found.page;
     }
-    // Read repair is bounded and does not return a partial ranking. Larger
-    // backlogs continue through request background work and the scheduled
-    // sweep; callers receive the existing retryable 503 until the set is ready.
-    await refreshProblemNeeds(c.env.DB, { maxPages: 8, deadlineMs: 5_000 });
-    return await loadIndex(c.env.DB, query);
+    return (await loadIndex(c.env.DB, query)).page;
   } catch (error) {
     if (error instanceof ProblemIndexContinuationError) return problemIndexCursorRefusal(c.req.raw);
     const response = problemDocument({
