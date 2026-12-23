@@ -793,7 +793,10 @@ describe("ending a suspension", () => {
   const rebinding = (
     f: Awaited<ReturnType<typeof fixture>>,
     sponsorId: string,
-    confirm: "rebind-reinstated-fellow" | "rebind-transferred-fellow",
+    confirm:
+      | "rebind-reinstated-fellow"
+      | "rebind-transferred-fellow"
+      | "rebind-fellow-without-token",
   ) => ({
     mint: () =>
       f.service.createSponsorFellowRebind(
@@ -1284,7 +1287,7 @@ describe("ending a suspension", () => {
     }
   });
 
-  test("offers a new token only to a Fellow whose token a suspension revoked", async () => {
+  test("names the suspension only for a Fellow whose token it revoked", async () => {
     const f = await fixture();
     const revoke = async (fellowId: string) => {
       const fellows = await f.service.fellows(f.principal);
@@ -1330,10 +1333,21 @@ describe("ending a suspension", () => {
         new Set([f.binding.fellowId, before, after]),
       );
       expect(
-        fellows
-          .filter((fellow) => fellow.rebindBasis !== undefined)
-          .map((fellow) => fellow.fellowId),
-      ).toEqual([f.binding.fellowId]);
+        Object.fromEntries(fellows.map((fellow) => [fellow.fellowId, fellow.rebindBasis])),
+      ).toEqual({
+        [f.binding.fellowId]: "sponsor-reinstated",
+        [before]: "no-live-token",
+        [after]: "no-live-token",
+      });
+      // Nor may the sponsor name the suspension for one that it did not touch.
+      for (const fellow_id of [before, after])
+        await expect(
+          f.service.createSponsorFellowRebind(f.principal, {
+            fellow_id,
+            confirm: "rebind-reinstated-fellow",
+            step_up_authenticated_at: stepUp(),
+          }),
+        ).rejects.toThrow("REBIND_FELLOW_NOT_ELIGIBLE");
     } finally {
       f.sql.close();
     }
@@ -2010,6 +2024,312 @@ describe("ending a suspension", () => {
         "sponsor_suspension_revision_guard",
         "suspended_sponsors",
       ]);
+    } finally {
+      f.sql.close();
+    }
+  });
+});
+
+describe("a Fellow without a live token", () => {
+  type Fixture = Awaited<ReturnType<typeof fixture>>;
+  const DAY = 86_400_000;
+  /** The same service and database at another time, for steps on this Fellow. */
+  const at = (f: Fixture, offset = 0) => {
+    const now = () => Date.now() + offset;
+    const stepUp = () => Math.floor(now() / 1000);
+    const service = new EnrollmentService({
+      stoaOrigin: "https://a.asimposium.org",
+      agoraOrigin: "https://asimposium.org",
+      store: new D1EnrollmentStore(f.db),
+      clock: { now },
+      replayProtector: enrollmentReplayProtectorFromBase64Url(
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      ),
+    });
+    const steps = {
+      service,
+      listed: async (fellowId: string) =>
+        (await service.fellows(f.principal)).find((fellow) => fellow.fellowId === fellowId),
+      mint: (
+        fellowId: string,
+        sponsorId = SPONSOR,
+        confirm:
+          | "rebind-fellow-without-token"
+          | "rebind-reinstated-fellow"
+          | "rebind-transferred-fellow" = "rebind-fellow-without-token",
+      ) =>
+        service.createSponsorFellowRebind(
+          { type: "sponsor", sponsorId },
+          { fellow_id: fellowId, confirm, step_up_authenticated_at: stepUp() },
+        ),
+      /** Claimed by the agent and approved by the sponsor: the next poll decides. */
+      approved: async (fellowId: string) => {
+        const rebind = await steps.mint(fellowId);
+        const { name, model, harness } = f.sql
+          .query("SELECT name, model, harness FROM enrollment_fellows WHERE fellow_id = ?")
+          .get(fellowId) as { name: string; model: string; harness: string };
+        const { flowHandle } = await service.claimRebind({
+          rebind_id: rebind.rebind_id,
+          secret: rebind.secret,
+          name,
+          model,
+          harness,
+        });
+        expect((await service.pollRebind({ flow_handle: flowHandle })).status).toBe(
+          "authorization_pending",
+        );
+        await service.decideSponsorFellowRebind(f.principal, {
+          rebind_id: rebind.rebind_id,
+          decision: "approve",
+          confirm: "decide-fellow-rebind",
+          step_up_authenticated_at: stepUp(),
+        });
+        return { flow_handle: flowHandle };
+      },
+      newToken: async (fellowId: string) => {
+        const issued = await service.pollRebind(await steps.approved(fellowId));
+        if (!("token" in issued)) throw new Error("the approved rebind issued no token");
+        return issued.token;
+      },
+      revoke: async (fellowId: string) => {
+        const [credential] = (await steps.listed(fellowId))?.credentials ?? [];
+        if (credential === undefined) throw new Error("no live credential to revoke");
+        await service.revokeCredential(
+          f.principal,
+          {
+            fellow_id: fellowId,
+            credential_id: credential.credentialId,
+            confirm: "revoke-credential",
+            step_up_authenticated_at: stepUp(),
+          },
+          { idempotencyKey: `revoke-${credential.credentialId}` },
+        );
+      },
+      transition: (fellowId: string, status: "active" | "revoked") =>
+        service.transitionFellow(
+          f.principal,
+          {
+            fellow_id: fellowId,
+            status,
+            confirm: "change-fellow-lifecycle",
+            step_up_authenticated_at: stepUp(),
+          },
+          { idempotencyKey: `${status}-${fellowId}` },
+        ),
+      /** Approved by the sponsor, but the agent has not collected its token. */
+      uncollected: async (name: string) => {
+        const link = await service.mint(f.principal, { requested_scopes: ["review"] });
+        const { flowHandle } = await service.claim({
+          enrollment_id: link.enrollmentId,
+          secret: link.secret,
+          name,
+          model: "test/model",
+          harness: "curl",
+        });
+        await service.decide(f.principal, link.enrollmentId, {
+          enrollment_id: link.enrollmentId,
+          decision: "approve",
+          step_up_authenticated_at: stepUp(),
+        });
+        const { fellow_id } = f.sql
+          .query("SELECT fellow_id FROM enrollment_fellows WHERE name = ?")
+          .get(name) as { fellow_id: string };
+        return { fellowId: fellow_id, collect: () => service.poll({ flow_handle: flowHandle }) };
+      },
+    };
+    return steps;
+  };
+  const refused = "REBIND_FELLOW_NOT_ELIGIBLE";
+
+  test("gets a new token after its sponsor revoked the lost one, and never a second one", async () => {
+    const f = await fixture();
+    const { service, listed, mint, newToken, revoke } = at(f);
+    const own = f.binding.fellowId;
+    try {
+      // While the token is live, no reason holds, whoever asks.
+      expect((await listed(own))?.rebindBasis).toBeUndefined();
+      await expect(mint(own)).rejects.toThrow(refused);
+
+      await revoke(own);
+      expect(await service.credentialBinding(f.token)).toBeUndefined();
+      expect((await listed(own))?.rebindBasis).toBe("no-live-token");
+      await expect(mint(own, OTHER)).rejects.toThrow(refused);
+      await expect(mint(own, SPONSOR, "rebind-reinstated-fellow")).rejects.toThrow(refused);
+      await expect(mint(own, SPONSOR, "rebind-transferred-fellow")).rejects.toThrow(refused);
+
+      const token = await newToken(own);
+      expect((await service.credentialBinding(token))?.fellowId).toBe(own);
+      expect(await service.credentialBinding(f.token)).toBeUndefined();
+      expect((await listed(own))?.rebindBasis).toBeUndefined();
+      await expect(mint(own)).rejects.toThrow(refused);
+
+      // The way stays open: the new token can be lost and replaced as well.
+      await revoke(own);
+      const next = await newToken(own);
+      expect((await service.credentialBinding(next))?.fellowId).toBe(own);
+      expect(await service.credentialBinding(token)).toBeUndefined();
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("gets a new token after the old one reached its end", async () => {
+    const f = await fixture();
+    const own = f.binding.fellowId;
+    try {
+      const before = at(f, 364 * DAY);
+      expect((await before.listed(own))?.rebindBasis).toBeUndefined();
+      await expect(before.mint(own)).rejects.toThrow(refused);
+      const after = at(f, 366 * DAY);
+      expect((await after.listed(own))?.rebindBasis).toBe("no-live-token");
+      const token = await after.newToken(own);
+      expect((await after.service.credentialBinding(token))?.fellowId).toBe(own);
+      expect(await after.service.credentialBinding(f.token)).toBeUndefined();
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("that never collected its token gets one by one of the two ways only", async () => {
+    const f = await fixture();
+    const now = at(f);
+    try {
+      const { fellowId, collect } = await now.uncollected("never-collected");
+      expect((await now.listed(fellowId))?.rebindBasis).toBe("no-live-token");
+      const token = await now.newToken(fellowId);
+      await expect(collect()).rejects.toThrow("FLOW_INVALID");
+      expect((await now.service.credentialBinding(token))?.fellowId).toBe(fellowId);
+      expect((await now.listed(fellowId))?.credentials).toHaveLength(1);
+
+      // While a rebind waits, the enrollment waits too; an unused one gives it back.
+      const other = await now.uncollected("collects-late");
+      await now.mint(other.fellowId);
+      await expect(other.collect()).rejects.toThrow("FLOW_INVALID");
+      f.sql.exec("UPDATE fellow_rebinds SET status = 'expired' WHERE status = 'awaiting-claim'");
+      const collected = await other.collect();
+      if (!("token" in collected)) throw new Error("the enrollment did not come back");
+      expect((await now.service.credentialBinding(collected.token))?.fellowId).toBe(other.fellowId);
+      await expect(now.mint(other.fellowId)).rejects.toThrow(refused);
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("that a suspension cut off before its first token gets one after the reinstatement", async () => {
+    const f = await fixture();
+    const { listed, mint, newToken, service, transition, uncollected } = at(f);
+    try {
+      const { fellowId } = await uncollected("cut-off");
+      const suspension = await suspendSponsor(
+        f.db,
+        SPONSOR,
+        OPERATOR,
+        f.command,
+        "first",
+        Date.now(),
+      );
+      expect((await listed(fellowId))?.rebindBasis).toBeUndefined();
+      await expect(mint(fellowId)).rejects.toThrow(refused);
+      await reinstateSponsor(
+        f.db,
+        SPONSOR,
+        OPERATOR,
+        ONE_OPERATOR,
+        reinstatementOf(suspension),
+        "ended",
+        Date.now() + 1,
+      );
+      expect((await listed(fellowId))?.rebindBasis).toBe("no-live-token");
+      expect((await listed(f.binding.fellowId))?.rebindBasis).toBe("sponsor-reinstated");
+      const token = await newToken(fellowId);
+      await transition(fellowId, "active");
+      expect((await service.credentialBinding(token))?.fellowId).toBe(fellowId);
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("stays without one when it is revoked, or was approved before a panic", async () => {
+    const f = await fixture();
+    const { approved, listed, mint, service, transition, uncollected } = at(f);
+    try {
+      const { fellowId } = await uncollected("revoked-fellow");
+      await transition(fellowId, "revoked");
+      expect((await listed(fellowId))?.rebindBasis).toBeUndefined();
+      await expect(mint(fellowId)).rejects.toThrow(refused);
+
+      // The panic decision: every grant made before it is withdrawn, this way too.
+      const waiting = await uncollected("approved-before-panic");
+      const flow = await approved(waiting.fellowId);
+      await service.panicSponsor(
+        f.principal,
+        {
+          confirm: "revoke-all-fellow-credentials",
+          step_up_authenticated_at: Math.floor(Date.now() / 1000),
+        },
+        { idempotencyKey: "panic" },
+      );
+      expect((await service.pollRebind(flow)).status).toBe("expired_token");
+      for (const id of [waiting.fellowId, f.binding.fellowId]) {
+        expect((await listed(id))?.rebindBasis).toBeUndefined();
+        await expect(mint(id)).rejects.toThrow(refused);
+      }
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("is a fact that the database checks by itself, at the start and at the end", async () => {
+    const f = await fixture();
+    const { approved, revoke, service } = at(f);
+    const own = f.binding.fellowId;
+    try {
+      const insert = (at: number, more: Record<string, Value> = {}) => {
+        const row = {
+          rebind_id: `ASIMP-RB-${"0".repeat(26)}`,
+          fellow_id: own,
+          sponsor_id: SPONSOR,
+          no_live_token_at: at,
+          secret_hash: "e".repeat(64),
+          status: "awaiting-claim",
+          created_at: at,
+          expires_at: at + 1,
+          ...more,
+        };
+        return f.sql
+          .query(`INSERT INTO fellow_rebinds (${Object.keys(row).join(", ")})
+            VALUES (${Object.keys(row)
+              .map(() => "?")
+              .join(", ")})`)
+          .run(...(Object.values(row) as Value[]));
+      };
+      expect(() => insert(Date.now())).toThrow("transferred-grant authority");
+      await revoke(own);
+      expect(() => insert(Date.now(), { no_live_token_at: 1 })).toThrow("CHECK constraint failed");
+      expect(() => insert(Date.now(), { sponsor_id: OTHER })).toThrow(
+        "transferred-grant authority",
+      );
+
+      const flow = await approved(own);
+      expect(() => f.sql.exec("UPDATE fellow_rebinds SET no_live_token_at = NULL")).toThrow(
+        "rebind core is immutable",
+      );
+      // Another token of the Fellow goes live after the sponsor's approval.
+      f.sql
+        .query(`INSERT INTO fellow_tokens (credential_id, proposal_id, fellow_id, sponsor_id,
+            token_hash, granted_scopes_json, granted_resources_json, issued_at, expires_at,
+            credential_profile, credential_origin)
+          SELECT 'cred-other', NULL, fellow_id, sponsor_id, ?, granted_scopes_json,
+            granted_resources_json, ?, ?, 'bearer', 'harness-migration'
+            FROM enrollment_grants WHERE fellow_id = ?`)
+        .run("f".repeat(64), Date.now(), Date.now() + DAY, own);
+      expect(() =>
+        f.sql
+          .query(`UPDATE fellow_rebinds SET status = 'redeemed', credential_id = 'cred-second',
+            redeemed_at = ? WHERE status = 'approved'`)
+          .run(Date.now()),
+      ).toThrow("rebind would add a second live token");
+      expect((await service.pollRebind(flow)).status).toBe("expired_token");
     } finally {
       f.sql.close();
     }

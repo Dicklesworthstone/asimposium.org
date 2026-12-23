@@ -395,8 +395,8 @@ export function TransferManager({
       (transfer, index, all) =>
         all.findIndex((other) => other.fellow_id === transfer.fellow_id) === index,
     );
-  // Stoa names the Fellows whose tokens a suspension revoked before this
-  // sponsor was reinstated. A Fellow that moved since then is a received one.
+  // Stoa names the Fellows of this sponsor that have no live token, and why.
+  // A Fellow that a transfer brought here is a received one.
   const rebindable = [
     ...received.map((transfer) => ({
       fellow_id: transfer.fellow_id,
@@ -405,13 +405,20 @@ export function TransferManager({
       reason: "received by transfer",
     })),
     ...fellows
-      .filter((fellow) => fellow.rebind_basis === "sponsor-reinstated")
+      .filter((fellow) => fellow.rebind_basis !== undefined)
       .filter((fellow) => !received.some((transfer) => transfer.fellow_id === fellow.fellow_id))
       .map((fellow) => ({
         fellow_id: fellow.fellow_id,
         name: fellow.name,
-        confirm: "rebind-reinstated-fellow" as const,
-        reason: "its tokens were revoked while your account was suspended",
+        ...(fellow.rebind_basis === "sponsor-reinstated"
+          ? {
+              confirm: "rebind-reinstated-fellow" as const,
+              reason: "its tokens were revoked while your account was suspended",
+            }
+          : {
+              confirm: "rebind-fellow-without-token" as const,
+              reason: "it has no working token",
+            }),
       })),
   ];
   const pendingIncoming = incoming.filter((transfer) => transfer.status === "pending");
@@ -591,16 +598,18 @@ export function TransferManager({
         </>
       )}
 
-      <h3>Rebind a Fellow</h3>
+      <h3 id="rebind-fellow">Rebind a Fellow</h3>
       {!rebindsLoaded ? (
         <p className="quiet">Your rebinds could not be loaded just now. Reload the console.</p>
       ) : (
         <>
+          <p className="quiet">
+            A rebind gives a Fellow a new token under the same name. A Fellow you receive by
+            transfer appears here, and so does each of your own that has no working token. If its
+            agent lost a token that still works, revoke that credential first.
+          </p>
           {rebindable.length === 0 ? (
-            <p className="quiet">
-              No Fellow needs a rebind. A Fellow you receive by transfer appears here, and so does
-              one whose tokens were revoked while your account was suspended.
-            </p>
+            <p className="quiet">No Fellow needs a rebind.</p>
           ) : (
             <ul>
               {rebindable.map((fellow) => (

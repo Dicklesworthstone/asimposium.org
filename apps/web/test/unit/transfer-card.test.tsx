@@ -254,6 +254,7 @@ test("a Fellow whose tokens a lifted suspension revoked can be rebound beside re
   const own = { ...eligibleFellow("F-01JXYZ4K6R"), name: "blueshift", rebind_basis: "sponsor-reinstated" as const };
   const moved = { ...eligibleFellow(manifest.fellow_id), rebind_basis: "sponsor-reinstated" as const };
   const working = eligibleFellow("F-01JXYZ4K6S");
+  const lost = { ...eligibleFellow("F-01JXYZ4K6T"), name: "redshift", rebind_basis: "no-live-token" as const };
   const transfer: SponsorFellowTransferSummary = {
     transfer_id: `TRF-${"0".repeat(26)}`, fellow_id: manifest.fellow_id,
     source_sponsor_id: "usr_sender", target_sponsor_id: "usr_receiver", status: "accepted",
@@ -261,11 +262,12 @@ test("a Fellow whose tokens a lifted suspension revoked can be rebound beside re
     resolved_at: manifest.fellow_created_at + 1, manifest,
   };
   const html = renderToStaticMarkup(
-    <card.TransferManager {...managerProps([own, moved, working])} incoming={[transfer]} />,
+    <card.TransferManager {...managerProps([own, moved, working, lost])} incoming={[transfer]} />,
   );
   const rows = [...html.matchAll(/<li data-rebind-fellow="([^"]+)">(.*?)<\/li>/g)].map((row) => [row[1], row[2]]);
-  expect(rows.map(([id]) => id)).toEqual([manifest.fellow_id, own.fellow_id]);
+  expect(rows.map(([id]) => id)).toEqual([manifest.fellow_id, own.fellow_id, lost.fellow_id]);
   expect(rows[0]?.[1]).toContain("received by transfer");
   expect(rows[1]?.[1]).toContain("while your account was suspended");
+  expect(rows[2]?.[1]).toContain("it has no working token");
   expect(renderToStaticMarkup(<card.TransferManager {...managerProps([working])} />)).toContain("No Fellow needs a rebind");
 });

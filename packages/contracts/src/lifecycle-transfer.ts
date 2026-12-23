@@ -221,6 +221,10 @@ export type SponsorFellowTransferCancelResponse = z.infer<
 // A sponsor whose suspension was reversed uses the same path for its own Fellows:
 // the suspension revoked their tokens for good, and `rebind-reinstated-fellow`
 // names the reinstatement instead of a transfer.
+//
+// The third reason is that the Fellow has no live token: its agent lost it and the
+// sponsor revoked it, it reached its end, or it was approved and never collected.
+// `rebind-fellow-without-token` is refused while any token of the Fellow is live.
 
 /**
  * awaiting-claim: minted, nobody has claimed it. awaiting-approval: claimed,
@@ -241,7 +245,11 @@ export type RebindStatus = z.infer<typeof RebindStatusSchema>;
 export const SponsorFellowRebindCreateRequestSchema = z
   .object({
     fellow_id: FellowIdSchema,
-    confirm: z.enum(["rebind-transferred-fellow", "rebind-reinstated-fellow"]),
+    confirm: z.enum([
+      "rebind-transferred-fellow",
+      "rebind-reinstated-fellow",
+      "rebind-fellow-without-token",
+    ]),
     step_up_authenticated_at: z.number().int().nonnegative(),
   })
   .strict();

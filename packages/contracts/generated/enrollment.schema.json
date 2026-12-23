@@ -1443,7 +1443,10 @@
         },
         "rebind_basis": {
           "type": "string",
-          "const": "sponsor-reinstated"
+          "enum": [
+            "sponsor-reinstated",
+            "no-live-token"
+          ]
         }
       },
       "required": [
@@ -1616,7 +1619,10 @@
               },
               "rebind_basis": {
                 "type": "string",
-                "const": "sponsor-reinstated"
+                "enum": [
+                  "sponsor-reinstated",
+                  "no-live-token"
+                ]
               }
             },
             "required": [

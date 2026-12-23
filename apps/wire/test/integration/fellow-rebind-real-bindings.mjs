@@ -11,7 +11,11 @@ import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 // reaches the Fellow: not a direct credential insert without an approved
 // rebind, not the former sponsor, not a mismatched declaration, not a
 // pre-transfer credential.
-await runLocalWorkerJourney(async ({ call, enroll, sponsorCall, env, worker, origin }) => {
+//
+// ejsx.83: a sponsor also gives its own Fellow a new token when that Fellow has no
+// live one: lost and revoked, at its end, or approved and never collected (0192).
+await runLocalWorkerJourney(async (lane) => {
+  const { call, enroll, fixtures, sponsorCall, env, worker, origin } = lane;
   const A = "usr_rebind_alpha";
   const B = "usr_rebind_beta";
   const moved = await enroll("rebind-moved", A);
@@ -454,6 +458,137 @@ await runLocalWorkerJourney(async ({ call, enroll, sponsorCall, env, worker, ori
   });
   assert.equal((await poll(lateClaim.flow_handle)).status, "expired_token");
   assert.equal((await mintRebind(A, 409)).code, "REBIND_FELLOW_NOT_ELIGIBLE");
+
+  // ejsx.83: the sponsor of a Fellow that no transfer moved.
+  const C = "usr_rebind_gamma";
+  const ask = (fellowId, expected = 201, sponsor = C, confirm = "rebind-fellow-without-token") =>
+    sponsorCall(
+      sponsor,
+      "POST",
+      "/v1/sponsors/rebinds",
+      "sponsor.rebind.create",
+      { fellow_id: fellowId, confirm, step_up_authenticated_at: now() },
+      expected,
+    );
+  const refusedFor = async (...request) => {
+    const [fellowId, sponsor, confirm] = request;
+    assert.equal((await ask(fellowId, 409, sponsor, confirm)).code, "REBIND_FELLOW_NOT_ELIGIBLE");
+  };
+  const inventory = async (fellowId) =>
+    (await sponsorCall(C, "GET", "/v1/fellows", "fellows.list")).fellows.find(
+      (fellow) => fellow.fellow_id === fellowId,
+    );
+  const declaredBy = (fellowId) =>
+    env.DB.prepare("SELECT name, model, harness FROM enrollment_fellows WHERE fellow_id = ?")
+      .bind(fellowId)
+      .first();
+  const answersAs = async (token) => (await call("/v1/hello", undefined, token)).fellow.fellow_id;
+  /** The whole way over HTTP, from the sponsor's request to the agent's token. */
+  const replaced = async (fellowId) => {
+    assert.equal((await inventory(fellowId)).rebind_basis, "no-live-token");
+    const rebind = await ask(fellowId);
+    const { flow_handle } = await claim(rebind, await declaredBy(fellowId));
+    assert.equal((await poll(flow_handle)).status, "authorization_pending");
+    await decide(C, rebind.rebind_id, "approve");
+    const { token } = await poll(flow_handle);
+    assert.equal(await answersAs(token), fellowId, "the same Fellow, working at once");
+    const after = await inventory(fellowId);
+    assert.equal(after.rebind_basis, undefined);
+    assert.equal(after.credentials.length, 1, "one live token, never two");
+    await refusedFor(fellowId);
+    return token;
+  };
+  /** Approved by its sponsor; the agent holds the flow handle and has no token yet. */
+  const uncollected = async (name) => {
+    const minted = await fixtures.mint(C, ["review"]);
+    const { flow_handle } = await call(
+      "/v1/fellows",
+      {
+        enrollment_id: minted.enrollmentId,
+        secret: minted.secret,
+        name,
+        model: "synthetic-problem-model",
+        harness: "local-problem-lifecycle-proof",
+      },
+      undefined,
+      202,
+    );
+    await fixtures.approve(C, minted.enrollmentId);
+    const { fellow_id } = await env.DB.prepare(
+      "SELECT fellow_id FROM enrollment_fellows WHERE name = ?",
+    )
+      .bind(name)
+      .first();
+    return { fellowId: fellow_id, flowHandle: flow_handle };
+  };
+
+  // The agent lost its token. While that token is live, nobody gets another one.
+  const lost = await enroll("rebind-lost", C);
+  const lostId = await answersAs(lost);
+  assert.equal((await inventory(lostId)).rebind_basis, undefined);
+  await refusedFor(lostId);
+  await sponsorCall(C, "POST", "/v1/fellows/credentials/revoke", "fellow.credential.revoke", {
+    fellow_id: lostId,
+    credential_id: (await inventory(lostId)).credentials[0].credential_id,
+    confirm: "revoke-credential",
+    step_up_authenticated_at: now(),
+  });
+  await call("/v1/hello", undefined, lost, 401);
+  await refusedFor(lostId, B);
+  await refusedFor(lostId, C, "rebind-transferred-fellow");
+  await refusedFor(lostId, C, "rebind-reinstated-fellow");
+  await replaced(lostId);
+  await call("/v1/hello", undefined, lost, 401);
+
+  // The token reached its end. Only its lifetime is shorter here than in production.
+  const ending = await uncollected("rebind-ended");
+  const endingToken = `asimp_ag_${randomBytes(32).toString("base64url")}`;
+  const endingHash = createHash("sha256").update(endingToken).digest("hex");
+  const issuedAt = Date.now();
+  await env.DB.batch([
+    env.DB.prepare(
+      "UPDATE enrollment_proposals SET token_hash = ?, token_issued_at = ? WHERE fellow_id = ?",
+    ).bind(endingHash, issuedAt, ending.fellowId),
+    env.DB.prepare(
+      `INSERT INTO fellow_tokens (credential_id, proposal_id, fellow_id, sponsor_id, token_hash,
+         granted_scopes_json, granted_resources_json, issued_at, expires_at, credential_profile)
+       SELECT 'cred-' || proposal_id, proposal_id, fellow_id, sponsor_id, ?, granted_scopes_json,
+              granted_resources_json, ?, ?, 'bearer'
+         FROM enrollment_grants WHERE fellow_id = ?`,
+    ).bind(endingHash, issuedAt, issuedAt + 4_000, ending.fellowId),
+  ]);
+  assert.equal((await inventory(ending.fellowId)).credentials.length, 1);
+  await refusedFor(ending.fellowId);
+  await new Promise((resolve) => setTimeout(resolve, issuedAt + 4_050 - Date.now()));
+  await call("/v1/hello", undefined, endingToken, 401);
+  await replaced(ending.fellowId);
+
+  // Never collected: one of the two ways ends in a token, and the other one stops.
+  const waiting = await uncollected("rebind-uncollected");
+  await replaced(waiting.fellowId);
+  assert.equal(
+    (await call("/v1/fellows/flow", { flow_handle: waiting.flowHandle }, undefined, 400)).code,
+    "FLOW_INVALID",
+  );
+  assert.equal((await inventory(waiting.fellowId)).credentials.length, 1);
+
+  // A revoked Fellow stays out, and so does everyone approved before a panic.
+  const ended = await uncollected("rebind-revoked");
+  await sponsorCall(C, "POST", "/v1/fellows/lifecycle", "fellow.lifecycle.change", {
+    fellow_id: ended.fellowId,
+    status: "revoked",
+    confirm: "change-fellow-lifecycle",
+    step_up_authenticated_at: now(),
+  });
+  await refusedFor(ended.fellowId);
+  await sponsorCall(C, "POST", "/v1/sponsors/panic", "sponsor.panic", {
+    confirm: "revoke-all-fellow-credentials",
+    step_up_authenticated_at: now(),
+  });
+  for (const id of [lostId, ending.fellowId, waiting.fellowId]) {
+    assert.equal((await inventory(id)).rebind_basis, undefined);
+    await refusedFor(id);
+  }
 
   console.log(
     JSON.stringify({

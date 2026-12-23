@@ -408,8 +408,8 @@ export interface SponsorFellowRecord {
   readonly grantedResources: EnrollmentResourceGrants;
   readonly grantedAt: number;
   readonly credentials: readonly SponsorCredentialRecord[];
-  /** A since reversed suspension left it without a token (SponsorFellowSummary). */
-  readonly rebindBasis?: "sponsor-reinstated";
+  /** Why its sponsor may give it a new token (SponsorFellowSummary). */
+  readonly rebindBasis?: "sponsor-reinstated" | "no-live-token";
 }
 
 /** One bounded, deterministic sponsor inventory page. */
@@ -1106,12 +1106,18 @@ export interface SponsorAccountDeleteAttempt {
 
 export const REBIND_POLL_INTERVAL_SECONDS = 5;
 
+const REBIND_BASIS_BY_CONFIRMATION = {
+  "rebind-transferred-fellow": "transfer",
+  "rebind-reinstated-fellow": "reinstatement",
+  "rebind-fellow-without-token": "no-live-token",
+} as const;
+
 export interface RebindCreateAttempt {
   readonly rebindId: string;
   readonly fellowId: string;
   readonly sponsorId: string;
-  /** What entitles the sponsor: an accepted transfer, or its own reinstatement. */
-  readonly basis: "transfer" | "reinstatement";
+  /** What entitles the sponsor: a transfer, its reinstatement, or a Fellow without a token. */
+  readonly basis: "transfer" | "reinstatement" | "no-live-token";
   readonly secretHash: string;
   readonly now: number;
   readonly expiresAt: number;
@@ -3438,7 +3444,7 @@ export class InMemoryEnrollmentStore implements EnrollmentStore {
   ): Promise<void> {
     await this.serialized(() => {
       this.assertIdempotencyVacant(idempotency);
-      // This store holds no suspensions, so nothing here was ever reinstated.
+      // This store knows only transfers. Suspensions and lost tokens need the database.
       const transferId =
         attempt.basis === "transfer"
           ? this.#rebindAuthority(attempt.fellowId, attempt.sponsorId)
@@ -5424,7 +5430,7 @@ export class EnrollmentService {
           rebindId,
           fellowId: parsed.data.fellow_id,
           sponsorId: sponsor.sponsorId,
-          basis: parsed.data.confirm === "rebind-reinstated-fellow" ? "reinstatement" : "transfer",
+          basis: REBIND_BASIS_BY_CONFIRMATION[parsed.data.confirm],
           secretHash: await sha256Hex(secret),
           now,
           expiresAt,

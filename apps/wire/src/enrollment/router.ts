@@ -880,8 +880,8 @@ function enrollmentErrorResponse(error: EnrollmentError, request: Request): Resp
         409,
         error.code,
         "Fellow cannot be rebound",
-        "Only two kinds of Fellow can be rebound, while active, paused or under review: one this sponsor received by an accepted transfer (rebind-transferred-fellow), and one whose tokens a suspension of this sponsor revoked before the sponsor was reinstated (rebind-reinstated-fellow).",
-        "Accept the Fellow's transfer first, or use the confirmation that fits the Fellow. Any other Fellow keeps its own credentials.",
+        "An active, paused or under-review Fellow of this sponsor can be rebound for one of three reasons: an accepted transfer brought it here (rebind-transferred-fellow), a suspension that has since ended revoked its tokens (rebind-reinstated-fellow), or it has no live token (rebind-fellow-without-token). None holds for a Fellow approved before this sponsor's panic.",
+        "Use the confirmation that fits the Fellow. If its agent lost a token that is still live, revoke that credential first; if a transfer is pending, accept it first.",
         lifecycleContractFields({ method: "GET", path: "/v1/sponsors/transfers" }),
       );
     case "REBIND_NOT_DECIDABLE":
@@ -5020,7 +5020,8 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
 
   // W3.8: Complete machine-readable export of sponsor's account and stewardship.
   // dwml: the receiving sponsor mints, lists and decides post-transfer rebinds;
-  // ejsx.24: a reinstated sponsor does the same for its own Fellows.
+  // ejsx.24: a reinstated sponsor does the same for its own Fellows, and
+  // ejsx.83: any sponsor for a Fellow of its own that has no live token.
   app.post("/v1/sponsors/rebinds", async (c) => {
     const route = "/v1/sponsors/rebinds";
     if (hasQuery(c.req.raw)) {

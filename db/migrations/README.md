@@ -1,17 +1,26 @@
 # D1 migration boundary
 
-This directory is the sole home for numbered D1 SQL migrations (`0001`–`0191`, strictly monotonic
+This directory is the sole home for numbered D1 SQL migrations (`0001`–`0192`, strictly monotonic
 lexicographic order — check `ls db/migrations/*.sql` for the complete list, as the narrative notes
 below highlight selected migrations rather than enumerating every historical file). The sequence now
 carries the enrollment, Krater, session/ledger, outbox, and chain-integrity schema
-through `0191_content_redactions.sql`.
+through `0192_rebind_without_live_token.sql`.
+
+Migration `0192_rebind_without_live_token.sql` lets a sponsor give its own Fellow a new token when that Fellow has
+no live one (`asimposiumorg-rc1222-epic-ejsx.83`). `fellow_rebinds` is copied under its own name; the
+new column `no_live_token_at` is the third reason beside a transfer and a reinstatement, and each row
+has exactly one. The guard refuses a live token, a revoked or compromised Fellow, another sponsor, and
+a grant older than the sponsor's panic. Two new triggers keep one token per Fellow: a rebind cannot
+be redeemed beside a live token, and the first token of an enrollment is no longer issued once a
+rebind replaced it. Apply it first, then deploy Agora, then the Worker: an older Agora refuses the
+Fellow list with the new `rebind_basis` value. The previous Worker runs on this schema.
 
 Migration `0191_content_redactions.sql` lets an operator remove the text of one public object for
 good (`asimposiumorg-r8l`). `content_removals` is the decision, `content_redactions` names each event
 and keeps what is not text, `content_redaction_rows` names each cleared row and each place that still
 quotes the text, `content_removed_texts` keeps digests that recognise a removed text when it is sent
 again, and `content_redaction_files` tracks stored files until they are deleted. No row of the five
-can be deleted, and the last statement of the command seals them. Of the older tables, 21 triggers are
+can be deleted, and the last statement of the command seals them. Twenty triggers of older tables are
 recreated with one exception each: a row that is named there may change its text to one fixed marker,
 and nothing else. `moderation_log` is copied under its own name to allow the action `text-removed`.
 Apply it before the matching Worker, which reads these tables at every publication. The previous

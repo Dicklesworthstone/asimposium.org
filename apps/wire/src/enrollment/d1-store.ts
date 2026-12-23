@@ -315,6 +315,7 @@ interface FellowGrantRow {
   page_position: number;
   authority_valid: number;
   reinstated: number;
+  tokenless: number;
 }
 
 function reclaimExpiredDeviceCodeStatements(
@@ -365,18 +366,8 @@ const REBIND_GRANT_AFTER_PANIC_SQL = `grant_row.granted_at > COALESCE((
              WHERE sponsor_id = fellow.sponsor_id
           ), -1)`;
 
-/**
- * ejsx.24: a suspension revokes tokens for good, so a reinstated sponsor may give
- * a Fellow that lost one a new token. A grant that a transfer set is excluded: such a
- * Fellow has that transfer to name. Arguments are SQL names in the outer query.
- */
-const reinstatedFellowSql = (fellow: string, grantedAt: string, event = ""): string => `EXISTS (
-          SELECT 1 FROM reinstated_sponsors ended
-            JOIN fellow_tokens lost ON lost.sponsor_id = ended.sponsor_id
-           WHERE ended.sponsor_id = ${fellow}.sponsor_id${event}
-             AND lost.fellow_id = ${fellow}.fellow_id
-             AND lost.revocation_suspension_event_id IS NOT NULL
-        ) AND NOT EXISTS (
+/** A transfer set the Fellow's grant, so its rebind names that transfer. */
+const transferSetGrantSql = (fellow: string, grantedAt: string): string => `EXISTS (
           SELECT 1 FROM sponsor_fellow_transfers gained
            WHERE gained.fellow_id = ${fellow}.fellow_id
              AND gained.status = 'accepted'
@@ -384,10 +375,64 @@ const reinstatedFellowSql = (fellow: string, grantedAt: string, event = ""): str
         )`;
 
 /**
+ * ejsx.24: a suspension revokes tokens for good, so a reinstated sponsor may give
+ * a Fellow that lost one a new token. Arguments are SQL names in the outer query.
+ */
+const reinstatedFellowSql = (fellow: string, grantedAt: string, event = ""): string => `EXISTS (
+          SELECT 1 FROM reinstated_sponsors ended
+            JOIN fellow_tokens lost ON lost.sponsor_id = ended.sponsor_id
+           WHERE ended.sponsor_id = ${fellow}.sponsor_id${event}
+             AND lost.fellow_id = ${fellow}.fellow_id
+             AND lost.revocation_suspension_event_id IS NOT NULL
+        ) AND NOT ${transferSetGrantSql(fellow, grantedAt)}`;
+
+/**
+ * ejsx.83: the Fellow holds no live token at a moment `at`: the lost one was revoked,
+ * it reached its end, or it was approved and never collected. A grant that has reached
+ * its own end cannot serve a new token either.
+ */
+const tokenlessFellowSql = (fellow: string, grant: string, at: string): string => `NOT EXISTS (
+          SELECT 1 FROM fellow_tokens held
+           WHERE held.fellow_id = ${fellow}.fellow_id
+             AND held.revoked_at IS NULL
+             AND held.expires_at > ${at}
+        ) AND NOT EXISTS (
+          SELECT 1 FROM suspended_sponsors halted WHERE halted.sponsor_id = ${fellow}.sponsor_id
+        ) AND COALESCE(
+          json_extract(${grant}.granted_resources_json, '$.fellowGrantExpiresAt'), ${at} + 1
+        ) > ${at} AND NOT ${transferSetGrantSql(fellow, `${grant}.granted_at`)}`;
+
+/**
+ * Per reason for a rebind: the column that keeps it, and a query (inside one that names
+ * fellow, grant_row and clock) for its value while it holds.
+ */
+const REBIND_BASES = {
+  transfer: {
+    column: "transfer_id",
+    value: `SELECT moved.transfer_id FROM sponsor_fellow_transfers moved
+             WHERE moved.fellow_id = fellow.fellow_id
+               AND moved.target_sponsor_id = fellow.sponsor_id
+               AND moved.status = 'accepted'
+               AND moved.resolved_at = grant_row.granted_at`,
+  },
+  reinstatement: {
+    column: "reinstatement_event_id",
+    value: `SELECT newest.event_id FROM reinstated_sponsors newest
+             WHERE newest.sponsor_id = fellow.sponsor_id
+               AND ${reinstatedFellowSql("fellow", "grant_row.granted_at")}`,
+  },
+  "no-live-token": {
+    column: "no_live_token_at",
+    value: `SELECT clock.at WHERE ${tokenlessFellowSql("fellow", "grant_row", "clock.at")}`,
+  },
+} as const;
+
+/**
  * hmda: a rebind (correlated as fellow_rebinds) can still issue only while its
  * own transfer is the one that moved the Fellow's current grant to its
  * sponsor, or its reinstatement is still the sponsor's newest standing entry,
- * the Fellow is not revoked, and no panic has passed the grant.
+ * or no other token went live since it was made; the Fellow must not be revoked,
+ * and no panic may have passed the grant.
  */
 const REBIND_STILL_CURRENT_SQL = `FROM enrollment_fellows fellow
        JOIN enrollment_grants grant_row
@@ -405,6 +450,10 @@ const REBIND_STILL_CURRENT_SQL = `FROM enrollment_fellows fellow
           "fellow",
           "grant_row.granted_at",
           " AND ended.event_id = fellow_rebinds.reinstatement_event_id",
+        )}) OR (fellow_rebinds.no_live_token_at IS NOT NULL AND ${tokenlessFellowSql(
+          "fellow",
+          "grant_row",
+          "fellow_rebinds.no_live_token_at",
         )}))
         AND ${REBIND_GRANT_AFTER_PANIC_SQL}`;
 
@@ -1495,13 +1544,14 @@ export class D1EnrollmentStore implements EnrollmentStore {
              )`;
       const bindings =
         after === undefined
-          ? [sponsorId, now, now, now]
+          ? [sponsorId, now, now, now, now]
           : [
               sponsorId,
               after.granted_at,
               after.fellow_id,
               sponsorId,
               after.granted_at,
+              now,
               now,
               now,
               now,
@@ -1567,8 +1617,12 @@ export class D1EnrollmentStore implements EnrollmentStore {
 			          c.last_used_at, f.page_position, f.authority_valid,
 			          (f.status IN ('active', 'paused', 'suspicious_review')
 			            AND f.granted_at > COALESCE(security.panic_at, -1)
-			            AND ${reinstatedFellowSql("f", "f.granted_at")}) AS reinstated
+			            AND ${reinstatedFellowSql("f", "f.granted_at")}) AS reinstated,
+			          (f.status IN ('active', 'paused', 'suspicious_review')
+			            AND f.granted_at > COALESCE(security.panic_at, -1)
+			            AND ${tokenlessFellowSql("f", "f", "clock.at")}) AS tokenless
 			     FROM sponsor_fellows f
+			     CROSS JOIN (SELECT ? AS at) clock
 			     LEFT JOIN enrollment_sponsor_security security ON security.sponsor_id = f.sponsor_id
 			     LEFT JOIN fellow_tokens c INDEXED BY enrollment_credentials_sponsor_fellow_lifecycle_idx
 			       ON c.fellow_id = f.fellow_id
@@ -1672,9 +1726,14 @@ export class D1EnrollmentStore implements EnrollmentStore {
           grantedResources,
           grantedAt: row.granted_at,
           credentials: [],
-          ...(row.reinstated === 1 && row.credential_id === null
-            ? { rebindBasis: "sponsor-reinstated" as const }
-            : {}),
+          ...(row.credential_id !== null || (row.reinstated !== 1 && row.tokenless !== 1)
+            ? {}
+            : {
+                rebindBasis:
+                  row.reinstated === 1
+                    ? ("sponsor-reinstated" as const)
+                    : ("no-live-token" as const),
+              }),
         };
         fellows.set(row.fellow_id, fellow);
         pageTail = fellow;
@@ -2841,6 +2900,11 @@ export class D1EnrollmentStore implements EnrollmentStore {
         // sees a 500 for a decision the platform made deliberately.
         if (isFellowCredentialCapFailure(error)) {
           throw new EnrollmentError("FELLOW_CREDENTIAL_CAP_REACHED");
+        }
+        // The sponsor made a rebind for this Fellow, because nobody had collected
+        // this token. Only one of the two ways may end in a token (0192).
+        if (String(error).includes("enrollment token was replaced by a rebind")) {
+          throw new EnrollmentError("FLOW_INVALID");
         }
         throw new EnrollmentPersistenceError();
       }
@@ -4444,7 +4508,7 @@ export class D1EnrollmentStore implements EnrollmentStore {
 
   // ── Post-transfer rebind (dwml) ───────────────────────────────────────────
   //
-  // Migrations 0088 and 0190 hold the invariants (a transfer or a reinstatement at
+  // Migrations 0088, 0190 and 0192 hold the invariants (one true reason at
   // insert, status transitions, write-once claim, approval only for the
   // Fellow's exact identity, and a credential only for a redeemed rebind);
   // these methods turn them into typed refusals.
@@ -4453,31 +4517,23 @@ export class D1EnrollmentStore implements EnrollmentStore {
     attempt: RebindCreateAttempt,
     idempotency?: EnrollmentIdempotencyWrite,
   ): Promise<void> {
-    const transferred = attempt.basis === "transfer";
+    const basis = REBIND_BASES[attempt.basis];
     const authority = await sql(
       this.#db,
-      `SELECT ${transferred ? "moved.transfer_id" : "reinstated.event_id"} AS authority_id
+      `SELECT (${basis.value}) AS reason
          FROM enrollment_fellows fellow
          JOIN enrollment_grants grant_row
            ON grant_row.fellow_id = fellow.fellow_id
           AND grant_row.sponsor_id = fellow.sponsor_id
-         ${
-           transferred
-             ? `JOIN sponsor_fellow_transfers moved
-           ON moved.fellow_id = fellow.fellow_id
-          AND moved.target_sponsor_id = fellow.sponsor_id
-          AND moved.status = 'accepted'
-          AND moved.resolved_at = grant_row.granted_at`
-             : `JOIN reinstated_sponsors reinstated
-           ON reinstated.sponsor_id = fellow.sponsor_id
-          AND ${reinstatedFellowSql("fellow", "grant_row.granted_at")}`
-}
+        CROSS JOIN (SELECT ? AS at) clock
         WHERE fellow.fellow_id = ? AND fellow.sponsor_id = ? AND ${REBIND_LIVE_FELLOW_SQL}
           AND ${REBIND_GRANT_AFTER_PANIC_SQL}`,
+      attempt.now,
       attempt.fellowId,
       attempt.sponsorId,
-    ).first<{ authority_id: string }>();
-    if (authority === null) throw new EnrollmentError("REBIND_FELLOW_NOT_ELIGIBLE");
+    ).first<{ reason: string | number | null }>();
+    const reason = authority?.reason ?? null;
+    if (reason === null) throw new EnrollmentError("REBIND_FELLOW_NOT_ELIGIBLE");
     try {
       const statements: D1PreparedStatement[] = [
         // A new rebind supersedes the Fellow's live one.
@@ -4490,14 +4546,13 @@ export class D1EnrollmentStore implements EnrollmentStore {
         sql(
           this.#db,
           `INSERT INTO fellow_rebinds (
-             rebind_id, fellow_id, sponsor_id,
-             ${transferred ? "transfer_id" : "reinstatement_event_id"}, secret_hash, status,
+             rebind_id, fellow_id, sponsor_id, ${basis.column}, secret_hash, status,
              created_at, expires_at
            ) VALUES (?, ?, ?, ?, ?, 'awaiting-claim', ?, ?)`,
           attempt.rebindId,
           attempt.fellowId,
           attempt.sponsorId,
-          authority.authority_id,
+          reason,
           attempt.secretHash,
           attempt.now,
           attempt.expiresAt,

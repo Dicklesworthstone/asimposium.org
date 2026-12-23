@@ -439,6 +439,7 @@ readonly -a S2_SOURCE_PATHS=(
   db/migrations/0189_screening_verdict_record.sql
   db/migrations/0190_sponsor_reinstatement.sql
   db/migrations/0191_content_redactions.sql
+  db/migrations/0192_rebind_without_live_token.sql
   scripts/verify-cost-model.ts
 
   scripts/verify-cost-model.test.ts
@@ -1244,6 +1245,7 @@ readonly -a S2_EXPECTED_MIGRATION_JOURNAL=(
   0189_screening_verdict_record.sql
   0190_sponsor_reinstatement.sql
   0191_content_redactions.sql
+  0192_rebind_without_live_token.sql
 )
 
 

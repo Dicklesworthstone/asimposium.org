@@ -1466,7 +1466,8 @@
           "type": "string",
           "enum": [
             "rebind-transferred-fellow",
-            "rebind-reinstated-fellow"
+            "rebind-reinstated-fellow",
+            "rebind-fellow-without-token"
           ]
         },
         "step_up_authenticated_at": {

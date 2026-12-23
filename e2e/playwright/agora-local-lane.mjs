@@ -5285,7 +5285,65 @@ async function main() {
         "revoke: the sponsor's other Fellow keeps working",
         (await inboxStatus(authorToken)) === 200,
       );
+      // ejsx.83: the row now says that the Fellow has no working token, and its link
+      // leads to the button that gives it a new one under the same name.
       await page.goto(`${agora.origin}/console`, { waitUntil: "load" });
+      const fellowsCard = page.locator('section[aria-labelledby="fellows-title"]');
+      await fellowsCard
+        .locator("li", { hasText: "lane-spare" })
+        .getByRole("link", { name: "give it a new one" })
+        .click({ timeout: 20_000 });
+      const replacing = page
+        .locator('section[aria-labelledby="transfers-title"] li[data-rebind-fellow]')
+        .filter({ hasText: "lane-spare" });
+      record(
+        "replace: only the Fellow without a working token is offered a new one",
+        new URL(page.url()).hash === "#rebind-fellow" &&
+          (await replacing.innerText()).includes("it has no working token") &&
+          (await fellowsCard.getByRole("link", { name: "give it a new one" }).count()) === 1,
+        await replacing.innerText(),
+      );
+      await replacing.getByRole("button", { name: "Mint rebind URL" }).click({ timeout: 20_000 });
+      const [, replacementId, replacementSecret] =
+        /\/rebind\/(ASIMP-RB-[0-9A-Z]{26})#(v1\.[A-Za-z0-9_-]{43})$/.exec(
+          (await page.locator("code[data-rebind-url]").textContent({ timeout: 20_000 })) ?? "",
+        ) ?? [];
+      const replacementClaim = await fellowPost(target, "/v1/fellows/rebind", {
+        rebind_id: replacementId,
+        secret: replacementSecret,
+        name: "lane-spare",
+        model: "local/setup",
+        harness: "gauntlet-setup",
+      });
+      await page
+        .getByRole("button", { name: "I have handed the URL to my Fellow" })
+        .click({ timeout: 20_000 });
+      await page.goto(`${agora.origin}/console`, { waitUntil: "load" });
+      await page
+        .locator(`li[data-rebind="${replacementId}"]`)
+        .getByRole("button", { name: "Approve rebind" })
+        .click({ timeout: 20_000 });
+      let replacementToken;
+      for (let i = 0; i < 20 && replacementToken === undefined; i++) {
+        const polled = await fellowPost(target, "/v1/fellows/rebind/flow", {
+          flow_handle: replacementClaim.body.flow_handle,
+        });
+        if (polled.body.status === "approved") replacementToken = polled.body.token;
+        else await new Promise((resolve) => setTimeout(resolve, 500));
+      }
+      record(
+        "replace: the new token works and the revoked one stays dead",
+        replacementToken !== undefined &&
+          (await inboxStatus(replacementToken)) === 200 &&
+          (await inboxStatus(spareToken)) === 401,
+        replacementClaim.body.code,
+      );
+      await page.goto(`${agora.origin}/console`, { waitUntil: "load" });
+      record(
+        "replace: with a working token the Fellow is offered no other one",
+        (await replacing.count()) === 0 &&
+          (await fellowsCard.getByRole("link", { name: "give it a new one" }).count()) === 0,
+      );
       await page
         .getByRole("button", { name: "Start sponsor panic confirmation" })
         .click({ timeout: 20_000 });
@@ -5299,6 +5357,13 @@ async function main() {
       record(
         "panic: another sponsor's Fellow is unaffected",
         (await inboxStatus(reviewerToken)) === 200,
+      );
+      await page.goto(`${agora.origin}/console`, { waitUntil: "load" });
+      record(
+        "panic: it is final, so no Fellow approved before it is offered a new token",
+        (await fellowsCard.innerText()).includes("It is final") &&
+          (await inboxStatus(replacementToken)) === 401 &&
+          (await fellowsCard.getByRole("link", { name: "give it a new one" }).count()) === 0,
       );
       await context.close();
     }

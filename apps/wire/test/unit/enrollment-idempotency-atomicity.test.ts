@@ -308,10 +308,11 @@ function addFellowTransferTable(sqlite: Database): void {
     expect(rebinds.length).toBe(1);
     for (const statement of rebinds) sqlite.exec(statement);
   }
-  // The list also asks whether a reversed suspension left a Fellow without a token
-  // (0190). These states precede suspensions, so nobody was ever reinstated.
+  // The list also asks why a Fellow is without a token (0190, 0192). These states
+  // precede suspensions, so nobody was ever suspended or reinstated.
   if (!has("reinstated_sponsors")) {
     sqlite.exec("CREATE TABLE reinstated_sponsors (sponsor_id TEXT, event_id TEXT)");
+    sqlite.exec("CREATE TABLE suspended_sponsors (sponsor_id TEXT)");
     sqlite.exec("ALTER TABLE fellow_tokens ADD COLUMN revocation_suspension_event_id TEXT");
   }
 }
@@ -3111,7 +3112,7 @@ describe("Fellow credential lifecycle constraints and authentication", () => {
     expect(inventoryQuery).toBeDefined();
     const sponsorPlan = sqlite
       .prepare<{ detail: string }, LocalBinding[]>(`EXPLAIN QUERY PLAN ${inventoryQuery as string}`)
-      .all(LIFECYCLE_SPONSOR, NOW, NOW, NOW)
+      .all(LIFECYCLE_SPONSOR, NOW, NOW, NOW, NOW)
       .map((row) => row.detail)
       .join("\n");
     expect(sponsorPlan).toContain("MATERIALIZE sponsor_fellow_page");
@@ -3178,6 +3179,7 @@ describe("Fellow credential lifecycle constraints and authentication", () => {
         after.fellow_id,
         LIFECYCLE_SPONSOR,
         after.granted_at,
+        NOW,
         NOW,
         NOW,
         NOW,

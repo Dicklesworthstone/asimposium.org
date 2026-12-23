@@ -36,17 +36,16 @@ describe("W3.8 Transfer & Lifecycle Contracts", () => {
     ).toBe(false);
   });
 
-  test("a rebind confirms the transfer or the reinstatement it rests on, and nothing else", () => {
+  test("a rebind confirms the one of its three reasons it rests on, and nothing else", () => {
     const fixture = (path: string) =>
       JSON.parse(readFileSync(new URL(`../fixtures/${path}`, import.meta.url), "utf8"));
     const reinstated = fixture("valid/sponsor-rebind-reinstated.json");
     expect(SponsorFellowRebindCreateRequestSchema.safeParse(reinstated).success).toBe(true);
-    expect(
-      SponsorFellowRebindCreateRequestSchema.safeParse({
-        ...reinstated,
-        confirm: "rebind-transferred-fellow",
-      }).success,
-    ).toBe(true);
+    for (const other of [
+      { ...reinstated, confirm: "rebind-transferred-fellow" },
+      fixture("valid/sponsor-rebind-without-token.json"),
+    ])
+      expect(SponsorFellowRebindCreateRequestSchema.safeParse(other).success).toBe(true);
     expect(
       SponsorFellowRebindCreateRequestSchema.safeParse(
         fixture("invalid/sponsor-rebind-unnamed-basis.json"),

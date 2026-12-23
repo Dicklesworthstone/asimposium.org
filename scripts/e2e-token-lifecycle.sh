@@ -234,6 +234,7 @@ readonly -a EXPECTED_MIGRATIONS=(
   "0189_screening_verdict_record.sql"
   "0190_sponsor_reinstatement.sql"
   "0191_content_redactions.sql"
+  "0192_rebind_without_live_token.sql"
 )
 
 if [[ -z "${TMPDIR:-}" || "${TMPDIR}" == "/tmp" ]]; then

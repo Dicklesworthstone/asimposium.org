@@ -2283,6 +2283,11 @@ export function LifecycleManager({
                       </span>
                     ))}
                   </span>
+                ) : fellow.rebind_basis !== undefined ? (
+                  <span>
+                    <br />
+                    no working token: <a href="#rebind-fellow">give it a new one</a>
+                  </span>
                 ) : null}
               </span>
               <span className="state" suppressHydrationWarning>
@@ -2328,6 +2333,11 @@ export function LifecycleManager({
         <p>
           Sponsor panic revokes all current Fellow credentials. It does not expose or recover any
           credential secret in this console.
+        </p>
+        <p>
+          It is final: a Fellow approved before the panic never gets a new token, and you go on
+          with new Fellows under new names. If only one agent lost its token, revoke that one
+          credential instead; then you can give the same Fellow a new token.
         </p>
         <p>
           Join links that nobody has used yet stay open until they expire. Cancel each one under

@@ -853,6 +853,12 @@ test("the fellow list names the one reason to rebind a Fellow that no transfer m
     rebind_basis: "sponsor-reinstated",
   });
   const [fellow] = parsed.fellows;
+  expect(
+    SponsorFellowListResponseSchema.safeParse({
+      fellows: [{ ...fellow, status: "active", rebind_basis: "no-live-token" }],
+      next_cursor: null,
+    }).success,
+  ).toBe(true);
   for (const rebind_basis of ["transfer", "won-appeal", null, true])
     expect(
       SponsorFellowListResponseSchema.safeParse({
