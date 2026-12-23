@@ -1454,8 +1454,8 @@ export const PLANTS = [
     id: "rebind-ignores-panic",
     bead: "6prt",
     file: "apps/wire/src/enrollment/d1-store.ts",
-    find: "const REBIND_GRANT_AFTER_PANIC_SQL = `grant_row.granted_at > COALESCE((",
-    replace: "const REBIND_GRANT_AFTER_PANIC_SQL = `1 = 1 OR grant_row.granted_at > COALESCE((",
+    find: "          AND ${grant}.granted_at > COALESCE((",
+    replace: "          AND ${grant}.granted_at > -1 + 0 * COALESCE((",
     command: LANE("fellow-rebind"),
   },
   {
@@ -1486,8 +1486,8 @@ export const PLANTS = [
     id: "rebind-admits-archived-fellow",
     bead: "xya1",
     file: "apps/wire/src/enrollment/d1-store.ts",
-    find: "const REBIND_LIVE_FELLOW_SQL = \"fellow.status IN ('active', 'paused', 'suspicious_review')\";",
-    replace: "const REBIND_LIVE_FELLOW_SQL = \"fellow.status <> 'revoked'\";",
+    find: "  `${fellow}.status IN ('active', 'paused', 'suspicious_review')",
+    replace: "  `${fellow}.status <> 'revoked'",
     command: LANE("fellow-rebind"),
   },
   {
