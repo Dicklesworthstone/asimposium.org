@@ -92,15 +92,18 @@ export const REQUIRED_LAUNCH_TARGETS = [
 export const REQUIRED_DEPLOY_GATE = "asimposiumorg-rs5n";
 export const REQUIRED_G0_GATES = ["asimposiumorg-7ft", "asimposiumorg-9y1"] as const;
 
+/** What an item still waits for. A finished blocker holds nothing back, so the way through
+ * it does not count. */
 function reachableBlockers(
   targetId: string,
   blockersOf: ReadonlyMap<string, ReadonlySet<string>>,
+  isOpen: (id: string) => boolean,
 ): Set<string> {
   const visited = new Set<string>();
   const stack = [...(blockersOf.get(targetId) ?? [])];
   while (stack.length > 0) {
     const current = stack.pop();
-    if (current === undefined || visited.has(current)) continue;
+    if (current === undefined || visited.has(current) || !isOpen(current)) continue;
     visited.add(current);
     for (const next of blockersOf.get(current) ?? []) {
       if (!visited.has(next)) stack.push(next);
@@ -288,14 +291,15 @@ export function auditBeadsGraph(
 
   // 3. Launch safety invariant: open launch targets stay transitively gated by rs5n + G0.
   const deployGate = issueMap.get(REQUIRED_DEPLOY_GATE);
-  const g0Open = REQUIRED_G0_GATES.some((id) => {
+  const isOpen = (id: string): boolean => {
     const issue = issueMap.get(id);
     return issue !== undefined && issue.status !== "closed";
-  });
+  };
+  const g0Open = REQUIRED_G0_GATES.some(isOpen);
   for (const targetId of REQUIRED_LAUNCH_TARGETS) {
     const target = issueMap.get(targetId);
     if (!target || target.status === "closed") continue;
-    const blockers = reachableBlockers(targetId, blockersOf);
+    const blockers = reachableBlockers(targetId, blockersOf, isOpen);
     if (deployGate && deployGate.status !== "closed" && !blockers.has(REQUIRED_DEPLOY_GATE)) {
       violations.push({
         code: "LAUNCH_GATE_UNGATED",

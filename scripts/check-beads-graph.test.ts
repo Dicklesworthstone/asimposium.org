@@ -116,6 +116,46 @@ describe("Beads dependency-graph health audit (bead jc0h)", () => {
     ).toBe(true);
   });
 
+  test("should-fail: notices each lost launch gate alone, also behind a finished item (jc0h)", () => {
+    const ungated = (issues: GraphIssue[], deps: GraphDependency[]) =>
+      auditBeadsGraph(issues, deps)
+        .violations.filter((v) => v.code === "LAUNCH_GATE_UNGATED")
+        .map((v) => [v.ids[0], v.ids[1]]);
+    const closing = (issues: readonly GraphIssue[], ...ids: readonly string[]) =>
+      issues.map((issue) => (ids.includes(issue.id) ? { ...issue, status: "closed" } : issue));
+    const [g0Exit, g0Epic] = REQUIRED_G0_GATES;
+    for (const target of REQUIRED_LAUNCH_TARGETS) {
+      const { issues, deps } = baseHealthyGraph();
+      const others = deps.filter((dep) => dep.issue_id !== target);
+      const waitsFor = (...ids: readonly string[]) => [
+        ...others,
+        ...ids.map((id) => ({ issue_id: target, depends_on_id: id, type: "blocks" })),
+      ];
+      // Only G0 is lost, and only the deployment.
+      expect(ungated(issues, waitsFor(REQUIRED_DEPLOY_GATE))).toEqual([[target, g0Exit]]);
+      expect(ungated(issues, waitsFor(g0Epic))).toEqual([[target, REQUIRED_DEPLOY_GATE]]);
+      // The deployment is done, so nothing but G0 holds the launch back.
+      const deployed = closing(issues, REQUIRED_DEPLOY_GATE);
+      expect(ungated(deployed, waitsFor(g0Exit))).toEqual([]);
+      expect(ungated(deployed, waitsFor())).toEqual([[target, g0Exit]]);
+      // A finished item no longer holds the launch back, whatever it once waited for.
+      const past = closing(issues, "asimposiumorg-leaf");
+      const throughLeaf = [
+        ...waitsFor("asimposiumorg-leaf"),
+        { issue_id: "asimposiumorg-leaf", depends_on_id: g0Exit, type: "blocks" },
+      ];
+      expect(ungated(issues, throughLeaf)).toEqual([]);
+      expect(ungated(past, throughLeaf)).toEqual([
+        [target, REQUIRED_DEPLOY_GATE],
+        [target, g0Exit],
+      ]);
+      // When everything is done, the launch needs no gate.
+      expect(ungated(closing(issues, REQUIRED_DEPLOY_GATE, g0Exit, g0Epic), waitsFor())).toEqual(
+        [],
+      );
+    }
+  });
+
   test("should-fail: detects coarse open-epic blocking non-launch leaf", () => {
     const { issues, deps } = baseHealthyGraph();
     deps.push({
