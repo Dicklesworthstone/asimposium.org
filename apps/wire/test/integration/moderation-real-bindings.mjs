@@ -483,6 +483,23 @@ await runModerationJourney(
       heldSingle.case_id,
     );
     assert.equal(await heldEvents(), before);
+
+    // Another claim cannot carry the rejected text as its falsifier, and the public
+    // log names no category for that hold or for the decision about it.
+    const inFalsifier = await call(
+      `/v1/p/${heldProblem}/claims`,
+      { ...single, statement: "For all natural n, n + 2 is not n.", falsifier: IN_BATCH },
+      heldAuthor,
+      202,
+    );
+    leftToReviewer(inFalsifier, heldSingle.case_id);
+    assert.equal(await heldEvents(), before);
+    await reject(inFalsifier.case_id);
+    const lastEntry = (await call("/moderation/log.json")).entries.at(-1);
+    assert.deepEqual(
+      { action: lastEntry.action, category: lastEntry.category },
+      { action: "rejected", category: "left-to-reviewer" },
+    );
     await clearScreeningPosture(HELD_SPONSOR);
     console.log(JSON.stringify({ stage: "left-to-reviewer", status: "pass" }));
 

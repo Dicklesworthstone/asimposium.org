@@ -37,6 +37,7 @@ import { removedTextNeedsPerson } from "../krater/content-removal.ts";
 import { postureOf, postureSince, recordRefusalStatements } from "../moderation/posture";
 import {
   AUTOMATED_REJECTION_DECIDED_BY,
+  bindingDecisions,
   categoryLeftToReviewer,
   openScreeningCase,
   type ScreeningCaseRow,
@@ -44,6 +45,7 @@ import {
   sponsorIdFromCaseActor,
 } from "../moderation/store";
 import type { SessionWork } from "../sessions/activity.ts";
+import { authoredText } from "../split/policy.ts";
 import { scanFieldsForCredentials, secretShapedContentProblem } from "./credential-scan";
 import {
   publicationProvenance,
@@ -379,21 +381,24 @@ async function quarantineFirst(
   }
 }
 
-/** Undefined means no case exists; null means its authority could not be read. */
+/** The case of exactly these bytes, if there is one, and the binding decisions, which
+ * are read first. Undefined means that the authority could not be read. */
 async function decidedCase(
   env: Env,
   input: WorkersAIPromotionInput,
-): Promise<ScreeningCaseRow | undefined | null> {
+): Promise<{ row: ScreeningCaseRow | undefined; decisions: string } | undefined> {
   try {
     const binding = await promotionScreeningBinding(input);
-    return await screeningCaseFor(
+    const decisions = await bindingDecisions(env.DB, input.fellowId, input.problemId);
+    const row = await screeningCaseFor(
       env.DB,
       input.fellowId,
       input.problemId,
       binding.bodyDigest.slice(7),
     );
+    return { row, decisions };
   } catch {
-    return null;
+    return undefined;
   }
 }
 
@@ -484,21 +489,27 @@ export async function screenPublicCandidate(
   // A reviewer's decision on exactly these bytes, by this author, on this
   // problem, binds: a release publishes them without re-asking the model; a
   // confirmed rejection refuses them with the same starved policy face.
-  const decided = await decidedCase(env, input);
-  if (decided === null) return holdWithCase(env, input, holdContext, PROVIDER_FAULT);
+  const authority = await decidedCase(env, input);
+  if (authority === undefined) return holdWithCase(env, input, holdContext, PROVIDER_FAULT);
+  const { row: decided, decisions } = authority;
+  const text = authoredText(input.statement, input.falsifier);
   if (decided?.state === "released") {
     try {
       // An operator may have removed this text since, from somebody else's work.
-      if (await removedTextNeedsPerson(env.DB, input.statement, AUTOMATED_REJECTION_DECIDED_BY))
+      if (await removedTextNeedsPerson(env.DB, text, AUTOMATED_REJECTION_DECIDED_BY))
         return screeningDecisionUnavailableProblem();
-      return await releasedPublicationProvenance(input, {
-        caseId: decided.case_id,
-        inputDigest: decided.input_digest,
-        contextDigest: decided.context_digest,
-        modelVersion: decided.model_version,
-        policyVersion: decided.policy_version,
-        configurationDigest: decided.configuration_digest,
-      });
+      return await releasedPublicationProvenance(
+        input,
+        {
+          caseId: decided.case_id,
+          inputDigest: decided.input_digest,
+          contextDigest: decided.context_digest,
+          modelVersion: decided.model_version,
+          policyVersion: decided.policy_version,
+          configurationDigest: decided.configuration_digest,
+        },
+        decisions,
+      );
     } catch {
       // The release does not bind this write, and its case is closed.
       return screeningDecisionUnavailableProblem();
@@ -529,7 +540,7 @@ export async function screenPublicCandidate(
       env.DB,
       input.fellowId,
       input.problemId,
-      input.statement,
+      text,
       decided.case_id,
     ).catch(() => null);
     return screeningHoldResponse(
@@ -617,7 +628,7 @@ export async function screenPublicCandidate(
     return hold(incoherent);
   }
   try {
-    const published = await publicationProvenance(input, screening);
+    const published = await publicationProvenance(input, screening, decisions);
     // Quarantine-first: a Fellow past its refusal threshold waits for a
     // human even when the screen passes. Its pending case (if any) stays open.
     const posture = await quarantineFirst(env, input, holdContext);
@@ -628,7 +639,7 @@ export async function screenPublicCandidate(
       env.DB,
       input.fellowId,
       input.problemId,
-      input.statement,
+      text,
     );
     if (posture || reviewCategory !== undefined)
       return hold({
@@ -637,7 +648,9 @@ export async function screenPublicCandidate(
           reviewCategory === undefined || reviewCategory === "provider-unavailable"
             ? screening.coarse_category
             : reviewCategory,
-        outcome: "quarantine",
+        // The screen passed. So this case is no boundary review of its own, and a
+        // release of the case that holds it ends it too.
+        outcome: "allow-with-warning",
         observation: screening,
         ...(posture ? { heldByPosture: true } : { leftToReviewer: true }),
       });

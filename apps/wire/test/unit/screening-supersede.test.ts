@@ -62,6 +62,7 @@ test("a supersede for an event that never landed leaves the hold pending", async
       fellowId: "fellow-qi6t",
       provenance: {} as never,
       supersedeInputDigest: digest,
+      decisionsRead: "0/0",
     };
     await supersedeHeldCaseStatement(d1(sqlite), screened, "E-NEVER-WRITTEN").run();
     const state = (sqlite.query("SELECT state FROM screening_cases").get() as { state: string })

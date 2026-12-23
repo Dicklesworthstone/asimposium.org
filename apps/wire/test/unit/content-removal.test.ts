@@ -20,6 +20,7 @@ import {
   serializeDeletionJournal,
 } from "../../src/krater/retention.ts";
 import { settleRemovedFiles } from "../../src/moderation/content-removal.ts";
+import { authoredText } from "../../src/split/policy.ts";
 import {
   AUTHOR_SPONSOR,
   canary,
@@ -458,9 +459,9 @@ describe("removing the text of a public object (r8l)", () => {
     // A database that never knew the problem still knows the text when it is sent again.
     const empty = localD1(migratedSqlite({ strict: true }));
     const claim = `Every odd square leaves remainder one after division by eight. ${canary("refuted-claim")}.`;
-    expect(await removedTextNeedsPerson(empty, claim, "automaton")).toBe(false);
+    expect(await removedTextNeedsPerson(empty, authoredText(claim), "automaton")).toBe(false);
     await applyDeletionJournal({ ...options, db: empty });
-    expect(await removedTextNeedsPerson(empty, claim, "automaton")).toBe(true);
+    expect(await removedTextNeedsPerson(empty, authoredText(claim), "automaton")).toBe(true);
   }, 120_000);
 
   test("stored files go too, and one that would not go is tried again", async () => {

@@ -17,13 +17,15 @@ import {
   type CaseDecision,
   categoryLeftToReviewer,
   decideScreeningCase,
+  sponsorCaseActorId,
 } from "../../src/moderation/store";
 import {
   isScreeningDecisionChangedError,
   type ScreenedPublication,
+  screeningDecisionGuardStatement,
 } from "../../src/screening/ingress";
 import { screenPublicCandidate } from "../../src/screening/public-candidate";
-import { authoredParts } from "../../src/split/policy";
+import { authoredText, isSaidIn } from "../../src/split/policy";
 import {
   FELLOW,
   OTHER,
@@ -384,6 +386,9 @@ describe("what a person has to decide stays with a person", () => {
       );
       await Bun.sleep(2);
     };
+    /** The newest entry of the public moderation log. */
+    const logged = () =>
+      f.sql.query("SELECT action, category FROM moderation_log ORDER BY seq DESC LIMIT 1").get();
     const category = (caseId: string) =>
       f.sql
         .query("SELECT coarse_category, state FROM screening_cases WHERE case_id = ?")
@@ -427,6 +432,7 @@ describe("what a person has to decide stays with a person", () => {
       appeal,
       decideAppeal,
       category,
+      logged,
     };
   };
 
@@ -441,19 +447,19 @@ describe("what a person has to decide stays with a person", () => {
       held,
       leftToPerson,
       category,
+      logged,
     } = await setup();
     try {
       const first = await held(await screenAs(quarantine("injection")));
       await decide(first, "confirm_rejection");
+      expect(logged()).toEqual({ action: "rejected", category: "injection" });
       expect(await answer(await f.screen(f.input(TEXT)))).toMatchObject({ status: 403 });
 
       await publishAnother("Another hypothesis, and nobody objects to it.");
       const second = await leftToPerson(await f.screen(f.input(TEXT)));
       expect(second).not.toBe(first);
       expect(category(second)).toEqual({ coarse_category: "injection", state: "pending" });
-      expect(
-        f.sql.query("SELECT action, category FROM moderation_log ORDER BY seq DESC LIMIT 1").get(),
-      ).toEqual({ action: "quarantined", category: "left-to-reviewer" });
+      expect(logged()).toEqual({ action: "quarantined", category: "left-to-reviewer" });
       // Asking again finds the same case. Other white space is not another text.
       expect(await held(await f.screen(f.input(TEXT)))).toBe(second);
       await held(await f.screen(f.input(`  ${TEXT.replace(" ", "\n  ")} `)));
@@ -467,6 +473,7 @@ describe("what a person has to decide stays with a person", () => {
 
       // The newest decision counts: after a release the screen may decide again.
       await decide(second, "release");
+      expect(logged()).toEqual({ action: "released", category: "left-to-reviewer" });
       publication(await f.screen(f.input(TEXT)));
       await publishAnother("A third hypothesis.");
       expect(await answer(await f.screen(f.input(TEXT)))).toEqual({ published: true });
@@ -614,9 +621,10 @@ describe("what a person has to decide stays with a person", () => {
     try {
       await rejectedBefore(TEXT);
       await f.seedProblem("P-ELSEWHERE");
-      expect(await categoryLeftToReviewer(f.db, FELLOW, PROBLEM, TEXT)).toBe("injection");
-      expect(await categoryLeftToReviewer(f.db, FELLOW, "P-ELSEWHERE", TEXT)).toBeUndefined();
-      expect(await categoryLeftToReviewer(f.db, OTHER, PROBLEM, TEXT)).toBeUndefined();
+      const text = authoredText(TEXT);
+      expect(await categoryLeftToReviewer(f.db, FELLOW, PROBLEM, text)).toBe("injection");
+      expect(await categoryLeftToReviewer(f.db, FELLOW, "P-ELSEWHERE", text)).toBeUndefined();
+      expect(await categoryLeftToReviewer(f.db, OTHER, PROBLEM, text)).toBeUndefined();
     } finally {
       f.sql.close();
     }
@@ -670,9 +678,182 @@ describe("what a person has to decide stays with a person", () => {
       ["17", ["17"]],
       [deep, ["words at the bottom"]],
     ] as const)
-      expect([...authoredParts(statement)].sort(), statement.slice(0, 40)).toEqual(
-        [...parts].sort(),
+      expect(
+        [
+          ...new Set(
+            authoredText(statement).values.flatMap(({ whole, paragraphs }) =>
+              paragraphs.length === 0 ? [whole] : paragraphs,
+            ),
+          ),
+        ].sort(),
+        statement.slice(0, 40),
+      ).toEqual([...parts].sort());
+  });
+
+  test("a short text is too common to be found inside another one", () => {
+    const said = (text: unknown, there: unknown) =>
+      isSaidIn(authoredText(JSON.stringify(text)), authoredText(JSON.stringify(there)));
+    const short = { body_md: "I agree.\n\nSo do I.", version: 1 };
+    expect(said(short, { ...short, version: 2 })).toBe(true);
+    expect(said(short, { body_md: "I agree. So do I." })).toBe(true);
+    expect(said(short, { ...short, basis: "I checked each step." })).toBe(false);
+    expect(said(short, { body_md: `${short.body_md}\n\nThis is why.` })).toBe(false);
+    // Ten Chinese or Japanese characters are a sentence, not a common phrase.
+    const sentence = { body_md: "証明は不完全である。" };
+    expect(said(sentence, { ...sentence, basis: "I checked each step." })).toBe(true);
+  });
+
+  test("a rejected text is found again wherever it stands", async () => {
+    const other = "Another statement, and nobody rejected it.";
+    const split = "The first half of it.\n\nThe second half of it.";
+    const unspaced = "a-text-whose-author-left-out-every-space";
+    const json = (value: unknown) => JSON.stringify(value);
+    for (const [rejected, again] of [
+      [
+        TEXT,
+        [
+          { statement: other, falsifier: TEXT },
+          { statement: json({ body_md: other, falsifier: TEXT }) },
+          { statement: json({ body_md: `${TEXT}\n\nOne more paragraph.`, version: 3 }) },
+          { statement: TEXT.replace("somebody", "some\u00ADbo\u200Bdy") },
+        ],
+      ],
+      [
+        json({ body_md: split, version: 1 }),
+        [{ statement: json({ body_md: split.replace("\n\n", " "), version: 2 }) }],
+      ],
+      [
+        json({ body_md: unspaced, version: 1 }),
+        [{ statement: json({ body_md: unspaced, version: 2 }) }],
+      ],
+    ] as const) {
+      const { f, rejectedBefore, leftToPerson } = await setup();
+      try {
+        await rejectedBefore(rejected);
+        for (const candidate of again)
+          await leftToPerson(await f.screen({ ...f.input(), ...candidate }));
+      } finally {
+        f.sql.close();
+      }
+    }
+  });
+
+  test("a release covers the falsifier that the person read, and no text beside it", async () => {
+    const { f, answer, decide, publishAnother, rejectedBefore, leftToPerson } = await setup();
+    const other = "Another statement, and nobody rejected it.";
+    try {
+      await rejectedBefore(TEXT);
+      const claim = { ...f.input(other), falsifier: TEXT };
+      await decide(await leftToPerson(await f.screen(claim)), "release");
+      await publishAnother("A third hypothesis.");
+      expect(await answer(await f.screen(claim))).toEqual({ published: true });
+      // Released alone, that other statement says nothing about the rejected text.
+      const second = "A second text that somebody has to look at.";
+      await rejectedBefore(second);
+      await decide(await leftToPerson(await f.screen(f.input(`${second}\n\n${other}`))), "release");
+      await publishAnother("A fourth hypothesis.");
+      await leftToPerson(await f.screen(f.input(second)));
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("a rejected text that is sent together with a released one waits", async () => {
+    const { f, screenAs, quarantine, decide, held, publishAnother, rejectedBefore, leftToPerson } =
+      await setup();
+    const harmless = "A harmless text that a person released.";
+    try {
+      await rejectedBefore(TEXT);
+      await decide(await held(await screenAs(quarantine("injection"), harmless)), "release");
+      await publishAnother("A third hypothesis.");
+      await leftToPerson(await f.screen(f.input(`${TEXT}\n\n${harmless}`)));
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("a granted appeal also ends the hold that the rejected text had elsewhere", async () => {
+    const s = await setup();
+    const { f, screenAs, quarantine, publishAnother, decide, held, leftToPerson, logged } = s;
+    try {
+      const first = await held(await screenAs(quarantine("dual-use-boundary")));
+      await decide(first, "confirm_rejection");
+      await publishAnother("Another hypothesis, and nobody objects to it.");
+      const elsewhere = await leftToPerson(await f.screen(f.input(TEXT)));
+      await s.decideAppeal((await s.appeal(first)).appeal_id, "release");
+      expect(logged()).toEqual({ action: "released", category: "dual-use-boundary" });
+      await f.write(f.input(TEXT), publication(await f.screen(f.input(TEXT))));
+      expect(s.category(elsewhere)).toMatchObject({ state: "superseded" });
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("the log names no category when a left case is rejected and appealed", async () => {
+    const s = await setup();
+    const { f, decide, leftToPerson, rejectedBefore, logged } = s;
+    try {
+      await rejectedBefore(TEXT);
+      for (const decision of ["uphold", "release"] as const) {
+        const caseId = await leftToPerson(await f.screen(f.input(`${TEXT}\n\nSee ${decision}.`)));
+        await decide(caseId, "confirm_rejection");
+        expect(logged()).toEqual({ action: "rejected", category: "left-to-reviewer" });
+        await s.decideAppeal((await s.appeal(caseId)).appeal_id, decision);
+        expect(logged()).toEqual({
+          action: decision === "release" ? "released" : "rejected",
+          category: "left-to-reviewer",
+        });
+      }
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("a warning that only the posture held is published when the posture has ended", async () => {
+    const { f, screenAs, answer } = await setup();
+    try {
+      const warned = {
+        decision: "allow-with-warning",
+        coarse_category: "dual-use-boundary",
+        provider_status: "ok",
+      } as const;
+      for (const n of [1, 2, 3]) await refusal(f, n);
+      expect(await answer(await screenAs(warned))).toMatchObject({ posture: "quarantine-first" });
+      await clearPosture(f.db, {
+        fellowId: FELLOW,
+        clearedByClass: "sponsor",
+        clearedBy: SPONSOR,
+        reason: "Reviewed and corrected the cause of the original refusals.",
+      });
+      expect(await answer(await screenAs(warned))).toEqual({ published: true });
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("a rule that cannot be read again names no category", async () => {
+    const { f, screenAs, quarantine, answer, held } = await setup();
+    try {
+      const caseId = await held(await screenAs(quarantine("dual-use-boundary")));
+      const db = {
+        ...f.db,
+        prepare(query: string) {
+          if (query.includes("AS released")) throw new Error("The cases cannot be read.");
+          return f.db.prepare(query);
+        },
+      } as Env["DB"];
+      const again = await screenPublicCandidate(
+        (input) => syntheticScreeningObservation(input, quarantine("dual-use-boundary")),
+        { DB: db } as Env,
+        f.input(TEXT),
+        { sponsorId: SPONSOR, route: "hypotheses" },
       );
+      const result = await answer(again);
+      expect(result).toMatchObject({ case_id: caseId, review: "required" });
+      expect(result).not.toHaveProperty("coarse_category");
+    } finally {
+      f.sql.close();
+    }
   });
 
   test("a release covers what the person read, and no less than what was rejected", async () => {
@@ -717,6 +898,87 @@ describe("what a person has to decide stays with a person", () => {
       expect(await answer(await f.screen(f.input(TEXT)))).toMatchObject({ status: 202 });
       const other = f.input("A text that nobody rejected.");
       await f.write(other, publication(await f.screen(other)));
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("every binding decision between the screen and the write stops it, whatever its date", async () => {
+    for (const between of ["earlier date", "boundary review", "refused appeal"] as const) {
+      const s = await setup();
+      const { f, screenAs, quarantine, publishAnother, held, appeal, decideAppeal } = s;
+      try {
+        const candidate = f.input(`${TEXT}\n\nOne more paragraph explains it.`);
+        const caseId = await held(await screenAs(quarantine("injection")));
+        const reject = (decidedBy: string) =>
+          f.sql
+            .query(`UPDATE screening_cases SET state = 'rejected', decided_at = created_at,
+              decided_by = ?, decision_reason = 'Read the whole text.' WHERE case_id = ?`)
+            .run(decidedBy, caseId);
+        if (between === "refused appeal") reject("platform:symposiarch");
+        await publishAnother("Another hypothesis, and nobody objects to it.");
+        const screened = publication(await f.screen(candidate));
+        const before = f.state();
+        // It is dated before this screen, and stored after it.
+        if (between === "earlier date") reject("operator");
+        else if (between === "boundary review")
+          await held(await screenAs(quarantine("dual-use-boundary")));
+        else await decideAppeal((await appeal(caseId)).appeal_id, "uphold");
+        await expect(f.write(candidate, screened), between).rejects.toSatisfy(
+          isScreeningDecisionChangedError,
+        );
+        expect(f.state()).toEqual(before);
+      } finally {
+        f.sql.close();
+      }
+    }
+  });
+
+  test("what binds somebody else, or nobody, does not stop the write", async () => {
+    const { f, screenAs, quarantine, decide, held } = await setup();
+    try {
+      await f.seedProblem("P-ELSEWHERE");
+      const screened = publication(await f.screen(f.input(TEXT)));
+      const holdOf = (other: Partial<ReturnType<typeof f.input>>) =>
+        screenPublicCandidate(
+          (input) => syntheticScreeningObservation(input, quarantine("injection")),
+          { DB: f.db } as Env,
+          { ...f.input(TEXT), ...other },
+          { sponsorId: SPONSOR, route: "hypotheses" },
+        );
+      await decide(await held(await holdOf({ fellowId: OTHER })), "confirm_rejection");
+      await decide(await held(await holdOf({ problemId: "P-ELSEWHERE" })), "confirm_rejection");
+      const automated = await held(await screenAs(quarantine("injection"), "A text of its own."));
+      f.sql
+        .query(`UPDATE screening_cases SET state = 'rejected', decided_at = created_at,
+          decided_by = 'platform:symposiarch', decision_reason = 'Automated.' WHERE case_id = ?`)
+        .run(automated);
+      await f.write(f.input(TEXT), screened);
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("a sponsor's own text is guarded by the decisions on that sponsor's cases", async () => {
+    const { f, screenAs, quarantine, decide, held, publishAnother } = await setup();
+    try {
+      await publishAnother("Another hypothesis, and nobody objects to it.");
+      const event = f.sql.query("SELECT id FROM events LIMIT 1").get() as { id: string };
+      const own = (text: string, verdict: Verdict) =>
+        screenPublicCandidate(
+          (input) => syntheticScreeningObservation(input, verdict),
+          { DB: f.db } as Env,
+          { ...f.input(text), fellowId: sponsorCaseActorId(SPONSOR), kind: "commentary" },
+          { sponsorId: SPONSOR, route: "post-commentary", authorKind: "sponsor" },
+        );
+      const passed = { decision: "pass", coarse_category: "benign-context", provider_status: "ok" };
+      const caseId = await held(await own(TEXT, quarantine("injection")));
+      const screened = publication(await own(`${TEXT}\n\nAnd more.`, passed as Verdict));
+      const guard = () => screeningDecisionGuardStatement(f.db, screened, event.id).all();
+      await decide(await held(await screenAs(quarantine("injection"))), "confirm_rejection");
+      await guard(); // A Fellow's case is nothing to this sponsor.
+      await decide(caseId, "confirm_rejection");
+      await expect(guard()).rejects.toThrow();
     } finally {
       f.sql.close();
     }
@@ -889,19 +1151,26 @@ describe("what a person has to decide stays with a person", () => {
           published: true,
         });
       await held(await f.screen({ ...f.input(short), fellowId: STRANGER }));
+      const statement = "Another statement, and nobody removed it.";
+      for (const again of [
+        { ...f.input(statement), falsifier: `${PERSONAL}\n\n${common}` },
+        f.input(JSON.stringify({ body_md: statement, falsifier: long })),
+      ])
+        await held(await f.screen({ ...again, fellowId: STRANGER }));
     } finally {
       f.sql.close();
     }
   });
 
   test("a category that the posture kept private stays private after the posture is cleared", async () => {
-    const { f, screenAs, quarantine, publishAnother, answer, decide, held, leftToPerson } =
-      await setup();
+    const s = await setup();
+    const { f, screenAs, quarantine, publishAnother, answer, decide, held, leftToPerson } = s;
     try {
       for (const n of [1, 2, 3]) await refusal(f, n);
       const first = await screenAs(quarantine("dual-use-boundary"));
       expect(await answer(first)).not.toHaveProperty("coarse_category");
       await decide(await held(first), "confirm_rejection");
+      expect(s.logged()).toEqual({ action: "rejected", category: "author-posture" });
       await clearPosture(f.db, {
         fellowId: FELLOW,
         clearedByClass: "sponsor",

@@ -8,6 +8,7 @@ import type { Env } from "../../src/env.ts";
 import { sha256Hex, writeLedgerEvent } from "../../src/krater/krater.ts";
 import { loadProblemRetractions } from "../../src/ledger/retractions.ts";
 import { createLedgerFaceRoutes } from "../../src/ledger-face.ts";
+import { bindingDecisions } from "../../src/moderation/store.ts";
 import {
   publicationProvenance,
   type ScreenedPublication,
@@ -102,6 +103,7 @@ async function warning(f: Fixture, category: "dual-use-boundary" | "off-topic") 
       coarse_category: category,
       provider_status: "ok",
     }),
+    await bindingDecisions(f.db, input.fellowId, problemId),
   );
 }
 function control(f: Fixture, ref: string, visibility: "hidden" | "visible", version: number) {

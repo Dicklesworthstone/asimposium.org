@@ -16,8 +16,10 @@ import { canonicalJson, sha256Hex } from "../krater/krater";
 import { checkedD1Batch, checkedD1Rows } from "../krater/public-content";
 import {
   AUTOMATED_REJECTION_DECIDED_BY,
+  heldCategory,
   logScreeningCaseOutcome,
   mintModerationId,
+  moderationLogStatement,
   sponsorCaseActorId,
 } from "./store";
 
@@ -383,20 +385,17 @@ export async function decideScreeningAppeal(
         row.appeal_id,
         auditId,
       ),
-    db
-      .prepare(`INSERT INTO moderation_log(entry_id,seq,action,category,subject,problem_id,created_at)
-      SELECT ?, (SELECT COALESCE(MAX(seq),0)+1 FROM moderation_log), ?, ?, 'candidate',
-      (SELECT id FROM problems WHERE id = ? AND status <> 'private-draft' AND unlisted=0 AND public_seq>0), ?
-      WHERE ${guard}`)
-      .bind(
-        mintModerationId("ML"),
-        state === "released" ? "released" : "rejected",
-        row.coarse_category,
-        row.problem_id,
-        at,
-        row.appeal_id,
-        auditId,
-      ),
+    moderationLogStatement(
+      db,
+      {
+        action: state === "released" ? "released" : "rejected",
+        category: heldCategory(sponsorOwned, row.case_id, row.coarse_category),
+        subject: "candidate",
+        problemId: row.problem_id,
+        createdAt: at,
+      },
+      { sql: guard, bindings: [row.appeal_id, auditId] },
+    ),
     ...(sponsorOwned
       ? []
       : [

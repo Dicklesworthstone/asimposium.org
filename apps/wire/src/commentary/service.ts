@@ -59,6 +59,7 @@ import {
   workersAIConfigurationDigest,
 } from "../screening/workers-ai.ts";
 import { PROMOTION_RATE_LIMIT_WINDOW_MS, parseSponsorLimit } from "../sessions/quota.ts";
+import { authoredText } from "../split/policy.ts";
 
 export const COMMENTARY_MAX_BODY_CHARS = 2000;
 export const COMMENTARY_RATE_LIMIT_PER_MINUTE = 20;
@@ -612,7 +613,7 @@ export class CommentaryService {
           this.options.db,
           sponsorCaseActorId(input.sponsorId),
           input.problemId,
-          input.publicText,
+          authoredText(input.publicText),
           resolved.case_id,
         );
         return screeningHoldResponse(

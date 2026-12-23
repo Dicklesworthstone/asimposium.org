@@ -8,7 +8,12 @@ import {
   screeningCaseReleasedSql,
   sponsorScreeningCaseReleasedSql,
 } from "../moderation/screening-release.ts";
-import { AUTOMATED_REJECTION_DECIDED_BY, sponsorIdFromCaseActor } from "../moderation/store";
+import {
+  AUTOMATED_REJECTION_DECIDED_BY,
+  bindingDecisionsSql,
+  PENDING_BOUNDARY_REVIEW,
+  sponsorIdFromCaseActor,
+} from "../moderation/store";
 import {
   type PublicationContextGuard,
   screeningContextGuardStatement,
@@ -22,10 +27,6 @@ import {
 const SCREENING_DECISION_CHANGED_MARKER = "SCREENING_DECISION_CHANGED";
 
 // A clean evaluation can race with a newly retained §9.1 human review.
-// Apply the same rule as screenPublicCandidate inside both writers' batches.
-const PENDING_BOUNDARY_REVIEW = `(c.state = 'pending' AND (c.boundary_review_json IS NOT NULL
-  OR (c.outcome = 'quarantine' AND c.coarse_category = 'dual-use-boundary')))`;
-
 export function isScreeningDecisionChangedError(error: unknown): boolean {
   return (
     error instanceof Error &&
@@ -39,6 +40,8 @@ export interface ScreenedPublication {
   readonly fellowId: string;
   readonly provenance: ScreeningPublicationProvenance;
   readonly contextGuard?: PublicationContextGuard;
+  /** The binding decisions with which the reviewer rule was read (bindingDecisions). */
+  readonly decisionsRead: string;
   /** A pending hold of exactly these bytes that this publication makes moot.
    * It is superseded only in the batch that writes the event, never before:
    * a write that then fails leaves the hold pending (asimposiumorg-qi6t). */
@@ -49,6 +52,7 @@ export interface ScreenedPublication {
 export async function publicationProvenance(
   input: WorkersAIPromotionInput,
   observation: PublicationScreeningObservation,
+  decisionsRead: string,
 ): Promise<ScreenedPublication> {
   const binding = await promotionScreeningBinding(input);
   if (
@@ -95,6 +99,7 @@ export async function publicationProvenance(
     fellowId: input.fellowId,
     provenance,
     ...(binding.contextGuard === undefined ? {} : { contextGuard: binding.contextGuard }),
+    decisionsRead,
   });
 }
 
@@ -114,6 +119,7 @@ export async function releasedPublicationProvenance(
     readonly policyVersion: string;
     readonly configurationDigest: string;
   },
+  decisionsRead: string,
 ): Promise<ScreenedPublication> {
   const binding = await promotionScreeningBinding(input);
   if (
@@ -151,6 +157,7 @@ export async function releasedPublicationProvenance(
     fellowId: input.fellowId,
     provenance,
     ...(binding.contextGuard === undefined ? {} : { contextGuard: binding.contextGuard }),
+    decisionsRead,
   });
 }
 
@@ -187,24 +194,6 @@ export function screeningPublicationStatement(
     );
 }
 
-/** A person rejected some text of this author on this problem after this screen
- * ended. It may be this text in other surroundings, which SQL cannot compare, so
- * the author retries and the rule is read again (categoryLeftToReviewer). The
- * other members of a batch can be screened for a long time after this one. */
-function rejectedSinceScreenSql(cases: string, author: string): string {
-  return `EXISTS (
-          SELECT 1 FROM ${cases} p
-          LEFT JOIN ${cases.replace(/cases$/, "case_appeals")} q
-            ON q.case_id = p.case_id AND q.state = 'upheld'
-          WHERE p.${author} = ?2 AND p.problem_id = ?3 AND p.state = 'rejected'
-            AND (p.decided_by <> ?8 OR q.case_id IS NOT NULL)
-            AND COALESCE(q.decided_at, p.decided_at) >= ?9)`;
-}
-
-/** Any text was removed for good after this decision. It is rare, and SQL cannot
- * compare the words, so whoever publishes at that moment reads the rule again. */
-const REMOVED_SINCE_DECISION_SQL = "EXISTS (SELECT 1 FROM content_removals WHERE created_at >= ?9)";
-
 /**
  * A reviewer may reject a held candidate while a later model evaluation is
  * running. Its exact durable decision must still authorize publication inside
@@ -225,7 +214,7 @@ export function screeningDecisionGuardStatement(
     return db
       .prepare(
         `SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM events WHERE id = ?1)
-          OR (NOT ${REMOVED_SINCE_DECISION_SQL} AND CASE WHEN ?7 = 1 THEN EXISTS (
+          OR (${bindingDecisionsSql(true, "?2", "?3", "?8")} = ?9 AND CASE WHEN ?7 = 1 THEN EXISTS (
             SELECT 1 FROM sponsor_screening_cases c
             WHERE c.case_id = ?6 AND ${sponsorScreeningCaseReleasedSql("c")}
               AND c.sponsor_id = ?2 AND c.problem_id = ?3
@@ -240,7 +229,7 @@ export function screeningDecisionGuardStatement(
                   SELECT 1 FROM sponsor_screening_case_appeals a
                   WHERE a.case_id = c.case_id AND a.state = 'upheld'
                 )
-              )))) AND NOT ${rejectedSinceScreenSql("sponsor_screening_cases", "sponsor_id")} END)
+              )))) END)
           THEN 1 ELSE json_extract('[]', '$[${SCREENING_DECISION_CHANGED_MARKER}]') END`,
       )
       .bind(
@@ -252,13 +241,13 @@ export function screeningDecisionGuardStatement(
         screened.provenance.review_case_id ?? null,
         screened.provenance.decision_path === "operator-release" ? 1 : 0,
         AUTOMATED_REJECTION_DECIDED_BY,
-        screened.provenance.decided_at,
+        screened.decisionsRead,
       );
   }
   return db
     .prepare(
       `SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM events WHERE id = ?1)
-        OR (NOT ${REMOVED_SINCE_DECISION_SQL} AND CASE WHEN ?7 = 1 THEN EXISTS (
+        OR (${bindingDecisionsSql(false, "?2", "?3", "?8")} = ?9 AND CASE WHEN ?7 = 1 THEN EXISTS (
           SELECT 1 FROM screening_cases c
           WHERE c.case_id = ?6 AND ${screeningCaseReleasedSql("c")}
             AND c.fellow_id = ?2 AND c.problem_id = ?3
@@ -273,7 +262,7 @@ export function screeningDecisionGuardStatement(
                 SELECT 1 FROM screening_case_appeals a
                 WHERE a.case_id = c.case_id AND a.state = 'upheld'
               )
-            )))) AND NOT ${rejectedSinceScreenSql("screening_cases", "fellow_id")} END)
+            )))) END)
         THEN 1 ELSE json_extract('[]', '$[${SCREENING_DECISION_CHANGED_MARKER}]') END`,
     )
     .bind(
@@ -285,7 +274,7 @@ export function screeningDecisionGuardStatement(
       screened.provenance.review_case_id ?? null,
       screened.provenance.decision_path === "operator-release" ? 1 : 0,
       AUTOMATED_REJECTION_DECIDED_BY,
-      screened.provenance.decided_at,
+      screened.decisionsRead,
     );
 }
 

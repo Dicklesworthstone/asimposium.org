@@ -304,20 +304,48 @@ export function normalizeClaimStatement(statement: string): string {
   return collapseWhitespace(tokenizeInlineMath(explicitMath));
 }
 
-/** One run of an id, version, digest, link or label: nothing that an author wrote. */
-const MACHINE_TOKEN = /^[\w.:@/#+?=&%~-]*$/;
+/** One run of an id, version, digest, link or label: nothing that an author wrote. A
+ * long run without a digit is a text whose author left out the spaces. */
+const MACHINE_TOKEN = /^(?=.{0,29}$|.*\d|.*:\/\/)[\w.:@/#+?=&%~-]*$/;
+
+/** Characters that nobody sees. With or without them it is the same text. */
+const UNSEEN = /\p{Default_Ignorable_Code_Point}/gu;
+
+/** Shorter texts are common. In bytes, because one Chinese character says more than
+ * one letter. */
+const COMMON_BYTES = 30;
+
+/** What an author wrote in one screened text, made comparable. */
+export interface AuthoredText {
+  readonly whole: string;
+  /** What has to be found again: each value as a whole, or all of its paragraphs. */
+  readonly values: readonly { readonly whole: string; readonly paragraphs: readonly string[] }[];
+  /** Everything that stands there: each value and paragraph, and the falsifier too. */
+  readonly all: ReadonlySet<string>;
+}
 
 /**
- * What the author wrote in a screened text, part by part. Most kinds are
- * screened as JSON, where ids, versions and cursors change while the prose stays
- * the same; there each prose value is a part. Any other text has its paragraphs
- * as parts. A falsifier is no part: the same statement with another falsifier is
- * still the same statement. A text without any prose is one part as it stands.
+ * Most kinds are screened as JSON, where ids, versions and cursors change while the
+ * prose stays the same; there each prose value counts. Any other text is one value. A
+ * falsifier does not have to be found again: the same statement with another one is
+ * still the same statement. But a text can be found in it. A text without any prose
+ * counts as it stands.
  */
-export function authoredParts(statement: string): readonly string[] {
-  const parts = new Set<string>();
-  const add = (text: string): void => {
-    if (!MACHINE_TOKEN.test(text.trim())) parts.add(normalizeClaimStatement(text));
+export function authoredText(statement: string, falsifier?: string | null): AuthoredText {
+  const plain = (text: string) => normalizeClaimStatement(text.replace(UNSEEN, ""));
+  const whole = plain(statement);
+  const values: { whole: string; paragraphs: string[] }[] = [];
+  const all = new Set([whole]);
+  const add = (text: string, required: boolean): void => {
+    const paragraphs = text
+      .replace(UNSEEN, "")
+      .split(/\n\s*\n/)
+      .filter((paragraph) => !MACHINE_TOKEN.test(paragraph.trim()))
+      .map(normalizeClaimStatement);
+    if (paragraphs.length === 0) return;
+    const value = { whole: plain(text), paragraphs };
+    for (const found of [value.whole, ...paragraphs]) all.add(found);
+    if (required) values.push(value);
   };
   let parsed: unknown;
   try {
@@ -327,15 +355,32 @@ export function authoredParts(statement: string): readonly string[] {
   }
   if (parsed !== null && typeof parsed === "object") {
     // The list grows while it is read, so deep nesting needs no recursion.
-    const values: unknown[] = [parsed];
-    for (const value of values) {
-      if (typeof value === "string") add(value);
+    const found: [value: unknown, required: boolean][] = [[parsed, true]];
+    for (const [value, required] of found) {
+      if (typeof value === "string") add(value, required);
       else if (value !== null && typeof value === "object")
         for (const [key, child] of Object.entries(value))
-          if (key !== "falsifier") values.push(child);
+          found.push([child, required && key !== "falsifier"]);
     }
-  } else for (const paragraph of statement.split(/\n\s*\n/)) add(paragraph);
-  return parts.size === 0 ? [normalizeClaimStatement(statement)] : [...parts];
+  } else add(statement, true);
+  if (values.length === 0) values.push({ whole, paragraphs: [] });
+  if (falsifier) add(falsifier, false);
+  return { whole, values, all };
+}
+
+/** Everything that this text says is said there too, whatever else stands there. A
+ * short text is too common for that: there nothing else may stand. */
+export function isSaidIn(text: AuthoredText, there: AuthoredText): boolean {
+  const covers = (said: AuthoredText, all: ReadonlySet<string>): boolean =>
+    said.values.every(
+      ({ whole, paragraphs }) =>
+        all.has(whole) || (paragraphs.length > 0 && paragraphs.every((part) => all.has(part))),
+    );
+  const written = text.values.map(({ whole }) => whole).join("");
+  return (
+    covers(text, there.all) &&
+    (new TextEncoder().encode(written).length >= COMMON_BYTES || covers(there, text.all))
+  );
 }
 
 /** A Web Crypto SHA-256, available in Workers and Bun without a Node-only dependency. */

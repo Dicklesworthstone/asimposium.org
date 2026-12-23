@@ -7,6 +7,7 @@ import {
   recordDirectiveDisclosure,
 } from "../../src/directives/disclosure-store.ts";
 import { readScientificDispositions } from "../../src/ledger/scientific-disposition.ts";
+import { bindingDecisions } from "../../src/moderation/store.ts";
 import type { ScreenedPublication } from "../../src/screening/ingress.ts";
 import { promotionScreeningBinding } from "../../src/screening/workers-ai.ts";
 import {
@@ -43,7 +44,10 @@ async function write(f: Fixture, key: string, sponsorId = DISCLOSURE_SPONSOR) {
   if (result instanceof Response) throw new Error(await result.text());
   return result;
 }
-async function screened(publication: DirectiveDisclosurePublication): Promise<ScreenedPublication> {
+async function screened(
+  f: Fixture,
+  publication: DirectiveDisclosurePublication,
+): Promise<ScreenedPublication> {
   const binding = await promotionScreeningBinding({
     problemId: publication.target.problem_id,
     fellowId: publication.fellow_id,
@@ -54,6 +58,11 @@ async function screened(publication: DirectiveDisclosurePublication): Promise<Sc
   return {
     problemId: publication.target.problem_id,
     fellowId: publication.fellow_id,
+    decisionsRead: await bindingDecisions(
+      f.db,
+      publication.fellow_id,
+      publication.target.problem_id,
+    ),
     provenance: {
       version: "ledger-publication-screening.v1",
       scope: "candidate-and-actor-only",
@@ -290,7 +299,7 @@ describe("durable exact-result sponsor disclosures", () => {
       DISCLOSURE_SPONSOR,
       command,
       "held",
-      { screen: screened },
+      { screen: (publication) => screened(f, publication) },
     );
     if (result instanceof Response) throw new Error(await result.text());
     expect(result.disclosures).toEqual(command.disclosures);
@@ -308,7 +317,7 @@ describe("durable exact-result sponsor disclosures", () => {
     await expect(
       recordDirectiveDisclosure(f.db, f.target, DISCLOSURE_SPONSOR, forged, "wrong-screen", {
         screen: async (publication) =>
-          screened({
+          screened(f, {
             ...publication,
             disclosures: [{ ...publication.disclosures[0]!, summary: "Different candidate" }],
           }),

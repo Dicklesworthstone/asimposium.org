@@ -1212,6 +1212,13 @@ test("a comment that a person rejected waits for a person again, and a release e
     await decide(last.case_id, "release");
     await publish("A third comment.");
     await publish(BODY);
+
+    // No other case left this one to a person, so its replay names the category again.
+    f.screen(async () => classifications("quarantine", "dual-use-boundary"));
+    const own = f.input({ body: "A comment on the boundary of what may be said." });
+    const boundary = await held(own, "own-boundary-key");
+    assert.partialDeepStrictEqual(boundary, { coarse_category: "dual-use-boundary" });
+    assert.deepEqual(await held(own, "own-boundary-key"), boundary);
   }));
 
 test("a malformed commentary limit is an outage, not a hold", () =>

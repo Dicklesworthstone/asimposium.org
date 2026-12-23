@@ -16,7 +16,7 @@ import {
 } from "@asimposium/contracts";
 import type { D1Database, D1PreparedStatement, R2Bucket } from "@cloudflare/workers-types";
 import { reviewCarriesWeight } from "../ledger/review-weight.ts";
-import { authoredParts, normalizeClaimStatement, normHash } from "../split/policy.ts";
+import { type AuthoredText, authoredText, isSaidIn, normHash } from "../split/policy.ts";
 import { CAS_KEY_PREFIX } from "./cas.ts";
 import { claimContentDigest } from "./claim-version.ts";
 import { checkedD1Batch, checkedD1Rows, REDACTED_PAYLOAD_JSON } from "./public-content.ts";
@@ -367,14 +367,11 @@ export interface TextDigests {
   readonly parts: readonly string[];
 }
 
-async function textDigests(text: string, minimum = 0): Promise<TextDigests> {
-  const whole = normalizeClaimStatement(text);
-  const parts = authoredParts(text).filter((part) => part !== whole && part.length >= minimum);
-  return {
-    whole: await sha256Hex(whole),
-    parts: (await Promise.all(parts.map(sha256Hex))).sort(),
-  };
-}
+/** Digests of the texts that are long enough for a removal to know them again. */
+const longDigests = async (texts: Iterable<string>): Promise<string[]> =>
+  Promise.all(
+    [...new Set(texts)].filter((text) => text.length >= WHOLE_FIELD_CHARS).map(sha256Hex),
+  );
 
 /** What a removal keeps to know its texts again. A short text could be guessed from
  * its digest and is left out. So a text whose parts are all short is known only as a
@@ -382,18 +379,18 @@ async function textDigests(text: string, minimum = 0): Promise<TextDigests> {
 export async function removedTextDigests(texts: Iterable<string>): Promise<TextDigests[]> {
   const digests = new Map<string, TextDigests>();
   for (const text of texts) {
-    if (text === MARK || normalizeClaimStatement(text).length < WHOLE_FIELD_CHARS) continue;
-    const found = await textDigests(text, WHOLE_FIELD_CHARS);
-    digests.set(found.whole, found);
+    const said = authoredText(text);
+    if (text === MARK || said.whole.length < WHOLE_FIELD_CHARS) continue;
+    const whole = await sha256Hex(said.whole);
+    const parts = await longDigests(said.values.flatMap(({ paragraphs }) => paragraphs));
+    digests.set(whole, { whole, parts: parts.filter((part) => part !== whole).sort() });
   }
   return [...digests.values()].sort((a, b) => (a.whole < b.whole ? -1 : 1));
 }
 
-/** Everything that this text says is said there too, whatever else stands there. */
-const isSaidIn = ({ whole, parts }: TextDigests, there: TextDigests): boolean => {
-  const all = new Set([there.whole, ...there.parts]);
-  return all.has(whole) || (parts.length > 0 && parts.every((part) => all.has(part)));
-};
+/** The removed text is said again, whatever else stands there. */
+const isKnownIn = ({ whole, parts }: TextDigests, digests: ReadonlySet<string>): boolean =>
+  digests.has(whole) || (parts.length > 0 && parts.every((part) => digests.has(part)));
 
 /** Newer decisions of a person that are compared. With more, the text stays held. */
 const MAX_NEWER_RELEASES = 200;
@@ -401,6 +398,8 @@ const PERSONS_RELEASES = SCREENING_CASES.map(
   ({ cases, appeals }) => `SELECT
       coalesce(json_extract(c.contextual_input_json, '$.current_candidate.statement'),
         json_extract(c.candidate_json, '$.statement')) AS statement,
+      coalesce(json_extract(c.contextual_input_json, '$.current_candidate.falsifier'),
+        json_extract(c.candidate_json, '$.falsifier')) AS falsifier,
       coalesce(a.decided_at, c.decided_at) AS released_at
     FROM ${cases} c LEFT JOIN ${appeals} a ON a.case_id = c.case_id AND a.state = 'released'
     WHERE (c.state = 'released' AND c.decided_by <> ?2)
@@ -416,10 +415,10 @@ const PERSONS_RELEASES = SCREENING_CASES.map(
  */
 export async function removedTextNeedsPerson(
   db: D1Database,
-  statement: string,
+  sent: AuthoredText,
   automaton: string,
 ): Promise<boolean> {
-  const sent = await textDigests(statement);
+  const digests = await longDigests(sent.all);
   const rows = await jsonRows<{
     removal_id: string;
     text_no: number;
@@ -436,7 +435,7 @@ export async function removedTextNeedsPerson(
              ON t.removal_id = known.removal_id AND t.text_no = known.text_no
            JOIN content_removals r ON r.removal_id = t.removal_id`,
       )
-      .bind(JSON.stringify([sent.whole, ...sent.parts])),
+      .bind(JSON.stringify(digests)),
   );
   const known = new Map<string, { whole: string; parts: string[]; removedAt: string }>();
   for (const row of rows) {
@@ -446,25 +445,32 @@ export async function removedTextNeedsPerson(
     else text.parts.push(row.text_digest);
     known.set(key, text);
   }
-  const removed = [...known.values()].filter((text) => isSaidIn(text, sent));
+  const sentDigests = new Set(digests);
+  const removed = [...known.values()].filter((text) => isKnownIn(text, sentDigests));
   const oldest = removed.map(({ removedAt }) => removedAt).sort()[0];
   if (oldest === undefined) return false;
-  const releases = await jsonRows<{ statement: string | null; released_at: string }>(
+  const releases = await jsonRows<{
+    statement: string | null;
+    falsifier: string | null;
+    released_at: string;
+  }>(
     db
       .prepare(
-        `SELECT statement, released_at FROM (${PERSONS_RELEASES}) WHERE released_at > ?1
+        `SELECT statement, falsifier, released_at FROM (${PERSONS_RELEASES}) WHERE released_at > ?1
           ORDER BY released_at DESC LIMIT ${MAX_NEWER_RELEASES}`,
       )
       .bind(oldest, automaton),
   );
-  const released: { at: string; said: TextDigests }[] = [];
-  for (const { statement: read, released_at: at } of releases) {
-    const said = read === null ? undefined : await textDigests(read);
+  const released: { at: string; digests: ReadonlySet<string> }[] = [];
+  for (const { statement, falsifier, released_at: at } of releases) {
+    if (statement === null) continue;
+    const read = authoredText(statement, falsifier);
     // The person read these words, and nothing that is missing here.
-    if (said !== undefined && isSaidIn(said, sent)) released.push({ at, said });
+    if (isSaidIn(read, sent)) released.push({ at, digests: new Set(await longDigests(read.all)) });
   }
   return removed.some(
-    (text) => !released.some(({ at, said }) => at > text.removedAt && isSaidIn(text, said)),
+    (text) =>
+      !released.some(({ at, digests: said }) => at > text.removedAt && isKnownIn(text, said)),
   );
 }
 

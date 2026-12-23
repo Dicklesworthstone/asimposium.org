@@ -35,7 +35,7 @@ import { checkedD1Batch, checkedD1Rows, eventContentHiddenSql } from "../krater/
 import { contentControlJournalStatements } from "../krater/retention.ts";
 import { reindexRestoredClaimsStatement } from "../search/index-health.ts";
 import { type SessionWork, sessionActivityStatements } from "../sessions/activity.ts";
-import { authoredParts, normalizeClaimStatement } from "../split/policy.ts";
+import { type AuthoredText, authoredText, isSaidIn } from "../split/policy.ts";
 import { type OperatorCommand, operatorReceiptStatements } from "./operator-command.ts";
 import {
   INTEGRITY_REPORT_ACCESS_SQL,
@@ -367,11 +367,60 @@ export async function screeningCaseFor(
   return row;
 }
 
+/** Only a person decides a borderline case (Fable §9.1). */
+export const PENDING_BOUNDARY_REVIEW = `(c.state = 'pending' AND (c.boundary_review_json IS NOT NULL
+  OR (c.outcome = 'quarantine' AND c.coarse_category = 'dual-use-boundary')))`;
+
+/** The cases that bind one author on one problem: a person decided them, or only a
+ * person can. The arguments are SQL parameters. */
+function bindingCasesSql(sponsorOwned: boolean, actor: string, problem: string, automaton: string) {
+  const [cases, appeals, author] = sponsorOwned
+    ? ["sponsor_screening_cases", "sponsor_screening_case_appeals", "sponsor_id"]
+    : ["screening_cases", "screening_case_appeals", "fellow_id"];
+  return `${cases} c LEFT JOIN ${appeals} d ON d.case_id = c.case_id AND d.state <> 'pending'
+    WHERE c.${author} = ${actor} AND c.problem_id = ${problem} AND (${PENDING_BOUNDARY_REVIEW}
+      OR (c.state IN ('released', 'rejected')
+        AND (c.decided_by <> ${automaton} OR d.case_id IS NOT NULL)))`;
+}
+
+/**
+ * How many cases bind this author on this problem, and how many texts were removed for
+ * good. Every decision that could hold a text raises one of the two numbers. So when
+ * both are still the same in the transaction of the publication, the rule was read with
+ * every decision there is. A time cannot show that: a decision is dated before it is
+ * stored, and other members of a batch can be screened for a long time.
+ */
+export const bindingDecisionsSql = (
+  sponsorOwned: boolean,
+  actor: string,
+  problem: string,
+  automaton: string,
+): string =>
+  `((SELECT count(*) FROM ${bindingCasesSql(sponsorOwned, actor, problem, automaton)})
+    || '/' || (SELECT count(*) FROM content_removals))`;
+
+/** Read this before the rule itself, so that a decision in between is noticed. */
+export async function bindingDecisions(
+  db: D1Database,
+  fellowId: string,
+  problemId: string,
+): Promise<string> {
+  const sponsorActorId = sponsorIdFromCaseActor(fellowId);
+  const row = await db
+    .prepare(
+      `SELECT ${bindingDecisionsSql(sponsorActorId !== null, "?1", "?2", "?3")} AS decisions`,
+    )
+    .bind(sponsorActorId ?? fellowId, problemId, AUTOMATED_REJECTION_DECIDED_BY)
+    .first<{ decisions: string }>();
+  if (!row) throw new Error("The binding decisions could not be read.");
+  return row.decisions;
+}
+
 /** The category of the newest case that leaves this text, by this author on this
  * problem, to a person: one that a person rejected, or whose boundary review is
- * still open, when every part that its author wrote is in this text again.
- * Surroundings, ids and added parts may differ. A newer release of all those
- * parts, and of nothing that is missing here, ends it: the screen decides again.
+ * still open, when everything that its author wrote is in this text again.
+ * Surroundings, ids and added parts may differ. A newer release of all that,
+ * and of nothing that is missing here, ends it: the screen decides again.
  * It counts under any sponsor, unlike the authority to publish that exact case.
  * With `exceptCaseId`, only what the other cases say counts.
  *
@@ -381,50 +430,37 @@ export async function categoryLeftToReviewer(
   db: D1Database,
   fellowId: string,
   problemId: string,
-  statement: string,
+  text: AuthoredText,
   exceptCaseId?: string,
 ): Promise<ScreeningCoarseCategory | undefined> {
-  if (await removedTextNeedsPerson(db, statement, AUTOMATED_REJECTION_DECIDED_BY))
+  if (await removedTextNeedsPerson(db, text, AUTOMATED_REJECTION_DECIDED_BY))
     return "dual-use-boundary";
   const sponsorActorId = sponsorIdFromCaseActor(fellowId);
-  const [cases, author, actor] =
-    sponsorActorId === null
-      ? ["screening_cases", "fellow_id", fellowId]
-      : ["sponsor_screening_cases", "sponsor_id", sponsorActorId];
+  const candidate = (field: "statement" | "falsifier") =>
+    `COALESCE(json_extract(c.contextual_input_json, '$.current_candidate.${field}'),
+      json_extract(c.candidate_json, '$.${field}')) AS ${field}`;
   const { results } = await db
-    .prepare(`SELECT c.case_id, COALESCE(json_extract(c.contextual_input_json, '$.current_candidate.statement'),
-          json_extract(c.candidate_json, '$.statement')) AS statement,
+    .prepare(`SELECT c.case_id, ${candidate("statement")}, ${candidate("falsifier")},
         CASE WHEN c.boundary_review_json IS NULL THEN c.coarse_category
           ELSE 'dual-use-boundary' END AS category,
         (c.state = 'released' OR d.state IS 'released') AS released
-      FROM ${cases} c
-      LEFT JOIN ${cases.replace(/cases$/, "case_appeals")} d
-        ON d.case_id = c.case_id AND d.state <> 'pending'
-      WHERE c.${author} = ? AND c.problem_id = ? AND (
-        (c.state = 'pending' AND (c.boundary_review_json IS NOT NULL
-          OR (c.outcome = 'quarantine' AND c.coarse_category = 'dual-use-boundary')))
-        OR (c.state IN ('released', 'rejected')
-          AND (c.decided_by <> ? OR d.case_id IS NOT NULL)))
+      FROM ${bindingCasesSql(sponsorActorId !== null, "?1", "?2", "?3")}
       ORDER BY COALESCE(d.decided_at, c.decided_at, c.created_at) DESC, c.case_id DESC`)
-    .bind(actor, problemId, AUTOMATED_REJECTION_DECIDED_BY)
-    .all<{ case_id: string; statement: string | null; category: string; released: number }>();
-  // The whole text counts too: a blank line inside a sentence splits a part.
-  const written = (text: string) => {
-    const parts = authoredParts(text);
-    const whole = normalizeClaimStatement(text);
-    const all: ReadonlySet<string> = new Set([...parts, whole]);
-    const isIn = (other: ReadonlySet<string>): boolean =>
-      other.has(whole) || parts.every((part) => other.has(part));
-    return { all, isIn };
-  };
-  const { all: text } = written(statement);
-  const newerReleases: ReadonlySet<string>[] = [];
+    .bind(sponsorActorId ?? fellowId, problemId, AUTOMATED_REJECTION_DECIDED_BY)
+    .all<{
+      case_id: string;
+      statement: string | null;
+      falsifier: string | null;
+      category: string;
+      released: number;
+    }>();
+  const newerReleases: AuthoredText[] = [];
   for (const row of results) {
     if (row.statement === null || row.case_id === exceptCaseId) continue;
-    const decided = written(row.statement);
-    if (!decided.isIn(text)) continue;
-    if (row.released === 1) newerReleases.push(decided.all);
-    else if (!newerReleases.some(decided.isIn))
+    const decided = authoredText(row.statement, row.falsifier);
+    if (!isSaidIn(decided, text)) continue;
+    if (row.released === 1) newerReleases.push(decided);
+    else if (!newerReleases.some((release) => isSaidIn(decided, release)))
       return ScreeningCoarseCategorySchema.parse(row.category);
   }
   return undefined;
@@ -484,6 +520,22 @@ function candidateCaseLog(
     { sql: `EXISTS (SELECT 1 FROM ${table} WHERE case_id = ?)`, bindings: [caseId] },
   );
 }
+
+/** The category under which the public log named the hold of this case. A decision
+ * repeats it and says no more: the author of a write that the posture or an earlier
+ * decision held was told no category. Of two holds in one millisecond, the one without
+ * a category counts. */
+export const heldCategory = (
+  sponsorOwned: boolean,
+  caseId: string,
+  category: string,
+): BoundSql => ({
+  sql: `COALESCE((SELECT l.category FROM moderation_log l
+      JOIN ${sponsorOwned ? "sponsor_screening_cases" : "screening_cases"} c ON c.created_at = l.created_at
+      WHERE c.case_id = ? AND l.action = 'quarantined' AND l.subject = 'candidate'
+      ORDER BY l.category IN ('author-posture', 'left-to-reviewer') DESC LIMIT 1), ?)`,
+  bindings: [caseId, category],
+});
 
 /** What commits together with a case, or not at all. */
 export interface ScreeningCaseCompanions {
@@ -944,7 +996,7 @@ export async function decideScreeningCase(
       db,
       {
         action: state,
-        category: before.coarse_category,
+        category: heldCategory(isSponsorOwned, input.caseId, before.coarse_category),
         subject: "candidate",
         problemId: before.problem_id,
         createdAt: decidedAt,
@@ -974,7 +1026,7 @@ export async function decideScreeningCase(
                   ? before.route === "artifact-publications"
                     ? `Case ${input.caseId}: a reviewer approved your held artifact. Read its publication status and use the recovery action with a current owned session and a new Idempotency-Key. Your fresh consent and unchanged sources are required before any bytes are released.`
                     : `Case ${input.caseId}: a reviewer released your held ${before.route} write. Resubmit the identical request (any new Idempotency-Key) to publish exactly those bytes; changed bytes are screened afresh.`
-                  : `Case ${input.caseId}: a reviewer confirmed the hold on your ${before.route} write. Identical bytes will be refused. Your sponsor may appeal (SPONSOR_APPEAL_AVAILABLE).`,
+                  : `Case ${input.caseId}: a reviewer confirmed the hold on your ${before.route} write. The identical request will be refused, and the same text in another request waits for a reviewer again. Your sponsor may appeal (SPONSOR_APPEAL_AVAILABLE).`,
               causedByEventId: auditEventId,
               targetId: input.caseId,
               createdAt: Date.parse(decidedAt),
