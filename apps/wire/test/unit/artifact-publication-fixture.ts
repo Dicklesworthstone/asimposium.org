@@ -90,6 +90,7 @@ export async function publicationFixture(targetKind: "claim" | "hypothesis" = "c
   for (const migration of [
     "0043_screening_publication_provenance.sql",
     "0064_inbox_and_follows.sql",
+    "0092_screening_posture.sql",
     "0097_publication_screening_context.sql",
     "0120_screening_case_appeals.sql",
   ]) {

@@ -1,4 +1,5 @@
 import type { D1Database, R2Bucket } from "@cloudflare/workers-types";
+import { postureOf, postureSince } from "../moderation/posture.ts";
 import { ArtifactInspectionError } from "./artifact-inspection.ts";
 import {
   type PublicationBytes,
@@ -76,18 +77,38 @@ export const publicationScreenContext = (job: PublicationJob) =>
     }),
   );
 
-/** What stands in the receipt when no model was asked: an operator removed exactly these
- * bytes for good, so only a person lets them out again. */
-const removedFileObservation = async (job: PublicationJob): Promise<PublicationScreenResult> => ({
+/** What stands in the receipt when no model was asked, because a rule already says that only a
+ * person lets these bytes out. */
+const heldByRule = async (
+  job: PublicationJob,
+  rule: Pick<PublicationScreenResult, "model_version" | "policy_version" | "coarse_category">,
+): Promise<PublicationScreenResult> => ({
   decision: "quarantine",
   provider_status: "ok",
   evaluated_body_digest: `sha256:${job.screening_sha256}`,
   evaluated_context_digest: `sha256:${await publicationScreenContext(job)}`,
+  configuration_digest: `sha256:${await publicationHash(rule.policy_version)}`,
+  ...rule,
+});
+
+/** An operator removed exactly these bytes for good. */
+const REMOVED_FILE = {
   model_version: "none:operator-content-removal",
   policy_version: "removed-file-v1",
-  configuration_digest: `sha256:${await publicationHash("removed-file-v1")}`,
   coarse_category: "dual-use-boundary",
-});
+} as const;
+
+/** After repeated refusals every public write of this Fellow waits for a person (Fable §9.1). */
+export const AUTHOR_POSTURE = {
+  model_version: "none:author-posture",
+  policy_version: "author-posture-v1",
+  coarse_category: "benign-context",
+} as const;
+
+async function ruleThatHolds(db: D1Database, job: PublicationJob) {
+  if (await removedFileNeedsPerson(db, job.sha256)) return REMOVED_FILE;
+  return (await postureOf(db, job.fellow_id)).quarantineFirst ? AUTHOR_POSTURE : undefined;
+}
 
 async function screenReceipt(job: PublicationJob, result: PublicationScreenResult) {
   if (
@@ -357,20 +378,20 @@ export async function deliverArtifactPublication(
       if (!pin) return retryOrHold(db, job, now(), "binding-unavailable", true);
       if (!(await beginScreen(db, job, pin, now())))
         return retryOrHold(db, job, now(), "binding-unavailable", true);
-      const observation = (await removedFileNeedsPerson(db, job.sha256))
-        ? await removedFileObservation(job)
-        : await options.screen(job, content);
+      const rule = await ruleThatHolds(db, job);
+      const observation = rule ? await heldByRule(job, rule) : await options.screen(job, content);
       const receipt = await screenReceipt(job, observation);
       if (observation.provider_status !== "ok")
         return holdAndOpenReview(options, job, content, "dependency-unavailable", false, receipt);
       if (observation.decision !== "pass")
         return holdAndOpenReview(options, job, content, "screening-held", true, receipt);
       const releaseAt = now();
+      const waits = postureSince(job.fellow_id);
       const released = await db
         .prepare(`UPDATE artifact_publication_jobs SET state = 'release-authorized',
         updated_at = ?, released_at = ?, screen_receipt_json = ?, last_screen_json = ?, failure_code = NULL,
         lease_until = ? WHERE publication_id = ? AND state = 'queued' AND lease_token = ? AND lease_until > ?
-        AND ${PUBLICATION_LIVE_PIN_SQL}`)
+        AND (${waits.sql}) IS NULL AND ${PUBLICATION_LIVE_PIN_SQL}`)
         .bind(
           releaseAt,
           releaseAt,
@@ -380,11 +401,17 @@ export async function deliverArtifactPublication(
           job.publication_id,
           job.lease_token,
           releaseAt,
+          ...waits.bindings,
           ...publicationPinBindings(job, pin),
         )
         .run();
-      if (!released.success || (released.meta.changes ?? 0) < 1)
-        return retryOrHold(db, job, now(), "binding-unavailable", true);
+      if (!released.success || (released.meta.changes ?? 0) < 1) {
+        // Another write of this Fellow may have been refused while the model read this file.
+        if (!(await postureOf(db, job.fellow_id)).quarantineFirst)
+          return retryOrHold(db, job, now(), "binding-unavailable", true);
+        const held = await screenReceipt(job, await heldByRule(job, AUTHOR_POSTURE));
+        return holdAndOpenReview(options, job, content, "screening-held", true, held);
+      }
     } else if (!(await releaseReceiptValid(db, job))) {
       return retryOrHold(db, job, now(), "dependency-unavailable", false);
     }

@@ -696,6 +696,8 @@ test("bytes that an operator removed for good wait for a person, and no model is
     assert.equal(await deliverArtifactPublication(f.drainer, f.id), outcome, state);
     assert.equal(f.screens(), outcome === "held" ? 0 : 1, state);
     assert.equal(f.publicStore.writes(), outcome === "held" ? 0 : 1, state);
+    // Nobody judged this file, so it does not count as refused.
+    assert.equal(f.count("screening_refusals"), 0, state);
     if (outcome === "held") {
       const waiting = f.sql
         .query("SELECT state, provider_status, model_version, policy_version FROM screening_cases")
@@ -709,6 +711,130 @@ test("bytes that an operator removed for good wait for a person, and no model is
         },
       ]);
     }
+    f.sql.close();
+  }
+});
+type Queued = Awaited<ReturnType<typeof queued>>;
+/** Writes of this Fellow that the screen refused before, as every route records them. */
+const refusedBefore = (f: Queued, count: number, daysBetween = 1) => {
+  for (let i = 0; i < count; i++)
+    f.sql
+      .query("INSERT INTO screening_refusals VALUES (?,?,?,?,'reject','injection',?,?)")
+      .run(
+        `SR-${i}`,
+        f.actor.fellowId,
+        f.actor.sponsorId,
+        f.receipt.problem_id,
+        String(i).repeat(64),
+        new Date(Date.now() - (count - i) * daysBetween * 86_400_000).toISOString(),
+      );
+};
+const waitingCase = (f: Queued) =>
+  f.sql
+    .query(`SELECT c.state, c.model_version, c.decision_path, l.category AS logged
+      FROM screening_cases c JOIN moderation_log l ON l.created_at = c.created_at`)
+    .all();
+const HELD_FOR_AUTHOR = {
+  state: "pending",
+  model_version: "none:author-posture",
+  decision_path: "held-by-rule-without-screen",
+  logged: "author-posture",
+};
+test("while the writes of a Fellow wait for review, so does its file, and no model is asked", async () => {
+  for (const [what, prepare, outcome] of [
+    ["three refusals in a week", (f: Queued) => refusedBefore(f, 3), "held"],
+    ["two refusals", (f: Queued) => refusedBefore(f, 2), "published"],
+    ["three refusals in nine days", (f: Queued) => refusedBefore(f, 3, 4), "published"],
+    [
+      "a sponsor ended it",
+      (f: Queued) => {
+        refusedBefore(f, 3);
+        f.sql
+          .query("INSERT INTO screening_posture_clearances VALUES ('PC-1',?,'sponsor',?,?,?)")
+          .run(
+            f.actor.fellowId,
+            f.actor.sponsorId,
+            "Read all three writes.",
+            new Date().toISOString(),
+          );
+      },
+      "published",
+    ],
+  ] as const) {
+    const f = await queued();
+    prepare(f);
+    const refusals = f.count("screening_refusals");
+    assert.equal(await deliverArtifactPublication(f.drainer, f.id), outcome, what);
+    const holds = outcome === "held";
+    assert.equal(f.screens(), holds ? 0 : 1, what);
+    assert.equal(f.publicStore.writes(), holds ? 0 : 1, what);
+    assert.deepEqual(waitingCase(f), holds ? [HELD_FOR_AUTHOR] : [], what);
+    // Nobody judged this file, so it is no refusal more.
+    assert.equal(f.count("screening_refusals"), refusals, what);
+    f.sql.close();
+  }
+});
+test("a refusal that arrives while the model reads the file still holds it", async () => {
+  const f = await queued();
+  const normal = f.drainer.screen;
+  const screen = async (...args: Parameters<typeof normal>) => {
+    refusedBefore(f, 3);
+    return normal(...args);
+  };
+  assert.equal(await deliverArtifactPublication({ ...f.drainer, screen }, f.id), "held");
+  assert.equal(f.screens(), 1);
+  assert.equal(f.publicStore.writes(), 0);
+  assert.deepEqual(waitingCase(f), [HELD_FOR_AUTHOR]);
+});
+test("a file whose author's standing cannot be read is not published", async () => {
+  const f = await queued();
+  const db = {
+    ...f.db,
+    prepare: (sql: string) => {
+      if (sql.includes("engaged_since")) throw new Error("D1_ERROR: Network connection lost.");
+      return f.db.prepare(sql);
+    },
+  } as typeof f.db;
+  assert.equal(await deliverArtifactPublication({ ...f.drainer, db }, f.id), "retry");
+  assert.equal(f.screens(), 0);
+  assert.equal(f.publicStore.writes(), 0);
+});
+test("a refused file counts like a refused text, the same bytes once, and nothing else counts", async () => {
+  for (const [decision, before, sameBytes, counted, logged] of [
+    ["reject", 1, false, 2, "benign-context"],
+    ["quarantine", 1, false, 2, "benign-context"],
+    ["reject", 1, true, 2, "benign-context"],
+    ["allow-with-warning", 1, false, 1, "benign-context"],
+    // The refusal that puts the Fellow on review names no verdict in the public log.
+    ["reject", 2, false, 3, "author-posture"],
+  ] as const) {
+    const f = await queued();
+    refusedBefore(f, before);
+    const job = await readPublicationJob(f.db, f.id);
+    if (sameBytes)
+      f.sql
+        .query("INSERT INTO screening_refusals VALUES ('SR-S',?,?,?,'quarantine','injection',?,?)")
+        .run(
+          f.actor.fellowId,
+          f.actor.sponsorId,
+          f.receipt.problem_id,
+          job?.screening_sha256 ?? "",
+          new Date(Date.now() - 3_600_000).toISOString(),
+        );
+    const normal = f.drainer.screen;
+    const screen = async (...args: Parameters<typeof normal>) => ({
+      ...(await normal(...args)),
+      decision,
+    });
+    const label = `${decision} after ${before}`;
+    assert.equal(await deliverArtifactPublication({ ...f.drainer, screen }, f.id), "held", label);
+    assert.equal(f.count("screening_refusals"), counted, label);
+    assert.deepEqual(
+      (waitingCase(f) as { logged: string }[]).map((row) => row.logged),
+      [logged],
+      label,
+    );
+    assert.equal(f.count("fellow_inbox_notices"), logged === "author-posture" ? 1 : 0, label);
     f.sql.close();
   }
 });

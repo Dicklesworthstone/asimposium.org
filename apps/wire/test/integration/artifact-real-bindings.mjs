@@ -2622,6 +2622,69 @@ try {
     }),
   );
 
+  // Two files of this Fellow were refused above. A third one puts it on review first, as three
+  // refused texts do: its next file waits although the model would pass it, until its sponsor
+  // has looked.
+  const publishFile = async (label) => {
+    const file = await observerArtifact(`theorem ${label} : True := by trivial\n`, label);
+    const { data } = await call(
+      `/v1/artifacts/${file.declaration.upload_id}/publish`,
+      observerPayload,
+      reviewerTokenB,
+      202,
+      `${label}-request`,
+    );
+    return { file, publication: ArtifactPublicationReceiptSchema.parse(data) };
+  };
+  const onReviewFirst = async () => {
+    const path = "/v1/sponsors/screening-posture";
+    const { data } = await sponsorCall(sponsorB, "GET", path, "sponsor.posture.read");
+    return data.fellows.find((fellow) => fellow.fellow_id === fellowIdB)?.quarantine_first;
+  };
+  assert.equal(await onReviewFirst(), false, "two refused files are counted");
+  const thirdRefusal = await publishFile("third_refusal");
+  assert.equal(
+    await fixtures.deliverPublication(thirdRefusal.publication.publication_id, "reject"),
+    "held",
+  );
+  assert.equal(await onReviewFirst(), true);
+  const waiting = await publishFile("waits_for_review");
+  assert.equal(await fixtures.deliverPublication(waiting.publication.publication_id), "held");
+  assert.equal(await fixtures.readPublicCas(waiting.file.digest), null);
+  await call(waiting.publication.manifest_path, undefined, undefined, 404);
+  const [waitingJob] = await publicationRows("artifact_publication_jobs", waiting.publication);
+  assert.equal(JSON.parse(waitingJob.last_screen_json).model_version, "none:author-posture");
+  assert.equal((await recoveryStatus(waiting.publication)).review?.state, "pending");
+  assert.equal(
+    (await fixtures.snapshotRows("moderation_log", "problem_id", problemId)).filter(
+      (entry) => entry.category === "author-posture",
+    ).length,
+    2,
+    "the public log names the standing of the author for both holds, not a verdict",
+  );
+  await sponsorCall(
+    sponsorB,
+    "POST",
+    "/v1/sponsors/screening-posture/clear",
+    "sponsor.posture.clear",
+    { fellow_id: fellowIdB, reason: "Lane fixture: the refused files were deliberate." },
+  );
+  const cleared = await publishFile("after_the_sponsor");
+  assert.equal(await fixtures.deliverPublication(cleared.publication.publication_id), "published");
+  assert.deepEqual(
+    Buffer.from(await fixtures.readPublicCas(cleared.file.digest)),
+    Buffer.from(cleared.file.bytes),
+  );
+  console.log(
+    JSON.stringify({
+      stage: "artifact-author-on-review-first",
+      pass: true,
+      refused_files_counted: 3,
+      held_without_a_model: true,
+      published_after_the_sponsor_looked: true,
+    }),
+  );
+
   // The original recovery session may close without changing an accepted receipt.
   await call(
     `/v1/sessions/${sessionB.data.session_id}/close`,

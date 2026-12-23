@@ -1,10 +1,12 @@
 import type { D1Database, R2Bucket } from "@cloudflare/workers-types";
 import type { FellowCredentialBinding } from "../enrollment/service.ts";
+import { postureSince, recordRefusalStatements } from "../moderation/posture.ts";
 import { openScreeningCase } from "../moderation/store.ts";
 import { sessionActivityStatements } from "../sessions/activity.ts";
 import { MAX_ARTIFACT_PUBLICATION_SCREEN_BYTES } from "./artifact-inspection.ts";
 import { type PublicationBytes, readPublicationBytes } from "./artifact-publication-bytes.ts";
 import {
+  AUTHOR_POSTURE,
   livePublicationPin,
   PUBLICATION_LIVE_PIN_SQL,
   type PublicationPin,
@@ -157,39 +159,73 @@ export async function openArtifactPublicationReview(
   const inputDigest = await reviewInputDigest(job, context);
   const candidateJson = candidate(content);
   const candidateDigest = await publicationHash(candidateJson);
-  const opened = await openScreeningCase(db, {
-    problemId: job.problem_id,
-    fellowId: job.fellow_id,
-    sponsorId: job.sponsor_id,
-    route: "artifact-publications",
-    inputDigest,
-    contextDigest: context,
-    candidate: { kind: "artifact-publication", statement: content.screeningBody, falsifier: null },
-    coarseCategory: observation.coarse_category,
-    logCategory:
-      observation.provider_status === "not-recorded" ? "provider-unavailable" : undefined,
-    outcome:
-      observation.provider_status !== "ok"
-        ? "provider-unavailable"
-        : observation.decision === "allow-with-warning"
-          ? "allow-with-warning"
-          : "quarantine",
-    decisionPath:
-      observation.provider_status === "not-recorded"
-        ? "artifact-screening-interrupted"
-        : observation.provider_status === "ok"
-          ? "provider-contextual-hold"
-          : observation.provider_status === "timeout"
-            ? "provider-timeout-fail-closed"
-            : "provider-error-fail-closed",
-    providerStatus: observation.provider_status,
-    modelVersion: observation.model_version,
-    policyVersion: observation.policy_version,
-    configurationDigest:
-      observation.provider_status === "not-recorded"
-        ? "not-recorded"
-        : observation.configuration_digest.slice(7),
-  });
+  // A rule of the site held these bytes before any model was asked.
+  const byRule = observation.model_version.startsWith("none:");
+  const refused =
+    !byRule &&
+    observation.provider_status === "ok" &&
+    (observation.decision === "quarantine" || observation.decision === "reject")
+      ? observation.decision
+      : undefined;
+  const opened = await openScreeningCase(
+    db,
+    {
+      problemId: job.problem_id,
+      fellowId: job.fellow_id,
+      sponsorId: job.sponsor_id,
+      route: "artifact-publications",
+      inputDigest,
+      contextDigest: context,
+      candidate: {
+        kind: "artifact-publication",
+        statement: content.screeningBody,
+        falsifier: null,
+      },
+      coarseCategory: observation.coarse_category,
+      logCategory:
+        observation.provider_status === "not-recorded"
+          ? "provider-unavailable"
+          : observation.policy_version === AUTHOR_POSTURE.policy_version
+            ? "author-posture"
+            : undefined,
+      outcome:
+        observation.provider_status !== "ok"
+          ? "provider-unavailable"
+          : observation.decision === "allow-with-warning"
+            ? "allow-with-warning"
+            : "quarantine",
+      decisionPath: byRule
+        ? "held-by-rule-without-screen"
+        : observation.provider_status === "not-recorded"
+          ? "artifact-screening-interrupted"
+          : observation.provider_status === "ok"
+            ? "provider-contextual-hold"
+            : observation.provider_status === "timeout"
+              ? "provider-timeout-fail-closed"
+              : "provider-error-fail-closed",
+      providerStatus: observation.provider_status,
+      modelVersion: observation.model_version,
+      policyVersion: observation.policy_version,
+      configurationDigest:
+        observation.provider_status === "not-recorded"
+          ? "not-recorded"
+          : observation.configuration_digest.slice(7),
+    },
+    // A refused file counts like a refused text (Fable §9.1), and the same bytes count once.
+    refused === undefined
+      ? {}
+      : {
+          before: await recordRefusalStatements(db, {
+            fellowId: job.fellow_id,
+            sponsorId: job.sponsor_id,
+            problemId: job.problem_id,
+            outcome: refused,
+            coarseCategory: observation.coarse_category,
+            inputDigest: job.screening_sha256,
+          }),
+          postureSince: postureSince(job.fellow_id),
+        },
+  );
   const result = await db
     .prepare(`INSERT INTO artifact_publication_reviews
     (publication_id,case_id,input_digest,context_digest,candidate_digest,observation_json,created_at)
