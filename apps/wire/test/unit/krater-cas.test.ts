@@ -182,6 +182,10 @@ describe("the P7 secret-shaped refusal", () => {
     const long = `${address}\n${"x".repeat(CAS_SPILL_THRESHOLD_BYTES)}`;
     expect(workshopBodyAddresses(long)).toEqual([{ kind: "personal-address", line: 2, column: 7 }]);
     expect(workshopBodyAddresses(long.replace("researcher@example.org", "C-3@2.md"))).toEqual([]);
+    // The limit counts bytes: this body has fewer characters than that, but leaves its row.
+    const wide = `${address}\n${"é".repeat(CAS_SPILL_THRESHOLD_BYTES / 2)}`;
+    expect(wide.length).toBeLessThan(CAS_SPILL_THRESHOLD_BYTES);
+    expect(workshopBodyAddresses(wide)).toHaveLength(1);
   });
 
   test("the CAS URL shape does not trip the address detector", () => {

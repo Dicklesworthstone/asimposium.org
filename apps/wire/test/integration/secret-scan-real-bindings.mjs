@@ -334,6 +334,8 @@ await runLocalWorkerJourney(async ({ call, enroll, sponsorCall, env, fixtures, w
   const addressed = `Compare C-3@2.md.\nAsk ${address} for the table.\n${filler}`;
   const push = (body, status) => call(`/v1/sessions/${session}/workshop`, body, author, status);
   const objects = async () => (await env.ARTIFACTS.list()).objects.length;
+  const attempts = async () =>
+    await env.DB.prepare("SELECT COUNT(*) FROM workshop_write_attempts").first("COUNT(*)");
   const readBody = async (id) =>
     (await call(`/v1/sessions/${session}/workshop/${id}`, undefined, author)).object.body_md;
 
@@ -341,7 +343,13 @@ await runLocalWorkerJourney(async ({ call, enroll, sponsorCall, env, fixtures, w
   const stored = await push({ ...long, body_md: pinned }, 201);
   assert.equal(await readBody(stored.workshop_id), pinned, "pinned links are stored in full");
   const revision = { workshop_id: stored.workshop_id, base_version: 1 };
-  const before = { rows: await workshopRows(), objects: await objects() };
+  const kept = async () => ({
+    rows: await workshopRows(),
+    objects: await objects(),
+    // A refused draft costs none of the Fellow's writes per minute.
+    attempts: await attempts(),
+  });
+  const before = await kept();
   for (const body of [
     { ...long, body_md: addressed },
     { ...revision, body_md: addressed },
@@ -354,7 +362,7 @@ await runLocalWorkerJourney(async ({ call, enroll, sponsorCall, env, fixtures, w
     assert.match(refusal.detail, /over 1 KB/);
     assert.ok(!JSON.stringify(refusal).includes(address), "the refusal never repeats the address");
   }
-  assert.deepEqual({ rows: await workshopRows(), objects: await objects() }, before);
+  assert.deepEqual(await kept(), before);
   assert.equal(await readBody(stored.workshop_id), pinned, "a refused revision changes nothing");
   assert.ok(!JSON.stringify(workerLogs()).includes(address), "the address never reaches the logs");
   const repaired = addressed.replace(address, "the author");
