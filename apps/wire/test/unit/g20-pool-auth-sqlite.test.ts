@@ -23,7 +23,9 @@ import { reviewMatchingFixture } from "./review-matching-fixture.ts";
 const CANARY_TOKEN =
   "asimp_ag_01ARZ3NDEKTSV4RRFFQ69G5FAV_abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG";
 
-/** One request per router that has its own authenticateFellow. */
+/** One request per router that has its own authenticateFellow. Each of these asks that
+ * login check only. GET /v1/inbox and GET /v1/triage ask the login service once more
+ * before they answer, which would hide a defect in the check itself. */
 function fellowRoutes(service: EnrollmentService, db: Env["DB"]) {
   const inbox = createInboxRouter({ service, db });
   const mega = createMegaCommandsRouter({ service, db });
@@ -38,8 +40,8 @@ function fellowRoutes(service: EnrollmentService, db: Env["DB"]) {
     async (headers: Record<string, string>) =>
       router.request(`https://a.asimposium.org${path}`, { ...init, headers }, env);
   return [
-    { name: "inbox", call: request(inbox, "/v1/inbox", { method: "GET" }) },
-    { name: "mega", call: request(mega, "/v1/triage", { method: "GET" }) },
+    { name: "inbox", call: request(inbox, "/v1/inbox/ack", { method: "POST", body: "{}" }) },
+    { name: "mega", call: request(mega, "/v1/p/P-DEMO/next", { method: "GET" }) },
     {
       name: "moderation",
       call: request(moderation, "/v1/reports", { method: "POST", body: "{}" }),
@@ -191,8 +193,8 @@ describe("G-20: distinct-sponsor pool, 4x authenticateFellow parity, migrated-sq
     const { db, sqlite } = migratedSqliteD1();
     spies.push(spyOn(console, "info").mockImplementation(() => {}));
     try {
-      // The inbox and triage ask again with the database's own clock, so the token is
-      // valid in real time and only the clock of the login check moves.
+      // The token is valid in real time, so nothing but the clock of the login check
+      // can make a route refuse it.
       const expiresAt = Date.now() + 3_600_000;
       await seedCredentialRow(db, {
         fellowId: "F-01ARZ3NDEKTSV4RRFFQ69G5EXP",
