@@ -986,6 +986,37 @@ describe("OPS.5 runbook index, never-log redaction corpus, and audit-logged ops:
     }
   });
 
+  test("every repository path and package command named in a runbook exists", () => {
+    const { scripts } = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8")) as {
+      scripts: Record<string, string>;
+    };
+    // A pattern such as scripts/ops-*.ts or docs/assessments/YYYY-MM.md names no file.
+    const paths =
+      /(?<![\w./:-])(?:apps|cli|db|docs|e2e|infra|packages|scripts)\/[\w./@-]*[\w/](?![\w./@-]*[*<{])/g;
+    const missing = (text: string) => [
+      ...(text.match(paths) ?? []).filter(
+        (path) => !path.includes("YYYY") && !existsSync(join(REPO_ROOT, path)),
+      ),
+      ...[...text.matchAll(/\]\((\.{1,2}\/[^)#\s]+)/g)]
+        .map((link) => link[1] ?? "")
+        .filter((link) => !existsSync(join(REPO_ROOT, "docs/runbooks", link))),
+      ...[...text.matchAll(/\bbun run ([a-z][\w:-]*)(?![\w:/-])/g)]
+        .map((command) => command[1] ?? "")
+        .filter((command) => scripts[command] === undefined),
+    ];
+    const runbooks = readdirSync(join(REPO_ROOT, "docs/runbooks")).filter((f) => f.endsWith(".md"));
+    let named = 0;
+    for (const file of runbooks) {
+      const text = readFileSync(join(REPO_ROOT, "docs/runbooks", file), "utf8");
+      named += text.match(paths)?.length ?? 0;
+      expect({ file, missing: missing(text) }).toEqual({ file, missing: [] });
+    }
+    expect(named).toBeGreaterThan(20);
+    expect(
+      missing("Run `scripts/no-such.ts`, see [x](../no-such.md), then `bun run ops:no-such`."),
+    ).toEqual(["scripts/no-such.ts", "../no-such.md", "ops:no-such"]);
+  });
+
   test("bidirectional parity between package.json ops:* scripts, scripts/ops-*.ts, and docs/runbooks/INDEX.md (G-12)", () => {
     const pkg = JSON.parse(readFileSync(join(REPO_ROOT, "package.json"), "utf8")) as {
       scripts: Record<string, string>;

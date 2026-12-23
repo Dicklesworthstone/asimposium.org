@@ -71,6 +71,7 @@ const SAFE_COMPONENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
  * The official billing statements this model depends on, transcribed once with
  * their retrieval date. They are pinned rather than fetched: this verifier makes
  * no provider call, and a quote that can silently change is not a citation.
+ * Only `--check-sources` reads the pages, to compare each quote with its page.
  *
  * The distinction they establish is the one Fable §15 collapses — a cache HIT
  * still costs a request, and only CPU is avoided.
@@ -93,34 +94,35 @@ export interface PinnedSourceRecord {
 export const COST_MODEL_PINNED_SOURCES: readonly PinnedSourceRecord[] = [
   {
     url: "https://developers.cloudflare.com/workers/platform/pricing/",
-    retrieved: "2026-08-17",
+    retrieved: "2026-12-23",
     verification: "current-primary-text",
     quote:
       "When Workers Caching is enabled, requests served from the Worker's cache are billed at the same per-request rate as requests that invoke the Worker.",
   },
   {
     url: "https://developers.cloudflare.com/cache/interaction-cloudflare-products/workers/",
-    retrieved: "2026-08-17",
+    retrieved: "2026-12-23",
     verification: "current-primary-text",
     quote: "When a request arrives, it hits the Worker before the cache is checked.",
   },
   {
     url: "https://developers.cloudflare.com/workers/reference/how-the-cache-works/",
-    retrieved: "2026-08-17",
+    retrieved: "2026-12-23",
     verification: "current-primary-text",
     quote: "Cloudflare Workers run before the cache",
   },
   {
-    // Mandated by the bead, but this path now resolves to a landing/redirect
-    // rather than primary text, so the sentence the bead attributes to it could
-    // not be confirmed. Flagged, not quoted, and not silently swapped for a
-    // different page: substituting a source to keep a citation count is how an
-    // unverifiable claim survives a review.
+    // The CPU half of the distinction. Until 2026-12 this address had no text of its own.
     url: "https://developers.cloudflare.com/workers/cache/",
-    retrieved: "2026-08-17",
-    verification: "unverified-not-primary-text",
-    unverified_reason:
-      "Resolves to a landing/redirect page; the bead's attributed sentence was not present in current primary text.",
+    retrieved: "2026-12-23",
+    verification: "current-primary-text",
+    quote: "CPU time is only billed when your Worker runs — cache hits do not consume CPU time.",
+  },
+  {
+    url: "https://developers.cloudflare.com/workers/runtime-apis/cache/",
+    retrieved: "2026-12-23",
+    verification: "current-primary-text",
+    quote: "allows fine grained control of reading and writing from the Cloudflare global network",
   },
 ];
 
@@ -133,23 +135,65 @@ export function pinnedSourcesFullyVerified(
   );
 }
 
+/** The text a reader sees, so that markup, entities and line breaks do not hide a quote. */
+export function pageCarriesQuote(page: string, quote: string): boolean {
+  const entities: Record<string, string> = {
+    amp: "&",
+    lt: "<",
+    gt: ">",
+    quot: '"',
+    apos: "'",
+    nbsp: " ",
+    mdash: "—",
+    rsquo: "'",
+  };
+  const plain = page
+    .replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&(?:#(\d+)|#x([0-9a-f]+)|([a-z]+));/gi, (whole, decimal, hex, name) =>
+      name === undefined
+        ? String.fromCodePoint(decimal === undefined ? Number.parseInt(hex, 16) : Number(decimal))
+        : (entities[name.toLowerCase()] ?? whole),
+    )
+    .replaceAll("’", "'")
+    .replace(/\s+/g, " ");
+  return plain.includes(quote);
+}
+
 /**
- * Reconciled primary Cloudflare Workers pricing & Cache API source set
- * (asimposiumorg-rc-stats-runbooks-cost-model-w4tz): replaces the legacy
- * redirect landing path `workers/cache/` with the current primary Cache API
- * documentation URL while retaining `COST_MODEL_PINNED_SOURCES` untouched for
- * historical auditability.
+ * Compare every pinned quote with its page. Exit 1 when a page does not carry
+ * its quote, 78 when a page could not be read: that says nothing about the quote.
  */
-export const VERIFIED_COST_MODEL_SOURCES: readonly PinnedSourceRecord[] = [
-  ...COST_MODEL_PINNED_SOURCES.filter((source) => source.verification === "current-primary-text"),
-  {
-    url: "https://developers.cloudflare.com/workers/runtime-apis/cache/",
-    retrieved: "2026-11-21",
-    verification: "current-primary-text",
-    quote:
-      "The Cache API allows fine grained control of reading and writing from the Cloudflare global network cache via caches.default inside a Worker.",
+export async function checkPinnedSources(
+  read: (url: string) => Promise<string> = async (url) => {
+    const response = await fetch(url, {
+      headers: {
+        "user-agent": "asimposium.org-agent (+https://github.com/Dicklesworthstone/asimposium.org)",
+      },
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return response.text();
   },
-];
+  sources: readonly PinnedSourceRecord[] = COST_MODEL_PINNED_SOURCES,
+) {
+  const results = await Promise.all(
+    sources.map(async ({ url, quote }) => {
+      try {
+        const found = quote !== undefined && pageCarriesQuote(await read(url), quote);
+        return { url, outcome: found ? "quoted" : "quote-not-on-page" };
+      } catch {
+        return { url, outcome: "page-not-read" };
+      }
+    }),
+  );
+  const has = (outcome: string) => results.some((result) => result.outcome === outcome);
+  return {
+    record: "cost-model-source-check",
+    results,
+    exit_code: has("quote-not-on-page") ? 1 : has("page-not-read") ? 78 : 0,
+  };
+}
 
 /**
  * Explicit reconciliation ledger for the four Fable §15 arithmetic ambiguities.
@@ -283,8 +327,8 @@ function isNonNegativeFinite(value: unknown): value is number {
  */
 export function evaluateStagingS2CostReceipt(receiptBytes?: Uint8Array): StagingS2EvaluationResult {
   const base = {
-    pinned_sources: VERIFIED_COST_MODEL_SOURCES,
-    pinned_sources_fully_verified: pinnedSourcesFullyVerified(VERIFIED_COST_MODEL_SOURCES),
+    pinned_sources: COST_MODEL_PINNED_SOURCES,
+    pinned_sources_fully_verified: pinnedSourcesFullyVerified(),
     reconciliation: FABLE_SECTION_15_RECONCILIATION_NOTES,
   };
   if (receiptBytes === undefined) {
@@ -1507,13 +1551,6 @@ const COST_MODEL_UNKNOWNS = [
   // previous census had ten entries and omitted the one that is unbounded.
   "billed_worker_requests",
   "worker_cache_hit_billing_rate",
-  // Confirmed for requests by pinned primary text; the CPU half of the same
-  // distinction has no verified current quote, so it stays unknown rather than
-  // being asserted from a transcription.
-  "cpu_billing_on_cache_hit_primary_text",
-  // One bead-mandated URL no longer resolves to primary text; see
-  // COST_MODEL_PINNED_SOURCES.
-  "mandated_source_primary_text_unverified",
   // Withheld, not zero. The ~45M/mo row enumerates one request class, so no
   // remainder computed from it is a headroom; and with no accepted burst
   // duration or frequency, no sustainable-duration figure exists either.
@@ -2058,7 +2095,11 @@ export function runStagingS2ReceiptCli(
 
 if (import.meta.main) {
   const stagingResult = runStagingS2ReceiptCli();
-  if (stagingResult !== null) {
+  if (process.argv.length === 3 && process.argv[2] === "--check-sources") {
+    const checked = await checkPinnedSources();
+    await writeDiagnosticLine(`${JSON.stringify(checked)}\n`);
+    process.exitCode = checked.exit_code;
+  } else if (stagingResult !== null) {
     await writeDiagnosticLine(`${JSON.stringify(stagingResult)}\n`);
     process.exitCode = stagingResult.exit_code;
   } else {

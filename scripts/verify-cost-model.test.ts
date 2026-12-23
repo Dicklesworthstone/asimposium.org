@@ -23,6 +23,7 @@ import {
   buildCostVerifierDiagnostic,
   COST_MODEL_PINNED_SOURCES,
   calculateFableWorkload,
+  checkPinnedSources,
   computeStagingS2ReceiptChecksum,
   costModelSourceDiscrepancies,
   costModelSourceResolutions,
@@ -60,7 +61,6 @@ import {
   S2_SUCCESSFUL_BATCH_SCOPE,
   S2_WRITE_CLAIM_SCOPE,
   type S2CostMeasurementReceipt,
-  VERIFIED_COST_MODEL_SOURCES,
   verifyCostModel,
   writeDiagnosticLine,
 } from "./verify-cost-model.ts";
@@ -1191,7 +1191,7 @@ describe("S7 cost verifier", () => {
     expect(result.pinned_sources).toEqual(COST_MODEL_PINNED_SOURCES);
     for (const source of result.pinned_sources) {
       expect(source.url.startsWith("https://developers.cloudflare.com/")).toBe(true);
-      expect(source.retrieved).toBe("2026-08-17");
+      expect(source.retrieved).toBe("2026-12-23");
       if (source.verification === "current-primary-text") {
         expect(typeof source.quote).toBe("string");
         expect((source.quote ?? "").length).toBeGreaterThan(0);
@@ -1206,23 +1206,48 @@ describe("S7 cost verifier", () => {
     expect(result.pinned_sources[0]?.quote).toContain(
       "billed at the same per-request rate as requests that invoke the Worker",
     );
-    // One mandated URL is unverifiable, so the citation set is NOT complete and
-    // the model says so rather than reporting four green sources.
-    expect(result.pinned_sources_fully_verified).toBe(false);
-    expect(pinnedSourcesFullyVerified()).toBe(false);
-    expect(result.unknowns).toContain("mandated_source_primary_text_unverified");
-    expect(result.unknowns).toContain("cpu_billing_on_cache_hit_primary_text");
-    // A hypothetical all-verified set would flip the flag, so it is not a constant.
+    // So is its CPU half, which had no text of its own until 2026-12.
+    expect(
+      result.pinned_sources.find((source) => source.url.endsWith("/workers/cache/"))?.quote,
+    ).toBe("CPU time is only billed when your Worker runs — cache hits do not consume CPU time.");
+    expect(result.pinned_sources_fully_verified).toBe(true);
+    // One source without confirmed text flips the flag, so it is not a constant.
     expect(
       pinnedSourcesFullyVerified([
+        ...COST_MODEL_PINNED_SOURCES,
         {
           url: "https://x",
-          retrieved: "2026-08-17",
-          verification: "current-primary-text",
-          quote: "q",
+          retrieved: "2026-12-23",
+          verification: "unverified-not-primary-text",
+          unverified_reason: "The page has no such sentence.",
         },
       ]),
-    ).toBe(true);
+    ).toBe(false);
+  });
+
+  test("--check-sources finds a quote through markup and refuses one the page does not carry", async () => {
+    const [source] = COST_MODEL_PINNED_SOURCES;
+    if (source?.quote === undefined) throw new Error("the first source needs a quote");
+    const page = `<main><p>${source.quote
+      .replace("Workers Caching", '<a href="/workers/cache/">Workers\n  Caching</a>')
+      .replace("Worker's", "Worker&#8217;s")}</p><script>const invented = 1;</script></main>`;
+    const check = async (read: () => Promise<string>, quote = source.quote) => {
+      const { results, exit_code } = await checkPinnedSources(read, [{ ...source, quote }]);
+      return [results[0]?.outcome, exit_code];
+    };
+    expect(await check(async () => page)).toEqual(["quoted", 0]);
+    expect(await check(async () => page, "Cache hits are free of charge.")).toEqual([
+      "quote-not-on-page",
+      1,
+    ]);
+    // Text inside a script is not what a reader sees.
+    expect(await check(async () => page, "const invented = 1;")).toEqual(["quote-not-on-page", 1]);
+    // A page that cannot be read says nothing about its quote.
+    expect(
+      await check(async () => {
+        throw new Error("offline");
+      }),
+    ).toEqual(["page-not-read", 78]);
   });
 
   test("rejects non-integral cadence rather than rounding", () => {
@@ -1315,7 +1340,7 @@ describe("S7 cost verifier", () => {
           sustained_peak_monthly_cost_usd: 830.84,
         },
       ],
-      pinned_sources_fully_verified: false,
+      pinned_sources_fully_verified: true,
     });
     expect(result.unknowns).toEqual(verifyCostModel().unknowns);
     expect(result.unknowns).toEqual(
@@ -2081,13 +2106,10 @@ describe("staging --s2-receipt budget evaluation and reconciled primary sources 
     return new TextEncoder().encode(JSON.stringify({ ...base, checksum_sha256 }));
   }
 
-  test("reconciled primary Cloudflare Cache API citation verifies cleanly and documents all 4 §15 ambiguities", () => {
-    expect(pinnedSourcesFullyVerified(VERIFIED_COST_MODEL_SOURCES)).toBe(true);
-    expect(
-      VERIFIED_COST_MODEL_SOURCES.some(
-        (s) => s.url === "https://developers.cloudflare.com/workers/runtime-apis/cache/",
-      ),
-    ).toBe(true);
+  test("the staging verdict carries the same sources and documents all 4 §15 ambiguities", () => {
+    expect(evaluateStagingS2CostReceipt(undefined).pinned_sources).toEqual(
+      COST_MODEL_PINNED_SOURCES,
+    );
     expect(
       FABLE_SECTION_15_RECONCILIATION_NOTES.requires_operator_signoff_to_edit_fable_section_15,
     ).toBe(true);
