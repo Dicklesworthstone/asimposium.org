@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { D1Database } from "@cloudflare/workers-types";
 
 import {
   type CredentialSource,
@@ -8,6 +9,15 @@ import {
   type RouteClass,
   routePrincipal,
 } from "../../src/auth/principal";
+import { createProtocolConflictRouter } from "../../src/directives/protocol-conflict-router.ts";
+import { createTransactionalEmailApp } from "../../src/email/router.ts";
+import type { EnrollmentPrincipal, EnrollmentService } from "../../src/enrollment/service.ts";
+import { createInboxRouter } from "../../src/inbox/router.ts";
+import { createMegaCommandsRouter } from "../../src/mega-commands/router.ts";
+import { createScreeningAppealsApp } from "../../src/moderation/appeals-http.ts";
+import { createSynthesisDraftsAndExternalReviewsApp } from "../../src/problems/nkz2-router.ts";
+import { createProblemRouter } from "../../src/problems/router.ts";
+import { SESSION } from "./protocol-conflict-fixture.ts";
 
 /**
  * S-6 principal routing (asimposiumorg-vw3, Fable §7.9 and §14.1).
@@ -242,5 +252,166 @@ describe("the full matrix is total", () => {
       }
     }
     expect(decided).toBe(32);
+  });
+});
+
+test("an envelope route without a credential names what is missing", () => {
+  for (const routeClass of ["service-envelope-worker", "agent-write"] as const)
+    expect(routePrincipal({ host: "agent", routeClass, presented: none })).toMatchObject({
+      ok: false,
+      code: "WRONG_PRINCIPAL",
+      reason: "no_credential",
+    });
+});
+
+describe("routes ask who calls even when the step before let the caller through", () => {
+  /** Stands for storage or a credential lookup that must not be reached. */
+  const untouched = <T>(what: string) =>
+    new Proxy(
+      {},
+      {
+        get: (_, member) => {
+          throw new Error(`${what}.${String(member)} was reached`);
+        },
+      },
+    ) as T;
+  const db = untouched<D1Database>("db");
+  const service = untouched<EnrollmentService>("service");
+  const rawBody = new TextEncoder().encode("{}");
+  const sponsor = { type: "sponsor", sponsorId: "usr_route-sponsor" } as const;
+  const operator = {
+    type: "operator",
+    operatorId: "usr_route-operator",
+    serviceEnvelopeKid: "agora-1",
+  } as const;
+  const signed = (principal: EnrollmentPrincipal, body: unknown = rawBody) => {
+    const verified = async () => ({ principal, rawBody: body as Uint8Array });
+    return { db, verifiedSponsor: verified, verifiedOperator: verified };
+  };
+  const ask = (
+    app: { fetch(request: Request): Response | Promise<Response> },
+    method: string,
+    path: string,
+    headers: Record<string, string> = {},
+  ) =>
+    app.fetch(
+      new Request(`https://a.asimposium.org${path}`, {
+        method,
+        headers: {
+          ...(method === "POST"
+            ? { "content-type": "application/json", "idempotency-key": "route-principal" }
+            : {}),
+          ...headers,
+        },
+        ...(method === "POST" ? { body: "{}" } : {}),
+      }),
+    );
+
+  test.each([
+    ["GET", "/v1/sponsors/email-preferences", createTransactionalEmailApp, operator],
+    ["POST", "/v1/sponsors/email-preferences", createTransactionalEmailApp, operator],
+    ["GET", "/v1/operators/email-outbox/health", createTransactionalEmailApp, sponsor],
+    [
+      "GET",
+      "/v1/sponsors/problems/P-1/syntheses/drafts",
+      createSynthesisDraftsAndExternalReviewsApp,
+      operator,
+    ],
+    [
+      "POST",
+      "/v1/sponsors/problems/P-1/syntheses/SYNTH-1/publish",
+      createSynthesisDraftsAndExternalReviewsApp,
+      operator,
+    ],
+    [
+      "GET",
+      "/v1/operators/problems/P-1/external-expert-reviews",
+      createSynthesisDraftsAndExternalReviewsApp,
+      sponsor,
+    ],
+    [
+      "POST",
+      "/v1/operators/problems/P-1/external-expert-reviews",
+      createSynthesisDraftsAndExternalReviewsApp,
+      sponsor,
+    ],
+    [
+      "POST",
+      "/v1/operators/problems/P-1/external-expert-reviews/revoke",
+      createSynthesisDraftsAndExternalReviewsApp,
+      sponsor,
+    ],
+    ["GET", "/v1/sponsors/screening-cases", createScreeningAppealsApp, operator],
+    ["GET", "/v1/sponsors/screening-cases/CASE-1", createScreeningAppealsApp, operator],
+    ["POST", "/v1/sponsors/screening-appeals", createScreeningAppealsApp, operator],
+    ["GET", "/v1/operators/screening-appeals", createScreeningAppealsApp, sponsor],
+    ["GET", "/v1/operators/screening-appeals/APPEAL-1", createScreeningAppealsApp, sponsor],
+    ["POST", "/v1/operators/screening-appeals/decision", createScreeningAppealsApp, sponsor],
+  ] as const)("%s %s refuses the other human role", async (method, path, create, wrong) => {
+    const response = await ask(create(signed(wrong)), method, path);
+    expect(response.status).toBe(403);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(await response.json()).toMatchObject({ code: "WRONG_PRINCIPAL" });
+  });
+
+  test("a sponsor id of another form reads and changes no mail settings", async () => {
+    for (const method of ["GET", "POST"]) {
+      const app = createTransactionalEmailApp(signed({ type: "sponsor", sponsorId: "someone" }));
+      const response = await ask(app, method, "/v1/sponsors/email-preferences");
+      expect(response.status, method).toBe(403);
+      expect(await response.json(), method).toMatchObject({ code: "WRONG_PRINCIPAL" });
+    }
+  });
+
+  test("a verifier that hands back no signed bytes authorizes no write", async () => {
+    for (const [app, path] of [
+      [
+        createScreeningAppealsApp(signed(operator, null)),
+        "/v1/operators/screening-appeals/decision",
+      ],
+      [createScreeningAppealsApp(signed(sponsor, "{}")), "/v1/sponsors/screening-appeals"],
+      [
+        createSynthesisDraftsAndExternalReviewsApp(signed(operator, "{}")),
+        "/v1/operators/problems/P-1/external-expert-reviews",
+      ],
+    ] as const) {
+      const response = await ask(app, "POST", path);
+      expect(response.status, path).toBe(403);
+      expect(await response.json(), path).toMatchObject({ code: "WRONG_PRINCIPAL" });
+    }
+  });
+
+  test("a Fellow route without a bearer token says so and looks nobody up", async () => {
+    const verifiedSponsor = async () => ({ principal: sponsor, rawBody });
+    for (const [app, method, path] of [
+      [createInboxRouter({ service, db }), "GET", "/v1/inbox"],
+      [createInboxRouter({ service, db }), "POST", "/v1/inbox/ack"],
+      [createMegaCommandsRouter({ service, db }), "GET", "/v1/triage"],
+      [createMegaCommandsRouter({ service, db }), "GET", "/v1/p/P-1/next"],
+      [createProblemRouter({ service, verifiedSponsor }), "POST", "/v1/problems"],
+    ] as const)
+      for (const authorization of [undefined, "", "Bearer", "Basic dXNlcjpwYXNz"]) {
+        const response = await ask(
+          app,
+          method,
+          path,
+          authorization === undefined ? {} : { authorization },
+        );
+        expect(response.status, `${path} ${authorization}`).toBe(401);
+        const body = (await response.json()) as { code: string; title: string; detail: string };
+        expect(body.code, path).toBe("FELLOW_TOKEN_INVALID");
+        expect(`${body.title} ${body.detail}`, path).toMatch(/No bearer token|token required/);
+      }
+  });
+
+  test("a signed envelope beside a bearer token records no protocol conflict", async () => {
+    const response = await ask(
+      createProtocolConflictRouter({ service, replayProtector: untouched("replayProtector") }),
+      "POST",
+      `/v1/sessions/${SESSION}/protocol-conflicts`,
+      { authorization: "Bearer some-token", "asimp-service-envelope": "signed" },
+    );
+    expect(response.status).toBe(401);
+    expect(await response.json()).toMatchObject({ code: "UNAUTHORIZED" });
   });
 });

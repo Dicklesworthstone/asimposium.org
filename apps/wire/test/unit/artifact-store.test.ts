@@ -1823,6 +1823,18 @@ test("HTTP scope and current grant gates run before capability issuance", async 
   });
 });
 
+test("a Fellow that is no member of the problem gets the coarse refusal, and nothing is stored", async () => {
+  await withArtifactFixture(async (f) => {
+    const h = http(f);
+    f.sql.exec("DELETE FROM problem_memberships");
+    const refused = await h.call("/v1/artifacts", "POST", h.manifest());
+    assert.equal(refused.status, 401);
+    assert.equal(((await refused.json()) as { code: string }).code, "UNAUTHORIZED");
+    assert.equal(f.rows().length, 0);
+    assert.equal(f.audit().length, 0);
+  });
+});
+
 test("HTTP refuses query credentials, unsupported methods, media types and shape changes", async () => {
   await withArtifactFixture(async (f) => {
     const h = http(f);
@@ -2159,6 +2171,21 @@ test("expired renewal replay stays exact while a fresh key refreshes only its ow
     assert.equal((await h.call(path, "POST", {}, { "idempotency-key": "" })).status, 400);
     assert.equal((await http(f, "forged-token").call(path, "POST", {})).status, 401);
     assert.equal(f.rows().length, 2);
+  });
+});
+
+test("another token of the Fellow learns nothing about how far an upload has come", async () => {
+  await withArtifactFixture(async (f) => {
+    const original = await f.create();
+    f.sql.exec(
+      "INSERT INTO fellow_tokens SELECT 'rotated', fellow_id, sponsor_id, granted_scopes_json, granted_resources_json, issued_at, expires_at, NULL, credential_profile FROM fellow_tokens WHERE credential_id = 'token-a'",
+    );
+    const rotated = { ...actor, credentialId: "rotated" };
+    await assert.rejects(f.renew(original.upload_id, "before", rotated), failure("NOT_ALLOWED"));
+    await startArtifactResumable(f.db, f.bucket, actor, original.upload_id, f.clock);
+    await assert.rejects(f.renew(original.upload_id, "owner"), failure("CONFLICT"));
+    await assert.rejects(f.renew(original.upload_id, "after", rotated), failure("NOT_ALLOWED"));
+    assert.equal(f.renewals().length, 0);
   });
 });
 

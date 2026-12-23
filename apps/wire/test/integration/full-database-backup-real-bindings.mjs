@@ -584,8 +584,6 @@ try {
         { destinationSha256: "0".repeat(64) },
         { destinationSha256: "invalid" },
         { targetIdentifier: "production" },
-        { target: scratchEnv.PUBLIC_ARTIFACTS },
-        { target: scratchEnv.ARCHIVE_ONLY },
         { casManifest: { ...casManifest, signature: "0".repeat(128) } },
         { casManifest: { ...casManifest, objects: casManifest.objects.slice(1) } },
         { casManifest: { ...casManifest, sql_key: `${manifest.sql_key}/../other` } },
@@ -593,6 +591,14 @@ try {
         { archive: scratchEnv.BAD_ARCHIVE },
       ]) {
         await assert.rejects(restoreDatabaseCasBackup({ ...restoreBodies, ...override }));
+        await noBodies();
+      }
+      // Neither the public bucket nor the archive itself can take the private files.
+      for (const wrong of [scratchEnv.PUBLIC_ARTIFACTS, scratchEnv.ARCHIVE_ONLY]) {
+        await assert.rejects(
+          restoreDatabaseCasBackup({ ...restoreBodies, target: wrong }),
+          /DATABASE_BACKUP_PRIVATE_NAMESPACE_REQUIRED/,
+        );
         await noBodies();
       }
       const signCas = async (changes) => {

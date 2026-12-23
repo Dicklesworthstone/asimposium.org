@@ -847,6 +847,123 @@ describe("KraterOutboxDrainer extended consumers, privacy fence, and semantic du
     sqlite.close();
   });
 
+  test("no background job works on a draft that is still private", async () => {
+    for (const kind of [
+      "synthesis.staleness",
+      "og.invalidate",
+      "notification.fanout",
+      "screening.enrich",
+      "embedding.compute",
+    ] as const)
+      for (const problemStatus of ["private-draft", "active"]) {
+        const sqlite = migratedSqlite({ strict: true });
+        const db = localD1(sqlite);
+        const problemId = "P-DRAFTJOB";
+        seedPublicClaim(sqlite, {
+          problemId,
+          claimId: "C-1",
+          eventId: "E-DRAFT-1",
+          seq: 1,
+          statement: "The synthesis covers this claim.",
+          problemStatus,
+        });
+        const { sha, ts } = seedPublicClaim(sqlite, {
+          problemId,
+          claimId: "C-2",
+          eventId: "E-DRAFT-2",
+          seq: 2,
+          statement: "A claim with DOI 10.1000/xyz123.",
+        });
+        sqlite.run(
+          `INSERT INTO syntheses (synthesis_id, problem_id, covers_through, body_md, anchors_json, omitted_json, dropped_single_author_count, authoring_principal, declared_model, cas_hash, created_at)
+           VALUES ('SYN-1', ?, 1, 'Initial synthesis', '[]', '[]', 0, 'F-CN2N', 'test-model', NULL, ?)`,
+          [problemId, ts],
+        );
+        await enqueueOutboxJob(db, {
+          eventId: "E-DRAFT-2",
+          problemId,
+          kind,
+          payloadSha256: sha,
+          createdAt: ts,
+        });
+        let embedded = 0;
+        const drainer = new KraterOutboxDrainer(fakeDoState(), {
+          DB: db,
+          embedText: async () => {
+            embedded += 1;
+            return { vector: [1, 0], modelId: "m", modelVersion: "v" };
+          },
+        });
+        const drained = (await (
+          await drainer.fetch(
+            new Request("https://krater-outbox.internal/drain-now", { method: "POST", body: "{}" }),
+          )
+        ).json()) as { delivered: number; quarantined: number };
+        const isPublic = problemStatus === "active";
+        expect(drained, `${kind} ${problemStatus}`).toMatchObject({
+          delivered: isPublic ? 1 : 0,
+          quarantined: isPublic ? 0 : 1,
+        });
+        const written = (table: string) => sqlite.query(`SELECT 1 FROM ${table}`).all().length;
+        expect(written("synthesis_staleness_markers"), kind).toBe(
+          isPublic && kind === "synthesis.staleness" ? 1 : 0,
+        );
+        expect(written("og_invalidation_markers"), kind).toBe(
+          isPublic && kind === "og.invalidate" ? 1 : 0,
+        );
+        expect(embedded, kind).toBe(isPublic && kind === "embedding.compute" ? 1 : 0);
+        sqlite.close();
+      }
+  });
+
+  test("an event that shares its id with a private workshop object is never embedded", async () => {
+    // Neither can be written on the site. The job asks for itself, whatever made the row.
+    for (const [what, eventId, workshopRow] of [
+      ["a public event", "E-SHARED-1", false],
+      ["an id in the workshop's form", "W-SHARED-1", false],
+      ["the id of a stored workshop object", "E-SHARED-1", true],
+    ] as const) {
+      const sqlite = migratedSqlite({ strict: true });
+      const db = localD1(sqlite);
+      const { sha, ts } = seedPublicClaim(sqlite, {
+        problemId: "P-SHAREDID",
+        claimId: "C-1",
+        eventId,
+        seq: 1,
+        statement: "A public claim.",
+      });
+      if (workshopRow) {
+        sqlite.run("PRAGMA foreign_keys = OFF");
+        sqlite.run(
+          `INSERT INTO workshop_objects (workshop_id, problem_id, fellow_id, session_id, workshop_seq, type, title, body_md, created_at)
+           VALUES (?, 'P-SHAREDID', 'F-CN2N', 'S-CN2N', 1, 'note', 'Private', 'Private text.', ?)`,
+          [eventId, ts],
+        );
+        sqlite.run("PRAGMA foreign_keys = ON");
+      }
+      await enqueueOutboxJob(db, {
+        eventId,
+        problemId: "P-SHAREDID",
+        kind: "embedding.compute",
+        payloadSha256: sha,
+        createdAt: ts,
+      });
+      let embedded = 0;
+      const drainer = new KraterOutboxDrainer(fakeDoState(), {
+        DB: db,
+        embedText: async () => {
+          embedded += 1;
+          return { vector: [1, 0], modelId: "m", modelVersion: "v" };
+        },
+      });
+      await drainer.fetch(
+        new Request("https://krater-outbox.internal/drain-now", { method: "POST", body: "{}" }),
+      );
+      expect(embedded, what).toBe(what === "a public event" ? 1 : 0);
+      sqlite.close();
+    }
+  });
+
   test("snapshot inspection keeps outstanding workshop retries separate from Krater jobs", () => {
     const sqlite = migratedSqlite({ strict: true });
     try {

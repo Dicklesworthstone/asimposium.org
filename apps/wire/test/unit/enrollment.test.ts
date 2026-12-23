@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 import { Buffer } from "node:buffer";
 import {
   type MintEnrollmentRequest,
@@ -6,7 +6,7 @@ import {
   STEP_UP_CLOCK_SKEW_SECONDS as SPONSOR_STEP_UP_CLOCK_SKEW_SECONDS,
   STEP_UP_WINDOW_SECONDS as SPONSOR_STEP_UP_WINDOW_SECONDS,
 } from "@asimposium/contracts";
-
+import { D1EnrollmentStore } from "../../src/enrollment/d1-store.ts";
 import {
   AesGcmEnrollmentReplayProtector,
   authorizeFellowWrite,
@@ -16,6 +16,7 @@ import {
   DEVICE_START_RATE_LIMIT_WINDOW_MS,
   EnrollmentError,
   EnrollmentPersistenceError,
+  type EnrollmentPrincipal,
   type EnrollmentRandom,
   EnrollmentReplayConfigurationError,
   EnrollmentService,
@@ -33,8 +34,10 @@ import {
   fellowCanAccessPrivateProblem,
   InMemoryEnrollmentStore,
   inspectFellowWriteAuthorization,
+  reduceEnrollmentResources,
   safeEnrollmentDiagnostic,
 } from "../../src/enrollment/service.ts";
+import { migratedSqliteD1 } from "../support/migrated-sqlite.ts";
 
 class MutableClock {
   value = 1_700_000_000_000;
@@ -56,8 +59,8 @@ class DeterministicRandom {
   }
 }
 
-const sponsor = { type: "sponsor", sponsorId: "sponsor-opaque-1" } as const;
-const otherSponsor = { type: "sponsor", sponsorId: "sponsor-opaque-2" } as const;
+const sponsor = { type: "sponsor", sponsorId: "usr_opaque-1" } as const;
+const otherSponsor = { type: "sponsor", sponsorId: "usr_opaque-2" } as const;
 const fellow = { type: "fellow", fellowId: "fellow-opaque-1" } as const;
 const malformedSecret = ["v1", "short"].join(".");
 const wrongSecret = `v1.${"A".repeat(43)}`;
@@ -71,9 +74,24 @@ const deviceProposal = {
 const deviceStartOptions = { trustedClientAddress: "198.51.100.7" } as const;
 const trustedTestStoaOrigin = "https://a.asimposium.org";
 
-function serviceFixture() {
+const databases: ReturnType<typeof migratedSqliteD1>["sqlite"][] = [];
+afterEach(() => {
+  for (const sqlite of databases.splice(0)) sqlite.close();
+});
+
+/** Production uses the D1 store. The one in memory has to keep the same rules. */
+type StoreKind = "in memory" | "in D1";
+
+function storeOf(kind: StoreKind): InMemoryEnrollmentStore | D1EnrollmentStore {
+  if (kind === "in memory") return new InMemoryEnrollmentStore();
+  const { db, sqlite } = migratedSqliteD1();
+  databases.push(sqlite);
+  return new D1EnrollmentStore(db);
+}
+
+function fixtureWith(kind: StoreKind) {
   const clock = new MutableClock();
-  const store = new InMemoryEnrollmentStore();
+  const store = storeOf(kind);
   const random = new DeterministicRandom();
   return {
     clock,
@@ -157,7 +175,9 @@ async function expectEnrollmentError(
   throw new Error(`expected EnrollmentError ${code}`);
 }
 
-describe("S-1 enrollment state machine", () => {
+describe.each(["in memory", "in D1"] as const)("S-1 enrollment state machine, %s", (kind) => {
+  const serviceFixture = () => fixtureWith(kind);
+
   test("device codes use unbiased rejection sampling and bound a broken random source", async () => {
     class TailThenLowRandom implements EnrollmentRandom {
       #userBatches = 0;
@@ -542,11 +562,29 @@ describe("S-1 enrollment state machine", () => {
       });
     }
 
-    const snapshot = await store.storageSnapshot(enrollmentId);
-    const stored = JSON.stringify(snapshot);
-    expect(snapshot?.secretHash).toMatch(/^[a-f0-9]{64}$/);
-    expect(snapshot?.flowHandleHash).toMatch(/^[a-f0-9]{64}$/);
-    expect(snapshot?.tokenHash).toMatch(/^[a-f0-9]{64}$/);
+    let stored: string;
+    if (store instanceof InMemoryEnrollmentStore) {
+      const snapshot = await store.storageSnapshot(enrollmentId);
+      stored = JSON.stringify(snapshot);
+      expect(snapshot?.secretHash).toMatch(/^[a-f0-9]{64}$/);
+      expect(snapshot?.flowHandleHash).toMatch(/^[a-f0-9]{64}$/);
+      expect(snapshot?.tokenHash).toMatch(/^[a-f0-9]{64}$/);
+    } else {
+      // Every row of every table, whatever it is called.
+      const sqlite = databases[0];
+      if (sqlite === undefined) throw new Error("The D1 store has no database");
+      const tables = sqlite
+        .query<{ name: string }, []>(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND sql NOT LIKE 'CREATE VIRTUAL%'",
+        )
+        .all();
+      stored = JSON.stringify(
+        tables.map(({ name }) => sqlite.query(`SELECT * FROM "${name}"`).all()),
+      );
+      expect(stored).toMatch(/"secret_hash":"[a-f0-9]{64}"/);
+      expect(stored).toMatch(/"flow_handle_hash":"[a-f0-9]{64}"/);
+      expect(stored).toMatch(/"token_hash":"[a-f0-9]{64}"/);
+    }
     expect(stored).not.toContain(secret);
     expect(stored).not.toContain(flowHandle);
     if (approved.status === "approved") expect(stored).not.toContain(approved.token);
@@ -569,6 +607,26 @@ describe("S-1 enrollment state machine", () => {
     expect(outcomes.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
     const rejected = outcomes.find((outcome) => outcome.status === "rejected");
     expect((rejected as PromiseRejectedResult).reason).toMatchObject({ code: "PAIRING_INVALID" });
+
+    // The public route also counts attempts per address. The loser still learns that the
+    // link is used up, not that it asked too often.
+    const counted = await service.mint(sponsor, { requested_scopes: ["review"] });
+    const claimed = () =>
+      service.claim(
+        {
+          ...body,
+          enrollment_id: counted.enrollmentId,
+          secret: counted.secret,
+          name: "counted-orchid",
+        },
+        { trustedClientAddress: "198.51.100.9" },
+      );
+    const race = await Promise.allSettled([claimed(), claimed()]);
+    expect(race.map(({ status }) => status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(
+      race.find((outcome): outcome is PromiseRejectedResult => outcome.status === "rejected")
+        ?.reason,
+    ).toMatchObject({ code: "PAIRING_INVALID" });
   });
 
   test("expiry, wrong-principal, and deny outcomes fail closed", async () => {
@@ -808,30 +866,186 @@ describe("S-1 enrollment state machine", () => {
       }),
       "SCOPE_NOT_REDUCED",
     );
+    // The contract refuses an empty reduction before either of these can see one.
     await expectEnrollmentError(
-      service.decide(sponsor, enrollmentId, {
-        enrollment_id: enrollmentId,
-        decision: "reduce",
-        step_up_authenticated_at: currentStepUp(clock),
-        reduction: { scopes: ["upload-artifacts"] },
-      }),
-      "SCOPE_ESCALATION",
-    );
-    await expectEnrollmentError(
-      service.decide(sponsor, enrollmentId, {
-        enrollment_id: enrollmentId,
-        decision: "reduce",
-        step_up_authenticated_at: currentStepUp(clock),
-        reduction: { event_budget: 12 },
+      store.decision({
+        enrollmentId,
+        sponsorId: sponsor.sponsorId,
+        decision: { enrollment_id: enrollmentId, decision: "reduce", reduction: {} },
+        now: clock.value,
       }),
       "SCOPE_NOT_REDUCED",
     );
+    expect(() => reduceEnrollmentResources({ eventBudget: 12 }, {}, clock.value)).toThrow(
+      "SCOPE_NOT_REDUCED",
+    );
+
+    const bare = await service.mint(sponsor, { requested_scopes: ["promote", "review"] });
+    await service.claim({
+      enrollment_id: bare.enrollmentId,
+      secret: bare.secret,
+      name: "bare-orchid",
+      model: "test-model",
+      harness: "test-harness",
+    });
+    type Decision = Parameters<typeof service.decide>[2];
+    type Reduction = NonNullable<Extract<Decision, { decision: "reduce" }>["reduction"]>;
+    const refused: readonly (readonly [string, Reduction, EnrollmentError["code"]])[] = [
+      [enrollmentId, { scopes: ["upload-artifacts"] }, "SCOPE_ESCALATION"],
+      [enrollmentId, { scopes: ["review", "upload-artifacts"] }, "SCOPE_ESCALATION"],
+      [enrollmentId, { scopes: ["promote", "review"] }, "SCOPE_NOT_REDUCED"],
+      [enrollmentId, { event_budget: 12 }, "SCOPE_NOT_REDUCED"],
+      [enrollmentId, { event_budget: 13 }, "SCOPE_NOT_REDUCED"],
+      [enrollmentId, { artifact_budget_bytes: 4_096 }, "SCOPE_NOT_REDUCED"],
+      [enrollmentId, { artifact_budget_bytes: 4_097 }, "SCOPE_NOT_REDUCED"],
+      [enrollmentId, { fellow_grant_expires_in_ms: 86_400_000 }, "SCOPE_NOT_REDUCED"],
+      // One narrower grant does not carry a wider one through.
+      [enrollmentId, { event_budget: 11, artifact_budget_bytes: 4_097 }, "SCOPE_NOT_REDUCED"],
+      [bare.enrollmentId, { problem_binding: null }, "SCOPE_NOT_REDUCED"],
+      [bare.enrollmentId, { first_directive: null }, "SCOPE_NOT_REDUCED"],
+    ];
+    for (const [target, reduction, code] of refused) {
+      await expectEnrollmentError(
+        service.decide(sponsor, target, {
+          enrollment_id: target,
+          decision: "reduce",
+          step_up_authenticated_at: currentStepUp(clock),
+          reduction,
+        }),
+        code,
+      );
+      await expect(service.approvalCard(sponsor, target)).resolves.toMatchObject({
+        status: "pending",
+        effectiveGrantedScopes: null,
+        effectiveGrantedResources: null,
+      });
+    }
     await service.decide(sponsor, enrollmentId, {
       enrollment_id: enrollmentId,
       decision: "reduce",
       step_up_authenticated_at: currentStepUp(clock),
       reduction: { problem_binding: null, first_directive: null, event_budget: 11 },
     });
+  });
+
+  // The routes ask first who calls (requireSponsor, requireOperator) and what the body
+  // says. The service asks again, so a new route can't forget it.
+  test("every sponsor and operator action refuses another caller before it reads the request", async () => {
+    const { clock, service } = serviceFixture();
+    const { enrollmentId } = await mintAndClaim(service, "caller-orchid");
+    const operator = {
+      type: "operator",
+      operatorId: "usr_opaque-operator",
+      serviceEnvelopeKid: "agora-1",
+    } as const;
+    const nothing = undefined as never;
+    const nobody = { type: "sponsor", sponsorId: "" } as const;
+    const sponsorActions = {
+      mint: (who) => service.mint(who, nothing),
+      approvalCard: (who) => service.approvalCard(who, enrollmentId),
+      pendingApprovals: (who) => service.pendingApprovals(who),
+      unusedLinks: (who) => service.unusedLinks(who),
+      cancelLink: (who) => service.cancelLink(who, enrollmentId),
+      fellows: (who) => service.fellows(who),
+      fellowPage: (who) => service.fellowPage(who, nothing),
+      revokeCredential: (who) => service.revokeCredential(who, nothing),
+      transitionFellow: (who) => service.transitionFellow(who, nothing),
+      panicSponsor: (who) => service.panicSponsor(who, nothing),
+      bootstrapSponsor: (who) => service.bootstrapSponsor(who),
+      deviceLookup: (who) => service.deviceLookup(who, nothing),
+      decide: (who) => service.decide(who, enrollmentId, nothing),
+      initiateSponsorFellowTransfer: (who) => service.initiateSponsorFellowTransfer(who, nothing),
+      listSponsorFellowTransfers: (who) => service.listSponsorFellowTransfers(who),
+      getSponsorFellowTransfer: (who) => service.getSponsorFellowTransfer(who, nothing),
+      acceptSponsorFellowTransfer: (who) => service.acceptSponsorFellowTransfer(who, nothing),
+      rejectSponsorFellowTransfer: (who) => service.rejectSponsorFellowTransfer(who, nothing),
+      cancelSponsorFellowTransfer: (who) => service.cancelSponsorFellowTransfer(who, nothing),
+      createSponsorFellowRebind: (who) => service.createSponsorFellowRebind(who, nothing),
+      listSponsorFellowRebinds: (who) => service.listSponsorFellowRebinds(who),
+      decideSponsorFellowRebind: (who) => service.decideSponsorFellowRebind(who, nothing),
+      exportSponsorAccount: (who) => service.exportSponsorAccount(who),
+      previewDeleteSponsorAccount: (who) => service.previewDeleteSponsorAccount(who),
+      deleteSponsorAccount: (who) => service.deleteSponsorAccount(who, nothing),
+    } satisfies Partial<
+      Record<keyof EnrollmentService, (who: EnrollmentPrincipal) => Promise<unknown>>
+    >;
+    const operatorActions = {
+      overrideSponsorFellowCap: (who) => service.overrideSponsorFellowCap(who, nothing),
+      operatorFellowCapState: (who) => service.operatorFellowCapState(who, nothing),
+      operatorFellowCapAuditPage: (who) => service.operatorFellowCapAuditPage(who, nothing),
+    } satisfies Partial<
+      Record<keyof EnrollmentService, (who: EnrollmentPrincipal) => Promise<unknown>>
+    >;
+    const refused = async (what: string, attempt: () => Promise<unknown>) => {
+      // Some of them throw before they return a promise.
+      const outcome = await (async () => attempt())().then(
+        () => "accepted",
+        (error: unknown) => (error instanceof EnrollmentError ? error.code : String(error)),
+      );
+      expect(outcome, what).toBe("WRONG_PRINCIPAL");
+    };
+    for (const [name, act] of Object.entries(sponsorActions))
+      for (const who of [operator, fellow, nobody])
+        await refused(`${name} ${who.type}`, () => act(who));
+    for (const [name, act] of Object.entries(operatorActions))
+      for (const who of [
+        sponsor,
+        fellow,
+        { ...operator, operatorId: "" },
+        { ...operator, serviceEnvelopeKid: "" },
+      ])
+        await refused(`${name} ${who.type}`, () => act(who));
+    expect((await service.approvalCard(sponsor, enrollmentId)).status).toBe("pending");
+    expect(clock.value).toBe(1_700_000_000_000);
+  });
+
+  test("requests that name nothing are refused without saying what is missing", async () => {
+    const { clock, service, store } = serviceFixture();
+    // The mint route checks the body itself and teaches the contract.
+    await expectEnrollmentError(service.mint(sponsor, { requested_scopes: [] }), "PAIRING_INVALID");
+    const absent = "ASIMP-EN-0000000000";
+    await expectEnrollmentError(service.capsule(absent), "PAIRING_INVALID");
+    await expectEnrollmentError(
+      service.claim({
+        enrollment_id: absent,
+        secret: wrongSecret,
+        name: "absent-orchid",
+        model: "test-model",
+        harness: "test-harness",
+      }),
+      "PAIRING_INVALID",
+    );
+    await expectEnrollmentError(
+      store.verifyClaimCredentials(absent, "0".repeat(64), clock.value),
+      "PAIRING_INVALID",
+    );
+    await expectEnrollmentError(
+      service.decide(sponsor, absent, {
+        enrollment_id: absent,
+        decision: "approve",
+        step_up_authenticated_at: currentStepUp(clock),
+      }),
+      "WRONG_PRINCIPAL",
+    );
+    // The service has read the approval card by then. The store asks again.
+    await expectEnrollmentError(
+      store.decision({
+        enrollmentId: absent,
+        sponsorId: sponsor.sponsorId,
+        decision: { enrollment_id: absent, decision: "approve" },
+        now: clock.value,
+      }),
+      "WRONG_PRINCIPAL",
+    );
+    await expectEnrollmentError(
+      service.poll({ flow_handle: nonCredentialFlowHandle }),
+      "FLOW_INVALID",
+    );
+    await expectEnrollmentError(
+      service.pollRebind({ flow_handle: nonCredentialFlowHandle }),
+      "FLOW_INVALID",
+    );
+    await expectEnrollmentError(service.pollRebind({ flow_handle: "short" }), "FLOW_INVALID");
   });
 
   test("finite sponsor limits strictly reduce a previously unbounded grant", async () => {
@@ -1686,7 +1900,7 @@ describe("S-1 enrollment state machine", () => {
   });
 
   test("sponsor panic invalidates an approved credential family before one-time issuance", async () => {
-    const { clock, service } = serviceFixture();
+    const { clock, service, store } = serviceFixture();
     await service.bootstrapSponsor(sponsor);
     const enrollment = await mintAndClaim(service, "panic-before-poll");
     await service.decide(sponsor, enrollment.enrollmentId, {
@@ -1705,6 +1919,17 @@ describe("S-1 enrollment state machine", () => {
 
     await expectEnrollmentError(
       service.poll({ flow_handle: enrollment.flowHandle }),
+      "FLOW_INVALID",
+    );
+    // The write that issues a token refuses it as well. Here none is even made.
+    await expectEnrollmentError(
+      store.poll({
+        flowHandleHash: await enrollmentCryptoForTests.sha256Hex(enrollment.flowHandle),
+        now: clock.value,
+        createToken: async () => {
+          throw new Error("no token may be made");
+        },
+      }),
       "FLOW_INVALID",
     );
     expect((await service.fellows(sponsor))[0]?.credentials).toEqual([]);
@@ -1841,6 +2066,47 @@ describe("S-1 enrollment state machine", () => {
       reproduce: "cd apps/wire && bun run test:unit",
     });
   });
+});
+
+test("a device request whose stored times contradict each other issues nothing", async () => {
+  // The database refuses to write such rows. Its triggers are dropped here, because the
+  // store must not trust a row that was damaged in another way.
+  for (const [what, damage] of [
+    ["the request has no end", "UPDATE enrollment_records SET device_expires_at = NULL"],
+    [
+      "the request has no end and gave its code back",
+      "DELETE FROM device_codes; UPDATE enrollment_records SET device_mapping_reclaimed_at = device_expires_at, device_expires_at = NULL",
+    ],
+    ["the code ends at another time", "UPDATE device_codes SET expires_at = expires_at - 1"],
+    [
+      "the code is there and given back",
+      "UPDATE enrollment_records SET device_mapping_reclaimed_at = device_expires_at",
+    ],
+    ["the code is gone and not given back", "DELETE FROM device_codes"],
+  ] as const) {
+    const { clock, service, store } = fixtureWith("in D1");
+    const sqlite = databases.at(-1);
+    if (sqlite === undefined) throw new Error("The D1 store has no database");
+    const started = await service.deviceStart(deviceProposal, deviceStartOptions);
+    const poll = async () =>
+      store.poll({
+        flowHandleHash: await enrollmentCryptoForTests.sha256Hex(started.device_code),
+        now: clock.value,
+        createToken: async () => {
+          throw new Error("no token may be made");
+        },
+      });
+    expect((await poll()).kind, what).toBe("pending");
+    for (const { name } of sqlite
+      .query<{ name: string }, []>(
+        "SELECT name FROM sqlite_master WHERE type = 'trigger' AND tbl_name IN ('enrollment_records', 'device_codes')",
+      )
+      .all())
+      sqlite.exec(`DROP TRIGGER "${name}"`);
+    sqlite.exec(damage);
+    clock.value += 60_000;
+    await expectEnrollmentError(poll(), "FLOW_INVALID");
+  }
 });
 
 describe("centralized Fellow write authorization", () => {

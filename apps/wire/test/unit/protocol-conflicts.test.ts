@@ -164,6 +164,64 @@ test("a sibling Fellow's received instruction cannot be used as the caller's sou
     expect(f.counts.reservations).toBe(0);
   }));
 
+test("a lost membership or an idle session is refused before quota and screening", async () => {
+  for (const mutation of [
+    "DELETE FROM problem_memberships",
+    `UPDATE sessions SET idle_close_at='${new Date(NOW).toISOString()}'`,
+    "UPDATE sessions SET opened_at='2999-01-01T00:00:00.000Z'",
+  ])
+    await using(async (f) => {
+      const input = f.directive();
+      f.sql.exec(mutation);
+      await expect(run(f, input)).rejects.toThrow("PROTOCOL_CONFLICT_NOT_ALLOWED");
+      expect(f.counts.reservations).toBe(0);
+      expect(f.counts.screens).toBe(0);
+      expect(count(f, "protocol_conflicts")).toBe(0);
+    });
+});
+
+test("a permission or budget that does not cover the refusal costs no quota and no screening", async () => {
+  for (const [column, stored, granted] of [
+    ["granted_scopes_json", [], { grantedScopes: [] }],
+    ["granted_resources_json", { eventBudget: 0 }, { grantedResources: { eventBudget: 0 } }],
+  ] as const)
+    await using(async (f) => {
+      const input = f.directive();
+      for (const table of ["enrollment_grants", "fellow_tokens"])
+        f.sql.query(`UPDATE ${table} SET ${column}=?`).run(JSON.stringify(stored));
+      await expect(
+        recordProtocolConflict(f.options, { ...f.actor, ...granted }, SESSION, input, "refusal-1"),
+      ).rejects.toThrow("PROTOCOL_CONFLICT_NOT_ALLOWED");
+      expect(f.counts.reservations).toBe(0);
+      expect(f.counts.screens).toBe(0);
+    });
+});
+
+test("an accepted refusal is read back only with a credential that still holds", () =>
+  using(async (f) => {
+    const input = f.directive();
+    const saved = await run(f, input);
+    expect(await run(f, input)).toEqual(saved);
+    for (const lost of [
+      { revokedAt: NOW },
+      { expiresAt: NOW },
+      { issuedAt: NOW + 1 },
+      { fellowStatus: "paused" as const },
+      { credentialProfile: "dpop" as never },
+    ])
+      await expect(
+        recordProtocolConflict(f.options, { ...f.actor, ...lost }, SESSION, input, "refusal-1"),
+      ).rejects.toThrow("PROTOCOL_CONFLICT_NOT_ALLOWED");
+    for (const [session, key] of [
+      ["S-short", "refusal-1"],
+      [SESSION, "not a key"],
+    ] as const)
+      await expect(recordProtocolConflict(f.options, f.actor, session, input, key)).rejects.toThrow(
+        "PROTOCOL_CONFLICT_NOT_ALLOWED",
+      );
+    expect(count(f, "protocol_conflicts")).toBe(1);
+  }));
+
 test("global received instructions can be refused by an observer with review authority", () =>
   using(async (f) => {
     const actor = { ...f.actor, grantedScopes: ["review" as const] };

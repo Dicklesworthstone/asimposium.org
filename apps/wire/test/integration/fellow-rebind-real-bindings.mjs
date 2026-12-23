@@ -673,6 +673,8 @@ await runLocalWorkerJourney(async (lane) => {
     await refusedFor(id);
   }
 
+  await transferAccess(lane);
+
   console.log(
     JSON.stringify({
       kind: "fellow-rebind-real-bindings",
@@ -682,3 +684,314 @@ await runLocalWorkerJourney(async (lane) => {
   );
   return { status: "pass" };
 });
+
+/** Who may do what with an offer: the giver, the taker, a third sponsor, a deleted account. */
+async function transferAccess({ call, enroll, fixtures, sponsorCall, env }) {
+  const GIVER = "usr_transfer_giver";
+  const TAKER = "usr_transfer_taker";
+  const THIRD = "usr_transfer_third";
+  const now = () => Math.floor(Date.now() / 1000);
+  // A sign-in counts as recent for fifteen minutes.
+  const longAgo = () => now() - 60 * 60;
+  const token = await enroll("transfer-offered", GIVER);
+  const fellowId = (await call("/v1/hello", undefined, token)).fellow.fellow_id;
+  await enroll("transfer-taker-own", TAKER);
+  const thirdToken = await enroll("transfer-third-own", THIRD);
+  const thirdFellow = (await call("/v1/hello", undefined, thirdToken)).fellow.fellow_id;
+
+  const offer = (sponsor, changes, expected) =>
+    sponsorCall(
+      sponsor,
+      "POST",
+      "/v1/sponsors/transfers",
+      "sponsor.transfer.initiate",
+      {
+        fellow_id: fellowId,
+        target_sponsor_id: TAKER,
+        confirm: "initiate-fellow-transfer",
+        step_up_authenticated_at: now(),
+        directive_attestation: "no_directives",
+        ...changes,
+      },
+      expected,
+    );
+  const act = (sponsor, transferId, action, expected, signedInAt = now()) =>
+    sponsorCall(
+      sponsor,
+      "POST",
+      `/v1/sponsors/transfers/${transferId}/${action}`,
+      `sponsor.transfer.${action}`,
+      {
+        transfer_id: transferId,
+        confirm: `${action}-fellow-transfer`,
+        step_up_authenticated_at: signedInAt,
+      },
+      expected,
+    );
+  const stored = async () => ({
+    offers: (
+      await env.DB.prepare(
+        "SELECT transfer_id, status, resolved_at FROM sponsor_fellow_transfers WHERE fellow_id IN (?, ?) ORDER BY transfer_id",
+      )
+        .bind(fellowId, thirdFellow)
+        .all()
+    ).results,
+    fellows: (
+      await env.DB.prepare(
+        "SELECT fellow_id, sponsor_id, status FROM enrollment_fellows WHERE fellow_id IN (?, ?) ORDER BY fellow_id",
+      )
+        .bind(fellowId, thirdFellow)
+        .all()
+    ).results,
+    tokens: (
+      await env.DB.prepare(
+        "SELECT credential_id, revoked_at FROM fellow_tokens WHERE fellow_id IN (?, ?) ORDER BY credential_id",
+      )
+        .bind(fellowId, thirdFellow)
+        .all()
+    ).results,
+  });
+  /** The refusal carries this code, and nothing about the offer or the Fellow changed. */
+  const refused = async (what, attempt, code) => {
+    const before = await stored();
+    assert.equal((await attempt()).code, code, what);
+    assert.deepEqual(await stored(), before, `${what}: nothing is stored`);
+  };
+
+  await refused(
+    "to oneself",
+    () => offer(GIVER, { target_sponsor_id: GIVER }, 422),
+    "TRANSFER_SELF_FORBIDDEN",
+  );
+  await refused(
+    "to an account that doesn't exist",
+    () => offer(GIVER, { target_sponsor_id: "usr_transfer_nobody" }, 404),
+    "TRANSFER_TARGET_INVALID",
+  );
+  await refused(
+    "a Fellow of somebody else",
+    () => offer(GIVER, { fellow_id: thirdFellow }, 404),
+    "TRANSFER_FELLOW_NOT_OWNED",
+  );
+
+  const { transfer_id: open } = await offer(GIVER, {}, 201);
+  for (const [who, sponsor, actions] of [
+    ["a third sponsor", THIRD, ["accept", "reject", "cancel"]],
+    ["the giver", GIVER, ["accept", "reject"]],
+    ["the taker", TAKER, ["cancel"]],
+  ])
+    for (const action of actions)
+      await refused(
+        `${who} may not ${action}`,
+        () => act(sponsor, open, action, 403),
+        "TRANSFER_UNAUTHORIZED",
+      );
+  const read = (sponsor, expected) =>
+    sponsorCall(
+      sponsor,
+      "GET",
+      `/v1/sponsors/transfers/${open}`,
+      "sponsor.transfer.get",
+      undefined,
+      expected,
+    );
+  assert.equal((await read(THIRD, 403)).code, "TRANSFER_UNAUTHORIZED");
+  for (const sponsor of [GIVER, TAKER]) assert.equal((await read(sponsor, 200)).transfer_id, open);
+
+  for (const [sponsor, action] of [
+    [TAKER, "accept"],
+    [TAKER, "reject"],
+    [GIVER, "cancel"],
+  ])
+    await refused(
+      `${action} with an old sign-in`,
+      () => act(sponsor, open, action, 403, longAgo()),
+      "STEP_UP_REQUIRED",
+    );
+
+  // The Fellow stops being the giver's to hand over between the check and the write. The
+  // offer itself is still open, so the refusal is about the Fellow.
+  await fixtures.armFellowRevocationAfterNextRead(GIVER, fellowId, "AS transferable");
+  const lost = await act(TAKER, open, "accept", 404);
+  assert.equal(await fixtures.raceStillArmed(), false, "the change came in between");
+  assert.equal(lost.code, "TRANSFER_FELLOW_NOT_OWNED");
+  const afterRace = await stored();
+  assert.equal(afterRace.offers.find((row) => row.transfer_id === open).status, "pending");
+  assert.equal(
+    afterRace.fellows.find((row) => row.fellow_id === fellowId).sponsor_id,
+    GIVER,
+    "the Fellow stays where it was",
+  );
+
+  // After an accepted offer the new sponsor makes a rebind. An old sign-in decides nothing.
+  const movingToken = await enroll("transfer-moving", GIVER);
+  const moving = (await call("/v1/hello", undefined, movingToken)).fellow;
+  const { transfer_id: taken } = await offer(
+    GIVER,
+    { fellow_id: moving.fellow_id, target_sponsor_id: THIRD },
+    201,
+  );
+  await act(THIRD, taken, "accept", 200);
+  const rebind = (expected) =>
+    sponsorCall(
+      THIRD,
+      "POST",
+      "/v1/sponsors/rebinds",
+      "sponsor.rebind.create",
+      {
+        fellow_id: moving.fellow_id,
+        confirm: "rebind-transferred-fellow",
+        step_up_authenticated_at: now(),
+      },
+      expected,
+    );
+  const rebinds = async () =>
+    (
+      await env.DB.prepare(
+        "SELECT rebind_id, status FROM fellow_rebinds WHERE fellow_id = ? ORDER BY rebind_id",
+      )
+        .bind(moving.fellow_id)
+        .all()
+    ).results;
+  const made = await rebind(201);
+  const declared = await env.DB.prepare(
+    "SELECT name, model, harness FROM enrollment_fellows WHERE fellow_id = ?",
+  )
+    .bind(moving.fellow_id)
+    .first();
+  await call(
+    "/v1/fellows/rebind",
+    { rebind_id: made.rebind_id, secret: made.secret, ...declared },
+    undefined,
+    202,
+  );
+  const waiting = [{ rebind_id: made.rebind_id, status: "awaiting-approval" }];
+  assert.deepEqual(await rebinds(), waiting);
+  for (const decision of ["approve", "deny"])
+    assert.equal(
+      (
+        await sponsorCall(
+          THIRD,
+          "POST",
+          `/v1/sponsors/rebinds/${made.rebind_id}/decision`,
+          "sponsor.rebind.decide",
+          {
+            rebind_id: made.rebind_id,
+            decision,
+            confirm: "decide-fellow-rebind",
+            step_up_authenticated_at: longAgo(),
+          },
+          403,
+        )
+      ).code,
+      "STEP_UP_REQUIRED",
+    );
+  assert.deepEqual(await rebinds(), waiting);
+  // The Fellow is revoked after the request has read that it may be rebound. The database
+  // asks again inside the write, and the rebind from before stays as it was.
+  await fixtures.armFellowRevocationAfterNextRead(
+    THIRD,
+    moving.fellow_id,
+    "CROSS JOIN (SELECT ? AS at) clock",
+  );
+  assert.equal((await rebind(409)).code, "REBIND_FELLOW_NOT_ELIGIBLE");
+  assert.equal(await fixtures.raceStillArmed(), false, "the revocation came in between");
+  assert.deepEqual(await rebinds(), waiting);
+
+  // The taker deletes the account while its acceptance is under way.
+  const { transfer_id: late } = await offer(
+    THIRD,
+    { fellow_id: thirdFellow, target_sponsor_id: TAKER },
+    201,
+  );
+  await fixtures.armRaceAfterNextRead(
+    "UPDATE sponsors SET tombstoned_at = ? WHERE sponsor_id = ?",
+    [Date.now(), TAKER],
+    "expires_at, resolved_at",
+  );
+  assert.equal((await act(TAKER, late, "accept", 403)).code, "SPONSOR_ACCOUNT_DELETED");
+  assert.equal(await fixtures.raceStillArmed(), false, "the deletion came in between");
+  assert.equal(
+    (await stored()).fellows.find((row) => row.fellow_id === thirdFellow).sponsor_id,
+    THIRD,
+  );
+
+  // An account deleted through its own route can do nothing any more.
+  const GONE = "usr_transfer_gone";
+  await enroll("transfer-gone-own", GONE);
+  const preview = () =>
+    sponsorCall(
+      GONE,
+      "GET",
+      "/v1/sponsors/account/delete-preview",
+      "sponsor.account.delete-preview",
+      undefined,
+      [200, 403],
+    );
+  const { review } = await preview();
+  const deletion = (expected) =>
+    sponsorCall(
+      GONE,
+      "POST",
+      "/v1/sponsors/account/delete",
+      "sponsor.account.delete",
+      {
+        confirm: "delete-sponsor-account-and-revoke-all-fellows",
+        expected_preview: review,
+        step_up_authenticated_at: now(),
+      },
+      expected,
+    );
+  assert.equal((await deletion(200)).acknowledged, true);
+  const account = () =>
+    env.DB.prepare(
+      `SELECT s.*, (SELECT COUNT(*) FROM enrollment_records r WHERE r.sponsor_id = s.sponsor_id) AS links
+         FROM sponsors s WHERE s.sponsor_id = ?`,
+    )
+      .bind(GONE)
+      .first();
+  const deleted = await account();
+  assert.ok(deleted.tombstoned_at > 0);
+  for (const [what, attempt] of [
+    [
+      "a new join link",
+      () =>
+        sponsorCall(
+          GONE,
+          "POST",
+          "/v1/enrollments",
+          "enrollment.mint",
+          { requested_scopes: ["promote"] },
+          403,
+        ),
+    ],
+    [
+      "signing in again",
+      () => sponsorCall(GONE, "POST", "/v1/sponsors/bootstrap", "sponsor.bootstrap", {}, 403),
+    ],
+    ["an offer", () => offer(GONE, { target_sponsor_id: GIVER }, 403)],
+    [
+      "a copy of its data",
+      () =>
+        sponsorCall(
+          GONE,
+          "GET",
+          "/v1/sponsors/account/export",
+          "sponsor.account.export",
+          undefined,
+          403,
+        ),
+    ],
+    ["a deletion preview", preview],
+    ["a second deletion", () => deletion(403)],
+  ]) {
+    assert.equal((await attempt()).code, "SPONSOR_ACCOUNT_DELETED", what);
+    assert.deepEqual(await account(), deleted, `${what}: the account stays as it was deleted`);
+  }
+  assert.equal(
+    (await offer(THIRD, { fellow_id: thirdFellow, target_sponsor_id: GONE }, 404)).code,
+    "TRANSFER_TARGET_INVALID",
+    "nobody can hand a Fellow to a deleted account",
+  );
+  console.log(JSON.stringify({ stage: "transfer-access", status: "pass" }));
+}

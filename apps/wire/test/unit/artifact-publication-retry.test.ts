@@ -210,6 +210,69 @@ for (const fault of ["absent", "short", "corrupt", "storage-error"] as const) {
   });
 }
 
+for (const loss of ["closed session", "private draft", "missing permission"] as const) {
+  test(`a ${loss} is refused before a recovery reads the stored bytes`, async () => {
+    const f = await contentHeld(),
+      before = await job(f);
+    restoreContent(f);
+    let owner = f.actor;
+    if (loss === "closed session")
+      f.sql.query("UPDATE sessions SET closed_at=?").run(new Date(f.clock()).toISOString());
+    if (loss === "private draft") f.sql.exec("UPDATE problems SET status='private-draft'");
+    if (loss === "missing permission") {
+      owner = { ...f.actor, grantedScopes: ["upload-artifacts"] };
+      for (const table of ["enrollment_grants", "fellow_tokens"])
+        f.sql.exec(`UPDATE ${table} SET granted_scopes_json='["upload-artifacts"]'`);
+    }
+    let reads = 0;
+    f.privateStore.hooks.get = () => {
+      reads += 1;
+    };
+    await assert.rejects(
+      retryArtifactPublication(f.options, owner, f.id, f.retryInput, "recover"),
+      { code: "NOT_ALLOWED" },
+    );
+    assert.equal(reads, 0);
+    assert.deepEqual(await job(f), before);
+    assert.equal(f.count("artifact_publication_retries"), 0);
+  });
+}
+
+test("a recovery asks for the very upload that was published, before it reads any bytes", async () => {
+  const f = await contentHeld(),
+    before = await job(f);
+  restoreContent(f);
+  let reads = 0;
+  f.privateStore.hooks.get = () => {
+    reads += 1;
+  };
+  for (const change of [
+    { state: "quarantined" },
+    { problem_id: "P-OTHER" },
+    { sha256: "0".repeat(64) },
+    { size_bytes: 1 },
+    { encoding: "binary" },
+    { content_type: "application/pdf" },
+  ])
+    await assert.rejects(
+      retryArtifactPublication(
+        {
+          ...f.options,
+          readUpload: async (...args) =>
+            ({ ...(await f.options.readUpload(...args)), ...change }) as never,
+        },
+        f.actor,
+        f.id,
+        f.retryInput,
+        "recover",
+      ),
+      { code: "NOT_ALLOWED" },
+      JSON.stringify(change),
+    );
+  assert.equal(reads, 0);
+  assert.deepEqual(await job(f), before);
+});
+
 for (const mutation of ["session", "revocation", "expiry", "source-hide"] as const) {
   test(`a ${mutation} change during restored-byte inspection prevents content recovery`, async () => {
     const f = await contentHeld(),

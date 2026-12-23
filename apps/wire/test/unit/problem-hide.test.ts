@@ -1,7 +1,11 @@
 import { Database } from "bun:sqlite";
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { SponsorProblemHideReceiptSchema } from "@asimposium/contracts";
+import {
+  SponsorProblemHideReceiptSchema,
+  STEP_UP_CLOCK_SKEW_SECONDS,
+  STEP_UP_WINDOW_SECONDS,
+} from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import {
   eventContentHiddenSql,
@@ -304,6 +308,41 @@ describe("owner problem hiding", () => {
     }
     expect((await f.hide("invalid key")).status).toBe(422);
     expect(f.counts()).toEqual(EMPTY);
+  });
+
+  test("an old sign-in reads no earlier receipt back", async () => {
+    const f = fixture();
+    expect((await f.hide()).status).toBe(200);
+    const committed = f.counts();
+    const now = Math.floor(Date.now() / 1000);
+    const old = await f.hide("owner-hide", OWNER, {
+      ...f.body(),
+      step_up_authenticated_at: now - 2000,
+    });
+    expect(old.status).toBe(403);
+    expect((await f.hide()).status).toBe(200);
+    expect(f.counts()).toEqual(committed);
+  });
+
+  test("a sign-in that grows too old during the command asks for a new one", async () => {
+    const f = fixture();
+    const real = Date.now();
+    const limit = STEP_UP_WINDOW_SECONDS + STEP_UP_CLOCK_SKEW_SECONDS;
+    try {
+      // D1 keeps its own clock. It refuses the write that the first look allowed.
+      setSystemTime(new Date(real - 120_000));
+      f.beforeNextBatch(() => {
+        setSystemTime();
+      });
+      const refused = await f.hide("grows-old", OWNER, {
+        ...f.body(),
+        step_up_authenticated_at: Math.floor(real / 1000) - limit - 60,
+      });
+      expect(refused.status).toBe(403);
+      expect(f.counts()).toEqual(EMPTY);
+    } finally {
+      setSystemTime();
+    }
   });
 
   test("an operator restore survives replay and preserves the sponsor's original provenance", async () => {

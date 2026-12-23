@@ -413,6 +413,26 @@ for (const [name, mutation] of [
     assert.equal(f.count("public_write_attempt_reservations"), 1);
   });
 }
+for (const loss of ["closed session", "lost membership", "private draft"] as const)
+  test(`a ${loss} is refused before a publication reads or reserves anything`, async () => {
+    const f = await publicationFixture();
+    if (loss === "closed session")
+      f.sql.query("UPDATE sessions SET closed_at=?").run(new Date(f.clock()).toISOString());
+    if (loss === "lost membership") f.sql.exec("DELETE FROM problem_memberships");
+    if (loss === "private draft") f.sql.exec("UPDATE problems SET status='private-draft'");
+    let reads = 0;
+    f.privateStore.hooks.get = () => {
+      reads += 1;
+    };
+    await assert.rejects(
+      requestArtifactPublication(f.options, f.actor, f.upload, f.input, "refused"),
+      { code: "NOT_ALLOWED" },
+    );
+    assert.equal(reads, 0);
+    assert.equal(f.reservations(), 0);
+    assert.equal(f.count("artifact_publications"), 0);
+  });
+
 test("changing evidence bytes during the storage read cannot pass through a matching digest column", async () => {
   const f = await publicationFixture();
   f.hooks.beforeWrite = () =>

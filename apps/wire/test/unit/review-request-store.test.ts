@@ -11,9 +11,18 @@ import { isStatementReviewRequest } from "@asimposium/contracts/review-requests"
 import type { D1Database } from "@cloudflare/workers-types";
 import type { EnrollmentService, FellowCredentialBinding } from "../../src/enrollment/service.ts";
 import type { Env } from "../../src/env.ts";
-import { REVIEW_ACCEPTED_MS, REVIEW_OFFER_MS } from "../../src/review-requests/model.ts";
+import {
+  type ReviewMatchDependencies,
+  selectReviewMatch,
+} from "../../src/review-requests/matching.ts";
+import {
+  REVIEW_ACCEPTED_MS,
+  REVIEW_OFFER_MS,
+  ReviewRequestError,
+} from "../../src/review-requests/model.ts";
 import { createReviewRequestRouter } from "../../src/review-requests/router.ts";
 import {
+  authorizeRequest,
   createReviewRequest,
   respondReviewRequest,
   reviewRequestView,
@@ -30,6 +39,7 @@ import {
   readCompletionReview,
   readReviewRequestTarget,
   readStatementCompletionReview,
+  readStatementReviewRequestTarget,
 } from "../../src/review-requests/target.ts";
 
 const NOW = 1_800_000_000_000;
@@ -1556,6 +1566,260 @@ test("a refused answer to an invitation names what changed, and the invitation s
     assert.deepEqual(f.privateState(), [1, 2, 2, 2]);
   } finally {
     setSystemTime();
+    f.sql.close();
+  }
+});
+
+/** The code of the refusal, so an unrelated error never counts as one. */
+async function refusal(attempt: Promise<unknown>): Promise<string> {
+  try {
+    await attempt;
+  } catch (error) {
+    return error instanceof ReviewRequestError ? error.code : String(error);
+  }
+  return "accepted";
+}
+
+const unasked = new Proxy(
+  {},
+  {
+    get: (_, member) => {
+      throw new Error(`the database was asked: ${String(member)}`);
+    },
+  },
+) as D1Database;
+
+test("a token that may no longer act gets neither a new nor a stored answer", async () => {
+  const f = await claimStatementFixture();
+  try {
+    const offered = await f.offer();
+    const author = statementActor();
+    const reviewer = statementActor(true);
+    const decline = { action: "decline", expected_version: 1 } as const;
+    const respond = (actor: FellowCredentialBinding, key: string) =>
+      respondReviewRequest(f.db, f.crypto, actor, "P-DEMO", offered.request_id, decline, key, NOW);
+    const offer = (actor: FellowCredentialBinding) =>
+      createReviewRequest(
+        f.db,
+        f.crypto,
+        actor,
+        "P-DEMO",
+        { claim_id: "C-2", claim_version: 1, reviewer_id: REVIEWER },
+        "claim-offer-2",
+        NOW,
+      );
+    assert.equal((await respond(reviewer, "declined")).status, "declined");
+    // With a good token the same key returns the stored answer.
+    assert.deepEqual(await offer(author), offered);
+    const before = f.privateState();
+    const lost = {
+      revoked: { revokedAt: NOW },
+      expired: { expiresAt: NOW },
+      "not yet issued": { issuedAt: NOW + 1 },
+      paused: { fellowStatus: "paused" },
+      "bound to another problem": { grantedResources: { problemBinding: "P-OTHER" } },
+    } satisfies Record<string, Partial<FellowCredentialBinding>>;
+    for (const [name, change] of Object.entries(lost)) {
+      assert.equal(await refusal(offer({ ...author, ...change })), "INELIGIBLE", `offer ${name}`);
+      assert.equal(
+        await refusal(respond({ ...reviewer, ...change }, "declined")),
+        "INELIGIBLE",
+        `decline ${name}`,
+      );
+      // Decided from the token alone, so nobody learns whether the problem exists.
+      for (const effect of ["promote", "review", "coordinate", "complete"] as const)
+        assert.equal(
+          await refusal(authorizeRequest(unasked, { ...author, ...change }, "P-DEMO", effect, NOW)),
+          "INELIGIBLE",
+          `${effect} ${name}`,
+        );
+    }
+    assert.deepEqual(f.privateState(), before);
+  } finally {
+    f.sql.close();
+  }
+});
+
+test("a problem that is absent or still private has no invitations", async () => {
+  const f = await claimStatementFixture();
+  try {
+    const actor = statementActor();
+    const ask = (problem: string, effect: "promote" | "review" | "coordinate" | "complete") =>
+      refusal(authorizeRequest(f.db, actor, problem, effect, NOW));
+    for (const effect of ["promote", "review", "coordinate", "complete"] as const)
+      assert.equal(await ask("P-DEMO", effect), "accepted", effect);
+    f.sql.run("UPDATE problems SET status='private-draft'");
+    for (const effect of ["promote", "review", "coordinate", "complete"] as const)
+      for (const problem of ["P-DEMO", "P-ABSENT"])
+        assert.equal(await ask(problem, effect), "NOT_FOUND", `${problem} ${effect}`);
+  } finally {
+    f.sql.close();
+  }
+});
+
+test("a membership role that the site doesn't know gives no right to invite or to accept", async () => {
+  const f = await claimStatementFixture();
+  try {
+    f.sql.run("UPDATE problem_memberships SET role='guest'");
+    for (const effect of ["promote", "review"] as const)
+      assert.equal(
+        await refusal(authorizeRequest(f.db, statementActor(), "P-DEMO", effect, NOW)),
+        "INELIGIBLE",
+        effect,
+      );
+  } finally {
+    f.sql.close();
+  }
+});
+
+test("a stored text with the right digest still has to be about the invitation's target", async () => {
+  const f = await claimStatementFixture();
+  try {
+    /** Replaces the text and its digest together, as nothing on the site can. */
+    const store = (event: string, value: unknown) => {
+      const json = JSON.stringify(value);
+      f.sql.query("UPDATE events SET payload_sha256=? WHERE id=?").run(hash(json), event);
+      f.sql
+        .query("UPDATE event_content SET payload_sha256=?, payload_json=? WHERE event_id=?")
+        .run(hash(json), json, event);
+    };
+    const claim = { claim_id: "C-2", statement: "A falsifiable test claim." };
+    const readClaim = () => refusal(readReviewRequestTarget(f.db, "P-DEMO", "C-2", 1));
+    store("EV-claim-2", claim);
+    assert.equal(await readClaim(), "accepted");
+    for (const value of [
+      null,
+      [],
+      [claim],
+      "C-2",
+      7,
+      { ...claim, claim_id: "C-1" },
+      { statement: claim.statement },
+      { claim_id: "C-2" },
+      { ...claim, statement: 7 },
+    ]) {
+      store("EV-claim-2", value);
+      assert.equal(await readClaim(), "INELIGIBLE", JSON.stringify(value));
+    }
+    store("EV-claim-2", claim);
+    // The right target, but not the bytes that were published, or none that can be read.
+    const bytes = (event: string, text: string, digest: string) => {
+      f.sql.query("UPDATE events SET payload_sha256=? WHERE id=?").run(digest, event);
+      f.sql
+        .query("UPDATE event_content SET payload_sha256=?, payload_json=? WHERE event_id=?")
+        .run(digest, text, event);
+    };
+    const changed = JSON.stringify({ ...claim, statement: "A changed test claim." });
+    const long = JSON.stringify({ ...claim, note: "x".repeat(33_000) });
+    for (const [name, text, digest] of [
+      ["changed text", changed, hash(JSON.stringify(claim))],
+      ["digest in capitals", changed, hash(changed).toUpperCase()],
+      ["too long", long, hash(long)],
+      ["no JSON", "{", hash("{")],
+    ] as const) {
+      bytes("EV-claim-2", text, digest);
+      assert.equal(await readClaim(), "INELIGIBLE", name);
+    }
+    store("EV-claim-2", claim);
+    // A later version names the one it replaces.
+    f.sql.run(
+      "UPDATE events SET type='claim.revised', object_version=2, seq=seq+1 WHERE id='EV-claim-2'",
+    );
+    f.sql.run("UPDATE problems SET public_seq=public_seq+1");
+    f.sql
+      .query(
+        "INSERT INTO events SELECT 'EV-origin',problem_id,seq-1,object_id,1,'claim.created',object_kind,actor_fellow_id,actor_sponsor_id,writer_credential_id,payload_sha256 FROM events WHERE id='EV-claim-2'",
+      )
+      .run();
+    const readRevision = () => refusal(readReviewRequestTarget(f.db, "P-DEMO", "C-2", 2));
+    for (const [base, expected] of [
+      [1, "accepted"],
+      [2, "INELIGIBLE"],
+      [undefined, "INELIGIBLE"],
+    ] as const) {
+      store("EV-claim-2", { ...claim, base_version: base });
+      assert.equal(await readRevision(), expected, `base ${base}`);
+    }
+
+    const review = { target_claim_id: "C-1", target_version: 1, verdict: "confirm" };
+    f.sql
+      .query(
+        "INSERT INTO events VALUES('EV-review','P-DEMO',3,'R-1',1,'review.created','review',?,'usr_reviewer','cred-reviewer','')",
+      )
+      .run(REVIEWER);
+    f.sql.query("INSERT INTO reviews VALUES('R-1','EV-review','P-DEMO',3,'C-1',1,?)").run(REVIEWER);
+    f.sql.run("INSERT INTO event_content VALUES('EV-review','','',NULL)");
+    const readReview = () =>
+      refusal(readCompletionReview(f.db, "P-DEMO", "C-1", 1, REVIEWER, "R-1"));
+    store("EV-review", review);
+    assert.equal(await readReview(), "accepted");
+    for (const value of [
+      null,
+      [review],
+      { ...review, target_claim_id: "C-2" },
+      { ...review, target_version: 2 },
+      { verdict: "confirm" },
+    ]) {
+      store("EV-review", value);
+      assert.equal(await readReview(), "INELIGIBLE", JSON.stringify(value));
+    }
+    bytes(
+      "EV-review",
+      JSON.stringify({ ...review, verdict: "refute" }),
+      hash(JSON.stringify(review)),
+    );
+    assert.equal(await readReview(), "INELIGIBLE", "changed review");
+  } finally {
+    f.sql.close();
+  }
+});
+
+test("a claim whose id has no public page takes no invitation", async () => {
+  const f = await fixture();
+  try {
+    f.claim("C-01x", "EV-odd", 2);
+    assert.equal(await refusal(readReviewRequestTarget(f.db, "P-DEMO", "C-01x", 1)), "INELIGIBLE");
+  } finally {
+    f.sql.close();
+  }
+});
+
+test("nobody is picked for a target that the picker can't check", async () => {
+  const f = await claimStatementFixture();
+  try {
+    const dependencies: ReviewMatchDependencies = {
+      provenance: () => {
+        throw new Error("the picker went on");
+      },
+      mayReview: () => {
+        throw new Error("the picker went on");
+      },
+    };
+    const pick = (target: Parameters<typeof selectReviewMatch>[2]) =>
+      refusal(selectReviewMatch(unasked, "P-DEMO", target, "usr_author", NOW, dependencies));
+    const target = await readReviewRequestTarget(f.db, "P-DEMO", "C-2", 1);
+    assert.match(await pick(target), /the picker went on/);
+    const json = JSON.stringify({ claim_id: "C-1", statement: "Another claim." });
+    for (const [name, change] of Object.entries({
+      "text of another claim": {
+        pin: { ...target.pin, payload_json: json, digest: hash(json) },
+      },
+      "text that isn't the stored one": { pin: { ...target.pin, payload_json: json } },
+      "later version without its base": { claim_version: 2 },
+    }))
+      assert.equal(await pick({ ...target, ...change } as typeof target), "INELIGIBLE", name);
+    f.formulation();
+    f.sql.run("UPDATE problems SET status='sharpening'");
+    const statement = await readStatementReviewRequestTarget(f.db, "P-DEMO", 2);
+    // A text that names the very target, so that only its kind speaks against it.
+    const text = JSON.stringify({
+      claim_id: statement.claim_id,
+      base_version: statement.claim_version - 1,
+      statement: "The problem.",
+    });
+    for (const pin of [statement.pin, { ...statement.pin, payload_json: text, digest: hash(text) }])
+      assert.equal(await pick({ ...statement, pin }), "INELIGIBLE", "a problem statement");
+  } finally {
     f.sql.close();
   }
 });

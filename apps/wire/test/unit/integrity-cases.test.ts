@@ -17,6 +17,7 @@ import {
 } from "../../src/moderation/integrity-cases.ts";
 import { queryIntegrityCases, readIntegrityCase } from "../../src/moderation/integrity-read.ts";
 import {
+  type IntegrityActor,
   openIntegrityCase,
   resolveIntegrityCase,
   respondToIntegrityCase,
@@ -584,6 +585,33 @@ test("integrity review pins the original source, records a sponsor response and 
   });
   for (const privateText of [INTEGRITY_SUMMARY, INTEGRITY_RESPONSE, INTEGRITY_RATIONALE])
     expect(auditAndNotices).not.toContain(privateText);
+});
+
+test("a reader without a name, of an unknown kind or with a deleted account gets no list", async () => {
+  const f = await setup();
+  const opened = await openIntegrityCase(
+    f.db,
+    INTEGRITY_OPERATOR,
+    openRequest(f.reportId),
+    "open-readers",
+  );
+  const list = (actorClass: string, actorId: string) =>
+    queryIntegrityCases(f.db, { limit: 20 }, { actorClass, actorId } as IntegrityActor);
+  expect((await list("operator", INTEGRITY_OPERATOR)).cases.map((item) => item.case_id)).toEqual([
+    opened.case_id,
+  ]);
+  expect((await list("sponsor", SPONSOR)).cases).toHaveLength(1);
+  for (const [actorClass, actorId] of [
+    ["operator", ""],
+    ["sponsor", ""],
+    ["fellow", INTEGRITY_OPERATOR],
+    ["fellow", SPONSOR],
+  ] as const)
+    await expect(list(actorClass, actorId)).rejects.toThrow("NOT_FOUND");
+  f.sql
+    .query("UPDATE sponsors SET tombstoned_at = ? WHERE sponsor_id = ?")
+    .run(Date.now(), SPONSOR);
+  await expect(list("sponsor", SPONSOR)).rejects.toThrow("NOT_FOUND");
 });
 
 test("known subject, reporter and correction-author conflicts cannot be waived by a declaration", async () => {

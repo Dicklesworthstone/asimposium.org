@@ -597,6 +597,43 @@ describe("sponsor enrollment routes", () => {
       rule: "A5",
       example: { expected_sponsor_seq: 0 },
     });
+
+    // Right in every respect except the sign-in, which is too old or from the future.
+    const outside = SPONSOR_STEP_UP_CLOCK_SKEW_SECONDS + 1;
+    for (const signedInAt of [NOW - SPONSOR_STEP_UP_WINDOW_SECONDS - outside, NOW + outside]) {
+      const oldBody = JSON.stringify({
+        sponsor_id: SPONSOR,
+        expected_active_fellow_limit: 6,
+        expected_sponsor_seq: 1,
+        active_fellow_limit: 7,
+        reason: "Reviewed capacity need for active Fellows.",
+        confirm: "override-fellow-cap",
+        step_up_authenticated_at: signedInAt,
+      });
+      const old = await h.app.fetch(
+        envelopeRequest(
+          "/v1/operators/fellow-cap",
+          await h.sign(
+            oldBody,
+            "/v1/operators/fellow-cap",
+            "operator.fellow-cap.override",
+            "POST",
+            OPERATOR,
+            "operator",
+          ),
+          "POST",
+          oldBody,
+        ),
+      );
+      expect(old.status).toBe(403);
+      expect(await old.json()).toMatchObject({ code: "STEP_UP_REQUIRED" });
+      expect(
+        await h.service.operatorFellowCapState(
+          { type: "operator", operatorId: OPERATOR, serviceEnvelopeKid: "agora-sponsor-test" },
+          SPONSOR,
+        ),
+      ).toMatchObject({ activeFellowLimit: 6, sponsorSeq: 1 });
+    }
   });
 
   test("operator cap route fails closed when its separately configured auth seam is absent", async () => {
@@ -904,6 +941,47 @@ describe("sponsor enrollment routes", () => {
       expect(await response.json()).toMatchObject({
         code: "SPONSOR_AUTH_UNAVAILABLE",
       });
+    }
+  });
+
+  // requireSponsor answers first on all of them. Five of the handlers ask once more; that
+  // second check can only fire when this one is gone, and both stay.
+  test("an operator that a verifier lets through is still no sponsor", async () => {
+    const rawBody = new TextEncoder().encode("{}");
+    const h = await harness({
+      persistentIdentity: true,
+      verifiedSponsor: async () => ({
+        principal: {
+          type: "operator",
+          operatorId: OPERATOR,
+          serviceEnvelopeKid: "agora-sponsor-test",
+        },
+        rawBody,
+      }),
+    });
+    for (const [method, path] of [
+      ["GET", "/v1/sponsors/screening-posture"],
+      ["POST", "/v1/sponsors/screening-posture/clear"],
+      ["POST", "/v1/sponsors/reports"],
+      ["POST", "/v1/sponsors/bootstrap"],
+      ["GET", "/v1/sponsors/identity-continuity"],
+      ["POST", "/v1/enrollments"],
+      ["GET", "/v1/enrollments/proposals"],
+      ["GET", "/v1/fellows"],
+      ["POST", "/v1/fellows/lifecycle"],
+      ["POST", "/v1/sponsors/panic"],
+      ["GET", "/v1/sponsors/account/export"],
+      ["POST", "/v1/sponsors/account/delete"],
+    ] as const) {
+      const response = await h.app.fetch(
+        new Request(`${origin}${path}`, {
+          method,
+          headers: { "content-type": "application/json", "idempotency-key": `operator${path}` },
+          ...(method === "POST" ? { body: "{}" } : {}),
+        }),
+      );
+      expect(response.status, path).toBe(503);
+      expect(await response.json(), path).toMatchObject({ code: "SPONSOR_AUTH_UNAVAILABLE" });
     }
   });
 

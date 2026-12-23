@@ -1271,6 +1271,70 @@ describe("OPS.7 Minimal Transactional Email via D1 Outbox (asimposiumorg-d5x)", 
     }
   });
 
+  test("an unknown class, a foreign origin, a secret and an unsafe key stop a mail before it is stored", async () => {
+    const mail = {
+      emailClass: "security_alert",
+      subject: "Security alert",
+      textBody: "Body",
+      htmlBody: "<p>Body</p>",
+      actionUrl: `${AGORA}/console`,
+      agoraOrigin: AGORA,
+    };
+    const refusal = (change: Partial<typeof mail>) => {
+      try {
+        assertEmailContentSafe({ ...mail, ...change });
+        return "accepted";
+      } catch (error) {
+        return error instanceof TransactionalEmailPolicyError ? error.code : String(error);
+      }
+    };
+    expect(refusal({})).toBe("accepted");
+    expect(refusal({ emailClass: "newsletter" })).toBe("EMAIL_CLASS_FORBIDDEN");
+    // The link matches its origin here, so only the origin itself is wrong.
+    expect(
+      refusal({ actionUrl: "https://example.org/console", agoraOrigin: "https://example.org" }),
+    ).toBe("EMAIL_ACTION_URL_UNTRUSTED");
+    for (const secret of [`AKIA${"A".repeat(16)}`, `ghp_${"a".repeat(36)}`])
+      expect(refusal({ textBody: `The value is ${secret}.` })).toBe("EMAIL_EGRESS_SECRET_REFUSED");
+    await expect(
+      mintSignedAgoraActionUrl({
+        agoraOrigin: "https://example.org",
+        actionPath: "/console",
+        sponsorId: SPONSOR_ID,
+        referenceId: "REF-1",
+        linkSecret: LINK_SECRET,
+      }),
+    ).rejects.toMatchObject({ code: "EMAIL_ACTION_URL_UNTRUSTED" });
+
+    const { db, sqlite } = migratedSqliteD1();
+    try {
+      const rendered = await renderTransactionalEmail({
+        emailClass: "security_alert",
+        sponsorId: SPONSOR_ID,
+        agoraOrigin: AGORA,
+        actionPath: "/console",
+        linkSecret: LINK_SECRET,
+        summaryLabel: "Credential rotated",
+        referenceId: "SEC-KEY",
+        occurredAtIso: "2026-11-22T05:00:00.000Z",
+      });
+      for (const idempotencyKey of ["email key", "", `email:asimp_ag_${"A".repeat(20)}`])
+        await expect(
+          prepareEnqueueTransactionalEmail(db, {
+            idempotencyKey,
+            causalEventId: null,
+            sponsorId: SPONSOR_ID,
+            recipientEmail: RECIPIENT,
+            rendered,
+            agoraOrigin: AGORA,
+            nowIso: "2026-11-22T05:00:00.000Z",
+          }),
+        ).rejects.toMatchObject({ code: "EMAIL_EGRESS_SECRET_REFUSED" });
+    } finally {
+      sqlite.close();
+    }
+  });
+
   test("Wave 8 concurrency: overlapping drainer runs claim an atomic delivery lease so one row sends and counts spend exactly once", async () => {
     const { db, sqlite } = migratedSqliteD1();
     let sendCalls = 0;
@@ -1810,6 +1874,24 @@ describe("OPS.7 Minimal Transactional Email via D1 Outbox (asimposiumorg-d5x)", 
         .prepare("SELECT COUNT(*) AS c FROM email_preferences WHERE sponsor_id = ?")
         .get(SPONSOR_ID) as { c: number };
       expect(resurrectedPref.c).toBe(0);
+
+      // The deleted account's own form is refused, and it says why.
+      const closedAccount = await signedRequest({
+        method: "POST",
+        path: "/v1/sponsors/email-preferences",
+        action: "email-preferences.write",
+        principalType: "sponsor",
+        principalId: SPONSOR_ID,
+        body: JSON.stringify({ digest_opt_in: true, notification_email: RECIPIENT }),
+      });
+      expect(closedAccount.status).toBe(403);
+      expect(await closedAccount.json()).toMatchObject({
+        code: "UNAUTHORIZED",
+        title: "Sponsor account is closed",
+      });
+      expect(
+        sqlite.prepare("SELECT 1 FROM email_preferences WHERE sponsor_id = ?").all(SPONSOR_ID),
+      ).toEqual([]);
     } finally {
       sqlite.close();
     }

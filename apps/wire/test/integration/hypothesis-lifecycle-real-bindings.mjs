@@ -356,6 +356,20 @@ await runLocalWorkerJourney(
       assert.equal(withheldRoute.content, null);
       assert.ok(withheld.omitted.includes("content_unavailable"));
       assert.ok(!JSON.stringify(withheld).includes(original.content.route));
+      // Its author learns the same as everybody else, and before any screening.
+      const screenedBefore = await fixtures.screeningCalls();
+      const hiddenChange = await change(
+        first,
+        {
+          action: "defer",
+          expected_last_event_id: resumed.event_id,
+          reason: "This route can't change while its content is hidden.",
+        },
+        "lifecycle-hidden-source",
+        404,
+      );
+      assert.equal(hiddenChange.code, "HYPOTHESIS_NOT_FOUND");
+      assert.equal(await fixtures.screeningCalls(), screenedBefore);
     } finally {
       await fixtures.setArtifactSourceVisibility(problem, first, "visible");
     }

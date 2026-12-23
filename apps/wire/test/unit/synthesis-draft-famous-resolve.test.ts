@@ -617,6 +617,41 @@ test("a posture that engages during draft publication is retryable, never held w
   }
 });
 
+test("whether a private problem or one of its drafts exists stays unknown to other sponsors", async () => {
+  const { f, synthesisId, publicState } = await privateSynthesisFixture();
+  try {
+    f.sql.run("UPDATE problems SET status = 'private-draft' WHERE id = ?", [PROBLEM]);
+    f.sql.run("INSERT INTO sponsors (sponsor_id, created_at, last_seen_at) VALUES (?, 1, 1)", [
+      "usr_stranger",
+    ]);
+    const before = publicState();
+    const answer = async (problemId: string, draftId: string) => {
+      const result = expectPublishResult(
+        await publishSynthesisDraftForSponsor(
+          f.db,
+          problemId,
+          draftId,
+          "usr_stranger",
+          draftScreening(f.db),
+        ),
+      );
+      return JSON.stringify(result).replaceAll(problemId, "THE-PROBLEM");
+    };
+    const absent = await answer("P-ABSENT", synthesisId);
+    expect(absent).toContain('"status":404');
+    expect(await answer(PROBLEM, synthesisId)).toBe(absent);
+    expect(await answer(PROBLEM, `SYNTH-${"Q".repeat(26)}`)).toBe(absent);
+    expect(publicState()).toEqual(before);
+    // The one whose Fellow wrote the draft gets past this answer.
+    const steward = expectPublishResult(
+      await publishSynthesisDraftForSponsor(f.db, PROBLEM, "SYNTH-absent", SPONSOR),
+    );
+    expect(steward).toMatchObject({ ok: false, code: "WORKSHOP_NOT_FOUND" });
+  } finally {
+    f.sql.close();
+  }
+});
+
 test("a steward's held synthesis stays in the author's sponsor review queue", async () => {
   const { f, synthesisId, publicState } = await privateSynthesisFixture();
   try {
@@ -1781,6 +1816,12 @@ test("suspended stewards are refused and concurrent draft publishers share one p
       expect(secretReview.status).toBe(422);
       expect(secretReview.code).toBe("SECRET_SHAPED_CONTENT");
     }
+
+    f.sql.run("UPDATE problems SET status = 'private-draft' WHERE id = ?", [PROBLEM]);
+    expect(
+      await recordExternalExpertReview(f.db, PROBLEM, "op_audit_1", baseReviewPayload),
+    ).toMatchObject({ ok: false, status: 404, code: "PROBLEM_NOT_FOUND" });
+    f.sql.run("UPDATE problems SET status = 'active' WHERE id = ?", [PROBLEM]);
 
     const validReview = await recordExternalExpertReview(
       f.db,
