@@ -45,6 +45,27 @@ describe("redactPathname", () => {
 
   test("redacts an enrollment fragment secret that leaked into the path", () => {
     expect(redactPathname("/join/v1.9f2c")).toBe("/join/<redacted>");
+    expect(redactPathname("/join/ASIMP-EN-1%23v1.9f2c")).toBe("/join/<redacted>");
+  });
+
+  test("redacts a short credential behind a broken escape or a separator", () => {
+    for (const segment of [
+      "%ZZasimp_ag_x",
+      "%asimp_ag_x",
+      "%2asimp_ag_x",
+      "%FFasimp_ag_x",
+      "%25ZZasimp_ag_x",
+      "%ZZ%ZZv1.9f2c",
+      "%G%66low_v1.aabb",
+      "token=asimp_ag_x",
+      "S-1:asimp_ag_x",
+      "a;v1.9f2c",
+    ]) {
+      expect(redactPathname(`/v1/${segment}/pack`), segment).toBe("/v1/<redacted>/pack");
+    }
+    for (const segment of ["%ZZ", "100%", "C-3@2", "work%66low_v1.x", "a%2Fb", "rev1.2"]) {
+      expect(redactPathname(`/v1/${segment}/pack`), segment).toBe(`/v1/${segment}/pack`);
+    }
   });
 
   test("redacts an enrollment flow handle at any length, even below the shape floor", () => {

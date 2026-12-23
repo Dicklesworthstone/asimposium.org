@@ -55,19 +55,29 @@ function decodeAsciiPercentEscapes(value: string): string {
   });
 }
 
+function startsLikeCredential(part: string): boolean {
+  const lower = part.toLowerCase();
+  return CREDENTIAL_PREFIXES.some((prefix) => lower.startsWith(prefix));
+}
+
+function componentStarts(text: string): string[] {
+  const parts = text.split(/[^A-Za-z0-9_.%-]+/u);
+  return parts.flatMap((part) => [
+    part,
+    ...[...part.matchAll(/%/gu)].flatMap(({ index }) =>
+      [1, 2, 3].map((skipped) => part.slice(index + skipped)),
+    ),
+  ]);
+}
+
 function carriesCredentialPrefix(segment: string): boolean {
   let inspected = segment;
   for (let pass = 0; pass <= MAX_PERCENT_DECODE_PASSES; pass += 1) {
-    // Encoded slashes create path-component boundaries after decoding. Check
-    // each resulting component rather than searching arbitrary substrings, so
-    // safe text such as `workflow_v1.config` remains printable.
-    if (
-      inspected
-        .split("/")
-        .some((part) => CREDENTIAL_PREFIXES.some((prefix) => part.toLowerCase().startsWith(prefix)))
-    ) {
-      return true;
-    }
+    // Decoding can put a slash, `#`, `=` or `:` in front of a credential, and a
+    // broken escape leaves its `%` and up to two characters there. Check what
+    // follows each of them rather than searching arbitrary substrings, so safe
+    // text such as `workflow_v1.config` remains printable.
+    if (componentStarts(inspected).some((part) => startsLikeCredential(part))) return true;
     if (pass === MAX_PERCENT_DECODE_PASSES) break;
     const decoded = decodeAsciiPercentEscapes(inspected);
     if (decoded === inspected) break;
