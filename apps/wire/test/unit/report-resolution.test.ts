@@ -194,6 +194,8 @@ function fixture() {
     CREATE TABLE events(id TEXT PRIMARY KEY, problem_id TEXT, seq INTEGER, type TEXT,
       object_kind TEXT, object_id TEXT, object_version INTEGER, payload_sha256 TEXT, created_at TEXT);
     CREATE TABLE event_content(event_id TEXT PRIMARY KEY, payload_sha256 TEXT, payload_json TEXT, redacted_at TEXT);
+    CREATE TABLE claims(id TEXT, problem_id TEXT, statement TEXT, source_seq INTEGER, payload_sha256 TEXT);
+    CREATE VIRTUAL TABLE public_claim_fts USING fts5(claim_id UNINDEXED, problem_id UNINDEXED, statement);
     INSERT INTO problems VALUES ('P-REPORTS', 'active', 0, 1);`);
   for (const name of [
     "0080_deletion_journal.sql",

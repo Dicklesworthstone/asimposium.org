@@ -426,6 +426,27 @@ await runLocalWorkerJourney(
     // A rebuild replaces the rows even when none was wrong, so it always records.
     const again = await auditOf(rebuild);
     assert.deepEqual(named(again.added), rebuildRows(again.answer));
+
+    // 2c. A rebuild leaves out what is hidden. No outbox job follows a restore,
+    //     so the restore itself must bring the claim back into the search.
+    const control = (action) =>
+      operatorCall("POST", "/v1/operators/content-control", "operator.content.control", {
+        target_id: `${problem}/${claimIds[1]}`,
+        target_kind: "claim",
+        action,
+        reason: REASON,
+      });
+    await control("hide");
+    const { answer: whileHidden } = await auditOf(rebuild);
+    assert.deepEqual(whileHidden.after, { searchable: 1, indexed: 1, missing: 0, stale: 0 });
+    assert.deepEqual(await searchFor("Three squared"), []);
+    await control("restore");
+    assert.deepEqual(await indexHealth(), { searchable: 2, indexed: 2, missing: 0, stale: 0 });
+    assert.deepEqual(await searchFor("Three squared"), [claimIds[1]], "a restored claim is found");
+    // Without a rebuild the row stays, and a restore adds no second one.
+    await control("hide");
+    await control("restore");
+    assert.deepEqual(await indexHealth(), { searchable: 2, indexed: 2, missing: 0, stale: 0 });
     await operatorCall(
       "GET",
       "/v1/operators/problems/P-NOSUCHINDEX/search-index",

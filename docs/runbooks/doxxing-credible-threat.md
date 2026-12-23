@@ -64,6 +64,8 @@ Time-critical containment. Public visibility MUST be cut off immediately by hidi
      }
      ```
 
+     A claim that is shown again later returns to the index with the restore. It needs no second rebuild.
+
    - Purge Cloudflare edge cache for the affected `/p/:id*` URLs (see [`private-content-cache-leak.md`](private-content-cache-leak.md)).
 4. **Resolve report & verify public log hygiene:**
    - Resolve the triggering report on `/admin`, or via [`POST /v1/operators/reports/resolution`](INDEX.md#resolve-a-report) with an `Idempotency-Key` header and this body:

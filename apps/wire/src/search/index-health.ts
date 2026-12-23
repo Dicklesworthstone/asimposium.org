@@ -79,6 +79,25 @@ export async function indexClaimPublication(
   );
 }
 
+/** Put back the index rows that a rebuild left out while content was hidden: no
+ * outbox job comes after a restore. Belongs behind the restoring control in its
+ * batch, and does nothing when that control was refused. */
+export function reindexRestoredClaimsStatement(
+  db: D1Database,
+  problemId: string,
+  controlId: string,
+): D1PreparedStatement {
+  return db
+    .prepare(
+      `INSERT INTO public_claim_fts (claim_id, problem_id, statement)
+       SELECT claim_id, problem_id, statement FROM (${INDEXABLE_CLAIMS_SQL})
+       WHERE claim_id NOT IN (SELECT claim_id FROM public_claim_fts WHERE problem_id = ?1)
+         AND EXISTS (SELECT 1 FROM content_controls WHERE control_id = ?2)
+       ORDER BY source_seq, claim_id`,
+    )
+    .bind(problemId, controlId);
+}
+
 /** Replace the problem's index rows with its searchable claims, atomically,
  * together with the operator's audit row. */
 export async function rebuildSearchIndex(

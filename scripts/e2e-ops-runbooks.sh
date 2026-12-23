@@ -137,7 +137,9 @@ save("hidden");
 control(2, "visible");
 save("restored");
 db.run("INSERT INTO public_claim_fts (claim_id, problem_id, statement) VALUES (?, ?, ?)",
-  ["C-1", "P-1", "Finite sums"]);
+  ["C-1", "P-1", "An earlier version"]);
+save("outdated-text");
+db.run("UPDATE public_claim_fts SET statement = ?", ["Finite sums"]);
 save("healthy");
 const retry = Date.now() + 600_000;
 db.run("UPDATE herald_room_outbox SET generation = generation + 1, requested_at = ?, retry_at = ? WHERE problem_id = ?",
@@ -182,9 +184,9 @@ save("incomplete");
 db.close();
 ' "${SCRATCH}"
 
-for snapshot in healthy index-gap hidden restored lagging unknown-age public-room mixed-unknown workshop delivered-rooms unrecognized-kinds incomplete; do
+for snapshot in healthy index-gap hidden restored outdated-text lagging unknown-age public-room mixed-unknown workshop delivered-rooms unrecognized-kinds incomplete; do
   case "$snapshot" in
-    healthy | index-gap | hidden | restored | delivered-rooms) want_rc=0 ;;
+    healthy | index-gap | hidden | restored | outdated-text | delivered-rooms) want_rc=0 ;;
     lagging | public-room | workshop | unrecognized-kinds) want_rc=1 ;;
     unknown-age | mixed-unknown | incomplete) want_rc=2 ;;
   esac
@@ -222,6 +224,7 @@ assert.equal((await result("healthy")).unindexed_public_claims, 0);
 assert.equal((await result("index-gap")).unindexed_public_claims, 1);
 assert.equal((await result("hidden")).unindexed_public_claims, 0);
 assert.equal((await result("restored")).unindexed_public_claims, 1);
+assert.equal((await result("outdated-text")).unindexed_public_claims, 1);
 assert.equal((await result("lagging")).oldest_pending_age_alert, "at-or-above-threshold");
 assert.equal((await result("unknown-age")).oldest_pending_age_alert, "degraded");
 const kinds = await result("unrecognized-kinds");

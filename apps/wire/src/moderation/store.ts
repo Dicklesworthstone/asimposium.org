@@ -32,6 +32,7 @@ import {
 import { inboxNoticeStatement } from "../inbox/notice-write.ts";
 import { checkedD1Batch, checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
 import { contentControlJournalStatements } from "../krater/retention.ts";
+import { reindexRestoredClaimsStatement } from "../search/index-health.ts";
 import { type SessionWork, sessionActivityStatements } from "../sessions/activity.ts";
 import { authoredParts, normalizeClaimStatement } from "../split/policy.ts";
 import { type OperatorCommand, operatorReceiptStatements } from "./operator-command.ts";
@@ -1111,6 +1112,9 @@ async function contentControlStatements(
       created_at: input.createdAt,
       actor_kind: null,
     })),
+    ...(input.visibility === "visible"
+      ? [reindexRestoredClaimsStatement(db, input.problemId, input.controlId)]
+      : []),
   ];
 }
 

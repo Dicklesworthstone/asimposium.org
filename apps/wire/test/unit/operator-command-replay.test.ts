@@ -36,6 +36,8 @@ function fixture() {
       object_kind TEXT, object_id TEXT, object_version INTEGER, payload_sha256 TEXT,
       actor_fellow_id TEXT, actor_sponsor_id TEXT, created_at TEXT);
     CREATE TABLE event_content(event_id TEXT PRIMARY KEY, payload_sha256 TEXT, payload_json TEXT, redacted_at TEXT);
+    CREATE TABLE claims(id TEXT, problem_id TEXT, statement TEXT, source_seq INTEGER, payload_sha256 TEXT);
+    CREATE VIRTUAL TABLE public_claim_fts USING fts5(claim_id UNINDEXED, problem_id UNINDEXED, statement);
     INSERT INTO enrollment_fellows VALUES('author', 'sponsor');
     INSERT INTO problems VALUES('P-REPLAY', 'active', 0, 2);`);
   for (const name of [

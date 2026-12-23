@@ -33,6 +33,11 @@ function fixture() {
     CREATE VIEW suspended_sponsors AS SELECT * FROM sponsor_suspension_events;
     CREATE TABLE problem_stewards(problem_id TEXT, sponsor_id TEXT);
     CREATE TABLE public_cursor(singleton INTEGER PRIMARY KEY, cursor INTEGER);
+    CREATE TABLE claims(id TEXT, problem_id TEXT, statement TEXT, source_seq INTEGER, payload_sha256 TEXT);
+    CREATE TABLE events(id TEXT, problem_id TEXT, seq INTEGER, type TEXT, object_kind TEXT,
+      object_id TEXT, object_version INTEGER, payload_sha256 TEXT);
+    CREATE TABLE event_content(event_id TEXT, payload_sha256 TEXT, redacted_at TEXT);
+    CREATE VIRTUAL TABLE public_claim_fts USING fts5(claim_id UNINDEXED, problem_id UNINDEXED, statement);
     INSERT INTO sponsors VALUES('${OWNER}', NULL), ('${OTHER}', NULL);
     INSERT INTO enrollment_fellows VALUES('FEL-CONTRIBUTOR', '${OWNER}');
     INSERT INTO problems VALUES('${PROBLEM}', '${OWNER}', 'active', 0, 7);

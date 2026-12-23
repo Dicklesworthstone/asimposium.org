@@ -79,6 +79,7 @@ export function inspectOutboxDb(
   const byKindQuarantined = breakdown(1);
   const quarantinedTotal = Object.values(byKindQuarantined).reduce((sum, n) => sum + n, 0);
 
+  // The index must hold the claim's current text: an outdated row does not count.
   const gap = db
     .prepare(
       `SELECT COUNT(*) AS n FROM claims
@@ -87,6 +88,7 @@ export function inspectOutboxDb(
          AND NOT EXISTS (
            SELECT 1 FROM public_claim_fts f
            WHERE f.claim_id = claims.id AND f.problem_id = claims.problem_id
+             AND f.statement = claims.statement
          )`,
     )
     .get() as { n: number } | null;
