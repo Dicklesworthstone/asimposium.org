@@ -36,19 +36,20 @@ async function searchFiltersJourney({
   const reviewer = await enroll(`filters-${run}-review`, `usr_review_${run}`);
   console.log(JSON.stringify({ stage: "search-identities-ready" }));
   const proposal = {
-    title: `Finite path vertex count ${term}`,
+    title: `The number of vertices of a finite simple path ${term}`,
     statement: `In the finite path family ${term}, every simple path with n edges has n + 1 vertices.`,
     falsifier: "A simple finite path with a different vertex count.",
     motivation: "Make the finite path convention independently searchable.",
     areas: ["combinatorics", "other-search-paths"],
   };
   const active = (await call("/v1/problems", proposal, author, 201)).problem.id;
+  const rankStatement = `The incidence matrix A_n of a finite path in ${term} has \\operatorname{rank} A_n = n, 100% of its n edges.`;
   const sharpening = (
     await call(
       "/v1/problems",
       {
         ...proposal,
-        statement: `The incidence matrix of a finite path in ${term} with n edges has rank n.`,
+        statement: rankStatement,
         falsifier: "A path incidence matrix whose rank differs from its edge count.",
         areas: ["algebra"],
       },
@@ -220,6 +221,26 @@ async function searchFiltersJourney({
     titles.items.map((item) => item.id),
     [sharpening],
   );
+  // A copied sentence is longer than the 50 bytes that D1 allows in a LIKE pattern.
+  for (const [q, found] of [
+    [proposal.title, [active, sharpening]],
+    [proposal.statement, [active]],
+    [proposal.statement.toUpperCase(), [active]],
+    [rankStatement, [sharpening]],
+    [`In ${term}, a simple finite path with 2 edges has 3 vertices.`, [claims[0]]],
+    [rankStatement.replace("A_n of", "Axn of"), []],
+    [rankStatement.replace(" matrix A_n of", "%"), []],
+    ["x".repeat(256), []],
+  ]) {
+    assert.ok(Buffer.byteLength(q) > 50, q);
+    const result = await search({ q });
+    assert.deepEqual(new Set(result.items.map((item) => item.id)), new Set(found), q);
+    const markdown = await read(path({ q }, "md"));
+    assert.equal(markdown.status, 200, q);
+    const text = await markdown.text();
+    for (const id of found) assert.ok(text.includes(id), `${id}: ${q}`);
+  }
+  console.log(JSON.stringify({ stage: "search-whole-sentences", found: 5, not_found: 3 }));
   const pinned = `https://a.asimposium.org/p/${active}/claims/${claims[0]}@1.json`;
   assert.equal((await search({ ...query, q: pinned })).items[0]?.match_type, "exact_reference");
   assert.equal((await search({ ...query, q: pinned, status: "sharpening" })).items.length, 0);

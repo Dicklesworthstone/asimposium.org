@@ -203,11 +203,17 @@ const SEARCH_PROBLEM_PIN_COLUMNS = `id, public_seq, event_id, source_seq,
 export const SEARCH_EXACT_PROBLEM_SQL = `${SEARCH_PROBLEM_SOURCES_SQL}
 SELECT ${SEARCH_PROBLEM_PIN_COLUMNS} FROM readable_formulations WHERE id = ?`;
 
+/**
+ * The column contains the bound search text, letter for letter except for ASCII case. Not LIKE:
+ * D1 refuses a pattern of more than 50 bytes, and a search text may have 256 characters.
+ */
+const containsSearchTextSql = (column: string): string => `instr(lower(${column}), lower(?)) > 0`;
+
 /** Literal title matching never reads a mutable or withdrawn title. */
 export const SEARCH_PROBLEM_KEYS_SQL = `${SEARCH_PROBLEM_SOURCES_SQL}
 SELECT 'problem' AS kind, ${SEARCH_PROBLEM_PIN_COLUMNS}, title, updated_at
 FROM readable_formulations
-WHERE (id LIKE ? ESCAPE '\\' OR title LIKE ? ESCAPE '\\') AND id <> ?
+WHERE (${containsSearchTextSql("id")} OR ${containsSearchTextSql("title")}) AND id <> ?
   AND NOT ${offScopePublicationSql("readable_formulations.event_id")}
 ORDER BY id COLLATE BINARY ASC LIMIT ?`;
 
@@ -215,7 +221,7 @@ ORDER BY id COLLATE BINARY ASC LIMIT ?`;
 export const SEARCH_PROBLEM_STATEMENT_KEYS_SQL = `${SEARCH_PROBLEM_SOURCES_SQL}
 SELECT 'problem-statement' AS kind, ${SEARCH_PROBLEM_PIN_COLUMNS}
 FROM readable_formulations
-WHERE id NOT IN (SELECT value FROM json_each(?)) AND statement LIKE ? ESCAPE '\\'
+WHERE id NOT IN (SELECT value FROM json_each(?)) AND ${containsSearchTextSql("statement")}
   AND NOT ${offScopePublicationSql("readable_formulations.event_id")}
 ORDER BY id COLLATE BINARY ASC LIMIT ?`;
 
@@ -349,7 +355,6 @@ export async function readSearchWindow(
   };
   const kind = query.kind ?? "all";
   const windowLimit = SEARCH_WINDOW_MAX + 1;
-  const pattern = `%${query.q.replace(/[%_\\]/g, "\\$&")}%`;
   const exactClaim = exactItems.find((item) => item.kind === "claim");
   const exactProblem = exactItems.find((item) => item.kind === "problem");
   const exactFellow = exactItems.find((item) => item.kind === "fellow");
@@ -387,8 +392,8 @@ export async function readSearchWindow(
           .prepare(SEARCH_PROBLEM_KEYS_SQL)
           .bind(
             ...searchProblemFilterBindings(query),
-            pattern,
-            pattern,
+            query.q,
+            query.q,
             exactProblem?.id ?? "",
             windowLimit,
           ),
@@ -400,7 +405,7 @@ export async function readSearchWindow(
           .bind(
             ...searchProblemFilterBindings(query),
             JSON.stringify(exactProblemIds),
-            pattern,
+            query.q,
             windowLimit,
           ),
       },
@@ -417,9 +422,9 @@ export async function readSearchWindow(
       statement: db
         .prepare(
           `SELECT 'fellow' AS kind, fellow_id AS id, name, model, harness FROM enrollment_fellows
-      WHERE name LIKE ? ESCAPE '\\' AND fellow_id <> ? ORDER BY fellow_id COLLATE BINARY ASC LIMIT ?`,
+      WHERE ${containsSearchTextSql("name")} AND fellow_id <> ? ORDER BY fellow_id COLLATE BINARY ASC LIMIT ?`,
         )
-        .bind(pattern, exactFellow?.id ?? "", windowLimit),
+        .bind(query.q, exactFellow?.id ?? "", windowLimit),
     });
   }
 
@@ -614,7 +619,7 @@ export async function hydrateSearchPage(
 }
 
 /** Keep a late matching passage visible without inventing highlighted markup
- * or Unicode equivalences. SQLite LIKE folds ASCII case only by default. */
+ * or Unicode equivalences. SQLite's lower() folds ASCII case only, too. */
 function statementExcerpt(statement: string, query: string): string {
   const fold = (value: string) => value.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
   const match = fold(statement).indexOf(fold(query));
