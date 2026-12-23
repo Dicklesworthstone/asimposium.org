@@ -2145,7 +2145,7 @@ describe("ProblemPage Server Component", () => {
       );
     };
     const statementNote = "Some parts are too long for this page. The full statement has them.";
-    const reviewNote = "Some reviews are too long for this page.";
+    const reviewNote = "This page does not show every review.";
     const complete = await page([], []);
     expect(complete).not.toContain(statementNote);
     expect(complete).not.toContain(reviewNote);
@@ -2163,6 +2163,10 @@ describe("ProblemPage Server Component", () => {
     expect(withoutReviews).toContain(reviewNote);
     expect(withoutReviews).toContain(`/p/${face.problem}/full.md?through=${face.cursor}">`);
     expect(withoutReviews).not.toContain(statementNote);
+    // The same note and link for reviews that are older than the newest twenty.
+    const older = await page(["statement_review_limit"], []);
+    expect(older).toContain(reviewNote);
+    expect(older).toContain(`/p/${face.problem}/full.md?through=${face.cursor}">`);
   });
 
   test("ProblemPage renders the canonical versioned research boundaries without treating them as claims or resolution", async () => {

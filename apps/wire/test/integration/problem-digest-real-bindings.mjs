@@ -129,7 +129,7 @@ await runLocalWorkerJourney(async ({ call, enroll, sponsorCall, worker, origin, 
   const linkOf = (face, reason) =>
     face.omitted
       .find((entry) => entry.reason === reason)
-      ?.detail?.match(/ Read in full: (\/\S+)$/)?.[1];
+      ?.detail?.match(/ Read (?:all |them )?in full: (\/\S+)$/)?.[1];
 
   for (const characters of [600, 1_500, 3_000, 6_000]) {
     const long = characters === 6_000;
@@ -207,6 +207,33 @@ await runLocalWorkerJourney(async ({ call, enroll, sponsorCall, worker, origin, 
     assert.ok(full.body.includes(olderBasis));
   }
 
+  // Whatever the length of the newest review: the statement and a claim stay,
+  // and a review that does not fit is named with a link that has it.
+  for (const [extra, length] of [3_200, 3_300, 3_400, 8_192].entries()) {
+    const basis = prose("newest review", length);
+    const { problem, texts, claims } = await problemWith(2_901 + extra, [basis], 3, 600);
+    const { face, sizes } = await digestOf(problem);
+    const shown = face.items.filter((item) => item.kind === "statement-review");
+    console.log(
+      JSON.stringify({
+        stage: "problem-digest-review-length",
+        review: length,
+        json_bytes: sizes[0],
+        markdown_bytes: sizes[1],
+        kinds: face.items.map((item) => item.kind),
+      }),
+    );
+    assert.ok(face.items.some((item) => item.body === texts.statement));
+    assert.equal(idsOf(face, "claim")[0], claims[0]);
+    if (shown.length > 0) {
+      assert.ok(shown[0].body.includes(basis), "a shown review is whole");
+      continue;
+    }
+    const whole = await read(linkOf(face, "statement_reviews_over_budget"));
+    assert.equal(whole.status, 200);
+    assert.ok(whole.body.includes(basis));
+  }
+
   // Many claims: the first ones stay, the count adds up, and the list has all.
   const crowded = await problemWith(5_000, ["The finite path domain is explicit."], 18, 600);
   const { face, sizes } = await digestOf(crowded.problem);
@@ -254,8 +281,7 @@ await runLocalWorkerJourney(async ({ call, enroll, sponsorCall, worker, origin, 
   assert.ok(seen.length > 0);
   assert.deepEqual(seen, bases.slice(-seen.length));
   assert.ok(!seen.includes(bases[0]));
-  assert.ok(read21.face.omitted.some((entry) => entry.reason === "statement_review_limit"));
-  const history = await read(`/p/${reviewed.problem}/full.md`);
+  const history = await read(linkOf(read21.face, "statement_review_limit"));
   assert.equal(history.status, 200);
   assert.ok(history.body.includes(bases[0]));
   console.log(JSON.stringify({ stage: "problem-digest-passed" }));

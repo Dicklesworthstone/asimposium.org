@@ -455,6 +455,43 @@ test("a digest that is too long keeps whole parts and the fewest losses (unit ro
   expect(longClaim.overflow.claims_over_budget).toStartWith("2 of 2 claims left out for length");
 });
 
+test("every length of the newest review leaves the statement and a claim (unit row double)", async () => {
+  // With its first words the longest one has the 8,192 characters that the contract allows.
+  const lengths = Array.from({ length: 41 }, (_, index) => index * 200 + 182);
+  for (const fields of [
+    { statement: 6_000, falsifier: 900, motivation: 900 },
+    { statement: 3_000, falsifier: 3_000, motivation: 3_000 },
+    { statement: 8_192, falsifier: 8_192, motivation: 8_192 },
+  ])
+    for (const basisLength of lengths) {
+      const label = `statement ${fields.statement}, review ${basisLength}`;
+      const digest = await digestOf({ fields, reviews: 2, claims: 3, basisLength });
+      expect(digest.fields.slice(0, 2), label).toEqual(["title", "statement"]);
+      expect(digest.claims[0], label).toBe("C-1");
+      // A page has room for about 10,500 characters of these two. Beyond that the review has a link.
+      const together = fields.statement + basisLength;
+      if (together <= 10_200) expect(digest.reviews, label).toContain("SR-3");
+      if (together >= 10_800) expect(digest.reviews, label).not.toContain("SR-3");
+      if (!digest.reviews.includes("SR-3"))
+        expect(digest.overflow.statement_reviews_over_budget, label).toContain("/full.md?through=");
+    }
+});
+
+test("a long first claim leaves the statement and the newest review (unit row double)", async () => {
+  for (const claimLength of [120, 1_000, 2_000, 3_000, 3_400, 6_000]) {
+    const digest = await digestOf({
+      fields: { statement: 7_500, falsifier: 900, motivation: 900 },
+      reviews: 1,
+      claims: 2,
+      claimLength,
+      basisLength: 1_500,
+    });
+    expect(digest.fields, `${claimLength}`).toContain("statement");
+    expect(digest.reviews, `${claimLength}`).toEqual(["SR-2"]);
+    expect(digest.claims.length > 0, `${claimLength}`).toBe(claimLength <= 2_000);
+  }
+});
+
 test("the newest twenty statement reviews are considered (unit row double)", async () => {
   const digest = await digestOf({
     fields: { statement: 300, falsifier: 300, motivation: 300 },
@@ -464,9 +501,11 @@ test("the newest twenty statement reviews are considered (unit row double)", asy
   });
   expect(digest.reviews.at(-1)).toBe("SR-31");
   expect(digest.reviews).not.toContain("SR-11");
-  expect(digest.face.omitted).toContainEqual(
-    expect.objectContaining({ reason: "statement_review_limit" }),
-  );
+  expect(digest.face.omitted).toContainEqual({
+    reason: "statement_review_limit",
+    detail:
+      "Only the newest 20 statement reviews are considered, shown in ledger sequence order; legacy rows count as the oldest. Read all in full: /p/P-LONG/full.md?through=32",
+  });
 });
 
 test("single-team notices require complete bounded current sponsorship, not scientific review inference (unit row double)", async () => {

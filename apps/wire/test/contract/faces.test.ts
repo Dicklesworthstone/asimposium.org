@@ -1374,8 +1374,9 @@ describe("face wire format", () => {
     );
     expect(truncated.status).toBe(200);
     const truncatedFace = ProblemFaceResponseSchema.parse(await truncated.json());
-    expect(truncatedFace.omitted).toContainEqual(
-      expect.objectContaining({ reason: "candidate_limit" }),
+    // The link continues behind the 200th claim, at the cursor of this digest.
+    expect(truncatedFace.omitted.find((entry) => entry.reason === "candidate_limit")?.detail).toBe(
+      "Claims beyond the first 200 in ledger sequence order were not considered for this digest. Read them in full: /p/P-CANDIDATES/claims.json?through=201&after=200",
     );
     hidePrefix = true;
     const unavailable = await wireEntrypoint.fetch(

@@ -578,7 +578,7 @@ async function statementReviewCandidates(first: ProblemDigestRow, currentVersion
     }
   }
   const detail: Record<string, string> = {
-    statement_review_limit: `Only the newest ${STATEMENT_REVIEW_LIMIT} statement reviews are considered, shown in ledger sequence order; legacy rows count as the oldest.`,
+    statement_review_limit: `Only the newest ${STATEMENT_REVIEW_LIMIT} statement reviews are considered, shown in ledger sequence order; legacy rows count as the oldest. Read all in full: /p/${encodeURIComponent(first.problem_id)}/full.md?through=${first.public_seq}`,
     statement_review_attribution_unavailable:
       "Statement reviews without a complete matching publication attribution are omitted, including legacy projection-only rows.",
     statement_review_content_unavailable:
@@ -945,7 +945,10 @@ function boundedRosterForDigest(
 const leastBytes = (value: unknown): number =>
   new TextEncoder().encode(JSON.stringify(value)).byteLength;
 
-/** The first claims that the reserved part holds beside this review. */
+/**
+ * The first claims that the reserved part holds beside this review. A long review takes the
+ * room of the later claims, never that of the first one.
+ */
 function claimsWithinStanding(
   claims: readonly ProblemFaceCandidate[],
   review: readonly ProblemFaceCandidate[],
@@ -955,14 +958,15 @@ function claimsWithinStanding(
     left -= leastBytes(claim);
     return left < 0;
   });
-  return end === -1 ? claims : claims.slice(0, end);
+  if (end !== 0) return end === -1 ? claims : claims.slice(0, end);
+  return claims.slice(0, 1).filter((claim) => leastBytes(claim) <= PROBLEM_STANDING_BYTE_BUDGET);
 }
 
 /**
  * What a digest shows when not everything fits. An item is shown whole or not
  * at all. A reader must learn what the problem is and where it stands, so the
- * newest review of the current statement and the first claims come before the
- * falsifier, the motivation and the boundaries, which keep their link.
+ * statement comes first, and its newest review and the first claims come before
+ * the falsifier, the motivation and the boundaries, which keep their link.
  */
 function chooseDigestItems(
   digest: ProblemDigest,
@@ -1012,11 +1016,14 @@ function chooseDigestItems(
     const first = [
       ...statement.filter((item) => item.kind === "problem-title"),
       ...part("result"),
-      ...newest,
-      ...standing.slice(0, 1),
+      ...statement.filter(essential),
     ];
     if (!add(first)) for (const item of first) add([item]);
-    for (const item of statement.filter(essential)) add([item]);
+    // The shorter one first: a long review keeps no claim away, and a long claim no review.
+    for (const item of [...newest, ...standing.slice(0, 1)].toSorted(
+      (left, right) => size(left) - size(right),
+    ))
+      add([item]);
     const everyStanding = addPrefix(standing);
     for (const item of guardrail) add([item]);
     // Shortest first, so that the fewest parts are missing.
@@ -1372,7 +1379,14 @@ async function loadProblemFace(
         ? [
             {
               reason: "candidate_limit",
-              detail: `Claims beyond the first ${PROBLEM_DIGEST_CANDIDATE_LIMIT} in ledger sequence order were not considered for this digest.`,
+              detail: `Claims beyond the first ${PROBLEM_DIGEST_CANDIDATE_LIMIT} in ledger sequence order were not considered for this digest. Read them in full: ${claimsListPath(
+                first.problem_id,
+                "json",
+                {
+                  through: first.public_seq,
+                  after: rows[PROBLEM_DIGEST_CANDIDATE_LIMIT - 1]?.source_seq ?? undefined,
+                },
+              )}`,
             },
           ]
         : []),

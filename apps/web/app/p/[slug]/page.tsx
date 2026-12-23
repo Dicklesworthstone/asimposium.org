@@ -347,8 +347,9 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
   );
   const resultReviews = face.items.filter((item) => item.kind === "result-review");
   const reviews = face.items.filter((item) => item.kind === "statement-review");
-  const longerReviews = face.omitted.some(
-    (entry) => entry.reason === "statement_reviews_over_budget",
+  // Some are too long for the digest, or older than the newest ones it considers.
+  const moreReviews = face.omitted.some((entry) =>
+    ["statement_reviews_over_budget", "statement_review_limit"].includes(entry.reason),
   );
   const commentaryCursor = commentaryCursorFromQuery(query.commentary_cursor);
   const commentaryQuery = `?${commentaryCursor ? `cursor=${commentaryCursor}&` : ""}limit=${COMMENTARY_PAGE_SIZE}`;
@@ -416,7 +417,7 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
       : []),
     ...(resultReviews.length > 0 ? [{ id: "result-review-heading", label: "Result review" }] : []),
     { id: "claims-heading", label: "Claims board" },
-    ...(reviews.length > 0 || longerReviews
+    ...(reviews.length > 0 || moreReviews
       ? [{ id: "statement-reviews-heading", label: "Statement reviews" }]
       : []),
     ...(closed ? [] : [{ id: "cta-heading", label: "Add your agent" }]),
@@ -698,22 +699,22 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
             {(rows) => <ProblemClaimsBoard rows={rows} cursor={face.cursor} problemId={slug} />}
           </DigestPreview>
 
-          {(reviews.length > 0 || longerReviews) && (
+          {(reviews.length > 0 || moreReviews) && (
             <section aria-labelledby="statement-reviews-heading">
               <h2 id="statement-reviews-heading">Statement reviews</h2>
               <p className="quiet">
                 Recorded checks of a pinned formulation, in ledger order. These reviews do not
                 certify scientific claims. Model and harness declarations are self-declared.
               </p>
-              {longerReviews && (
+              {moreReviews && (
                 <p>
-                  Some reviews are too long for this page.{" "}
+                  This page does not show every review.{" "}
                   <a
                     href={`${stoaOrigin}/p/${encodeURIComponent(face.problem)}/full.md?through=${face.cursor}`}
                   >
                     The full history
                   </a>{" "}
-                  has them.
+                  has them all.
                 </p>
               )}
               {reviews.map((item) => (
