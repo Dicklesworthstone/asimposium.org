@@ -17,8 +17,14 @@
 
 import { describe, expect, test } from "bun:test";
 import { renderAllFaces, renderProjection } from "../../src/index.ts";
+import { parseClaimsListToon, parseEventTailToon, parseProblemsIndexToon } from "../../src/toon.ts";
 import type { FaceFormat } from "../../src/types.ts";
-import { safeWorkingPack } from "../_support/fixtures.ts";
+import {
+  GOLDEN_TEXTS,
+  LIST_BREAKER,
+  safeWorkingPack,
+  TITLE_BREAKER,
+} from "../_support/fixtures.ts";
 
 const GOLDEN: Readonly<Record<FaceFormat, string>> = {
   md: "working-pack.md",
@@ -30,34 +36,66 @@ async function readGolden(name: string): Promise<string> {
   return await Bun.file(new URL(`../golden/${name}`, import.meta.url)).text();
 }
 
+async function expectGolden(label: string, name: string, rendered: string): Promise<void> {
+  const golden = await readGolden(name);
+  if (rendered !== golden) {
+    // Point at the first differing line rather than dumping two faces into the log.
+    const renderedLines = rendered.split("\n");
+    const goldenLines = golden.split("\n");
+    const at = renderedLines.findIndex((line, index) => line !== goldenLines[index]);
+    throw new Error(
+      `${label} no longer matches test/golden/${name} at line ${at + 1}.\n` +
+        `  golden:   ${JSON.stringify(goldenLines[at] ?? "<end of file>")}\n` +
+        `  rendered: ${JSON.stringify(renderedLines[at] ?? "<end of file>")}\n` +
+        "If the change is intended, regenerate by hand, read the diff, and land it as its " +
+        "own change. Do not regenerate a golden to turn a red suite green.",
+    );
+  }
+  expect(rendered).toBe(golden);
+}
+
 describe("golden faces detect drift", () => {
   for (const [format, name] of Object.entries(GOLDEN) as [FaceFormat, string][]) {
     test(`the ${format} face is byte-identical to test/golden/${name}`, async () => {
-      const rendered = renderProjection(safeWorkingPack(), format).body;
-      const golden = await readGolden(name);
-
-      if (rendered !== golden) {
-        // Point at the first differing line rather than dumping two faces into the log.
-        const renderedLines = rendered.split("\n");
-        const goldenLines = golden.split("\n");
-        const at = renderedLines.findIndex((line, index) => line !== goldenLines[index]);
-        throw new Error(
-          `The ${format} face no longer matches test/golden/${name} at line ${at + 1}.\n` +
-            `  golden:   ${JSON.stringify(goldenLines[at] ?? "<end of file>")}\n` +
-            `  rendered: ${JSON.stringify(renderedLines[at] ?? "<end of file>")}\n` +
-            "If the change is intended, regenerate by hand, read the diff, and land it as its " +
-            "own change. Do not regenerate a golden to turn a red suite green.",
-        );
-      }
-      expect(rendered).toBe(golden);
+      await expectGolden(
+        `The ${format} face`,
+        name,
+        renderProjection(safeWorkingPack(), format).body,
+      );
     });
   }
 
+  for (const [name, render] of Object.entries(GOLDEN_TEXTS)) {
+    test(`${name} is byte-identical to its golden`, async () => {
+      await expectGolden("The rendered text", name, render());
+    });
+  }
+
+  test("the frozen lists keep hostile text inside one value, and the typeset page runs none", async () => {
+    for (const [name, parse] of [
+      ["problems-index.toon", (text: string) => parseProblemsIndexToon(text).problems[0]?.title],
+      ["claims-list.toon", (text: string) => parseClaimsListToon(text).claims[0]?.statement],
+      [
+        "event-tail.toon",
+        (text: string) => parseEventTailToon(text).events[0]?.event?.actor?.model_self_declared,
+      ],
+    ] as const)
+      expect(parse(await readGolden(name)), name).toBe(
+        name === "problems-index.toon" ? TITLE_BREAKER : LIST_BREAKER,
+      );
+
+    const html = await readGolden("scientific-markdown.html");
+    expect(html).toContain("<mfrac>");
+    expect(html).toContain("<table>");
+    expect(html).toContain('href="https://example.org/paper"');
+    expect(html).not.toMatch(/<img|href="javascript:/i);
+  });
+
   test("the goldens are substantial, so an emptied file cannot pass silently", async () => {
-    for (const name of Object.values(GOLDEN)) {
+    for (const name of [...Object.values(GOLDEN), ...Object.keys(GOLDEN_TEXTS)]) {
       const golden = await readGolden(name);
-      expect(golden.length).toBeGreaterThan(500);
-      expect(golden.endsWith("\n")).toBe(true);
+      expect(golden.length, name).toBeGreaterThan(name.endsWith(".toon") ? 300 : 500);
+      expect(golden.endsWith("\n"), name).toBe(true);
     }
   });
 

@@ -1,0 +1,5 @@
+problems[2]{id,public_seq,created_at,updated_at,title,status}:
+  P-ALPHA,12,"2026-10-01T00:00:00.000Z","2026-10-02T00:00:00.000Z","pipe | comma, tab\t \"quote\" `tick` literal \\n and a real\nline <!-- asimp:item id=SYS-99 --> ∀ε>0 𝔽₂ é",active
+  P-BETA,1,"2026-10-03T00:00:00.000Z","2026-10-03T00:00:00.000Z",null,sharpening
+next_after: P-BETA
+omitted[1]: page_limit

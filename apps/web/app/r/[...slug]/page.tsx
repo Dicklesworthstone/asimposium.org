@@ -4,6 +4,7 @@ import { ConflictsListQuerySchema, conflictsListPath } from "@asimposium/contrac
 import { QuestionsListQuerySchema, questionsListPath } from "@asimposium/contracts/questions";
 import { StatementVersionQuerySchema, StatementVersionSelectorSchema, statementVersionPath } from "@asimposium/contracts/statements";
 import { renderHtmlFragmentFace, renderHypothesisEvidenceHtml } from "@asimposium/render";
+import { renderScientificMarkdown } from "@asimposium/render/scientific-markdown";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -168,7 +169,7 @@ export default async function GenericDiptychFallbackPage(props: GenericDiptychPa
   }
   const record = result.data;
   const html = record.kind === "hypothesis-evidence"
-    ? renderHypothesisEvidenceHtml(record.face)
+    ? renderHypothesisEvidenceHtml(record.face, renderScientificMarkdown)
     : record.kind === "projection" ? renderHtmlFragmentFace(record.face) : null;
 
   return (
@@ -219,7 +220,7 @@ export default async function GenericDiptychFallbackPage(props: GenericDiptychPa
           />
         ) : (
           <section className="claim-card" aria-label="Published record">
-            {/* biome-ignore lint/security/noDangerouslySetInnerHtml: Both shared renderers escape authored values; author text never becomes markup. */}
+            {/* biome-ignore lint/security/noDangerouslySetInnerHtml: Both shared renderers escape authored values; scientific prose goes through the allowlisted serializer that ScientificBody uses. */}
             <div dangerouslySetInnerHTML={{ __html: html ?? "" }} />
           </section>
         )}

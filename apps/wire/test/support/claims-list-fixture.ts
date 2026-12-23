@@ -6,7 +6,8 @@ import { writeLedgerEvent } from "../../src/krater/krater.ts";
 
 /** Explicit immutable-publication fixture for read semantics. This bypasses
  * admission/screening and is never evidence of a scientific write journey.
- * A string names the claim exactly, for retained rows no current writer mints. */
+ * A string names the claim exactly, for retained rows no current writer mints.
+ * `text` replaces the statement and the model declaration. */
 export async function appendClaimsListFixture(
   db: D1Database,
   problem: string,
@@ -14,9 +15,11 @@ export async function appendClaimsListFixture(
   version = 1,
   dependencyPins?: readonly ClaimDependencyPin[],
   kind: ClaimKind = "definition",
+  text?: string,
 ) {
   const id = typeof number === "string" ? number : `C-${number}`;
-  const statement = `Let the fixture path ${number} have ${version} distinguished endpoints.`;
+  const statement =
+    text ?? `Let the fixture path ${number} have ${version} distinguished endpoints.`;
   const time = "2026-10-27T12:00:00.000Z";
   const contentDigest = await claimContentDigest(
     { kind, statement, falsifier: null },
@@ -46,7 +49,7 @@ export async function appendClaimsListFixture(
         fellowId: "F-CLAIMS-FIXTURE",
         sponsorId: "usr_claims_fixture",
         sessionId: "S-CLAIMS-FIXTURE",
-        modelSelfDeclared: "synthetic",
+        modelSelfDeclared: text ?? "synthetic",
         harness: "read-fixture",
       },
     },

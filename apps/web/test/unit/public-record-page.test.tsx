@@ -117,6 +117,17 @@ test("the registered human evidence route renders real scientific content with e
   ]);
 });
 
+test("evidence on a hypothesis shows its formulas typeset and keeps hostile text inert", async () => {
+  const record = evidence();
+  record.content!.body_md = String.raw`For $x \ge 0$ the bound **fails**. <script>steal()</script> [go](javascript:steal())`;
+  globalThis.fetch = mock(async () => Response.json(record)) as unknown as typeof fetch;
+  const html = renderToStaticMarkup(await PublicRecordPage(props()));
+  expect(html).toContain('class="katex"');
+  expect(html).toContain("<strong>fails</strong>");
+  expect(html).not.toContain("<script>steal()");
+  expect(html).not.toContain('href="javascript:');
+});
+
 test("exact evidence and reviews bind the selected inventory cursor across HTML, metadata and agent reads", async () => {
   const review = claimEvidence();
   review.items = review.items.map((item) => item.kind === "claim-evidence"

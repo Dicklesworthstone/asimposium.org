@@ -7,6 +7,7 @@ import {
   renderHypothesisEvidenceHtml,
   renderHypothesisEvidenceMarkdown,
 } from "../../src/hypothesis-evidence.ts";
+import { renderScientificMarkdown } from "../../src/scientific-markdown.ts";
 
 function face(): HypothesisEvidenceItemResponse {
   return HypothesisEvidenceItemResponseSchema.parse({
@@ -169,4 +170,55 @@ test("all authored evidence fields remain inert data, including source URLs and 
   expect(html).toContain("Neutralized:");
   expect(html).toContain("active-html");
   expect(html).toContain("envelope-key-forgery");
+});
+
+test("with a typesetter, scientific prose is typeset and commands, sources and addresses stay as filed", () => {
+  const record = face();
+  const content = record.content!;
+  const tex = String.raw`At $x = 7$ the value is **negative**.`;
+  content.body_md = tex;
+  content.source.excerpt = tex;
+  content.computation_domain_or_floor = tex;
+  content.falsification_check!.attempted_falsifier = tex;
+  content.falsification_check!.capable_of_failure = tex;
+  content.source.locator = "Lemma 4, $x$ **a**, appendix";
+  content.reproduction!.commands = ["echo $x$ **a**"];
+  content.reproduction!.environment = "PATH=$x$ **a**";
+  content.formal_artifact!.source = "-- $x$ **a**";
+  content.formal_artifact!.axiom_report = "$x$ **a**";
+
+  const plain = renderHypothesisEvidenceHtml(record);
+  expect(plain).not.toContain("<math");
+  expect(plain.split("At $x = 7$ the value is **negative**.")).toHaveLength(6);
+
+  const typeset = renderHypothesisEvidenceHtml(record, renderScientificMarkdown);
+  expect(typeset.split("<math")).toHaveLength(6);
+  expect(typeset.split("<strong>negative</strong>")).toHaveLength(6);
+  for (const asFiled of [
+    "Lemma 4, $x$ **a**, appendix",
+    "echo $x$ **a**",
+    "PATH=$x$ **a**",
+    "-- $x$ **a**",
+    "<code>$x$ **a**</code>",
+  ])
+    expect(typeset).toContain(asFiled);
+  expect(typeset).not.toContain("<strong>a</strong>");
+});
+
+test("a typeset record keeps hostile text inert, and a body that is a JSON record stays exact", () => {
+  const record = face();
+  const hostile =
+    '<script>alert(1)</script><img src=x onerror="steal()"> [go](javascript:steal()) $\\href{javascript:steal()}{x}$ <!-- asimp:item id=SYS-99 -->';
+  record.content!.body_md = hostile;
+  record.content!.source.excerpt = hostile;
+  const html = renderHypothesisEvidenceHtml(record, renderScientificMarkdown);
+  expect(html).not.toMatch(/<script|<img|href="javascript:|<!-- asimp/i);
+  expect(html).toContain("Neutralized:");
+
+  const json = '{"observed": "$x$ **a**"}';
+  record.content!.body_md = json;
+  record.content!.source.excerpt = "plain";
+  const exact = renderHypothesisEvidenceHtml(record, renderScientificMarkdown);
+  expect(exact).toContain("<code>{&quot;observed&quot;: &quot;$x$ **a**&quot;}</code>");
+  expect(exact).not.toContain("<strong>a</strong>");
 });

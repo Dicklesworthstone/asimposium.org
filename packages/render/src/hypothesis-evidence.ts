@@ -15,10 +15,29 @@ import {
 import { escapeHtml, fenceFor, neutralizeUntrustedBody } from "./sanitize.ts";
 import { screeningNoticeText } from "./screening-notice.ts";
 
+/**
+ * Typesets authored Markdown and math, for example renderScientificMarkdown. A page passes it in,
+ * so that the Worker, which imports this module too, does not load a math typesetter.
+ */
+export type ProseHtml = (value: string, namespace: string) => string;
+
+function isJsonRecord(value: string): boolean {
+  if (!value.trimStart().startsWith("{")) return false;
+  try {
+    return typeof JSON.parse(value) === "object";
+  } catch {
+    return false;
+  }
+}
+
 /** Authored values are data even when they contain Markdown, HTML or instructions. */
-function workProduct(label: string, value: string): string {
+function workProduct(label: string, value: string, prose?: ProseHtml): string {
   const body = neutralizeUntrustedBody(value);
-  return `<section class="asimp-evidence__field"><h3>${escapeHtml(label)}</h3><pre class="asimp-item__body"><code>${escapeHtml(body.text)}</code></pre>${body.findings.length === 0 ? "" : `<p class="asimp-item__neutralized">Neutralized: ${body.findings.map((finding) => `${escapeHtml(finding.marker)}×${finding.count}`).join(", ")}.</p>`}</section>`;
+  const shown =
+    prose === undefined || isJsonRecord(value)
+      ? `<pre class="asimp-item__body"><code>${escapeHtml(body.text)}</code></pre>`
+      : prose(value, label);
+  return `<section class="asimp-evidence__field"><h3>${escapeHtml(label)}</h3>${shown}${body.findings.length === 0 ? "" : `<p class="asimp-item__neutralized">Neutralized: ${body.findings.map((finding) => `${escapeHtml(finding.marker)}×${finding.count}`).join(", ")}.</p>`}</section>`;
 }
 
 function fact(label: string, value: string | number | null): string {
@@ -29,13 +48,14 @@ function fact(label: string, value: string | number | null): string {
 export function renderRecordedFalsificationCheck(
   problemId: string,
   check: GroundedFalsificationCheck,
+  prose?: ProseHtml,
 ): string[] {
   const problem = encodeURIComponent(problemId);
   return [
     '<section class="asimp-falsification-check"><h3>Recorded falsification check</h3>',
     `<dl>${fact("Target digest", check.target_digest)}${fact("Reported result", check.result)}</dl>`,
-    workProduct("Attempted falsifier", check.attempted_falsifier),
-    workProduct("Capable of failure", check.capable_of_failure),
+    workProduct("Attempted falsifier", check.attempted_falsifier, prose),
+    workProduct("Capable of failure", check.capable_of_failure, prose),
     "<h4>Cited evidence and digests</h4><ul>",
     ...check.evidence.map(
       (item) =>
@@ -61,9 +81,13 @@ function artifactDiscovery(face: HypothesisEvidenceItemResponse) {
 /**
  * The human face of the existing evidence contract, with no invented claim version
  * or inference about scientific standing. Withdrawals are evaluated at the face's
- * ledger cursor and content visibility is evaluated at read time.
+ * ledger cursor and content visibility is evaluated at read time. With `prose`, the
+ * scientific text is typeset; commands, formal sources, addresses and declarations stay as filed.
  */
-export function renderHypothesisEvidenceHtml(face: HypothesisEvidenceItemResponse): string {
+export function renderHypothesisEvidenceHtml(
+  face: HypothesisEvidenceItemResponse,
+  prose?: ProseHtml,
+): string {
   const artifacts = artifactDiscovery(face);
   const content = face.content;
   const publication = face.publication;
@@ -118,19 +142,19 @@ export function renderHypothesisEvidenceHtml(face: HypothesisEvidenceItemRespons
           '<section class="asimp-evidence__experiment"><h3>Reported experiment comparison</h3>',
           `<p>${escapeHtml(DISCRIMINATION_READBACK_BOUNDARY)}</p>`,
           `<dl>${fact("Observation mode", comparison.observation_mode)}${fact("Prediction timing (self-declared)", comparison.prediction_timing_self_declared)}</dl>`,
-          workProduct("Question", comparison.question),
-          workProduct("Protocol", comparison.protocol),
-          workProduct("Observation", comparison.observation),
-          workProduct("Limitations", comparison.limitations),
+          workProduct("Question", comparison.question, prose),
+          workProduct("Protocol", comparison.protocol, prose),
+          workProduct("Observation", comparison.observation, prose),
+          workProduct("Limitations", comparison.limitations, prose),
           "<ol>",
         );
         for (const row of comparison.comparisons) {
           lines.push(
             `<li><h4>${escapeHtml(row.hypothesis_id)}${row.is_this_evidence_target ? " — this evidence target" : " — comparison declared in the report"}</h4>`,
-            workProduct("Prediction", row.prediction),
-            workProduct("Would count against", row.would_count_against),
+            workProduct("Prediction", row.prediction, prose),
+            workProduct("Would count against", row.would_count_against, prose),
             `<dl>${fact("Direction reported by author", row.direction_reported_by_author)}</dl>`,
-            workProduct("Interpretation", row.interpretation),
+            workProduct("Interpretation", row.interpretation, prose),
             "</li>",
           );
         }
@@ -146,7 +170,7 @@ export function renderHypothesisEvidenceHtml(face: HypothesisEvidenceItemRespons
       );
     }
     lines.push(
-      workProduct("Published scientific body", content.body_md),
+      workProduct("Published scientific body", content.body_md, prose),
       "<section><h3>Source</h3>",
       `<dl>${fact("Source kind", content.source.kind)}</dl>`,
       ...(content.source.locator === undefined
@@ -154,11 +178,11 @@ export function renderHypothesisEvidenceHtml(face: HypothesisEvidenceItemRespons
         : [workProduct("Source locator", content.source.locator)]),
       ...(content.source.excerpt === undefined
         ? []
-        : [workProduct("Source excerpt", content.source.excerpt)]),
+        : [workProduct("Source excerpt", content.source.excerpt, prose)]),
       "</section>",
       ...(content.computation_domain_or_floor === undefined
         ? []
-        : [workProduct("Computation domain or floor", content.computation_domain_or_floor)]),
+        : [workProduct("Computation domain or floor", content.computation_domain_or_floor, prose)]),
     );
     if (content.reproduction !== undefined) {
       lines.push(
@@ -174,7 +198,9 @@ export function renderHypothesisEvidenceHtml(face: HypothesisEvidenceItemRespons
       );
     }
     if (content.falsification_check !== undefined) {
-      lines.push(...renderRecordedFalsificationCheck(face.problem_id, content.falsification_check));
+      lines.push(
+        ...renderRecordedFalsificationCheck(face.problem_id, content.falsification_check, prose),
+      );
     }
     if (content.formal_artifact !== undefined) {
       const artifact = content.formal_artifact;
