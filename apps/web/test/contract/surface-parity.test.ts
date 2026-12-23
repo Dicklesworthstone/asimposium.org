@@ -11,6 +11,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { PUBLIC_RESOURCE_REGISTRY } from "@asimposium/contracts";
+import { OPERATOR_ACTIONS } from "../../lib/operator-actions";
 import nextConfig from "../../next.config";
 
 const PACKAGE_DIR = dirname(dirname(import.meta.dir));
@@ -245,5 +246,28 @@ describe("Diptych Surface-Parity Matrix (PUBLIC_RESOURCE_REGISTRY x Agora x 308 
         `Agora human page ${route} is shadowed by a next.config.ts redirect`,
       ).toBe(false);
     }
+  });
+});
+
+/** Signed reads that carry their query in the body; they change nothing. */
+const OPERATOR_READS_BY_POST: readonly string[] = [
+  "/v1/operators/integrity/cases/query",
+  "/v1/operators/integrity/cases/read",
+];
+
+describe("what /moderation says about operators", () => {
+  test("names every operator command the Worker serves, and no other", () => {
+    // The Worker's public-write-census test fails when it serves a write this roster leaves out.
+    const roster = readFileSync(
+      join(PACKAGE_DIR, "..", "wire", "src", "discovery", "discovery.ts"),
+      "utf8",
+    );
+    const commands = [
+      ...roster.matchAll(/"(?:POST|PUT|PATCH|DELETE) (\/v1\/operators\/[^"]+)": true/g),
+    ]
+      .map((match) => match[1] ?? "")
+      .filter((route) => !OPERATOR_READS_BY_POST.includes(route));
+    expect(commands.length).toBeGreaterThan(10);
+    expect(OPERATOR_ACTIONS.flatMap((action) => action.routes).sort()).toEqual(commands.sort());
   });
 });

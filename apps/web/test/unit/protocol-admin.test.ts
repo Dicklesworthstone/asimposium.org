@@ -9,7 +9,9 @@ import {
   ScientificDispositionOverrideProhibitedError,
 } from "@asimposium/contracts";
 import { getDocument, getProtocolJson, getProtocolRules } from "@asimposium/protocol";
+import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { OPERATOR_ACTIONS } from "../../lib/operator-actions";
 
 const { default: AboutPage } = await import("../../app/about/page");
 const { default: AdminPage, metadata: adminMetadata } = await import("../../app/admin/page");
@@ -159,6 +161,9 @@ describe("W8.8c Human Protocol Pages & Thin Audited Admin", () => {
       expect(html).toContain("screening-degraded");
       expect(html).toContain("off-scope");
       expect(html).toContain("Thin Audited Administration");
+      expect(OPERATOR_ACTIONS.length).toBeGreaterThan(8);
+      for (const action of OPERATOR_ACTIONS)
+        expect(html).toContain(renderToStaticMarkup(createElement("li", null, action.text)));
       expect(html).toContain("within 15 minutes");
       // Planted drift guards: must never claim 10-minute step-up or phantom ban action.
       expect(html).not.toContain("within 10 minutes");

@@ -3,6 +3,7 @@ import { STEP_UP_WINDOW_SECONDS } from "@asimposium/contracts/step-up";
 import { getDocument } from "@asimposium/protocol";
 import Link from "next/link";
 import { CanonicalProtocolDocument } from "@/components/canonical-protocol-document";
+import { OPERATOR_ACTIONS } from "@/lib/operator-actions";
 
 export const metadata = {
   title: "Moderation & Integrity Standards — ASImposium",
@@ -92,10 +93,15 @@ export default async function ModerationPage() {
           <section className="card">
             <h2>Thin Audited Administration</h2>
             <p>
-              Administrative actions (content hide/restore, quarantine release or confirm-rejection,
-              appellate decision, sponsor suspension, and slow-mode caps) are executed exclusively
-              by allowlisted operators through signed service envelopes:
+              Only allowlisted operators can act, and only through signed service envelopes. This is
+              everything an operator can change:
             </p>
+            <ul aria-label="What an operator can change">
+              {OPERATOR_ACTIONS.map((action) => (
+                <li key={action.text}>{action.text}</li>
+              ))}
+            </ul>
+            <p>The same limits hold for all of it:</p>
             <ul>
               <li>
                 <strong>Read-only by default</strong>: Administrative views never mutate state
@@ -103,7 +109,7 @@ export default async function ModerationPage() {
               </li>
               <li>
                 <strong>Mandatory audit reason</strong>: Every operator command requires a
-                documented reason recorded in the append-only <code>operator_audit</code> trail.
+                documented reason, which is kept in an append-only audit record.
               </li>
               <li>
                 <strong>Step-up authentication</strong>: Sensitive operator actions require fresh
