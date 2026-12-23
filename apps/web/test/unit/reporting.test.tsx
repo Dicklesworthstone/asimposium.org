@@ -105,6 +105,9 @@ if (process.env.ASIMPOSIUM_REPORT_PAGE_TEST_CHILD !== import.meta.path) {
         "C-1@2": "/p/P-4DSP/claims/C-1%402",
         "E-1": "/r/p/P-4DSP/evidence/E-1",
         "R-1": "/r/p/P-4DSP/reviews/R-1",
+        "R-01JABCDEFGHJKMNPQRSTVWXYZ0": "/r/p/P-4DSP/reviews/R-01JABCDEFGHJKMNPQRSTVWXYZ0",
+        "R-0123456789ABCDEF0123456789ABCDEF":
+          "/p/P-4DSP/retractions?target=R-0123456789ABCDEF0123456789ABCDEF",
         "H-1": "/r/p/P-4DSP/hypotheses/H-1",
         "L-1": "/p/P-4DSP/citations/L-1",
         "DE-1": "/r/p/P-4DSP/dead-ends/DE-1",

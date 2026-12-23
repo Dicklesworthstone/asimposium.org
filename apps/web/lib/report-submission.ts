@@ -4,6 +4,7 @@ import {
   type ReportRequest,
   ReportRequestSchema,
   type ReportResponse,
+  retractionsListPath,
 } from "@asimposium/contracts";
 
 export type ReportTarget = Pick<ReportRequest, "problem_id" | "target">;
@@ -80,6 +81,10 @@ const TARGET_KINDS: Readonly<Record<string, PublicResourceKind>> = {
   SYNTH: "synthesis",
 };
 
+/** Reviews and retractions share the prefix `R-`. A retraction id is a UUID without its
+ * hyphens; a review id is 26 characters long. */
+const RETRACTION_ID = /^R-[0-9A-F]{32}$/;
+
 /** Scientific targets use registered readers; commentary returns to its immutable entry. */
 export function reportSourceHref(target: ReportTarget, commentaryCursor?: number): string {
   const problemPath = `/p/${encodeURIComponent(target.problem_id)}`;
@@ -90,6 +95,8 @@ export function reportSourceHref(target: ReportTarget, commentaryCursor?: number
   }
   if (target.target.startsWith("C-"))
     return `${problemPath}/claims/${encodeURIComponent(target.target)}`;
+  if (RETRACTION_ID.test(target.target))
+    return retractionsListPath(target.problem_id, "human", { target: target.target });
   const kind = TARGET_KINDS[target.target.slice(0, target.target.indexOf("-"))];
   const reader = PUBLIC_RESOURCE_REGISTRY.find((resource) => resource.kind === kind);
   return reader === undefined
