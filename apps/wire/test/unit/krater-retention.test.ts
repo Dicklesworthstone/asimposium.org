@@ -35,6 +35,7 @@ import {
   applyDeletionJournal,
   computeRetentionControlDigest,
   createRetentionControlRecord,
+  DELIVERED_EMAIL_SWEEP_LIMIT,
   DELIVERED_EMAIL_SWEEP_WINDOW_MS,
   DEVICE_START_SWEEP_WINDOW_MS,
   deletionJournalObjectKey,
@@ -687,6 +688,39 @@ describe("W2.8 Retention enforcement and deletion-safe restore", () => {
 
     test("the sweep window is the fellow-claim rate-limit window", () => {
       expect(FELLOW_CLAIM_SWEEP_WINDOW_MS).toBe(FELLOW_CLAIM_RATE_LIMIT_WINDOW_MS);
+    });
+
+    test("one run of the sweep removes a bounded number of delivered emails, the oldest first (ohui)", async () => {
+      const { sqlite, db } = freshDb();
+      const nowMs = Date.parse("2026-11-28T18:00:00.000Z");
+      const due = DELIVERED_EMAIL_SWEEP_LIMIT + 2;
+      const old = new Date(nowMs - 40 * 24 * 60 * 60 * 1_000).toISOString();
+      const oldest = new Date(nowMs - 50 * 24 * 60 * 60 * 1_000).toISOString();
+      // The two oldest are written last, so the order of writing does not decide.
+      sqlite.run(
+        `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
+         INSERT INTO transactional_email_outbox (
+           idempotency_key, sponsor_id, recipient_hash, email_class, subject, text_body,
+           html_body, action_url, state, next_retry_at, created_at, updated_at, delivered_at)
+         SELECT 'email-' || i, 'usr_ohui_1', ?2, 'security_alert', 'Subject', 'Body', '<p>Body</p>',
+                'https://asimposium.org/console', 'delivered', ?3, ?3, ?3,
+                CASE WHEN i > ?1 - 2 THEN ?4 ELSE ?3 END
+           FROM n`,
+        [due, "f".repeat(64), old, oldest],
+      );
+      const left = () =>
+        sqlite
+          .query(
+            "SELECT COUNT(*) AS rows, COALESCE(SUM(delivered_at = ?), 0) AS oldest FROM transactional_email_outbox",
+          )
+          .get(oldest);
+      expect((await expireSecurityRecords(db, { nowMs })).expiredDeliveredEmails).toBe(
+        DELIVERED_EMAIL_SWEEP_LIMIT,
+      );
+      expect(left()).toEqual({ rows: 2, oldest: 0 });
+      expect((await expireSecurityRecords(db, { nowMs })).expiredDeliveredEmails).toBe(2);
+      expect((await expireSecurityRecords(db, { nowMs })).expiredDeliveredEmails).toBe(0);
+      expect(left()).toEqual({ rows: 0, oldest: 0 });
     });
 
     test("sweeps delivered transactional email rows older than 30 days while keeping boundary, recent, non-delivered rows, and spend counters (ohui)", async () => {

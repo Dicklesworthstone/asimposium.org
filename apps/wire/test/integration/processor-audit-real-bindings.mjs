@@ -468,6 +468,12 @@ try {
       )
         .bind(new Date(Date.now() - 31 * 86400000).toISOString(), id)
         .run();
+      // An hour short of its thirty days, a delivered message stays.
+      await env.DB.prepare(
+        "UPDATE transactional_email_outbox SET delivered_at = ? WHERE causal_event_id = ?",
+      )
+        .bind(new Date(Date.now() - 30 * 86400000 + 3600000).toISOString(), panic.event_id)
+        .run();
       assert.equal((await worker.scheduled({ cron: "*/5 * * * *" })).outcome, "ok");
       assert.equal(await row(id), null);
       assert.equal(receipts.length, 5);

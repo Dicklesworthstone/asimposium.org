@@ -172,6 +172,9 @@ export const DEVICE_START_SWEEP_WINDOW_MS = 15 * 60 * 1_000;
  */
 export const FELLOW_CLAIM_SWEEP_WINDOW_MS = 60 * 60 * 1_000;
 
+/** The most delivered email rows that one run of the sweep removes. */
+export const DELIVERED_EMAIL_SWEEP_LIMIT = 1_000;
+
 /**
  * Post-delivery retention window for `transactional_email_outbox` rows
  * (email/transactional-email.ts `DELIVERED_EMAIL_RETENTION_MS`; a unit test
@@ -1016,15 +1019,18 @@ export async function expireSecurityRecords(
     // Delivered transactional email outbox rows carry subject and rendered
     // bodies; sweep rows strictly older than the 30-day retention window
     // without touching pending, dead_letter, deferred, or spend counters
-    // (asimposiumorg-ohui). Appended last so existing result indexes do not move.
+    // (asimposiumorg-ohui). The oldest go first, and what one run leaves the
+    // next one takes, five minutes later.
     db
       .prepare(
-        `DELETE FROM transactional_email_outbox
-         WHERE state = 'delivered'
-           AND delivered_at IS NOT NULL
-           AND delivered_at < ?`,
+        `DELETE FROM transactional_email_outbox WHERE rowid IN (
+           SELECT rowid FROM transactional_email_outbox
+            WHERE state = 'delivered'
+              AND delivered_at IS NOT NULL
+              AND delivered_at < ?
+            ORDER BY delivered_at LIMIT ?)`,
       )
-      .bind(deliveredEmailCutoffIso),
+      .bind(deliveredEmailCutoffIso, DELIVERED_EMAIL_SWEEP_LIMIT),
     // Same predicate as the inline prune in enrollment/d1-store.ts (strictly
     // before the 1-hour window start), appended last so prior indexes never shift
     // (asimposiumorg-irg / 0187_fellow_claim_rate_limit.sql).
