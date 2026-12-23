@@ -551,7 +551,7 @@ describe("W6.2 Mega-Commands (hello, triage, next)", () => {
       const response = await router.request(`https://a.asimposium.org${path}`, {
         headers: { authorization: `Bearer ${fellow.token}` },
       });
-      expect(response.status, path).toBe(500);
+      expect(response.status, path).toBe(503);
       expect(response.headers.get("retry-after")).toBeNull();
       expect(response.headers.get("cache-control")).toBe("private, no-store");
       expect(await response.json()).toMatchObject({ code: "INTERNAL_ERROR" });
