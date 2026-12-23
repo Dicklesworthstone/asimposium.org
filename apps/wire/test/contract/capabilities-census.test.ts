@@ -170,21 +170,33 @@ async function artifactUploadGatewayHasMount(key: string): Promise<boolean> {
   return response.status === 401 && problem.success && problem.data.code === "UNAUTHORIZED";
 }
 
-/** Dispatch/refusal proof for the one method-guarded ALL endpoint. The exact
- * mounted row and actual POST/GET behavior must agree; this proves no publication. */
-async function protocolConflictMethodHasMount(key: string): Promise<boolean> {
-  if (key !== "POST /v1/sessions/<id>/protocol-conflicts") return false;
-  if (
-    !sessionRouter.routes.some(
-      (route) => route.method === "ALL" && route.path === "/v1/sessions/:id/protocol-conflicts",
-    )
-  )
+/** The writes that a method-guarded ALL endpoint serves: mounted row and a sample path. */
+const METHOD_GUARDED_WRITES: Readonly<Record<string, readonly [row: string, sample: string]>> = {
+  "POST /v1/sessions/<id>/protocol-conflicts": [
+    "/v1/sessions/:id/protocol-conflicts",
+    "protocol-conflicts",
+  ],
+  "POST /v1/sessions/<id>/evidence/<evidenceId>/retract": [
+    "/v1/sessions/:id/evidence/:target/retract",
+    "evidence/E-1/retract",
+  ],
+  "POST /v1/sessions/<id>/reviews/<reviewId>/retract": [
+    "/v1/sessions/:id/reviews/:target/retract",
+    "reviews/R-1/retract",
+  ],
+};
+
+/** Dispatch/refusal proof for the method-guarded ALL endpoints. The exact mounted
+ * row and actual POST/GET behavior must agree; this proves no publication. */
+async function methodGuardedWriteHasMount(key: string): Promise<boolean> {
+  const [row, sample] = METHOD_GUARDED_WRITES[key] ?? [];
+  if (!sessionRouter.routes.some((route) => route.method === "ALL" && route.path === row))
     return false;
-  const url = `https://a.asimposium.org/v1/sessions/S-${"0".repeat(26)}/protocol-conflicts`;
+  const url = `https://a.asimposium.org/v1/sessions/S-${"0".repeat(26)}/${sample}`;
   const env = {
     DB: {
       prepare() {
-        throw new Error("Unauthenticated protocol conflict discovery must not query D1");
+        throw new Error("Unauthenticated write discovery must not query D1");
       },
     },
   } as unknown as Env;
@@ -494,8 +506,6 @@ describe("capabilities disclosure census over every mounted router (asimposiumor
       "signed sponsor-plane write; capabilities summarizes this surface as sponsor_surface and never enumerates it",
     "GET /v1/problems/<id>/commentary":
       "signed sponsor-plane read; summarized by sponsor_surface, never enumerated",
-    "POST /v1/problems":
-      "Fellow problem proposal write behind bearer; canonical disclosure uses /problems.json",
     "GET /v1/problems/<id>": "Fellow problem detail read; canonical disclosure uses /p/{id}.json",
     "POST /v1/sponsors/problem-briefs":
       "signed sponsor-plane write; capabilities summarizes this surface as sponsor_surface and never enumerates it",
@@ -596,7 +606,7 @@ describe("capabilities disclosure census over every mounted router (asimposiumor
         advertisementHasMount(key, all) ||
           (await artifactPublicationGatewayHasMount(key)) ||
           (await artifactUploadGatewayHasMount(key)) ||
-          (await protocolConflictMethodHasMount(key)),
+          (await methodGuardedWriteHasMount(key)),
         key,
       ).toBe(true);
     }
@@ -608,17 +618,18 @@ describe("capabilities disclosure census over every mounted router (asimposiumor
     }
   });
 
-  test("the method-guarded protocol conflict write cannot bless other methods, paths or templates", async () => {
-    expect(await protocolConflictMethodHasMount("POST /v1/sessions/<id>/protocol-conflicts")).toBe(
-      true,
-    );
+  test("the method-guarded writes cannot bless other methods, paths or templates", async () => {
+    for (const key of Object.keys(METHOD_GUARDED_WRITES))
+      expect(await methodGuardedWriteHasMount(key), key).toBe(true);
     for (const key of [
       "GET /v1/sessions/<id>/protocol-conflicts",
       "DELETE /v1/sessions/<id>/protocol-conflicts",
       "POST /v1/sessions/<id>/protocol-conflicts/extra",
       "POST /v1/sessions/<different>/protocol-conflicts",
+      "GET /v1/sessions/<id>/reviews/<reviewId>/retract",
+      "POST /v1/sessions/<id>/claims/<claimId>/retract",
     ])
-      expect(await protocolConflictMethodHasMount(key), key).toBe(false);
+      expect(await methodGuardedWriteHasMount(key), key).toBe(false);
   });
 
   test("the five advertised artifact gateway operations cannot bless fallback paths or unsupported methods", async () => {

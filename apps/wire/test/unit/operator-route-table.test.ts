@@ -2,15 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { z } from "zod";
-import { createApp, enrollmentStack } from "../../src/app.ts";
 import { DISCLOSED_OPERATIONS } from "../../src/discovery/discovery.ts";
-import { InMemoryEnrollmentStore } from "../../src/enrollment/service.ts";
-import type { Env } from "../../src/env.ts";
 import {
   OPERATOR_POST_READS,
   OPERATOR_ROUTES,
   type OperatorRoute,
 } from "../support/operator-routes";
+import { workerRouters as routers } from "../support/worker-routers";
 
 // ejsx.9: an operator change needs a recent sign-in, a reason and an audit row,
 // and the Worker itself must ask for them. A new operator route fails here until
@@ -23,21 +21,6 @@ const NOW = Math.floor(Date.now() / 1000);
 
 interface Routed {
   readonly routes: readonly { readonly method: string; readonly path: string }[];
-}
-
-/** The routers the Worker itself assembles, so a new sub-app is seen too. */
-function routers(): Routed[] {
-  const stack = enrollmentStack(
-    {
-      DB: {},
-      STOA_ORIGIN: "https://a.asimposium.org",
-      AGORA_ORIGIN: "https://asimposium.org",
-      ENROLLMENT_REPLAY_KEY: "A".repeat(43),
-    } as unknown as Env,
-    { createEnrollmentStore: () => new InMemoryEnrollmentStore() },
-  );
-  if (stack instanceof Response) throw new Error(`no router stack: ${stack.status}`);
-  return [createApp(), ...Object.values(stack)];
 }
 
 /** Every mounted operator route that is not a plain read, by method and path.

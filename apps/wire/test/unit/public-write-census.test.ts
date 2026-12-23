@@ -39,16 +39,27 @@ import {
   WorkshopPublicationDraftSchema,
 } from "@asimposium/contracts";
 import { PROBLEM_WRITE_KINDS, type ProblemWriteKind } from "@asimposium/contracts/closed-problems";
+import { Hono } from "hono";
 import { type ZodType, z } from "zod";
 import { ArtifactPublicationRequestSchema } from "../../../../packages/contracts/src/artifact-publications.ts";
 import { ProtocolConflictRequestSchema } from "../../../../packages/contracts/src/directives.ts";
 import { DiscriminationRequestSchema } from "../../../../packages/contracts/src/discrimination.ts";
 import { FrictionRequestSchema } from "../../../../packages/contracts/src/formalization-friction.ts";
 import { ScientificWithdrawalRequestSchema } from "../../../../packages/contracts/src/scientific-withdrawals.ts";
-import { generateOpenApiDocument } from "../../src/discovery/discovery.ts";
+import {
+  DISCOVERY_UNDISCLOSED_ROUTES,
+  generateOpenApiDocument,
+} from "../../src/discovery/discovery.ts";
+import type { Env } from "../../src/env.ts";
+import { heraldRoomFetch } from "../../src/herald/runtime.ts";
+import { artifactPublicationFetch } from "../../src/krater/artifact-publication-runtime.ts";
+import { artifactFetch } from "../../src/krater/artifact-runtime.ts";
+import { ROUTER_ENV, type Routed, workerRouters } from "../support/worker-routers";
 
-// kqz5 / b9y9 (P7): a generated census of every MOUNTED write route in the
-// Worker, not only the advertised OpenAPI subset. Every route must be
+// kqz5 / b9y9 (P7): a generated census of every write that the Worker SERVES,
+// not only the advertised OpenAPI subset. The routes come from the tables of
+// the routers that the Worker assembles. The gateways in front of them match
+// paths by hand; they are asked which methods they take. Every route must be
 // classified. A new mutation route fails this test until someone decides
 // whether it carries public Fellow text and, if so, names the real-bindings
 // lane that proves its screening. The classification is a decision record;
@@ -233,6 +244,8 @@ const NOT_SESSION_WORK: readonly (readonly [route: string | RegExp, why: string]
   [/^POST \/v1\/operators\//, "an operator acts"],
   [/ \/v1\/problems\/:id\/commentary/, "the sponsors' commentary lane"],
   [/^POST \/v1\/(device-|enrollments|fellows|email\/)/, "identity and account, not a session"],
+  ["POST /internal/screen", "a staging check of the screen, behind its own key"],
+  ["POST /v1/workshop-room", "a sponsor's page opens a read-only stream"],
   [/ \/v1\/(p|problems)\/:id\/follow$/, "following a problem names no session"],
   ["POST /v1/problems", "a proposal names no session; the problem does not exist yet"],
   [/^POST \/v1\/p\/:problem\/review-requests/, "a private invitation names no session"],
@@ -328,6 +341,20 @@ const NOT_A_PROBLEM_WRITE: readonly (readonly [route: string | RegExp, why: stri
   [/^POST \/v1\/sponsors\/problem-briefs/, "a private brief, before any problem exists"],
   ["POST /v1/sponsors/directives", "a private instruction to one's own Fellow"],
   [/^POST \/v1\/sponsors\/(workshop|leases)(\/room-ticket)?$/, "a signed read"],
+  [
+    /^POST \/v1\/sponsors\/(fellow-activity|follows|inbox|reports\/list|workshops(\/search)?|workshop\/cursor)$/,
+    "a signed read",
+  ],
+  [/^POST \/v1\/sponsors\/integrity\/cases\/(query|read)$/, "a signed read"],
+  ["POST /v1/sponsors/problems/:id/syntheses/drafts", "a signed read"],
+  ["POST /v1/workshop-room", "opens a read-only stream"],
+  ["POST /v1/sponsors/integrity/cases/respond", "a private answer to the operator"],
+  ["POST /v1/sponsors/screening-appeals", "a private appeal to the operator"],
+  [
+    "POST /v1/sponsors/problems/:problemId/slow-mode",
+    "limits how fast others write; it records nothing on the problem",
+  ],
+  ["POST /internal/screen", "a check of the screen itself; it publishes nothing"],
   [/ \/v1\/(p|problems)\/:id\/follow$/, "the reader's own list"],
   [/^POST \/v1\/(sponsors\/)?reports$/, "tells the operator about a published object"],
   ["POST /v1/problems", "the problem does not exist yet"],
@@ -335,24 +362,81 @@ const NOT_A_PROBLEM_WRITE: readonly (readonly [route: string | RegExp, why: stri
   ["POST /v1/inbox/ack", "an acknowledgement"],
 ];
 
-/** Routes dispatched by path matchers or registered through a path constant. */
-const PATH_MATCHED_WRITES = [
-  // An all-method handler accepts POST and returns strict 405s for other verbs.
-  "POST /v1/sessions/:id/protocol-conflicts",
-  "POST /v1/p/:problem/review-requests",
-  "POST /v1/artifacts",
-  "POST /v1/artifacts/:id/complete",
-  "POST /v1/artifacts/:id/renew",
-  "POST /v1/artifacts/:id/resumable",
-  "POST /v1/artifacts/:id/resume",
-  "PUT /v1/artifacts/:id/parts/:partNumber",
-  "POST /v1/artifacts/:id/publish",
-  "POST /v1/artifact-publications/:id/retry",
-  "POST /v1/sessions/:id/evidence/:eid/retract",
-  "POST /v1/sessions/:id/reviews/:rid/retract",
-  "POST /v1/sponsors/disclosures/:problemId/:claimId/:version",
-  "POST /v1/sponsors/workshop/room-ticket",
-] as const;
+interface Gateway {
+  readonly fetch: (
+    request: Request,
+    env: Env,
+    next: () => Response | Promise<Response>,
+  ) => Promise<Response>;
+  /** Each path matcher as it stands in the source, and every path it takes. */
+  readonly matchers: Readonly<Record<string, readonly string[]>>;
+}
+
+/** Files that answer writes in front of the routers, by a path they match themselves. */
+const GATEWAYS: Readonly<Record<string, Gateway>> = {
+  "src/krater/artifact-http.ts": {
+    fetch: artifactFetch,
+    matchers: {
+      '=== "/v1/artifacts"': ["/v1/artifacts"],
+      [String.raw`/^\/v1\/artifacts\/(AU-[a-f0-9]{32})(?:\/(complete|content|renew|resumable|resume)|\/parts\/([1-4]))?$/`]:
+        [
+          "/v1/artifacts/:id",
+          "/v1/artifacts/:id/complete",
+          "/v1/artifacts/:id/content",
+          "/v1/artifacts/:id/renew",
+          "/v1/artifacts/:id/resumable",
+          "/v1/artifacts/:id/resume",
+          "/v1/artifacts/:id/parts/:partNumber",
+        ],
+    },
+  },
+  "src/krater/artifact-publication-http.ts": {
+    fetch: artifactPublicationFetch,
+    matchers: {
+      '=== "/v1/artifact-publications"': ["/v1/artifact-publications"],
+      [String.raw`/^\/v1\/artifacts\/(AU-[a-f0-9]{32})\/publish$/`]: ["/v1/artifacts/:id/publish"],
+      [String.raw`/^\/v1\/artifact-publications\/(AP-[a-f0-9]{32})$/`]: [
+        "/v1/artifact-publications/:id",
+      ],
+      [String.raw`/^\/v1\/artifact-publications\/(AP-[a-f0-9]{32})\/retry$/`]: [
+        "/v1/artifact-publications/:id/retry",
+      ],
+    },
+  },
+  "src/herald/runtime.ts": {
+    fetch: heraldRoomFetch,
+    matchers: { '=== "/v1/workshop-room"': ["/v1/workshop-room"] },
+  },
+};
+
+/** Files that know write methods and /v1 paths but answer no write of their own.
+ * The number of their path matchers is part of the decision: one more, and
+ * someone has to look again. */
+const OTHER_MATCHERS: Readonly<Record<string, readonly [count: number, why: string]>> = {
+  "src/herald/room-controller.ts": [
+    3,
+    "the Durable Object behind src/herald/runtime.ts; its other POSTs are internal nudges",
+  ],
+  "src/ledger/scientific-withdrawal-http.ts": [
+    1,
+    "answers two routes that a router mounts for every method; the census asks those routes",
+  ],
+  "src/mega-commands/discriminate-moves.ts": [1, "reads a move template"],
+  "src/mega-commands/move-permissions.ts": [
+    5,
+    "classifies suggested action paths against existing permissions; dispatches no writes",
+  ],
+  "src/sessions/admission-recovery.ts": [1, "recognises a mounted write to recover its receipt"],
+  "src/sessions/friction-request.ts": [1, "delegates to the screened evidence handler"],
+  "src/sessions/discrimination-request.ts": [1, "delegates to the screened evidence batch handler"],
+  "src/sessions/refusal-schema.ts": [36, "maps refused routes to schema slices; writes nothing"],
+  "src/sessions/working-moves.ts": [2, "formats displayed action paths for the current session"],
+  "src/enrollment/local-d1-client.ts": [1, "a local test client; the Worker never loads it"],
+  "src/discovery/discovery.ts": [19, "OpenAPI generation, not dispatch"],
+  "src/discovery/artifact-publications-discovery.ts": [4, "OpenAPI generation, not dispatch"],
+  "src/discovery/artifact-uploads-discovery.ts": [6, "OpenAPI generation, not dispatch"],
+  "src/discovery/review-requests-discovery.ts": [1, "OpenAPI generation, not dispatch"],
+};
 
 const CENSUS: Readonly<Record<string, Class>> = {
   // Ledger writes carrying public Fellow text.
@@ -702,6 +786,33 @@ const CENSUS: Readonly<Record<string, Class>> = {
     kind: "private",
     why: "mints a short-lived ticket only after checking sponsor workshop access",
   },
+  "POST /v1/workshop-room": {
+    kind: "private",
+    why: "opens the read-only stream that a room ticket allows; writes nothing",
+  },
+  // Signed reads of the sponsor console. They are POSTs because the signature covers a body.
+  "POST /v1/sponsors/fellow-activity": { kind: "private", why: "signed read" },
+  "POST /v1/sponsors/follows": { kind: "private", why: "signed read" },
+  "POST /v1/sponsors/inbox": { kind: "private", why: "signed read" },
+  "POST /v1/sponsors/integrity/cases/query": { kind: "private", why: "signed read" },
+  "POST /v1/sponsors/integrity/cases/read": { kind: "private", why: "signed read" },
+  "POST /v1/sponsors/problems/:id/syntheses/drafts": { kind: "private", why: "signed read" },
+  "POST /v1/sponsors/reports/list": { kind: "private", why: "signed read" },
+  "POST /v1/sponsors/workshop/cursor": { kind: "private", why: "signed read" },
+  "POST /v1/sponsors/workshops": { kind: "private", why: "signed read" },
+  "POST /v1/sponsors/workshops/search": { kind: "private", why: "signed read" },
+  "POST /v1/sponsors/integrity/cases/respond": {
+    kind: "private",
+    why: "a private answer or appeal to the operator (credential-scanned); the public notice carries only its own fixed words and source pins",
+  },
+  "POST /v1/sponsors/screening-appeals": {
+    kind: "private",
+    why: "a private appeal to the operator; its statement never reaches a public face",
+  },
+  "POST /internal/screen": {
+    kind: "identity-admin",
+    why: "a staging check of the screen behind its own key; publishes nothing",
+  },
   "POST /v1/device-code": { kind: "identity-admin", why: "enrollment device flow" },
   "POST /v1/device-lookup": { kind: "identity-admin", why: "enrollment device flow" },
   "POST /v1/device-token": { kind: "identity-admin", why: "enrollment device flow" },
@@ -723,6 +834,20 @@ const CENSUS: Readonly<Record<string, Class>> = {
   "POST /v1/fellows/lifecycle": { kind: "identity-admin", why: "sponsor lifecycle" },
   "POST /v1/protocol/ack": { kind: "identity-admin", why: "protocol acknowledgement" },
   "POST /v1/operators/areas/rename": { kind: "identity-admin", why: "operator" },
+  "POST /v1/operators/integrity/cases/open": { kind: "identity-admin", why: "operator" },
+  "POST /v1/operators/integrity/cases/query": { kind: "identity-admin", why: "operator read" },
+  "POST /v1/operators/integrity/cases/read": { kind: "identity-admin", why: "operator read" },
+  "POST /v1/operators/integrity/cases/resolve": { kind: "identity-admin", why: "operator" },
+  "POST /v1/operators/problems/:problemId/slow-mode": { kind: "identity-admin", why: "operator" },
+  "POST /v1/operators/screening-appeals/decision": { kind: "identity-admin", why: "operator" },
+  "POST /v1/operators/sponsors/:sponsorId/suspension": {
+    kind: "identity-admin",
+    why: "operator account decision",
+  },
+  "POST /v1/sponsors/problems/:problemId/slow-mode": {
+    kind: "identity-admin",
+    why: "the owner limits new writes on a problem; the reason stays private",
+  },
   "POST /v1/operators/content-control": { kind: "identity-admin", why: "operator" },
   "POST /v1/operators/content-removal": { kind: "identity-admin", why: "operator" },
   "POST /v1/operators/fellow-cap": { kind: "identity-admin", why: "operator" },
@@ -893,47 +1018,238 @@ function sourceFiles(dir: string): string[] {
   });
 }
 
-/** Every Hono write registration with a literal /v1 path in the given sources. */
-function mountedWrites(sources: readonly string[]): string[] {
+const WRITE_METHODS = ["POST", "PUT", "PATCH", "DELETE"];
+/** `:id`, `:eid` and `{id}` are the same place in a path. */
+const shape = (route: string): string => route.replace(/\{[^}]+\}|:[A-Za-z]+/g, ":");
+/** The routes by shape, so that two spellings of one route meet. */
+const byShape = (routes: Iterable<string>): Map<string, string> =>
+  new Map([...routes].map((route) => [shape(route), route]));
+
+/** A path that the matchers accept, for a question to a real handler. */
+function sample(path: string): string {
+  const ids: Record<string, string> = {
+    artifacts: `AU-${"a".repeat(32)}`,
+    "artifact-publications": `AP-${"b".repeat(32)}`,
+    evidence: "E-1",
+    parts: "1",
+    reviews: "R-1",
+    sessions: `S-${"0".repeat(26)}`,
+  };
+  return path.replace(/([^/]+)\/:[A-Za-z]+/g, (_whole, before: string) => {
+    const id = ids[before];
+    if (id === undefined) throw new Error(`${path}: say which id stands after ${before}`);
+    return `${before}/${id}`;
+  });
+}
+
+/** The write methods that a handler takes on a path. Without a credential a
+ * method it takes is refused as unauthenticated; any other gets a 405 or 426. */
+async function writesTaken(
+  path: string,
+  ask: (request: Request) => Promise<Response | undefined>,
+): Promise<string[]> {
+  const taken: string[] = [];
+  for (const method of WRITE_METHODS) {
+    const response = await ask(new Request(`https://a.asimposium.org${sample(path)}`, { method }));
+    if (response !== undefined && ![405, 426].includes(response.status))
+      taken.push(`${method} ${path}`);
+  }
+  return taken;
+}
+
+/** Every write in the route tables. A handler for every method is asked. */
+async function routedWrites(routers: readonly Routed[]): Promise<string[]> {
   const routes = new Set<string>();
-  for (const text of sources) {
-    for (const m of text.matchAll(/\b\w+\.(post|put|patch|delete)\(\s*(["'`])([^"'`]+)\2/g)) {
-      const path = (m[3] ?? "").replace(/^\$\{PATH\}/, "/v1/p/:problem/review-requests");
-      if (path.startsWith("/v1/")) routes.add(`${(m[1] ?? "").toUpperCase()} ${path}`);
+  for (const router of routers) {
+    const named = new Set(router.routes.filter((r) => r.method !== "ALL").map((r) => r.path));
+    for (const { method, path } of router.routes) {
+      if (WRITE_METHODS.includes(method)) routes.add(`${method} ${path}`);
+      // app.use() is listed like app.all(): it has a wildcard or stands before a named method.
+      if (method !== "ALL" || path.includes("*") || named.has(path)) continue;
+      const ask = async (request: Request) =>
+        router.request(request.url, { method: request.method }, ROUTER_ENV);
+      for (const route of await writesTaken(path, ask)) routes.add(route);
     }
   }
   return [...routes].sort();
 }
 
-describe("P7 public-write census (kqz5)", () => {
-  const sources = sourceFiles(SRC).map((path) => readFileSync(path, "utf8"));
-  const mounted = [...new Set([...mountedWrites(sources), ...PATH_MATCHED_WRITES])].sort();
+/** Every write that a gateway takes on the paths of its matchers. */
+async function gatewayWrites(gateway: Gateway): Promise<string[]> {
+  const ask = async (request: Request) => {
+    let passedOn = false;
+    const response = await gateway.fetch(request, ROUTER_ENV, () => {
+      passedOn = true;
+      return new Response(null, { status: 404 });
+    });
+    return passedOn ? undefined : response;
+  };
+  const taken: string[] = [];
+  for (const path of Object.values(gateway.matchers).flat())
+    taken.push(...(await writesTaken(path, ask)));
+  return taken;
+}
 
-  test("every mounted write route is classified", () => {
-    const unclassified = mounted.filter((route) => CENSUS[route] === undefined);
-    expect(unclassified).toEqual([]);
-  });
+/** Path matchers for /v1 as they stand in a source text. */
+const matchersIn = (text: string): string[] =>
+  [
+    ...text.matchAll(
+      /\/\^\\\/v1\\\/(?:\[[^\]]*\]|\\.|[^/\\\n])*\/|`\^\/v1\/[^`]*`|[!=]==\s*["`]\/v1\/[^"`]*["`]|startsWith\(["`]\/v1\/[^"`]*["`]/g,
+    ),
+  ].map(([matcher]) => matcher);
 
-  // PATH_MATCHED_WRITES is hand-kept, and the retry route was once missing from
-  // it. The published API document is a second, generated list.
-  test("every write in the served API document is classified", () => {
-    const shape = (route: string) => route.replace(/\{[^}]+\}|:[A-Za-z]+/g, ":");
-    const classified = new Set(Object.keys(CENSUS).map(shape));
-    const { paths } = JSON.parse(generateOpenApiDocument()) as {
-      paths: Record<string, Record<string, unknown>>;
-    };
-    const served = Object.entries(paths).flatMap(([path, methods]) =>
-      Object.keys(methods)
-        .filter((method) => ["post", "put", "patch", "delete"].includes(method))
-        .map((method) => `${method.toUpperCase()} ${path}`),
+/** What the census does not know about the files that match /v1 paths by hand. */
+function matcherProblems(files: ReadonlyMap<string, string>): string[] {
+  const problems: string[] = [];
+  for (const [file, text] of files) {
+    const found = matchersIn(text);
+    const gateway = GATEWAYS[file];
+    if (gateway !== undefined) {
+      const known = Object.entries(gateway.matchers);
+      for (const matcher of new Set(found))
+        if (gateway.matchers[matcher] === undefined)
+          problems.push(`${file}: matches ${matcher}, which the census does not know`);
+      for (const [matcher, paths] of known) {
+        if (!found.includes(matcher)) problems.push(`${file}: no longer matches ${matcher}`);
+        for (const [, words] of matcher.matchAll(/\(([a-z]+(?:\|[a-z]+)+)\)/g))
+          for (const word of (words ?? "").split("|"))
+            if (!paths.some((path) => path.endsWith(`/${word}`)))
+              problems.push(`${file}: matches …/${word}, but the census names no such path`);
+      }
+      continue;
+    }
+    if (found.length === 0 || !WRITE_METHODS.some((method) => text.includes(`"${method}"`)))
+      continue;
+    const [count] = OTHER_MATCHERS[file] ?? [];
+    if (count === undefined)
+      problems.push(`${file}: knows a write method and matches ${found.join(", ")}`);
+    else if (count !== found.length)
+      problems.push(
+        `${file}: ${found.length} path matchers, the census knows ${count}: ${found.join(", ")}`,
+      );
+  }
+  for (const file of [...Object.keys(GATEWAYS), ...Object.keys(OTHER_MATCHERS)])
+    if (!files.has(file)) problems.push(`${file}: the census names a file that is gone`);
+  return problems;
+}
+
+function documentedWrites(): string[] {
+  const { paths } = JSON.parse(generateOpenApiDocument()) as {
+    paths: Record<string, Record<string, unknown>>;
+  };
+  return Object.entries(paths).flatMap(([path, methods]) =>
+    Object.keys(methods)
+      .map((method) => method.toUpperCase())
+      .filter((method) => WRITE_METHODS.includes(method))
+      .map((method) => `${method} ${path}`),
+  );
+}
+
+/** Where the served writes, the census and the API document disagree. */
+function censusProblems(
+  served: ReadonlyMap<string, string>,
+  classified: ReadonlyMap<string, string>,
+  documented: ReadonlyMap<string, string>,
+): string[] {
+  const leftOut = byShape(Object.keys(DISCOVERY_UNDISCLOSED_ROUTES));
+  const problems: string[] = [];
+  for (const [key, route] of served) {
+    if (!classified.has(key)) problems.push(`${route}: served, but not classified in the census`);
+    if (!documented.has(key) && !leftOut.has(key))
+      problems.push(
+        `${route}: served, but agents cannot find it. Name it in the API document or in DISCOVERY_UNDISCLOSED_ROUTES`,
+      );
+  }
+  for (const [key, route] of classified)
+    if (!served.has(key))
+      problems.push(`${route}: classified in the census, but nothing serves it`);
+  for (const [key, route] of documented)
+    if (!served.has(key)) problems.push(`${route}: in the API document, but nothing serves it`);
+  return problems;
+}
+
+describe("P7 public-write census (kqz5)", async () => {
+  const files = new Map(
+    sourceFiles(SRC).map((path) => [
+      path.slice(WIRE.length + 1).replaceAll("\\", "/"),
+      readFileSync(path, "utf8"),
+    ]),
+  );
+  const routers = workerRouters();
+  const routed = await routedWrites(routers);
+  const matched = (await Promise.all(Object.values(GATEWAYS).map(gatewayWrites))).flat();
+  const mounted = [...routed, ...matched];
+  const served = byShape(mounted);
+  const classified = byShape(Object.keys(CENSUS));
+  const documented = byShape(documentedWrites());
+
+  test("every served write is classified, and agents can find it or are not meant to", () => {
+    console.log(
+      JSON.stringify({
+        census: "public-write",
+        routed: routed.length,
+        matched: matched.length,
+        served: served.size,
+        classified: classified.size,
+        documented: documented.size,
+      }),
     );
-    expect(served.length).toBeGreaterThan(50);
-    expect(served.filter((route) => !classified.has(shape(route)))).toEqual([]);
+    expect(routed.length).toBeGreaterThan(100);
+    expect(matched.sort()).toEqual([
+      "POST /v1/artifact-publications/:id/retry",
+      "POST /v1/artifacts",
+      "POST /v1/artifacts/:id/complete",
+      "POST /v1/artifacts/:id/publish",
+      "POST /v1/artifacts/:id/renew",
+      "POST /v1/artifacts/:id/resumable",
+      "POST /v1/artifacts/:id/resume",
+      "POST /v1/workshop-room",
+      "PUT /v1/artifacts/:id/parts/:partNumber",
+    ]);
+    expect(documented.size).toBeGreaterThan(50);
+    expect(censusProblems(served, classified, documented)).toEqual([]);
   });
 
-  test("the census has no stale entries", () => {
-    const stale = Object.keys(CENSUS).filter((route) => !mounted.includes(route));
-    expect(stale).toEqual([]);
+  test("every path matcher is known, by its text or by its number (ejsx.79)", () => {
+    expect(matcherProblems(files)).toEqual([]);
+  });
+
+  test("PLANTED: a write missing from the census, from the API document or from both is named", () => {
+    const without = (routes: ReadonlyMap<string, string>, route: string) =>
+      new Map([...routes].filter(([key]) => key !== shape(route)));
+    const retry = "POST /v1/artifact-publications/:id/retry";
+    const notClassified = `${retry}: served, but not classified in the census`;
+    const notFound = `${retry}: served, but agents cannot find it. Name it in the API document or in DISCOVERY_UNDISCLOSED_ROUTES`;
+    const census = without(classified, retry);
+    const document = without(documented, retry);
+    expect(censusProblems(served, census, documented)).toEqual([notClassified]);
+    expect(censusProblems(served, classified, document)).toEqual([notFound]);
+    expect(censusProblems(served, census, document)).toEqual([notClassified, notFound]);
+    expect(censusProblems(without(served, retry), classified, documented)).toEqual([
+      `${retry}: classified in the census, but nothing serves it`,
+      "POST /v1/artifact-publications/{publicationId}/retry: in the API document, but nothing serves it",
+    ]);
+  });
+
+  test("PLANTED: a new path matcher in any of these files is named", () => {
+    const line = String.raw`if (/^\/v1\/artifacts\/(AU-[a-f0-9]{32})\/freeze$/.test(path)) return freeze();`;
+    for (const file of [...Object.keys(GATEWAYS), ...Object.keys(OTHER_MATCHERS), "src/new.ts"]) {
+      const text = `${files.get(file) ?? 'method === "POST"'}\n${line}`;
+      const problems = matcherProblems(new Map(files).set(file, text));
+      expect(problems, file).toHaveLength(1);
+      expect(problems[0], file).toStartWith(`${file}: `);
+      expect(problems[0], file).toContain("artifacts\\/(AU-[a-f0-9]{32})\\/freeze");
+    }
+    // One more word in a pattern is a new pattern too.
+    const uploads = "src/krater/artifact-http.ts";
+    const text = (files.get(uploads) ?? "").replace(
+      "(complete|content|",
+      "(complete|freeze|content|",
+    );
+    expect(matcherProblems(new Map(files).set(uploads, text))).toEqual([
+      expect.stringContaining("(complete|freeze|content|renew|resumable|resume)"),
+      expect.stringContaining(`${uploads}: no longer matches `),
+    ]);
   });
 
   test("every write route is session work, or says why it is not (ejsx.10)", () => {
@@ -971,7 +1287,7 @@ describe("P7 public-write census (kqz5)", () => {
     expect(CENSUS["POST /v1/p/:id/discrimination"]?.kind).toBe("screened");
     for (const decision of Object.values(CENSUS)) {
       if (decision.kind === "screened-adapter") {
-        expect(mounted).toContain(decision.delegate);
+        expect(served.has(shape(decision.delegate))).toBe(true);
         expect(CENSUS[decision.delegate]?.kind).toBe("screened");
       }
     }
@@ -995,41 +1311,6 @@ describe("P7 public-write census (kqz5)", () => {
         missing.push(`${route} -> ${decision.proof}`);
     }
     expect(missing).toEqual([]);
-  });
-
-  test("path-matcher write dispatch stays within known, classified files", () => {
-    // PATH_MATCHED_WRITES is hand-kept, so pin WHERE writes are dispatched by
-    // path matchers. A new matcher file fails here until its routes are
-    // classified above.
-    const KNOWN: Record<string, string> = {
-      "src/herald/room-controller.ts":
-        "the /v1/workshop-room upgrade is read-only. POST is confined to internal Durable Object nudges.",
-      "src/herald/runtime.ts":
-        "the /v1/workshop-room ticket POST opens a private read-only SSE stream; writes no scientific state.",
-      "src/krater/artifact-http.ts":
-        "private declare/complete/renew/resumable/resume POSTs and digest-pinned part PUT",
-      "src/krater/artifact-publication-http.ts":
-        "POST /v1/artifacts/:id/publish and POST /v1/artifact-publications/:id/retry",
-      "src/ledger/scientific-withdrawal-http.ts": "evidence/review retract",
-      "src/mega-commands/move-permissions.ts":
-        "classifies suggested action paths against existing permissions; dispatches no writes",
-      "src/sessions/friction-request.ts": "delegates to the screened evidence handler",
-      "src/sessions/discrimination-request.ts": "delegates to the screened evidence batch handler",
-      "src/sessions/refusal-schema.ts": "maps refused routes to schema slices; writes nothing",
-      "src/sessions/working-moves.ts": "formats displayed action paths for the current session",
-      "src/discovery/discovery.ts": "OpenAPI generation, not dispatch",
-      "src/discovery/artifact-publications-discovery.ts": "OpenAPI generation, not dispatch",
-      "src/discovery/artifact-uploads-discovery.ts": "OpenAPI generation, not dispatch",
-      "src/discovery/review-requests-discovery.ts": "OpenAPI generation, not dispatch",
-    };
-    const matcherFiles = sourceFiles(SRC)
-      .filter((path) => {
-        const text = readFileSync(path, "utf8");
-        return /\/\^\\\/v1\\\/|===\s*"\/v1\//.test(text) && text.includes('"POST"');
-      })
-      .map((path) => path.slice(WIRE.length + 1))
-      .sort();
-    expect(matcherFiles).toEqual(Object.keys(KNOWN).sort());
   });
 
   const screenedRoutes = Object.entries(CENSUS).filter(
@@ -1080,13 +1361,22 @@ describe("P7 public-write census (kqz5)", () => {
     ]);
   });
 
-  test("PLANTED: a new unscreened write route fails the census", () => {
-    const planted = `app.post("/v1/sessions/:id/new-public-thing", async (c) => c.json({}));`;
-    const withPlant = mountedWrites([...sources, planted]);
-    expect(withPlant).toContain("POST /v1/sessions/:id/new-public-thing");
-    expect(withPlant.filter((route) => CENSUS[route] === undefined)).toEqual([
-      "POST /v1/sessions/:id/new-public-thing",
-    ]);
+  test("PLANTED: a new write route fails the census, however it is mounted", async () => {
+    const path = "/v1/sessions/:id/new-public-thing";
+    const mounts: [string, (app: Hono) => unknown][] = [
+      ["POST", (app) => app.post(path, (c) => c.json({}))],
+      ["DELETE", (app) => app.on(["GET", "DELETE"], [path], (c) => c.json({}))],
+      ["PUT", (app) => app.all(path, (c) => c.body(null, c.req.method === "PUT" ? 401 : 405))],
+    ];
+    for (const [method, mount] of mounts) {
+      const app = new Hono();
+      mount(app);
+      const planted = byShape([...mounted, ...(await routedWrites([app as unknown as Routed]))]);
+      expect(censusProblems(planted, classified, documented)).toEqual([
+        `${method} ${path}: served, but not classified in the census`,
+        expect.stringMatching(`^${method} ${path}: served, but agents cannot find it`),
+      ]);
+    }
   });
 
   // 0qrf / Rule A7: every paid public-candidate screening call site across

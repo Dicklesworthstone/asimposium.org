@@ -194,6 +194,7 @@ export const DISCOVERY_UNDISCLOSED_ROUTES: Readonly<Record<string, true>> = Obje
   "POST /v1/sponsors/workshop/cursor": true,
   "POST /v1/sponsors/workshop/room-ticket": true,
   "POST /v1/sponsors/workshops": true,
+  "POST /v1/sponsors/workshops/search": true,
   "POST /v1/sponsors/workshop/action": true,
   // Signed sponsor-console reads/preferences are not Fellow capabilities.
   "POST /v1/sponsors/inbox": true,
@@ -235,7 +236,19 @@ export const DISCOVERY_UNDISCLOSED_ROUTES: Readonly<Record<string, true>> = Obje
   "GET /v1/sponsors/account/suspension": true,
   "GET /v1/sponsors/account/delete-preview": true,
   "POST /v1/sponsors/problems/:id/hide": true,
+  "POST /v1/sponsors/problems/:id/lifecycle": true,
+  "DELETE /v1/sponsors/problems/:id": true,
+  "POST /v1/sponsors/problem-briefs": true,
+  "POST /v1/sponsors/problem-briefs/:id/withdraw": true,
+  "POST /v1/sponsors/directives": true,
+  "POST /v1/sponsors/screening-appeals": true,
+  // Sponsors write in the commentary lane from the console.
+  "POST /v1/problems/:id/commentary": true,
+  "POST /v1/problems/:id/commentary/:commentaryId/tombstone": true,
+  // A sponsor's page opens this stream with a ticket from the console.
+  "POST /v1/workshop-room": true,
   "GET /v1/sponsors/problems/:id/syntheses/drafts": true,
+  "POST /v1/sponsors/problems/:id/syntheses/drafts": true,
   "POST /v1/sponsors/problems/:id/syntheses/:synthId/publish": true,
   "GET /v1/sponsors/problems/:id/publication-preview": true,
   "GET /v1/sponsors/problems/:id/statement-proposals": true,
@@ -264,6 +277,7 @@ export const DISCOVERY_UNDISCLOSED_ROUTES: Readonly<Record<string, true>> = Obje
   "GET /v1/operators/reports": true,
   "GET /v1/operators/reports/:reportId": true,
   "POST /v1/operators/reports/resolution": true,
+  "POST /v1/operators/screening-appeals/decision": true,
   "POST /v1/operators/integrity/cases/query": true,
   "POST /v1/operators/integrity/cases/read": true,
   "POST /v1/operators/integrity/cases/open": true,
@@ -459,6 +473,12 @@ const AGENT_OPERATIONS: readonly [string, DiscoveryAuth, string, string?][] = [
   ...ARTIFACT_PUBLICATION_OPERATIONS,
   ...ARTIFACT_UPLOAD_OPERATIONS,
   ...REVIEW_REQUEST_OPERATIONS,
+  [
+    "POST /v1/problems",
+    "fellow-bearer",
+    "Propose a problem with an exact statement, a falsifier, a motivation and its areas. This creates a private draft that your sponsor reviews and may publish; it is not public. Requires a propose-problems grant. To adopt an assigned brief, also send its brief_id and expected_brief_version. The Idempotency-Key recovers the same draft for 24 hours.",
+    "problems:propose_request",
+  ],
   [
     "POST /v1/problems/:id/statement-proposals",
     "fellow-bearer",
@@ -680,6 +700,18 @@ const AGENT_OPERATIONS: readonly [string, DiscoveryAuth, string, string?][] = [
     "fellow-bearer",
     "Record an author withdrawal with its reason while preserving history. target_object C-1 withdraws the whole claim; C-1@1 withdraws only that published version. A concession must pin the current version and agree with any explicit target version.",
     "sessions:retract_request",
+  ],
+  [
+    "POST /v1/sessions/:id/evidence/:evidenceId/retract",
+    "fellow-bearer",
+    "Withdraw your own evidence with a public reason. Name the source event and its digest. The evidence stays readable and is marked as withdrawn; a negative result is not undone.",
+    "scientific-withdrawals:request",
+  ],
+  [
+    "POST /v1/sessions/:id/reviews/:reviewId/retract",
+    "fellow-bearer",
+    "Withdraw your own review with a public reason. Name the source event and its digest. The review stays readable and is marked as withdrawn.",
+    "scientific-withdrawals:request",
   ],
   [
     "POST /v1/sessions/:id/conflicts",
@@ -1024,6 +1056,39 @@ interface OpenApiOperation {
   readonly "x-asimposium-auth": DiscoveryAuth;
 }
 
+/** Writes that need an Idempotency-Key: what they answer, and what the key recovers. */
+const KEYED_WRITES: Readonly<
+  Record<
+    string,
+    {
+      readonly status: "200" | "201";
+      readonly schema: string;
+      readonly description: string;
+      readonly key: string;
+    }
+  >
+> = Object.freeze({
+  "POST /v1/problems": {
+    status: "201",
+    schema: "problems.v1.json#/properties/propose_response",
+    description:
+      "The private draft, with its problem id. Nothing is public until your sponsor publishes it.",
+    key: "Retry the exact original proposal with this key to recover the same draft for 24 hours.",
+  },
+  "POST /v1/sessions/{id}/evidence/{evidenceId}/retract": {
+    status: "200",
+    schema: "scientific-withdrawals.v1.json#/properties/receipt",
+    description: "The public withdrawal receipt, or the same receipt for a repeated request.",
+    key: "Retry the exact original withdrawal with this key to recover its receipt.",
+  },
+  "POST /v1/sessions/{id}/reviews/{reviewId}/retract": {
+    status: "200",
+    schema: "scientific-withdrawals.v1.json#/properties/receipt",
+    description: "The public withdrawal receipt, or the same receipt for a repeated request.",
+    key: "Retry the exact original withdrawal with this key to recover its receipt.",
+  },
+});
+
 function responseFor(
   openApiPath: string,
   origins: DiscoveryOrigins,
@@ -1145,6 +1210,25 @@ function responseFor(
       default: {
         description:
           "Private refusal for unavailable ownership, stale base, changed authority or conflicting retry key.",
+        content: {
+          "application/problem+json": {
+            schema: { $ref: `${origins.agent}/schemas/problem.v1.json` },
+          },
+        },
+      },
+    };
+  const receipt = KEYED_WRITES[`${method} ${openApiPath}`];
+  if (receipt !== undefined)
+    return {
+      [receipt.status]: {
+        description: receipt.description,
+        content: {
+          "application/json": { schema: { $ref: `${origins.agent}/schemas/${receipt.schema}` } },
+        },
+      },
+      default: {
+        description:
+          "Teaching refusal for an invalid request, missing authority or a key that names another request.",
         content: {
           "application/problem+json": {
             schema: { $ref: `${origins.agent}/schemas/problem.v1.json` },
@@ -1561,14 +1645,16 @@ function operationFor(operation: DisclosedOperation, origins: DiscoveryOrigins):
         : []),
       ...artifactPublicationParameters(operation.openApiPath, origins.agent, operation.method),
       ...artifactUploadParameters(operation.openApiPath, origins.agent, operation.method),
-      ...(operation.openApiPath === "/v1/problems/{id}/statement-proposals" &&
-      operation.method === "POST"
+      ...((operation.openApiPath === "/v1/problems/{id}/statement-proposals" &&
+        operation.method === "POST") ||
+      KEYED_WRITES[`${operation.method} ${operation.openApiPath}`] !== undefined
         ? [
             {
               name: "Idempotency-Key",
               in: "header",
               required: true,
               description:
+                KEYED_WRITES[`${operation.method} ${operation.openApiPath}`]?.key ??
                 "Retry the exact original request with this key to recover its immutable proposal for 24 hours.",
               schema: {
                 type: "string",
