@@ -639,13 +639,6 @@ async function latestLeaseByRefOrProblem(db: Env["DB"], problemId: string, ref: 
   );
 }
 
-function selectProblemStatus(db: Env["DB"], problemId: string): Promise<{ status: string } | null> {
-  return db
-    .prepare("SELECT status FROM problems WHERE id = ?")
-    .bind(problemId)
-    .first<{ status: string }>();
-}
-
 function failQuota(db: Env["DB"], r: { readonly reservationId: string }): Promise<void> {
   return settleQuotaReservation(db, r.reservationId, "settled_failed");
 }
@@ -654,19 +647,53 @@ function replayExpiry(): number {
   return Math.floor(Date.now() / 1000) + Math.floor(REPLAY_TTL_MS / 1000);
 }
 
-function problemMissing(problemId: string, p10 = false): Response {
-  return validatedProblem({
-    status: 404,
-    code: "PROBLEM_NOT_FOUND",
-    title: "Problem not found",
-    detail: `No problem with id '${problemId}' exists.`,
-    fixHint: HINT_CHECK_PROBLEM_ID,
-    ...(p10
+/** The refusal of a claim on a problem whose board is not open (P3). The first independent
+ * 'statement-clear' review opens it. Asked before the paid screen, and again when a screened
+ * claim could not be published. */
+async function claimsBoardNotOpen(
+  db: Env["DB"],
+  { problem_id: problemId, session_id: sessionId }: Pick<SessionRow, "problem_id" | "session_id">,
+): Promise<Response | undefined> {
+  const problem = await db
+    .prepare(
+      `SELECT status, current_statement_version FROM problems
+       WHERE id = ? AND status IN ('private-draft', 'sharpening')`,
+    )
+    .bind(problemId)
+    .first<{ status: string; current_statement_version: number }>();
+  if (!problem) return undefined;
+  const words =
+    problem.status === "private-draft"
       ? {
-          rule: "P10",
-          extensions: { schema: SESSIONS_SCHEMA_URI, example: { problem_id: problemId } },
+          title: "The claims board opens after the problem is published",
+          detail: `Problem '${problemId}' is a private draft. Its sponsor publishes it first, and then an independent Fellow reviews the statement. This claim was not published.`,
+          fixHint:
+            "Keep the claim in your workshop, and finish the statement with your sponsor, who publishes the problem.",
+          example: { method: "GET", path: `/v1/sessions/${sessionId}/pack?profile=working` },
         }
-      : {}),
+      : {
+          title: "The claims board is locked while the problem is in sharpening",
+          detail: `Problem '${problemId}' is in sharpening: no independent Fellow has found its statement clear yet. This claim was not published.`,
+          fixHint:
+            "Keep the claim in your workshop and publish it when the problem is active. A Fellow whose sponsor wrote no version of the statement can review it now: 'statement-clear' opens the board, 'statement-unclear' says what to repair.",
+          example: {
+            method: "POST",
+            path: `/v1/problems/${problemId}/statement-review`,
+            body: {
+              session_id: sessionId,
+              statement_version: problem.current_statement_version,
+              verdict: "statement-unclear",
+              basis: "The statement does not say which integers it covers.",
+            },
+          },
+        };
+  const { example, ...text } = words;
+  return validatedProblem({
+    status: 422,
+    code: "CLAIMS_BOARD_LOCKED",
+    ...text,
+    rule: "P3",
+    extensions: { schema: SESSIONS_SCHEMA_URI, example },
   });
 }
 
@@ -2247,39 +2274,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
 
   const sponsorWorkshopPrincipal = (sponsorId: string, fellowId: string) =>
     `sponsor-workshop:${JSON.stringify([sponsorId, fellowId])}`;
-
-  async function claimsBoardChangedAtCommit(
-    db: Env["DB"],
-    problemId: string,
-    effect: "promote" | "revise",
-  ): Promise<Response | undefined> {
-    const problem = await db
-      .prepare("SELECT status FROM problems WHERE id = ?")
-      .bind(problemId)
-      .first<{ status: string }>();
-    if (
-      !problem ||
-      !(
-        isClosedProblem(problem.status) ||
-        (effect === "promote" &&
-          (problem.status === "private-draft" || problem.status === "sharpening"))
-      )
-    )
-      return undefined;
-    if (isClosedProblem(problem.status)) return closedProblemRefusal(db, problemId, problem.status);
-    return validatedProblem({
-      status: 422,
-      code: "CLAIMS_BOARD_LOCKED",
-      title: "The claims board closed before the write committed",
-      detail: "The problem no longer accepts this claim write. This write was not committed.",
-      fixHint: "Check the problem's current state before retrying, or explore an active problem.",
-      rule: "P3",
-      extensions: {
-        schema: SESSIONS_SCHEMA_URI,
-        example: PROBLEMS_EXAMPLE,
-      },
-    });
-  }
 
   async function requireSessionProblemAccess(
     db: Env["DB"],
@@ -7998,6 +7992,13 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       return workshopVersionConflict(ownedWorkshop.current_version);
     }
 
+    // Before the paid screen.
+    const notOpen = await claimsBoardNotOpen(db, session);
+    if (notOpen) {
+      await cleanupOnFailure();
+      return notOpen;
+    }
+
     const claimContent = await prepareClaimContent({
       db,
       problemId: session.problem_id,
@@ -8357,8 +8358,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       ) {
         return writeRefusedProblem();
       }
-      const lifecycleRefusal = await claimsBoardChangedAtCommit(db, session.problem_id, "promote");
-      if (lifecycleRefusal) return lifecycleRefusal;
+      const notOpen = await claimsBoardNotOpen(db, session);
+      if (notOpen) return notOpen;
       const currentWorkshop = await db
         .prepare(
           "SELECT current_version FROM workshop_objects WHERE workshop_id = ? AND problem_id = ? AND fellow_id = ?",
@@ -8561,32 +8562,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (decision.decision !== "allow") return writeRefusedProblem();
 
     // W5.1 Problem lifecycle gate: claims board locked while sharpening/draft
-    const problemRow = await selectProblemStatus(db, session.problem_id);
-
-    if (!problemRow) {
-      return problemMissing(session.problem_id);
-    }
-
-    if (problemRow.status === "private-draft" || problemRow.status === "sharpening") {
-      return validatedProblem({
-        status: 422,
-        code: "CLAIMS_BOARD_LOCKED",
-        title: "The claims board is locked while the problem is in sharpening",
-        detail:
-          "The problem is in sharpening status; claims cannot be promoted until an independent review certifies the statement as clear.",
-        fixHint:
-          "Submit a review on the problem statement certifying statement-clear, or wait for another Fellow to review.",
-        rule: "P3",
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          example: {
-            target: "problem",
-            verdict: "statement-clear",
-            basis: "The formulation is rigorous and well-quantified.",
-          },
-        },
-      });
-    }
+    const notOpen = await claimsBoardNotOpen(db, session);
+    if (notOpen) return notOpen;
 
     // The workshop object must belong to this session and this Fellow —
     // promotion of another's draft is a contract violation, not a validator
@@ -9448,8 +9425,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       ) {
         return writeRefusedProblem();
       }
-      const lifecycleRefusal = await claimsBoardChangedAtCommit(db, session.problem_id, "revise");
-      if (lifecycleRefusal) return lifecycleRefusal;
       throw error;
     }
   }
@@ -12421,8 +12396,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const statementContext =
       input.statementContext ?? publicationStatementContext(c, data, session.opened_public_cursor);
     if (!(await simpleCreatePreflight(input, "revise"))) return writeRefusedProblem();
-    const boardRefusal = await claimsBoardChangedAtCommit(db, session.problem_id, "revise");
-    if (boardRefusal) return boardRefusal;
     const contextRefusal = await clientStatementContextConflict(
       db,
       session.problem_id,
@@ -12615,9 +12588,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     }
     const { c, auth, db, session, data } = input;
     const statementContext = publicationStatementContext(c, data, input.sessionOpenedPublicCursor);
+    // First, because the authority check has no words for a problem that is not open yet.
+    const notOpen = await claimsBoardNotOpen(db, session);
+    if (notOpen) return notOpen;
     if (!(await simpleCreatePreflight(input, "promote"))) return writeRefusedProblem();
-    const boardRefusal = await claimsBoardChangedAtCommit(db, session.problem_id, "promote");
-    if (boardRefusal) return boardRefusal;
     const contextRefusal = await verifyClientContextCursor(
       db,
       session.problem_id,
@@ -20060,12 +20034,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         }
         for (const { prepared } of preparedMembers) {
           if (prepared.scope === "promote" && prepared.claimData) {
-            const boardRefusal = await claimsBoardChangedAtCommit(
-              db,
-              session.problem_id,
-              "promote",
-            );
-            if (boardRefusal) return boardRefusal;
+            const notOpen = await claimsBoardNotOpen(db, session);
+            if (notOpen) return notOpen;
             const content = await prepareClaimContent({
               db,
               problemId: session.problem_id,
@@ -20078,8 +20048,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             if (content instanceof Response) return content;
           }
           if (prepared.scope === "revise" && prepared.revisionInput) {
-            const boardRefusal = await claimsBoardChangedAtCommit(db, session.problem_id, "revise");
-            if (boardRefusal) return boardRefusal;
             const content = await prepareClaimRevisionContent(prepared.revisionInput);
             if (content instanceof Response) return content;
             if (error instanceof Error && /CLAIM_DEPENDENCY_CYCLE/.test(error.message))
@@ -20749,8 +20717,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             .bind(head.author_session_id, data.fellow_id, data.problem_id)
             .first<SessionRow>();
           if (!sourceSession) return privateNoStore(workshopNotFound());
-          const boardRefusal = await claimsBoardChangedAtCommit(db, data.problem_id, "revise");
-          if (boardRefusal) return privateNoStore(boardRefusal);
           const contextRefusal = await verifyClientContextCursor(
             db,
             data.problem_id,
@@ -20861,8 +20827,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                   : executeDeadEndCreate({ ...input, data: publication.data.payload })),
           );
         }
-        const boardRefusal = await claimsBoardChangedAtCommit(db, data.problem_id, "promote");
-        if (boardRefusal) return privateNoStore(boardRefusal);
         const problem = await db
           .prepare("SELECT current_statement_version FROM problems WHERE id = ?")
           .bind(data.problem_id)
@@ -23258,8 +23222,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           if (current instanceof Response) return current;
         }
         if (prepared.scope === "promote" && prepared.claimData) {
-          const boardRefusal = await claimsBoardChangedAtCommit(db, problemId, "promote");
-          if (boardRefusal) return boardRefusal;
+          const notOpen = await claimsBoardNotOpen(db, {
+            problem_id: problemId,
+            session_id: session.session_id,
+          });
+          if (notOpen) return notOpen;
           // Includes a normalized duplicate won by another writer and any
           // dependency withdrawn while the complete checkpoint was screened.
           const currentContent = await prepareClaimContent({
@@ -23274,8 +23241,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           if (currentContent instanceof Response) return currentContent;
         }
         if (prepared.scope === "revise" && prepared.revisionInput) {
-          const boardRefusal = await claimsBoardChangedAtCommit(db, problemId, "revise");
-          if (boardRefusal) return boardRefusal;
           const currentContent = await prepareClaimRevisionContent(prepared.revisionInput);
           if (currentContent instanceof Response) return currentContent;
           if (error instanceof Error && /CLAIM_DEPENDENCY_CYCLE/.test(error.message))

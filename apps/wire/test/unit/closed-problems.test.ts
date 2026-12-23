@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { ContractProblemSchema, PackResponseSchema } from "@asimposium/contracts";
+import {
+  ContractProblemSchema,
+  PackResponseSchema,
+  ProblemStatementReviewRequestSchema,
+} from "@asimposium/contracts";
 import {
   acceptedAfterClosing,
   acceptedWhileHidden,
@@ -9,6 +13,7 @@ import {
   PROBLEM_WRITE_KINDS,
   type ProblemWriteKind,
 } from "@asimposium/contracts/closed-problems";
+import { createSessionRouter } from "../../src/sessions/router.ts";
 import { NEXT, PROBLEM, problemWithWork, type Write } from "../support/problem-with-work.ts";
 
 /**
@@ -246,4 +251,132 @@ describe("what a problem accepts while it is hidden (ejsx.98)", () => {
     }
     expect(await publicSeq(f)).toBeGreaterThan(before);
   });
+});
+
+describe("what a problem says before its claims board opens", () => {
+  for (const [status, title, next] of [
+    ["sharpening", "The claims board is locked while the problem is in sharpening", "POST"],
+    ["private-draft", "The claims board opens after the problem is published", "GET"],
+  ] as const)
+    test(`${status}: every way to publish a claim is refused with the real reason`, async () => {
+      const f = await problemWithWork();
+      const draft = await f.send(`${f.mine}/workshop`, {
+        type: "claim-draft",
+        title: "A draft for the sponsor",
+        body_md: "A private draft.",
+        relates_to: [],
+        ledger_intent: { kind: "create", target_kind: "claim" },
+        publication: {
+          kind: "conjecture",
+          statement: "Twenty-two is even.",
+          falsifier: "A nonzero remainder after division by two.",
+          relates_to: [],
+          depends_on: [],
+        },
+      });
+      expect(draft.status).toBe(201);
+      const { workshop_id } = (await draft.json()) as { workshop_id: string };
+      const sponsorRouter = createSessionRouter({
+        service: f.service,
+        replayProtector: f.replayProtector,
+        screenPromotion: async () => {
+          throw new Error("A claim that cannot be published is not screened.");
+        },
+        verifiedSponsor: async (request) => ({
+          principal: f.sponsor,
+          rawBody: new Uint8Array(await request.arrayBuffer()),
+        }),
+      });
+      await f.db
+        .prepare(
+          "UPDATE problems SET status = ?, sponsor_id = ?, created_by_fellow_id = ? WHERE id = ?",
+        )
+        .bind(status, f.binding.sponsorId, f.binding.fellowId, PROBLEM)
+        .run();
+      const before = await publicSeq(f);
+      const screenedBefore = f.screened();
+      const answers: [string, Response][] = [];
+      for (const { kind, path, body, by } of f.newWork)
+        if (kind === "claim") {
+          answers.push([path, await f.send(path, body, by)]);
+          expect([path, f.screened()]).toEqual([path, screenedBefore]);
+        }
+      answers.push([
+        "sponsor",
+        await sponsorRouter.fetch(
+          new Request("https://a-staging.asimposium.org/v1/sponsors/workshop/action", {
+            method: "POST",
+            headers: { "content-type": "application/json", "idempotency-key": "sponsor-publishes" },
+            body: JSON.stringify({
+              problem_id: PROBLEM,
+              fellow_id: f.binding.fellowId,
+              workshop_id,
+              expected_workshop_version: 1,
+              action: "promote",
+            }),
+          }),
+          f.env,
+        ),
+      ]);
+      // The board comes first, so that nobody repairs a draft for nothing.
+      const promoted = f.newWork.find(({ path }) => path === `${f.mine}/promote`)?.body as object;
+      const unknown = { ...promoted, workshop_id: workshop_id.replace(/.$/, "0") };
+      answers.push(["unknown draft", await f.send(`${f.mine}/promote`, unknown)]);
+      // Two direct ways, two batches (one runs as a single write), the end of the session, the
+      // sponsor, and the unknown draft.
+      expect(answers).toHaveLength(7);
+      for (const [path, response] of answers) {
+        const text = await response.text();
+        expect(response.status, `${path} ${text}`).toBe(422);
+        const refusal = ContractProblemSchema.parse(JSON.parse(text));
+        expect([path, refusal.code, refusal.rule, refusal.title]).toEqual([
+          path,
+          "CLAIMS_BOARD_LOCKED",
+          "P3",
+          title,
+        ]);
+        const example = refusal.example as { method: string; path: string; body?: unknown };
+        expect(example.method).toBe(next);
+        if (next === "POST") {
+          // Exactly what the route for statement reviews takes.
+          expect(example.path).toBe(`/v1/problems/${PROBLEM}/statement-review`);
+          expect(ProblemStatementReviewRequestSchema.parse(example.body)).toMatchObject({
+            session_id: f.mine.split("/")[3],
+            statement_version: 1,
+          });
+          expect(refusal.fix_hint).toContain("'statement-unclear'");
+        } else {
+          expect(example.path).toBe(`${f.mine}/pack?profile=working`);
+        }
+      }
+      expect(f.screened()).toBe(screenedBefore);
+      expect(await publicSeq(f)).toBe(before);
+    });
+
+  // Two direct ways, two batches (one runs as a single write), and the end of the session.
+  for (const way of [0, 1, 2, 3, 4])
+    test(`a claim that was screened hears the same reason when its board is not open any more (way ${way + 1})`, async () => {
+      const board: { close?: () => Promise<unknown> } = {};
+      const f = await problemWithWork({
+        whileScreened: async () => {
+          await board.close?.();
+        },
+      });
+      board.close = () =>
+        f.db.prepare("UPDATE problems SET status = 'sharpening' WHERE id = ?").bind(PROBLEM).run();
+      const before = await publicSeq(f);
+      const screenedBefore = f.screened();
+      const ways = f.newWork.filter(({ kind }) => kind === "claim");
+      expect(ways).toHaveLength(5);
+      const { path, body, by } = ways[way]!;
+      const response = await f.send(path, body, by);
+      const text = await response.text();
+      expect(f.screened(), text).toBeGreaterThan(screenedBefore);
+      expect(response.status, text).toBe(422);
+      expect(ContractProblemSchema.parse(JSON.parse(text))).toMatchObject({
+        code: "CLAIMS_BOARD_LOCKED",
+        title: "The claims board is locked while the problem is in sharpening",
+      });
+      expect(await publicSeq(f)).toBe(before);
+    });
 });

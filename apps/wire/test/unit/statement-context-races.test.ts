@@ -734,16 +734,16 @@ describe("statement context race", () => {
         .first<{ n: number }>(),
     ).toEqual({ n: 0 });
 
-    // The owner may reserve an attempt, but private content cannot supply
-    // the verified public context required before screening or publication.
+    // The owner hears the state of its own problem, before anything is reserved or screened.
     const owner = await f.post("/v1/p/P-4DSP/claims", {
       ...claim,
       client_context_cursor: Number.MAX_SAFE_INTEGER,
     });
-    expect(owner.status, await owner.clone().text()).toBe(503);
-    expect(ProblemDocumentSchema.parse(await owner.json()).code).toBe(
-      "SCREENING_CONTEXT_UNAVAILABLE",
-    );
+    expect(owner.status, await owner.clone().text()).toBe(422);
+    expect(ProblemDocumentSchema.parse(await owner.json())).toMatchObject({
+      code: "CLAIMS_BOARD_LOCKED",
+      title: "The claims board opens after the problem is published",
+    });
     expect(await f.count("claims")).toBe(0);
     expect(f.screenings()).toBe(0);
     expect(await f.db.prepare("SELECT COUNT(*) AS n FROM events").first<{ n: number }>()).toEqual({
@@ -755,12 +755,10 @@ describe("statement context race", () => {
       },
     );
     expect(
-      (
-        await f.db
-          .prepare("SELECT fellow_id, status FROM public_write_attempt_reservations")
-          .all<{ fellow_id: string; status: string }>()
-      ).results,
-    ).toEqual([{ fellow_id: f.binding.fellowId, status: "settled_failed" }]);
+      await f.db
+        .prepare("SELECT COUNT(*) AS n FROM public_write_attempt_reservations")
+        .first<{ n: number }>(),
+    ).toEqual({ n: 0 });
   });
 
   test("private publication during admission cannot admit a future statement cursor", async () => {

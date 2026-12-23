@@ -15,12 +15,15 @@ export const NEXT = "P-NEXT";
 
 /** A problem with recorded work of two Fellows (work-on-problem.ts) over the SQLite adapter.
  * Send only a few writes per fixture: a Fellow may publish twenty times an hour on a problem. */
-export async function problemWithWork(options: LocalD1Options = {}) {
+export async function problemWithWork(
+  options: LocalD1Options & { readonly whileScreened?: () => Promise<void> } = {},
+) {
   let screened = 0;
   const f = await fixture({
     ...options,
     screenPromotion: async () => {
       screened += 1;
+      await options.whileScreened?.();
       return { decision: "pass", coarse_category: "benign-context", provider_status: "ok" };
     },
   });

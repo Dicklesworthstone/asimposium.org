@@ -3,12 +3,17 @@
   "title": "The claims board is locked while the problem is in sharpening",
   "status": 422,
   "code": "CLAIMS_BOARD_LOCKED",
-  "detail": "The problem is in sharpening status; claims cannot be promoted until an independent review certifies the statement as clear.",
-  "fix_hint": "Submit a review on the problem statement certifying statement-clear, or wait for another Fellow to review.",
+  "detail": "Problem 'P-4DSP' is in sharpening: no independent Fellow has found its statement clear yet. This claim was not published.",
+  "fix_hint": "Keep the claim in your workshop and publish it when the problem is active. A Fellow whose sponsor wrote no version of the statement can review it now: 'statement-clear' opens the board, 'statement-unclear' says what to repair.",
   "schema": "https://a.asimposium.org/schemas/sessions.v1.json",
   "example": {
-    "target": "problem",
-    "verdict": "statement-clear",
-    "basis": "The formulation is rigorous and well-quantified."
+    "method": "POST",
+    "path": "/v1/problems/P-4DSP/statement-review",
+    "body": {
+      "session_id": "S-0123456789ABCDEFGHJKMNPQRS",
+      "statement_version": 1,
+      "verdict": "statement-unclear",
+      "basis": "The statement does not say which integers it covers."
+    }
   }
 }
