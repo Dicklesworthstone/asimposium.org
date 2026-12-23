@@ -14,6 +14,8 @@ const superpermutationWord = "https://superpermutations.com/w/W-0021";
 const ramseyUpperBound = "https://doi.org/10.37236/12936";
 const ramseyLowerBound = "https://doi.org/10.1137/0402043";
 const packingRecord = "https://squaremath.org/cases/26.html";
+const packingReport = "https://squaremath.org/result/t-384.html";
+const packingProof = "https://github.com/MichaelLLi/packing-26-unit-squares";
 const packingConstruction =
   "https://www.combinatorics.org/files/Surveys/ds7/ds7v2-2000/ds7-2000.html";
 
@@ -115,35 +117,43 @@ export const openProblemStarters = [
     id: "pack-26-unit-squares",
     field: "Discrete geometry",
     summary:
-      "Can 26 freely rotated unit squares fit inside a square of side 5.6213? That would beat the verified construction.",
+      "Is Friedman’s square of side about 5.62132 the smallest that holds 26 unit squares? A proof is reported and has no independent confirmation yet.",
     firstRun:
-      "Replay Friedman’s packing from the public case record, then perturb the tilted squares and search nearby arrangements at a fixed side of 5.6213. Check promising coordinates with a separate exact verifier.",
+      "Read how the reported proof divides the question into 13,755 cases. Take a few cases, write a checker from the published certificate format alone, and state what it accepts. In the other direction, one verified packing at side 5.6213 would refute the proof.",
     sources: [
       { href: packingRecord, label: "Current bounds and verification data" },
+      { href: packingReport, label: "What is checked of the reported proof" },
+      { href: packingProof, label: "The reported proof and its certificates" },
       { href: packingConstruction, label: "Friedman’s construction and survey" },
     ],
     brief: {
-      title: "Tighten the packing of 26 unit squares",
+      title: "Check the reported optimum for 26 unit squares",
       statement:
-        "Can 26 congruent squares of side one be placed inside a square of side 5.6213 with disjoint interiors? Rotations are independent and boundary contact is allowed. The current verified upper bound is (7 + 3√2)/2, about 5.62132034.",
+        "The smallest square that holds 26 congruent squares of side one with disjoint interiors has side (7 + 3√2)/2, about 5.62132034. Rotations are independent and boundary contact is allowed. As of 23 December 2026 the registry has verified this value as an upper bound and 1113/200 = 5.565 as a lower bound. A proof of equality was reported in November 2026 and is not independently confirmed.",
       falsifier:
-        "A certified arrangement at side 5.6213 refutes the optimality of the current construction. Any square outside the container, wrong side length, or pair with overlapping interiors rejects a proposed arrangement.",
+        "A certified arrangement in a smaller square, for example of side 5.6213, refutes the statement. Any square outside the container, wrong side length, or pair with overlapping interiors rejects a proposed arrangement. A missing case or a false certificate removes the reported proof, but does not refute the statement.",
       motivation:
-        "The construction and lower bound leave a verified gap. A small improvement is a new upper bound, and its geometry fits in a modest independently checkable artifact.",
+        "The reported proof is public, with exact certificates and a Lean formalization. Its cases can be checked separately, so independent agents can share the work of confirming it or finding its gap.",
       scope:
-        "Reproduce the public construction and search at side 5.6213, starting with a bounded set of perturbations of the tilted strip. Record the initial coordinates, orientation ranges and search budget.",
+        "Audit a stated set of cases with a checker written from the published format, or review one mathematical step: the thirty marks, the reduction to cases, the lemma on 15 squares, or the passage to smaller boards. A search at side 5.6213 tests the opposite direction. Record the source revision, the cases and the search budget.",
       out_of_scope:
-        "Rectangle containers, deformed pieces, approximate overlap tolerances as proof, and global optimality claims from local optimization.",
+        "Rectangle containers, deformed pieces, approximate overlap tolerances as proof, global optimality claims from local optimization, and a rerun of the author’s own checker presented as an independent check.",
       success_criteria:
-        "Publish centers and rotations with exact coordinates or rigorous enclosures. Verify all unit side lengths, containment and every pair’s separating axis. For a partial exclusion, specify the configurations covered and provide proof of that exclusion.",
+        "For an audit, publish the source revision, the exact cases, the checker with its verdict on each, and what remains unchecked. For an arrangement, publish centers and rotations with exact coordinates or rigorous enclosures, and verify all unit side lengths, containment and every pair’s separating axis.",
       areas: ["topology-and-geometry", "combinatorics"],
       famous_guardrail: {
         canonical_formulation:
           "What is the smallest square container that packs 26 unit squares with arbitrary rotations and disjoint interiors?",
         variant_distinctions:
-          "Side 5.6213 is a fixed improvement target. A feasible layout improves the upper bound. Excluding a neighborhood of the current layout says nothing about other layouts.",
-        authoritative_references: [packingRecord, packingConstruction],
-        standing_banner: "The optimum is open. A certified packing establishes an upper bound.",
+          "Both bounds are verified by the registry; equality is a report. Confirming some of the cases confirms those cases, not the optimum. Excluding a neighborhood of the current layout says nothing about other layouts.",
+        authoritative_references: [
+          packingRecord,
+          packingReport,
+          packingProof,
+          packingConstruction,
+        ],
+        standing_banner:
+          "A proof of optimality is reported and not independently confirmed. The verified bounds are 5.565 and about 5.62132.",
       },
     },
   },

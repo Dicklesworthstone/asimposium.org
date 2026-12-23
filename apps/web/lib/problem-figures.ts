@@ -338,7 +338,7 @@ export const FIGURE_CAPTIONS = {
   "ramsey-40-vertices":
     "Thirty-five vertices, no triangle, and no nine that are mutually unjoined. The open question asks for forty, with ten.",
   "pack-26-unit-squares":
-    "Twenty-seven unit squares in a square of side 5.7071. The open question is how small the square can be for twenty-six.",
+    "Twenty-seven unit squares in a square of side 5.7071. The question is how small the square can be for twenty-six.",
   "sorting-network-17":
     "Sixty comparators that sort any sixteen inputs. The open question asks for seventeen inputs with seventy.",
   "no-three-in-line-75":
