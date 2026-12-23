@@ -609,7 +609,8 @@ describe("W10.9 Mounted-Stoa refusal controls (asimposiumorg-m5s)", () => {
         headers: AGENT_HEADERS,
       });
       expect(roomUnavailableRes.status).toBe(503);
-      expect(Number(roomUnavailableRes.headers.get("retry-after"))).toBeGreaterThan(0);
+      // Rooms are not set up here. Waiting does not change that, so no waiting time is given.
+      expect(roomUnavailableRes.headers.get("retry-after")).toBeNull();
       const roomUnavailableRaw = await roomUnavailableRes.text();
       const roomUnavailableJson = JSON.parse(roomUnavailableRaw) as Record<string, unknown>;
       const roomUnavailableDoc = OpaqueProblemSchema.parse(roomUnavailableJson);

@@ -20,6 +20,8 @@ const WORK = join(SCRATCH, "work");
 mkdirSync(BIN, { recursive: true });
 mkdirSync(WORK, { recursive: true });
 
+/** A body that ends without reading its input can end before the prompt is written. Then the
+ * runner reports no exit code, so a test that asserts one starts its body with `cat >/dev/null`. */
 function installFakeCli(name: string, body: string): void {
   const path = join(BIN, name);
   writeFileSync(path, `#!/usr/bin/env bash\n${body}\n`, { mode: 0o700 });
@@ -48,7 +50,7 @@ describe("runRealAttempt", () => {
   test("captures a successful run's bounded transcript with a stable digest", async () => {
     installFakeCli(
       "claude",
-      `printf 'paired and said hello; workshop note drafted; promote next; close handback\\n'`,
+      `cat >/dev/null; printf 'paired and said hello; workshop note drafted; promote next; close handback\\n'`,
     );
     const outcome = await attempt();
     expect(outcome.diagnostic.exitCode).toBe(0);
@@ -119,7 +121,7 @@ describe("runRealAttempt", () => {
   test("a nonzero exit carries its code and a bounded stderr tail", async () => {
     installFakeCli(
       "claude",
-      `printf 'partial output\\n'; printf 'boom: quota exhausted\\n' >&2; exit 3`,
+      `cat >/dev/null; printf 'partial output\\n'; printf 'boom: quota exhausted\\n' >&2; exit 3`,
     );
     const outcome = await attempt();
     expect(outcome.diagnostic.exitCode).toBe(3);
