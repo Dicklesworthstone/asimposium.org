@@ -14,6 +14,7 @@ import { fileURLToPath } from "node:url";
 import { containsCredentialShape, REDACTED_TOKEN } from "@asimposium/contracts/diagnostic-safety";
 import {
   EnvironmentValidationError,
+  environmentReport,
   findControlBytes,
   selectEnvironment,
   validateEnvironments,
@@ -1403,6 +1404,40 @@ const cases = [
         false,
         "the plant must not be caught by the credential scanner, or it proves nothing",
       );
+    },
+  },
+
+  {
+    // The command itself looks at the file that a production deploy reads, so a
+    // binding that is missing there fails here and not first at the deploy.
+    name: "the-command-refuses-a-production-deploy-file-without-a-binding",
+    execute() {
+      const run = runCli([]);
+      assert.equal(run.exitCode, 0, run.combined);
+      const { deploy_overlay } = JSON.parse(run.stdout);
+      assert.equal(deploy_overlay.path, "infra/environments/production.deploy.wrangler.toml");
+      assert.ok(deploy_overlay.verified_bindings.includes("AI"));
+      assert.ok(deploy_overlay.verified_bindings.includes("HERALD_ROOMS"));
+
+      const committed = readFileSync(join(repositoryRoot, deploy_overlay.path), "utf8");
+      for (const [name, from] of [
+        ["ai", '\n[ai]\nbinding = "AI"\n'],
+        [
+          "herald",
+          '\n[[durable_objects.bindings]]\nname = "HERALD_ROOMS"\nclass_name = "HeraldRoom"\n',
+        ],
+      ]) {
+        assert.ok(committed.includes(from), name);
+        const mutated = join(space, `deploy-without-${name}.toml`);
+        writeFileSync(mutated, committed.replace(from, "\n"), "utf8");
+        assert.throws(
+          () => environmentReport(repositoryRoot, "infra/environments.toml", mutated),
+          (error) =>
+            error instanceof EnvironmentValidationError &&
+            error.code === "DEPLOY_OVERLAY_MISSING_BINDING",
+          name,
+        );
+      }
     },
   },
 

@@ -1364,6 +1364,18 @@ export function validateProductionDeployOverlay(
   };
 }
 
+const COMMITTED_TOPOLOGY = "infra/environments.toml";
+
+/**
+ * What the command checks: the topology, and for the committed one also the
+ * file that a production deploy reads. Another topology has no such file.
+ */
+export function environmentReport(root, config = COMMITTED_TOPOLOGY, overlayPath = undefined) {
+  const report = validateEnvironments(root, config);
+  if (config !== COMMITTED_TOPOLOGY) return report;
+  return { ...report, deploy_overlay: validateProductionDeployOverlay(root, report, overlayPath) };
+}
+
 /** The environment a caller may act on, or a refusal. Selection is explicit. */
 export function selectEnvironment(report, requested) {
   if (requested === undefined || requested === "") {
@@ -1399,7 +1411,7 @@ function main() {
   const startedAt = performance.now();
   try {
     const args = process.argv.slice(2);
-    let config = "infra/environments.toml";
+    let config = COMMITTED_TOPOLOGY;
     if (args.length === 2 && args[0] === "--config") config = args[1];
     else if (args.length !== 0) {
       fail(
@@ -1409,7 +1421,7 @@ function main() {
     }
     const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
     process.stdout.write(
-      `${JSON.stringify(diagnostic("pass", startedAt, validateEnvironments(root, config)))}\n`,
+      `${JSON.stringify(diagnostic("pass", startedAt, environmentReport(root, config)))}\n`,
     );
   } catch (error) {
     const details =
