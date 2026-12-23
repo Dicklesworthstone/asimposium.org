@@ -110,6 +110,20 @@ function invalidIdProblem(detail: string, fixHint: string, example: Record<strin
   );
 }
 
+/** Whether a change was stored is open here. The same request again answers it. */
+function reviewStorageUnavailable(): Response {
+  return privateResponse(
+    validatedProblem({
+      status: 503,
+      code: "OPERATOR_CONTROL_UNAVAILABLE",
+      title: "The outside reviews are temporarily unavailable",
+      detail: "The outside reviews could not be read or changed safely.",
+      fixHint:
+        "Retry later with the exact body and key. If the change was stored, the answer is its record.",
+    }),
+  );
+}
+
 export function createSynthesisDraftsAndExternalReviewsApp(
   options: Pick<EnrollmentRouterOptions, "db" | "verifiedSponsor" | "verifiedOperator"> & {
     readonly screenPromotion?: PublicCandidateScreener;
@@ -345,7 +359,8 @@ export function createSynthesisDraftsAndExternalReviewsApp(
         { problem_id: "P-1" },
       );
     }
-    const reviews = await listExternalExpertReviews(options.db, problemId);
+    const reviews = await listExternalExpertReviews(options.db, problemId).catch(() => undefined);
+    if (reviews === undefined) return reviewStorageUnavailable();
     return privateResponse(c.json({ problem_id: problemId, reviews }, 200));
   });
 
@@ -465,7 +480,8 @@ export function createSynthesisDraftsAndExternalReviewsApp(
         problemId,
         authenticated.principal.operatorId,
         revocation,
-      );
+      ).catch(() => undefined);
+      if (record === undefined) return reviewStorageUnavailable();
       if (record === null) {
         return privateResponse(
           validatedProblem({
@@ -488,7 +504,8 @@ export function createSynthesisDraftsAndExternalReviewsApp(
       authenticated.principal.operatorId,
       bodyValue,
       c.req.header("Idempotency-Key") ?? "",
-    );
+    ).catch(() => undefined);
+    if (result === undefined) return reviewStorageUnavailable();
     if (!result.ok) {
       if (result.code === "STEP_UP_REQUIRED") return privateResponse(operatorSignInTooOld());
       return privateResponse(

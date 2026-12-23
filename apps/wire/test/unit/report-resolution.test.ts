@@ -334,6 +334,16 @@ describe("report resolution preserves independent allegations", () => {
     expect(JSON.stringify(f.logs())).not.toContain("PRIVATE-");
   });
 
+  test("an open integrity report does not keep a target hidden", async () => {
+    // The runbook and the report form say so to the operator who dismisses.
+    const f = fixture();
+    const [spam] = await communityHold(f);
+    const integrity = await f.report("integrity");
+    expect((await f.resolve(spam!.reportId)).ok).toBe(true);
+    expect((await f.control())?.visibility).toBe("visible");
+    expect(f.status(integrity.reportId)).toBe("pending");
+  });
+
   test("a spam dismissal cannot settle a distinct privacy allegation", async () => {
     const f = fixture();
     const [spam, duplicate, privacy] = await communityHold(f, ["spam", "spam", "privacy"]);

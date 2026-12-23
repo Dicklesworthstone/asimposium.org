@@ -266,7 +266,7 @@ export function AdminModerationControl({
                 <p id={`${prefix}-effect`} className="quiet">
                   {reportDismissOnly
                     ? "Dismissing changes nothing about what readers can see. Open an integrity case to decide this report."
-                    : "Upholding hides the target from the public pages at once. Dismissing shows it again if only readers’ reports had hidden it and no other report about it is pending or upheld."}
+                    : "Upholding hides the target from the public pages at once. Dismissing shows it again if only readers’ reports had hidden it and no other report about it is pending or upheld. An open integrity report does not keep it hidden."}
                 </p>
               ) : null}
             </>

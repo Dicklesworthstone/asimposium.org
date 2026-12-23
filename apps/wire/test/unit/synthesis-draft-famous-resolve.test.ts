@@ -1409,6 +1409,59 @@ test("Fable §6.2 & 2026-11-02: famous-problem resolve requires verified operato
   }
 });
 
+test("an operator is told to try again when the outside reviews cannot be read or changed (ejsx.9)", async () => {
+  const failing = {
+    prepare: () => {
+      throw new Error("D1_ERROR: a private storage detail");
+    },
+  } as unknown as D1Database;
+  const router = createSynthesisDraftsAndExternalReviewsApp({
+    db: failing,
+    verifiedOperator: async (req) => ({
+      principal: { type: "operator", operatorId: "usr_op_storage", serviceEnvelopeKid: "k1" },
+      rawBody: new Uint8Array(await req.arrayBuffer()),
+    }),
+  });
+  const path = `https://a.asimposium.org/v1/operators/problems/${PROBLEM}/external-expert-reviews`;
+  const post = (body: Record<string, unknown>) => ({
+    method: "POST",
+    headers: { "content-type": "application/json", "idempotency-key": crypto.randomUUID() },
+    body: JSON.stringify({ ...body, ...signedInNow() }),
+  });
+  for (const [url, init] of [
+    [path, { method: "GET" }],
+    [
+      path,
+      post({
+        claim_id: CLAIM,
+        claim_version: 1,
+        reviewer: {
+          name: "Dr. Ada Referee",
+          affiliation: "Institute for Formal Foundations",
+          identifier: "https://orcid.org/0000-0002-1825-0097",
+        },
+        attestation_locator: "https://doi.org/10.1000/verified-referee-report",
+        attestation_sha256: "d".repeat(64),
+        verdict: "supports-resolution",
+        reviewed_at: "2026-11-21T12:15:00.000Z",
+        no_claim_boundary: BOUNDARY,
+        reason: "The operator read the report.",
+      }),
+    ],
+    [
+      `${path}/revoke`,
+      post({ review_record_id: "EER-01ARZ3NDEKTSV4RRFFQ69G5FAV", reason: "recorded-in-error" }),
+    ],
+  ] as const) {
+    const response = await router.request(url, init);
+    const text = await response.text();
+    expect(response.status, `${url}: ${text}`).toBe(503);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    expect(ProblemDocumentSchema.parse(JSON.parse(text)).code).toBe("OPERATOR_CONTROL_UNAVAILABLE");
+    expect(text).not.toContain("storage detail");
+  }
+});
+
 test("non-famous problem still refuses unexpected external_expert_review_proof", async () => {
   const { f, apply } = await seedResolvedFixture({ famous: false });
   try {

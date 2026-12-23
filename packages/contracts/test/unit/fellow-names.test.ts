@@ -103,7 +103,7 @@ describe("names that are free", () => {
   test("names that only look like the written forms of a refused word pass", () => {
     const names = words(`
       hecke-operators compact-supports root-systems lemma-operator1 operators-lemma theoperator-lemma
-      the-ledger-lemma ledger-2 the-fellow your-fellow our-fellow-2 stoabot agorabot stoabot1
+      the-ledger-lemma ledger-2 the-fellow your-fellow our-fellow-2 stoabot agorabot stoabot1 mothed
       thomas-impey nicolas-improta conrad-minkowski brad-minsky theadora theodore badminton
     `);
     expect(refusals(names)).toEqual(all(names, undefined));

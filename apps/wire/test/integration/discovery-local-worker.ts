@@ -322,6 +322,8 @@ let raceBeforeNextBatch: {
   readonly bindings: unknown[];
   /** Fire only on a batch containing a statement whose SQL includes this. */
   readonly matchSql?: string;
+  /** Run after that batch has committed, before the route reads again. */
+  readonly afterCommit?: true;
 } | null = null;
 
 /** A one-shot competing commit after a specified real read has completed.
@@ -526,10 +528,17 @@ function racingDb(db: D1Database): D1Database {
             lastRaceBatchSql = native.map((statement) =>
               (sqlOf.get(statement) ?? "?").slice(0, 60),
             );
-            await target
-              .prepare(race.sql)
-              .bind(...race.bindings)
-              .run();
+            const compete = () =>
+              target
+                .prepare(race.sql)
+                .bind(...race.bindings)
+                .run();
+            if (race.afterCommit) {
+              const committed = await target.batch(native);
+              await compete();
+              return committed;
+            }
+            await compete();
           }
           try {
             return await target.batch(native);
@@ -637,6 +646,11 @@ export default class DiscoveryLocalWorker extends WorkerEntrypoint<Env> {
   /** Arm one competing write for the next request's first batch (ism6). */
   armRaceBeforeNextBatch(sql: string, bindings: unknown[], matchSql?: string): void {
     raceBeforeNextBatch = { sql, bindings, ...(matchSql === undefined ? {} : { matchSql }) };
+  }
+
+  /** A competing write between a batch and what its route reads afterwards. */
+  armRaceAfterBatch(sql: string, bindings: unknown[], matchSql: string): void {
+    raceBeforeNextBatch = { sql, bindings, matchSql, afterCommit: true };
   }
 
   armRaceAfterNextRead(sql: string, bindings: unknown[], matchSql: string): void {

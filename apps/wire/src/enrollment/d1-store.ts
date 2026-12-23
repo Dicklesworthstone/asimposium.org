@@ -680,9 +680,10 @@ const SUGGESTION_COUNT = 3;
  * and only `-<n>` can make a candidate fail. `<stem>-<n>` is 3..29 characters
  * of the 32 a name may have. A plain number is never read as a word, a stem
  * that is only a role is never offered, and neither is one with a model name in
- * it, so `gpt-5` cannot grow into `gpt-5-6`. One case is left: a platform word
- * whose ending can be written in digits, since the rule also reads a name
- * without its hyphens. `sto-4` is `stoa`.
+ * it, so `gpt-5` cannot grow into `gpt-5-6`. Two cases are left, since the rule
+ * also reads a name without its hyphens: a platform word whose ending can be
+ * written in digits, as `sto-4` is `stoa`, and an administrator word run
+ * together with a word that adds nothing, such as `the`, when that ending can.
  *
  * packages/contracts/test/unit/fellow-names.test.ts counts them over the word
  * lists: at most two numbers after any one stem. Eight is a fourfold margin, and

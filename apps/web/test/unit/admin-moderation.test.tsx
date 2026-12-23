@@ -523,6 +523,7 @@ describe("operator moderation commands and honest readback", () => {
       expect(described).toBeDefined();
       expect(html).toContain(`<p id="${described}" class="quiet">${effect}`);
     }
+    expect(report(false)).toContain("An open integrity report does not keep it hidden.");
     expect(report(true)).not.toContain('value="uphold"');
   });
 

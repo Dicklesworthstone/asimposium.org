@@ -27,7 +27,7 @@ Every `POST` under `/v1/operators/` that changes something is listed here and ta
 
 - a `reason` of 10 to 1,000 characters (at least 20 for an appeal). An integrity case calls it `summary` or `rationale` and allows 4,000. Revoking an outside review takes one of two fixed words. Repeat no private text in it. It stays in the private audit, except that the stewards of a slowed problem read why it is slowed, and the sponsor concerned reads the summary and the rationale of an integrity case;
 - `step_up_authenticated_at`, the second of the operator's Google sign-in, at most 15 minutes ago (`403 STEP_UP_REQUIRED` otherwise). An integrity case calls it `auth_issued_at`;
-- an `Idempotency-Key` header, except for a repair and a rebuild. Keep the same key when you repeat an unchanged command.
+- an `Idempotency-Key` header, except for a repair, a rebuild and the revoking of an outside review. Keep the same key when you repeat an unchanged command.
 
 ### Hide or restore
 
@@ -92,7 +92,7 @@ An older backup still holds the text until it expires. A restore from it applies
 `resolution` is `uphold` or `dismiss`.
 
 - `uphold` hides the target from the public pages at once. Only a `restore` command shows it again.
-- `dismiss` changes nothing about a target that an operator hid. If only readers' reports had hidden it, it is shown again, unless another report about it is still pending or was upheld.
+- `dismiss` changes nothing about a target that an operator hid. If only readers' reports had hidden it, it is shown again, unless another report about it is still pending or was upheld. An integrity report does not count: while one is open, the target can still become visible again.
 - An integrity report can only be dismissed here, and that changes no visibility. Open an integrity case to decide it.
 
 The decision also closes the other pending reports of the same category about the same version of the target.

@@ -372,17 +372,16 @@ await runLocalWorkerJourney(
     assert.deepEqual(await searchFor("Three squared"), [], "the lost row really hides the claim");
     assert.deepEqual(await indexHealth(), { searchable: 2, indexed: 2, missing: 1, stale: 1 });
     clearWorkerLogs();
-    const rebuild = async () =>
-      SearchIndexRebuildResponseSchema.parse(
-        await operatorCall(
-          "POST",
-          `/v1/operators/problems/${problem}/search-index/rebuild`,
-          "operator.search-index.rebuild",
-          { reason: REASON },
-          200,
-          "/v1/operators/problems/:problemId/search-index/rebuild",
-        ),
+    const sendRebuild = (expected) =>
+      operatorCall(
+        "POST",
+        `/v1/operators/problems/${problem}/search-index/rebuild`,
+        "operator.search-index.rebuild",
+        { reason: REASON },
+        expected,
+        "/v1/operators/problems/:problemId/search-index/rebuild",
       );
+    const rebuild = async () => SearchIndexRebuildResponseSchema.parse(await sendRebuild(200));
     const { answer: rebuilt, added: rebuildAudit } = await auditOf(rebuild);
     const rebuildRows = (answer) => [
       [answer.audit_event_id, "search-index.rebuild", REASON],
@@ -447,6 +446,32 @@ await runLocalWorkerJourney(
     await control("hide");
     await control("restore");
     assert.deepEqual(await indexHealth(), { searchable: 2, indexed: 2, missing: 0, stale: 0 });
+    // A write between the rebuild and its check loses a row again: the operator is
+    // told that the rebuild did not end clean, and the record says so too.
+    await fixtures.armRaceAfterBatch(
+      "DELETE FROM public_claim_fts WHERE problem_id = ? AND claim_id = ?",
+      [problem, claimIds[1]],
+      "DELETE FROM public_claim_fts",
+    );
+    clearWorkerLogs();
+    const unclean = await auditOf(() => sendRebuild(503));
+    assert.equal(await fixtures.raceStillArmed(), false, "the competing write ran");
+    assert.equal(unclean.answer.code, "ENROLLMENT_UNAVAILABLE");
+    assert.deepEqual(named(unclean.added), [
+      [unclean.added[0]?.event_id, "search-index.rebuild", REASON],
+      [
+        "an outcome row",
+        "search-index.rebuild.incomplete",
+        `Outcome of ${unclean.added[0]?.event_id}: 1 of 2 searchable claims indexed, 1 missing, 0 stale.`,
+      ],
+    ]);
+    const [uncleanRecord] = opsRecords(workerLogs(), "search-index-doctor");
+    assert.deepEqual(
+      [uncleanRecord?.status, uncleanRecord?.after?.missing, uncleanRecord?.outcome_recorded],
+      ["not-consistent", 1, true],
+    );
+    await rebuild();
+    assert.deepEqual(await searchFor("Three squared"), [claimIds[1]], "a repeat ends clean");
     await operatorCall(
       "GET",
       "/v1/operators/problems/P-NOSUCHINDEX/search-index",

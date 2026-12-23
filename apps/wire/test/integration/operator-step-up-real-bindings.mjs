@@ -281,6 +281,26 @@ async function journey({ call, enroll, sponsorCall, operatorCall, fixtures, env 
     reason: REASON,
   };
   const reviewed = `${problem}/${claim}@1`;
+  // While storage fails, nothing is recorded and the operator gets a refusal to act on.
+  const whileFailing = (event, run) => async () => {
+    const before = await counts();
+    await db.exec(
+      `CREATE TRIGGER step_up_lane_storage BEFORE ${event} ON external_expert_reviews BEGIN SELECT RAISE(ABORT, 'storage'); END`,
+    );
+    const answer = await run();
+    await db.exec("DROP TRIGGER step_up_lane_storage");
+    assert.equal(answer.code, "OPERATOR_CONTROL_UNAVAILABLE");
+    assert.deepEqual(await counts(), before, "nothing is recorded");
+    return { status: answer.status, code: answer.code };
+  };
+  const signedIn = (body) => ({ ...body, step_up_authenticated_at: now() });
+  await step(
+    "record-review-while-storage-fails",
+    REVIEWS,
+    whileFailing("INSERT", () =>
+      send(routeOf(REVIEWS), { id: problem }, signedIn(review), 503, "record-review-failing"),
+    ),
+  );
   await change(
     "record-review",
     REVIEWS,
@@ -294,10 +314,27 @@ async function journey({ call, enroll, sponsorCall, operatorCall, fixtures, env 
     .bind(problem)
     .first();
   assert.ok(!JSON.stringify(recorded).includes(REASON), "the reason stays in the operator audit");
+  const revocation = {
+    review_record_id: recorded.review_record_id,
+    reason: "recorded-in-error",
+  };
+  await step(
+    "revoke-review-while-storage-fails",
+    `${REVIEWS}/revoke`,
+    whileFailing("UPDATE", () =>
+      send(
+        routeOf(`${REVIEWS}/revoke`),
+        { id: problem },
+        signedIn(revocation),
+        503,
+        "revoke-review-failing",
+      ),
+    ),
+  );
   await change(
     "revoke-review",
     `${REVIEWS}/revoke`,
-    { review_record_id: recorded.review_record_id, reason: "recorded-in-error" },
+    revocation,
     ["external-expert-review-revoked"],
     recorded.review_record_id,
   );
