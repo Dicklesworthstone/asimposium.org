@@ -297,6 +297,17 @@ async function runE2E() {
   if (!depRes.headers.get("link")?.includes('rel="sunset"')) {
     throw new Error("expected sunset link header");
   }
+  console.log(
+    JSON.stringify({
+      facility: "OPS.2a",
+      stage: "protocol-sunset",
+      status: "pass",
+      protocol_version: depRes.headers.get("asimp-protocol-version"),
+      deprecation: depRes.headers.get("deprecation"),
+      sunset: sunsetHeader,
+      sunset_utc_round_trip: new Date(sunsetHeader).toUTCString() === sunsetHeader,
+    }),
+  );
 
   // 2d. Unsupported version 99.0.0 -> 400
   const badRes = await app.fetch(
