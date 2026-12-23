@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { ContractProblemSchema, PackResponseSchema } from "@asimposium/contracts";
 import {
   acceptedAfterClosing,
+  acceptedWhileHidden,
   CLOSED_PROBLEM_RULE,
   eventAcceptedAfterClosing,
   LISTED_EVENT_TYPES,
@@ -171,4 +172,78 @@ describe("what a problem accepts after its end", () => {
       // The withdrawals are on the record.
       expect(await publicSeq(f)).toBeGreaterThan(before);
     });
+});
+
+describe("what a problem accepts while it is hidden (ejsx.98)", () => {
+  let controls = 0;
+  const control = (f: Awaited<ReturnType<typeof problemWithWork>>, visibility: string) =>
+    f.db
+      .prepare(
+        `INSERT INTO content_controls (control_id, problem_id, target_kind, target_ref,
+           visibility, source, reason_category, actor, reason, version, created_at)
+         VALUES (?, ?, 'problem', 'problem', ?, 'operator', 'privacy', 'operator-test',
+           'Reviewed.', ?, ?)`,
+      )
+      .bind(`CC-HIDDEN-${++controls}`, PROBLEM, visibility, controls, new Date().toISOString())
+      .run();
+  const reservations = async (f: Awaited<ReturnType<typeof problemWithWork>>) =>
+    (await f.db
+      .prepare("SELECT COUNT(*) AS n FROM public_write_attempt_reservations")
+      .first<{ n: number }>())!.n;
+
+  test("every public write gets one lasting refusal, and private work goes on", async () => {
+    const f = await problemWithWork();
+    await control(f, "hidden");
+    const before = [await publicSeq(f), f.screened(), await reservations(f)];
+    const all = [...f.newWork, ...f.stays];
+    const writes = all.filter(({ kind }) => !acceptedWhileHidden(kind));
+    const bodies = new Set<string>();
+    for (const { kind, path, body, by } of writes) {
+      const response = await f.send(path, body, by);
+      const text = await response.text();
+      expect([kind, path, response.status], text).toEqual([kind, path, 403]);
+      expect(response.headers.get("retry-after"), path).toBeNull();
+      expect(response.headers.get("cache-control"), path).toBe("private, no-store");
+      const { instance: _, ...said } = JSON.parse(text) as Record<string, unknown>;
+      bodies.add(JSON.stringify(said));
+    }
+    expect(writes.length).toBeGreaterThan(30);
+    // The same words for every one of them, and no operator, category or date.
+    expect(bodies.size).toBe(1);
+    expect([...bodies][0]).toContain('"code":"CONTENT_HIDDEN"');
+    expect([...bodies][0]).not.toMatch(/operator-test|Reviewed|"privacy"/);
+    // Nothing was published, screened or counted.
+    expect([await publicSeq(f), f.screened(), await reservations(f)]).toEqual(before);
+
+    const opened = await f.send("/v1/sessions", { problem_id: PROBLEM, intent: "explore" });
+    const refused = (await opened.json()) as { code: string };
+    expect([opened.status, refused.code]).toEqual([403, "CONTENT_HIDDEN"]);
+    expect((await f.call(f.mine)).status).toBe(200);
+    const ends = ({ path }: Write) => Number(path.endsWith("/close"));
+    const goesOn = all
+      .filter(({ kind }) => acceptedWhileHidden(kind))
+      .sort((left, right) => ends(left) - ends(right));
+    expect(new Set(goesOn.map(({ kind }) => kind))).toEqual(new Set(["session", "workshop-note"]));
+    for (const { path, body, by } of goesOn) {
+      const response = await f.send(path, body, by);
+      expect(response.status, `${path} ${await response.text()}`).toBeLessThan(300);
+    }
+    expect(await publicSeq(f)).toBe(before[0]!);
+  });
+
+  test("the unchanged request is published once the problem is shown again", async () => {
+    const f = await problemWithWork();
+    const claims = f.newWork.filter(({ kind }) => kind === "claim").slice(0, 2);
+    expect(claims.map(({ path }) => path.startsWith("/v1/p/"))).toEqual([false, true]);
+    await control(f, "hidden");
+    for (const [index, { path, body }] of claims.entries())
+      expect((await f.send(path, body, undefined, `kept-${index}`)).status).toBe(403);
+    await control(f, "visible");
+    const before = await publicSeq(f);
+    for (const [index, { path, body }] of claims.entries()) {
+      const response = await f.send(path, body, undefined, `kept-${index}`);
+      expect(response.status, await response.text()).toBeLessThan(300);
+    }
+    expect(await publicSeq(f)).toBeGreaterThan(before);
+  });
 });

@@ -19,6 +19,7 @@ import type { FellowCredentialBinding } from "../enrollment/service.ts";
 import type { Env } from "../env.ts";
 import { validatedProblem } from "../http/envelope.ts";
 import { writeLedgerEvent } from "../krater/krater.ts";
+import { refuseProblemWrite, refuseSessionWhileHidden } from "../problems/closed-problem.ts";
 import { screenPromotionWithWorkersAI, type WorkersAiBinding } from "../screening/workers-ai.ts";
 import { closedSessionRefusal } from "../sessions/closed-session.ts";
 import {
@@ -124,6 +125,13 @@ export function createProtocolConflictRouter(
         {
           db: c.env.DB,
           reserve: async (params) => {
+            // The last step before anything is counted, and after a replay was answered.
+            const refusal = await refuseProblemWrite(
+              c.env.DB,
+              params.problemId,
+              "protocol-conflict",
+            );
+            if (refusal) throw new ProtocolConflictError("NOT_ALLOWED", 30, refusal);
             const result = await checkAndReserveQuota(c.env.DB, {
               ...params,
               sponsorLimit: parseSponsorLimit(c.env.SPONSOR_PROMOTION_RATE_LIMIT),
@@ -171,11 +179,11 @@ export function createProtocolConflictRouter(
         error instanceof ProtocolConflictError &&
         (code === "NOT_ALLOWED" || code === "UNAVAILABLE")
       ) {
-        const closed = await closedSessionRefusal(c.env.DB, {
-          sessionId: c.req.param("id"),
-          fellowId: actor.fellowId,
-        });
-        if (closed) return closed;
+        const own = { sessionId: c.req.param("id"), fellowId: actor.fellowId };
+        const refusal =
+          (await closedSessionRefusal(c.env.DB, own)) ??
+          (await refuseSessionWhileHidden(c.env.DB, own));
+        if (refusal) return refusal;
       }
       if (code === "NOT_ALLOWED")
         return problem({

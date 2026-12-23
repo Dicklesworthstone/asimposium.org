@@ -68,7 +68,7 @@ import {
   settleQuotaReservationStatement,
   withQuotaReservation,
 } from "../sessions/quota.ts";
-import { refuseAfterClosing } from "./closed-problem.ts";
+import { refuseProblemWrite } from "./closed-problem.ts";
 
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
@@ -404,7 +404,7 @@ export async function publishSynthesisDraftForSponsor(
     return receipt;
   };
 
-  const closed = await refuseAfterClosing(db, problemId, "synthesis");
+  const closed = await refuseProblemWrite(db, problemId, "synthesis");
   if (closed) return closed;
   if (problem.status === "private-draft") {
     return {
@@ -783,7 +783,7 @@ export async function publishSynthesisDraftForSponsor(
               detail: "Sponsor authority changed before the synthesis draft could be published.",
             };
           }
-          const closedMeanwhile = await refuseAfterClosing(db, problemId, "synthesis");
+          const closedMeanwhile = await refuseProblemWrite(db, problemId, "synthesis");
           if (closedMeanwhile) return closedMeanwhile;
           return validatedProblem({
             status: 409,

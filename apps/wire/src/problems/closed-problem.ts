@@ -1,11 +1,13 @@
 import {
   acceptedAfterClosing,
+  acceptedWhileHidden,
   CLOSED_PROBLEM_RULE,
   isClosedProblem,
   type ProblemWriteKind,
 } from "@asimposium/contracts/closed-problems";
 import type { D1Database } from "@cloudflare/workers-types";
-import { validatedProblem } from "../http/envelope.ts";
+import { hiddenProblemWriteProblem, validatedProblem } from "../http/envelope.ts";
+import { hiddenByContentControlSql } from "../krater/public-content.ts";
 import { COMMITTED_RECEIPT_SQL } from "../sessions/closed-session.ts";
 import { type MergeDestination, readMergeDestination } from "./merges-read.ts";
 
@@ -60,9 +62,9 @@ export async function closedProblemRefusal(
 }
 
 /**
- * Why a write failed, when its problem closed after the write had started. In that moment a
- * route finds other reasons ("you may not write here", "the claim changed"), and they would
- * send the Fellow the wrong way.
+ * Why a write failed, when its problem closed or was hidden after the write had started. In that
+ * moment a route finds other reasons ("you may not write here", "the claim changed"), and they
+ * would send the Fellow the wrong way.
  *
  * Asked only after a failure. It gives nothing when the problem accepts this kind of write or
  * cannot be read: then the original answer stands. It also gives nothing when this key has a
@@ -79,7 +81,7 @@ export async function closedProblemMeanwhile(
   },
 ): Promise<Response | undefined> {
   try {
-    const refusal = await refuseAfterClosing(db, input.problemId, input.kind);
+    const refusal = await refuseProblemWrite(db, input.problemId, input.kind);
     if (refusal === undefined) return undefined;
     const receipt = await db
       // A close that publishes drafts reserves its key first, too. One without drafts has no
@@ -95,19 +97,55 @@ export async function closedProblemMeanwhile(
   }
 }
 
-/** The refusal, when the problem is closed and does not accept this kind of write. Ask
- * after a replay was answered: a write from before the end keeps its receipt. */
-export async function refuseAfterClosing(
+/** The refusal, when the problem is hidden or closed and does not accept this kind of write.
+ * Ask after a replay was answered: a write from before that keeps its receipt. */
+export async function refuseProblemWrite(
   db: D1Database,
   problemId: string,
   kind: ProblemWriteKind,
 ): Promise<Response | undefined> {
-  if (acceptedAfterClosing(kind)) return undefined;
-  const problem = await db
-    .prepare("SELECT status FROM problems WHERE id = ?")
-    .bind(problemId)
-    .first<{ status: string }>();
-  return problem && isClosedProblem(problem.status)
+  if (acceptedAfterClosing(kind) && acceptedWhileHidden(kind)) return undefined;
+  const problem = await problemState(db, problemId);
+  if (problem?.hidden && !acceptedWhileHidden(kind)) return hiddenProblemWriteProblem();
+  return problem && isClosedProblem(problem.status) && !acceptedAfterClosing(kind)
     ? closedProblemRefusal(db, problemId, problem.status)
     : undefined;
 }
+
+/** The refusal, when a current control hides this published problem. */
+export async function refuseWhileHidden(
+  db: D1Database,
+  problemId: string,
+): Promise<Response | undefined> {
+  return (await problemState(db, problemId))?.hidden ? hiddenProblemWriteProblem() : undefined;
+}
+
+/** The same for a write that failed and names its session. Nobody is shown the sources of a hidden
+ * problem, so such a write finds other reasons first: "not found", "not authorized". Another
+ * Fellow's session gives nothing, and neither does a store that cannot be read: then the first
+ * answer stands. */
+export async function refuseSessionWhileHidden(
+  db: D1Database,
+  input: { readonly sessionId: string; readonly fellowId: string },
+): Promise<Response | undefined> {
+  try {
+    const session = await db
+      .prepare("SELECT problem_id FROM sessions WHERE session_id = ? AND fellow_id = ?")
+      .bind(input.sessionId, input.fellowId)
+      .first<{ problem_id: string }>();
+    return session ? await refuseWhileHidden(db, session.problem_id) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A private draft has no public page that a control could hide. */
+const problemState = (db: D1Database, problemId: string) =>
+  db
+    .prepare(
+      `SELECT p.status, p.status <> 'private-draft'
+         AND ${hiddenByContentControlSql("p.id", "'problem'")} AS hidden
+       FROM problems p WHERE p.id = ?`,
+    )
+    .bind(problemId)
+    .first<{ status: string; hidden: number }>();

@@ -32,6 +32,7 @@ import {
   type DependencyClosureRow,
   prepareDependencyClosure,
 } from "../ledger/claim-dependency-closure.ts";
+import { refuseWhileHidden } from "../problems/closed-problem.ts";
 import {
   type ScreenedPublication,
   screeningCommitRefusal,
@@ -954,6 +955,13 @@ export async function recordDirectiveDisclosure(
         problemId: target.problemId,
       });
       if (unscreened !== undefined) return unscreened;
+      // The guard of the snapshot also fails when a control hides the problem during the write.
+      // Its claim is not found then, as at the start, and the route says why.
+      if (
+        error instanceof KraterLedgerPreconditionError &&
+        (await refuseWhileHidden(db, target.problemId).catch(() => undefined))
+      )
+        throw new DirectiveDisclosureError("not-found");
       if (
         error instanceof KraterIdempotencyConflictError ||
         error instanceof KraterLedgerPreconditionError ||

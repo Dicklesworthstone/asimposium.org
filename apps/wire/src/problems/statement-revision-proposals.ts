@@ -27,7 +27,7 @@ import { sessionActivityStatements } from "../sessions/activity.ts";
 import { closedSessionRefusal } from "../sessions/closed-session.ts";
 import { normHash } from "../split/policy.ts";
 import { problemBoundariesRequired, problemBoundaryFields, sameFormulation } from "./boundaries.ts";
-import { refuseAfterClosing } from "./closed-problem.ts";
+import { refuseProblemWrite } from "./closed-problem.ts";
 
 const SCHEMA = "https://a.asimposium.org/schemas/problems.v1.json";
 const TTL = 86_400_000;
@@ -378,7 +378,7 @@ export async function submitStatementProposal(
       ))
   )
     return denied();
-  const closed = await refuseAfterClosing(db, problemId, "statement-proposal");
+  const closed = await refuseProblemWrite(db, problemId, "statement-proposal");
   if (closed) return privateStatementResponse(closed);
   if (
     state.current_statement_version !== request.base_statement_version ||
@@ -454,8 +454,8 @@ export async function submitStatementProposal(
   }
   const winner = await replay();
   if (winner) return winner;
-  // Nothing was recorded. The problem may have closed since the check above.
-  const ended = await refuseAfterClosing(db, problemId, "statement-proposal");
+  // Nothing was recorded. The problem may have closed or been hidden since the check above.
+  const ended = await refuseProblemWrite(db, problemId, "statement-proposal");
   if (ended) return privateStatementResponse(ended);
   return (await closedSession()) ?? stale();
 }

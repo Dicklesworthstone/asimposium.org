@@ -394,8 +394,10 @@ export async function runLocalWorkerJourney(journey, options = {}) {
         assert.match(response.headers.get("content-type") ?? "", /^application\/problem\+json\b/);
         assert.equal(response.headers.get("cache-control"), "private, no-store");
       }
+      // null: the caller looks at the answer itself, as with call().
       assert.ok(
-        (Array.isArray(expected) ? expected : [expected]).includes(response.status),
+        expected === null ||
+          (Array.isArray(expected) ? expected : [expected]).includes(response.status),
         `${route.split("?")[0]}: signed sponsor call status=${response.status} expected=${expected} code=${code.success ? code.data : "unrecognized"}`,
       );
       if (response.status >= 200 && response.status < 300) {

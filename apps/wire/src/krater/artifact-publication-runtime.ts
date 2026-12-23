@@ -14,7 +14,11 @@ import { lookUpFellow } from "../enrollment/credential-lookup.ts";
 import { validatedProblem } from "../http/envelope.ts";
 import { PassingReadError } from "../http/passing-read.ts";
 import { readFailure } from "../http/storage-failure.ts";
-import { closedProblemRefusal, refuseAfterClosing } from "../problems/closed-problem.ts";
+import {
+  closedProblemRefusal,
+  refuseProblemWrite,
+  refuseSessionWhileHidden,
+} from "../problems/closed-problem.ts";
 import { mergeLinks, withMergeNotice } from "../problems/merges-http.ts";
 import { readMergeNotice } from "../problems/merges-read.ts";
 import {
@@ -93,8 +97,10 @@ async function mapped<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
-/** The request names its session. When that one closed, the answer says so instead of the general
- * refusal. Each of these errors means that nothing was recorded. */
+/** The request names its session. When that one closed, or a control hides its problem, the answer
+ * says so instead of the general refusal: the evidence of a hidden problem is not found, and when
+ * the hiding comes during the request its last check fails. Each of these errors means that nothing
+ * was recorded. */
 async function inSession<T>(
   env: ArtifactRuntimeEnv,
   fellowId: string,
@@ -104,9 +110,13 @@ async function inSession<T>(
   try {
     return await run();
   } catch (error) {
-    if (error instanceof ArtifactPublicationError && error.code !== "NOT_FOUND") {
-      const closed = await closedSessionRefusal(env.DB, { sessionId, fellowId });
-      if (closed) throw new PublicationHttpError("DENIED", undefined, closed);
+    if (error instanceof ArtifactPublicationError) {
+      const own = { sessionId, fellowId };
+      const refusal =
+        (error.code === "NOT_FOUND" ? undefined : await closedSessionRefusal(env.DB, own)) ??
+        // A key that was used for another request stays that.
+        (error.code === "CONFLICT" ? undefined : await refuseSessionWhileHidden(env.DB, own));
+      if (refusal) throw new PublicationHttpError("DENIED", undefined, refusal);
     }
     throw error;
   }
@@ -158,7 +168,7 @@ export function artifactPublicationOperations(env: ArtifactRuntimeEnv): Publicat
         let reserved: string | undefined;
         // The last step before anything is recorded, and after a replay was answered.
         const reserve: PublicationCommandOptions["reserve"] = async (params) => {
-          const closed = await refuseAfterClosing(env.DB, params.problemId, "artifact-publication");
+          const closed = await refuseProblemWrite(env.DB, params.problemId, "artifact-publication");
           if (closed) throw new PublicationHttpError("DENIED", undefined, closed);
           const result = await checkAndReserveQuota(env.DB, {
             ...params,

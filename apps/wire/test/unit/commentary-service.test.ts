@@ -332,7 +332,11 @@ test("private and currently hidden problems never expose or accept public commen
     f.sql.query("UPDATE problems SET status='active' WHERE id=?").run(PROBLEM);
     f.hide("problem");
     assert.equal(await f.service.listCommentaries(PROBLEM, { cursor: 0, limit: 50 }), null);
-    await refusal(await f.post(data, "visible-key"), 404, "PROBLEM_NOT_FOUND");
+    // A write learns that the problem is hidden, and nothing about the reason (ejsx.98).
+    const hidden = f.state();
+    await refusal(await f.post(data, "visible-key"), 403, "CONTENT_HIDDEN");
+    await refusal(await f.remove(posted.item.commentary_id), 403, "CONTENT_HIDDEN");
+    assert.deepEqual(f.state(), hidden);
   }));
 
 test("visibility withdrawn while AI waits prevents any publication or cursor movement", () =>
@@ -344,7 +348,7 @@ test("visibility withdrawn while AI waits prevents any publication or cursor mov
     await barrier.entered;
     f.hide("problem");
     barrier.release();
-    await refusal(await pending, 404, "PROBLEM_NOT_FOUND");
+    await refusal(await pending, 403, "CONTENT_HIDDEN");
     assert.deepEqual(f.state(), before);
   }));
 

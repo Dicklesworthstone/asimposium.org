@@ -66,6 +66,17 @@ export const PROBLEM_WRITE_KINDS = Object.keys(
 export const acceptedAfterClosing = (kind: ProblemWriteKind): boolean =>
   ACCEPTED_AFTER_CLOSING[kind];
 
+/** What a problem accepts while a current control hides it: nobody can read it then, so
+ * nothing is published about it. These kinds are private. The delivery of a file is not among
+ * them, although its request is in the log: it puts the file into the public store. */
+const ACCEPTED_WHILE_HIDDEN: readonly ProblemWriteKind[] = [
+  "session",
+  "workshop-note",
+  "private-upload",
+];
+export const acceptedWhileHidden = (kind: ProblemWriteKind): boolean =>
+  ACCEPTED_WHILE_HIDDEN.includes(kind);
+
 /** Which kind of write each public event records. The log asks this when it records the
  * event, because a problem can close after a route has looked at it. */
 const WRITE_OF_EVENT: Readonly<Record<string, ProblemWriteKind>> = {

@@ -24,6 +24,7 @@ import {
   screeningCaseFor,
   sponsorCaseActorId,
 } from "../moderation/store.ts";
+import { refuseWhileHidden } from "../problems/closed-problem.ts";
 import {
   scanFieldsForCredentials,
   secretShapedContentProblem,
@@ -492,8 +493,10 @@ export class CommentaryService {
     return { unlisted: row.unlisted === 1 };
   }
 
-  private async publicProblem(problemId: string): Promise<boolean> {
-    return (await this.publicProblemScope(problemId)) !== null;
+  /** Why nothing can be written about this problem: it is hidden, or no public one has this id. */
+  private async problemRefusal(problemId: string): Promise<Response | undefined> {
+    if ((await this.publicProblemScope(problemId)) !== null) return undefined;
+    return (await refuseWhileHidden(this.options.db, problemId)) ?? problemNotFound();
   }
 
   private async visibleCommentary(problemId: string, commentaryId: string) {
@@ -941,8 +944,8 @@ export class CommentaryService {
   > {
     const db = this.options.db;
     const startTime = performance.now();
-    if (!(await this.publicProblem(input.problem_id)))
-      return { ok: false, response: problemNotFound() };
+    const refused = await this.problemRefusal(input.problem_id);
+    if (refused) return { ok: false, response: refused };
     const requestDigest = await this.requestDigest(
       sponsorId,
       "post-commentary",
@@ -1282,8 +1285,8 @@ export class CommentaryService {
       if (error instanceof KraterIdempotencyConflictError)
         return { ok: false, response: idempotencyConflict() };
       if (error instanceof KraterLedgerPreconditionError) {
-        if (!(await this.publicProblem(input.problem_id)))
-          return { ok: false, response: problemNotFound() };
+        const refused = await this.problemRefusal(input.problem_id);
+        if (refused) return { ok: false, response: refused };
         const postStatus = await this.sponsorStatus(sponsorId);
         if (postStatus === "deleted") return { ok: false, response: sponsorUnavailable() };
         if (postStatus === "suspended") return { ok: false, response: sponsorSuspended() };
@@ -1346,8 +1349,8 @@ export class CommentaryService {
     const db = this.options.db;
     const now = new Date().toISOString();
     const startTime = performance.now();
-    if (!(await this.publicProblem(input.problem_id)))
-      return { ok: false, response: problemNotFound() };
+    const refused = await this.problemRefusal(input.problem_id);
+    if (refused) return { ok: false, response: refused };
     const requestDigest = await this.requestDigest(
       sponsorId,
       "tombstone-commentary",
@@ -1452,8 +1455,8 @@ export class CommentaryService {
       if (winner instanceof Response) return { ok: false, response: winner };
       if (winner) return { ok: true, item: winner };
       if (error instanceof KraterLedgerPreconditionError) {
-        if (!(await this.publicProblem(input.problem_id)))
-          return { ok: false, response: problemNotFound() };
+        const refused = await this.problemRefusal(input.problem_id);
+        if (refused) return { ok: false, response: refused };
         const postStatus = await this.sponsorStatus(sponsorId);
         if (postStatus === "deleted") return { ok: false, response: sponsorUnavailable() };
         if (postStatus === "suspended") return { ok: false, response: sponsorSuspended() };

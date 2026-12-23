@@ -308,7 +308,8 @@ import {
   closedProblemMeanwhile,
   closedProblemNote,
   closedProblemRefusal,
-  refuseAfterClosing,
+  refuseProblemWrite,
+  refuseWhileHidden,
 } from "../problems/closed-problem.ts";
 import { logRosterDiagnostic } from "../problems/roster";
 import {
@@ -1380,8 +1381,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     ctx: { json: (data: unknown, status: 200) => Response },
     w: { readonly plaintext: string },
   ): Response => privateNoStore(ctx.json(JSON.parse(w.plaintext), 200));
-  /** The Fellow's open session, for one kind of write. A closed problem accepts only
-   * some kinds, so every route says which one it is. */
+  /** The Fellow's open session, for one kind of write. A closed or hidden problem accepts
+   * only some kinds, so every route says which one it is. */
   const openAuthSession = async (
     db: Env["DB"],
     id: string,
@@ -1390,7 +1391,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
   ): Promise<SessionRow | Response> => {
     const session = await openSessionOf(db, id, a.binding.fellowId);
     if (session instanceof Response) return session;
-    const refusal = await refuseAfterClosing(db, session.problem_id, kind);
+    const refusal = await refuseProblemWrite(db, session.problem_id, kind);
     if (refusal) return refusal;
     openedFor.set(a, { problemId: session.problem_id, kind });
     return session;
@@ -2476,12 +2477,9 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       };
     }
 
-    // Every direct append is new work, and a closed problem accepts none.
-    if (isClosedProblem(problemRow.status))
-      return {
-        ok: false,
-        response: await closedProblemRefusal(db, problemId, problemRow.status),
-      };
+    // Every direct append is new work, and a closed or hidden problem accepts none.
+    const refused = await refuseProblemWrite(db, problemId, "claim");
+    if (refused) return { ok: false, response: refused };
 
     // Direct append shares explicit-session admission. Reusing or creating an
     // implicit session cannot auto-enroll a removed Fellow on a restricted
@@ -4095,6 +4093,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           }),
         );
       }
+      // A new session would have nothing to read here and nowhere to publish. One that is
+      // already open can still be read and closed (ejsx.98).
+      const hidden = await refuseWhileHidden(db, parsed.data.problem_id);
+      if (hidden) return hidden;
       const result = await replayOrCommit(
         db,
         "session_open",
@@ -11108,7 +11110,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         now: Date.now(),
       });
       if (decision.decision !== "allow") return writeRefusedProblem();
-      const closed = await refuseAfterClosing(db, problemId, "statement-review");
+      const closed = await refuseProblemWrite(db, problemId, "statement-review");
       if (closed) return closed;
       workNamedInBody.set(c.req.raw, {
         problemId,
@@ -11320,7 +11322,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         if (currentSession instanceof Response) return currentSession;
         if (await duplicate()) return duplicateRefusal();
         // The problem may have closed during the write. "Submit a new review" would be wrong then.
-        const ended = await refuseAfterClosing(db, problemId, "statement-review");
+        const ended = await refuseProblemWrite(db, problemId, "statement-review");
         if (ended) return ended;
         const currentProblem = await db
           .prepare(`SELECT status, current_statement_version, sponsor_id,
@@ -19375,7 +19377,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         now: Date.now(),
       });
       if (decision.decision !== "allow") return (await replay()) ?? writeRefusedProblem();
-      const closed = await refuseAfterClosing(db, session.problem_id, "claim");
+      const closed = await refuseProblemWrite(db, session.problem_id, "claim");
       if (closed) return (await replay()) ?? closed;
       openedFor.set(auth, { problemId: session.problem_id, kind: "claim" });
 
@@ -20661,7 +20663,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           ? publication.data.object_kind
           : "claim";
       const closed = promoting
-        ? await refuseAfterClosing(db, data.problem_id, publicationKind)
+        ? await refuseProblemWrite(db, data.problem_id, publicationKind)
         : undefined;
       if (closed) return privateNoStore(closed);
       if (promoting)
@@ -21349,6 +21351,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       .bind(verified.sponsorId)
       .first();
     if (!sponsor) return privateNoStore(writeRefusedProblem());
+    const refused = await refuseProblemWrite(db, lease.problem_id, "lease-release");
+    if (refused) return privateNoStore(refused);
 
     // Administrative timestamps are assigned only after admission. A held
     // reason must retain the same candidate bytes when its reviewer releases

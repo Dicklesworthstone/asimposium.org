@@ -4,7 +4,7 @@ import {
   type ScreeningPublicationContextInput,
 } from "@asimposium/contracts";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
-import { validatedProblem } from "../http/envelope";
+import { hiddenProblemWriteProblem, validatedProblem } from "../http/envelope";
 import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content";
 
 /** Whole bodies only. A budget failure never becomes a candidate-only screen. */
@@ -65,7 +65,7 @@ const encoder = new TextEncoder();
 const staleMarker = "SCREENING_CONTEXT_STALE";
 
 export class PublicationContextUnavailableError extends Error {
-  constructor(readonly reason: "unavailable" | "limit" = "unavailable") {
+  constructor(readonly reason: "unavailable" | "limit" | "hidden" = "unavailable") {
     super("A complete current publication screening context is unavailable.");
     this.name = "PublicationContextUnavailableError";
   }
@@ -95,7 +95,9 @@ export function screeningContextStaleProblem(): Response {
   });
 }
 export function screeningContextUnavailableProblem(error?: unknown): Response {
-  const limited = error instanceof PublicationContextUnavailableError && error.reason === "limit";
+  const reason = error instanceof PublicationContextUnavailableError ? error.reason : undefined;
+  if (reason === "hidden") return hiddenProblemWriteProblem();
+  const limited = reason === "limit";
   return validatedProblem({
     code: "SCREENING_CONTEXT_UNAVAILABLE",
     status: 503,
@@ -404,7 +406,9 @@ export async function readPublicationContext(
   const head = results[1]?.results[0] as Omit<SourceRow, "payload_json"> | undefined;
   const historyRows = (results[2]?.results ?? []) as unknown as SourceRow[];
   const visibleCount = (results[3]?.results[0] as { count?: unknown } | undefined)?.count;
-  if (!problem || !exactInteger(problem.public_seq) || !exactInteger(visibleCount))
+  // The store answered, and no problem with this id may be shown now. Waiting does not help.
+  if (!problem) throw new PublicationContextUnavailableError("hidden");
+  if (!exactInteger(problem.public_seq) || !exactInteger(visibleCount))
     throw new PublicationContextUnavailableError();
   if (problem.status === "private-draft") {
     if (input.kind !== "problem-proposal" || problem.public_seq !== 0 || head || historyRows.length)

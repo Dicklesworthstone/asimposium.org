@@ -12,6 +12,7 @@ import { validatedProblem } from "../http/envelope.ts";
 import { ifNoneMatchMatches } from "../http/representation.ts";
 import { readFailure } from "../http/storage-failure.ts";
 import { sha256Hex } from "../krater/krater.ts";
+import { refuseWhileHidden } from "../problems/closed-problem.ts";
 import {
   scanFieldsForCredentials,
   secretShapedContentProblem,
@@ -184,6 +185,16 @@ export function createDirectiveDisclosureRouter(
       );
       return privateResponse(result instanceof Response ? result : Response.json(result));
     } catch (error) {
+      if (
+        c.req.method === "POST" &&
+        error instanceof DirectiveDisclosureError &&
+        error.code === "not-found"
+      ) {
+        const hidden = await refuseWhileHidden(c.env.DB, c.req.param("problemId")).catch(
+          () => undefined,
+        );
+        if (hidden) return privateResponse(hidden);
+      }
       return failure(error, c.req.method);
     }
   });

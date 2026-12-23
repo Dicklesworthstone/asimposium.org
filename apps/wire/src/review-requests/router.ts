@@ -23,7 +23,7 @@ import type { EnrollmentService, FellowCredentialBinding } from "../enrollment/s
 import type { Env } from "../env.ts";
 import { validatedProblem as problem } from "../http/envelope.ts";
 import { readFailure, writeFailure } from "../http/storage-failure.ts";
-import { closedProblemRefusal } from "../problems/closed-problem.ts";
+import { closedProblemRefusal, refuseWhileHidden } from "../problems/closed-problem.ts";
 import { reviewRequestReleaseRefusal } from "./access.ts";
 import { ReviewMatchNotFoundError } from "./matching.ts";
 import { REVIEW_REQUEST_PAGE_SIZE, ReviewProblemClosedError, ReviewRequestError } from "./model.ts";
@@ -276,15 +276,28 @@ export function createReviewRequestRouter(options: Options): Hono<{ Bindings: En
         ? refusal(denied, c.req.method)
         : respond(c, receipt, operation === "create" ? 201 : 200);
     } catch (error) {
+      const code =
+        error instanceof ReviewMatchNotFoundError
+          ? "MATCH"
+          : error instanceof ReviewRequestError
+            ? error.code
+            : "UNAVAILABLE";
+      // While the problem is hidden, also when that began during this request, the checks find
+      // other reasons, such as "the target changed". A key with another request stays that.
+      if (c.req.method === "POST" && code !== "UNAVAILABLE" && code !== "IDEMPOTENCY_CONFLICT") {
+        const hidden = await refuseWhileHidden(c.env.DB, c.req.param("problem") ?? "").catch(
+          () => undefined,
+        );
+        if (hidden) return privateRefusal(hidden, c.req.method);
+      }
       if (error instanceof ReviewProblemClosedError)
         return privateRefusal(
           await closedProblemRefusal(c.env.DB, c.req.param("problem") ?? "", error.status),
           c.req.method,
         );
-      if (error instanceof ReviewMatchNotFoundError) return refusal("match", c.req.method);
-      const code = error instanceof ReviewRequestError ? error.code : "UNAVAILABLE";
       const refused = (
         {
+          MATCH: "match",
           NOT_FOUND: "missing",
           INELIGIBLE: "auth",
           IDEMPOTENCY_CONFLICT: "replay",

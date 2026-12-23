@@ -255,7 +255,7 @@ await runLocalWorkerJourney(
      * What the routes outside the session router accept and refuse after the end of a problem.
      * Call this while it is open: it leaves requests, a waiting delivery, saved drafts, an
      * instruction, and evidence and a review that their authors can take back. The last claim
-     * carries these two. An attempt takes the status that it must get.
+     * carries these two. An attempt takes the status that it must get; null takes any.
      */
     async function otherWork(id, session, reading, [claim, another, late]) {
       const support = async (claimId, body_md) =>
@@ -312,6 +312,7 @@ await runLocalWorkerJourney(
         lateEvidence,
         202,
       );
+      let stopped;
       const spareFile = await privateFile(session, `121 = 4 * 30 + 1 on ${id}\n`);
       const readyClaim = await saveDraft(session, {
         type: "claim-draft",
@@ -343,6 +344,21 @@ await runLocalWorkerJourney(
           },
         },
       });
+      const { public_seq } = await env.DB.prepare("SELECT public_seq FROM problems WHERE id = ?")
+        .bind(id)
+        .first();
+      const readySynthesis = await call(
+        `/v1/sessions/${session}/synthesize`,
+        {
+          covers_through: public_seq,
+          body_md: "One claim has support from a direct calculation.",
+          anchors: [{ target_kind: "claim", target_id: claim, target_version: 1 }],
+          omitted: [],
+          selection_policy: "The first claim that has evidence.",
+        },
+        author,
+        201,
+      );
       const instruction = await sponsorCall(
         OWNER,
         "POST",
@@ -369,17 +385,17 @@ await runLocalWorkerJourney(
             expected_workshop_version: draft.version,
             action: "promote",
           },
-          expected ?? 201,
+          expected,
           "/v1/sponsors/workshop/action",
           key,
         );
-      const withdraw = async (path, objectId, token) => {
+      const withdraw = async (path, objectId, token, expected, key) => {
         const source = await env.DB.prepare(
           "SELECT id, payload_sha256 FROM events WHERE problem_id = ? AND object_id = ? ORDER BY seq LIMIT 1",
         )
           .bind(id, objectId)
           .first();
-        await call(
+        return call(
           path,
           {
             source_event_id: source.id,
@@ -387,8 +403,14 @@ await runLocalWorkerJourney(
             reason: "The recorded scope is wrong, so this no longer counts.",
           },
           token,
+          expected,
+          key,
         );
       };
+      const disclosures = `/v1/sponsors/disclosures/${id}/${another}/1`;
+      const readDisclosures = () =>
+        sponsorCall(OWNER, "GET", disclosures, "sponsor.disclosure.read");
+      const undisclosed = await readDisclosures();
       return {
         refused: {
           "artifact-publication": (expected, key) =>
@@ -439,64 +461,106 @@ await runLocalWorkerJourney(
           // Claims have a second check further on. A dead end has only this one.
           "claim (published by the sponsor)": publishedBySponsor(readyClaim),
           "dead-end (published by the sponsor)": publishedBySponsor(readyDeadEnd),
+          "synthesis (published by the sponsor)": (expected, key) => {
+            const path = `/v1/sponsors/problems/${id}/syntheses/${readySynthesis.synthesis_id}/publish`;
+            return sponsorCall(
+              OWNER,
+              "POST",
+              path,
+              "sponsor.syntheses.drafts.publish",
+              undefined,
+              expected,
+              path,
+              key,
+            );
+          },
         },
         accepted: {
           // This delivery stops once, because its source is hidden at that moment.
-          "artifact-delivery": async () => {
+          "artifact-delivery": async (expected = 202, key = undefined) => {
             const { publication_id, status_path } = waiting;
-            await fixtures.setArtifactSourceVisibility(id, lateEvidence, "hidden");
-            assert.equal(await fixtures.deliverPublication(publication_id), "held");
-            await fixtures.setArtifactSourceVisibility(id, lateEvidence, "visible");
-            const { recovery } = await call(status_path, undefined, author);
-            await call(
-              recovery.retry_path,
+            if (stopped === undefined) {
+              await fixtures.setArtifactSourceVisibility(id, lateEvidence, "hidden");
+              assert.equal(await fixtures.deliverPublication(publication_id), "held");
+              await fixtures.setArtifactSourceVisibility(id, lateEvidence, "visible");
+              stopped = (await call(status_path, undefined, author)).recovery;
+            }
+            const answer = await call(
+              stopped.retry_path,
               {
                 session_id: session,
-                expected_retry_generation: recovery.expected_retry_generation,
+                expected_retry_generation: stopped.expected_retry_generation,
               },
               author,
-              202,
+              expected,
+              key,
             );
-            assert.equal(await fixtures.deliverPublication(publication_id), "published");
+            if (answer.status >= 400) return answer;
+            await fixtures.deliverPublication(publication_id);
+            assert.equal((await call(status_path, undefined, author)).delivery, "published");
+            return answer;
           },
           "private-upload": () => privateFile(session, `169 = 4 * 42 + 1 on ${id}\n`),
-          "review-request (declining one)": () =>
+          "review-request (declining one)": (expected, key) =>
             call(
               `/v1/p/${id}/review-requests/${invitations[1]}/respond`,
               { action: "decline", expected_version: 1 },
               reviewer,
+              expected,
+              key,
             ),
-          "evidence-withdrawal": () =>
+          "evidence-withdrawal": (expected, key) =>
             withdraw(
               `/v1/sessions/${session}/evidence/${lateEvidence}/retract`,
               lateEvidence,
               author,
+              expected,
+              key,
             ),
-          "review-withdrawal": () =>
-            withdraw(`/v1/sessions/${reading}/reviews/${lateReview}/retract`, lateReview, reviewer),
-          commentary: () =>
+          "review-withdrawal": (expected, key) =>
+            withdraw(
+              `/v1/sessions/${reading}/reviews/${lateReview}/retract`,
+              lateReview,
+              reviewer,
+              expected,
+              key,
+            ),
+          commentary: (expected = 201, key = undefined) =>
             sponsorCall(
               OWNER,
               "POST",
               `/v1/problems/${id}/commentary`,
               "post-commentary",
               { problem_id: id, body: "This work continues in the problem about cubes." },
-              201,
+              expected,
+              `/v1/problems/${id}/commentary`,
+              key,
             ),
-          disclosure: async () => {
-            const route = `/v1/sponsors/disclosures/${id}/${another}/1`;
-            const read = await sponsorCall(OWNER, "GET", route, "sponsor.disclosure.read");
+          // A hidden problem shows no scopes, so the attempt there uses those from before.
+          disclosure: async (expected, key) => {
+            const read = expected === 403 ? undisclosed : await readDisclosures();
             assert.ok(read.scopes.length > 0);
-            for (const scope of read.scopes)
-              await sponsorCall(OWNER, "POST", route, "sponsor.disclosure.write", {
-                scope_id: scope.scope_id,
-                expected_lineage_digest: read.lineage_digest,
-                expected_revision: scope.revision,
-                decision: "no-undisclosed",
-                disclosures: [],
-              });
+            let answer;
+            for (const [index, scope] of read.scopes.entries())
+              answer = await sponsorCall(
+                OWNER,
+                "POST",
+                disclosures,
+                "sponsor.disclosure.write",
+                {
+                  scope_id: scope.scope_id,
+                  expected_lineage_digest: read.lineage_digest,
+                  expected_revision: scope.revision,
+                  decision: "no-undisclosed",
+                  disclosures: [],
+                },
+                expected,
+                disclosures,
+                key && `${key}-${index}`,
+              );
+            return answer;
           },
-          "protocol-conflict": async () => {
+          "protocol-conflict": async (expected, key) => {
             const conflict = await call(
               `/v1/sessions/${session}/protocol-conflicts`,
               {
@@ -506,8 +570,11 @@ await runLocalWorkerJourney(
                 explanation: "I will ask a reviewer from another sponsor.",
               },
               author,
+              expected,
+              key,
             );
-            assert.equal(conflict.problem_id, id);
+            if (!(conflict.status >= 400)) assert.equal(conflict.problem_id, id);
+            return conflict;
           },
         },
       };
@@ -751,13 +818,13 @@ await runLocalWorkerJourney(
     assert.equal((await get(`/p/${old.id}.json`)).location, `/p/${next.id}.json`);
 
     // Refused writes and exports follow the same visibility rule as the other faces.
-    const lateWrites = async () => [
-      await promote(late, "Nine squared is an odd integer.", 422),
+    const lateWrites = async (status) => [
+      await promote(late, "Nine squared is an odd integer.", status),
       await call(
         `${old.path}/questions`,
         { body_md: "Does the parity hold for thirteen?", target_refs: ["C-3"], blocking: "C-3" },
         author,
-        422,
+        status,
       ),
       await call(
         `${old.path}/gaps`,
@@ -768,16 +835,18 @@ await runLocalWorkerJourney(
           closes_what: "The general statement.",
         },
         author,
-        422,
+        status,
       ),
     ];
-    for (const refused of await lateWrites()) {
+    for (const refused of await lateWrites(422)) {
       assert.equal(refused.code, "CLAIMS_BOARD_LOCKED");
       assert.ok(refused.detail.includes(next.id));
     }
     await control("hide", old.id);
-    for (const refused of await lateWrites())
-      assert.ok(!JSON.stringify(refused).includes(next.id), refused.code);
+    for (const refused of await lateWrites(403)) {
+      assert.equal(refused.code, "CONTENT_HIDDEN");
+      assert.ok(!JSON.stringify(refused).includes(next.id), "it does not say where the work went");
+    }
     const absent = "P-0000000000000000000000000A";
     for (const method of ["GET", "HEAD"]) {
       const [here, nowhere] = await Promise.all(
@@ -906,9 +975,7 @@ await runLocalWorkerJourney(
       const attempt =
         ({ path, body, by }) =>
         (expected, key) =>
-          expected === null
-            ? accepted(path, body, by, key)
-            : call(path, body, by === "peer" ? reviewer : author, expected, key);
+          call(path, body, by === "peer" ? reviewer : author, expected, key);
       const named = ({ kind, path }) => `${kind} at ${path.split("/").slice(4).join("/")}`;
       return {
         id: problem.id,
@@ -1009,12 +1076,12 @@ await runLocalWorkerJourney(
        BEGIN UPDATE problems SET status = 'resolved' WHERE id = NEW.problem_id; END`,
     ).run();
     // The lease of the reviewer can be challenged only while that Fellow looks inactive.
-    const looksInactive = () =>
+    const looksInactive = ({ reading }) =>
       env.DB.prepare(
         `UPDATE sessions SET last_heartbeat_at = '2026-01-01T00:00:00.000Z', last_activity_at = NULL
          WHERE session_id = ?`,
       )
-        .bind(open.reading)
+        .bind(reading)
         .run();
     const unreserved = {
       "statement-proposal": "INSERT INTO problem_statement_proposals",
@@ -1022,7 +1089,7 @@ await runLocalWorkerJourney(
       "review-request (accepting one)": "INSERT INTO review_request_events",
     };
     for (const [index, [kind, attempt]] of open.refused.entries()) {
-      if (kind.startsWith("lease-challenge")) await looksInactive();
+      if (kind.startsWith("lease-challenge")) await looksInactive(open);
       if (unreserved[kind])
         await fixtures.armRaceBeforeNextBatch(
           "UPDATE problems SET status = 'resolved' WHERE id = ?",
@@ -1039,17 +1106,111 @@ await runLocalWorkerJourney(
     // and it accepts what a closed one accepts. Closing the session comes last.
     const [closing] = open.refused.splice(-1);
     for (const [index, [kind, attempt]] of open.refused.entries()) {
-      if (kind.startsWith("lease-challenge")) await looksInactive();
+      if (kind.startsWith("lease-challenge")) await looksInactive(open);
       await mustAccept(status, kind, attempt, `end-${index}`);
       await anHourLater();
     }
     for (const [kind, attempt] of open.accepted.slice(0, -1))
       await mustAccept(status, kind, attempt);
     await mustAccept(status, ...closing, `end-${open.refused.length}`);
+    await call(`/v1/sessions/${open.reading}/close`, { handback: "All read." }, reviewer, 201);
     console.log(
       JSON.stringify({
         stage: "closes-meanwhile",
         kinds: open.refused.length + 1,
+        status: "pass",
+      }),
+    );
+
+    // While a problem is hidden, everything that would be public about it gets one lasting
+    // refusal (ejsx.98). So does the delivery of a file. Private work goes on.
+    const veiled = await site(
+      "Parity of the power 10",
+      "Every integer in 0..50 has a power number 10 of the same parity.",
+    );
+    // An invitation to review is private, so it can still be declined.
+    const goesOn = ([kind]) =>
+      kind === "review-request (declining one)" ||
+      /^(?:workshop-note|session|private-upload)\b/.test(kind);
+    const attempted = async () =>
+      (
+        await env.DB.prepare(
+          "SELECT route FROM public_write_attempt_reservations WHERE problem_id = ? ORDER BY route",
+        )
+          .bind(veiled.id)
+          .all()
+      ).results.map(({ route }) => route);
+    const toldHidden = (kind, answer) => {
+      assert.deepEqual([kind, answer.status, answer.code], [kind, 403, "CONTENT_HIDDEN"]);
+      assert.ok(answer.detail.includes("This write was not recorded"), `${kind} on a hidden one`);
+      logWrite("hidden", kind, `403 ${answer.code}`);
+    };
+    // The closing of the session comes last on both lists, and only one of them can happen.
+    const leaving = veiled.accepted.pop();
+    const later = [...veiled.refused, ...veiled.accepted.filter((entry) => !goesOn(entry))];
+    await control("hide", veiled.id);
+    const [screenings, reserved, unchanged] = [
+      await fixtures.screeningCalls(),
+      await attempted(),
+      await onRecord(veiled.id),
+    ];
+    for (const [index, [kind, attempt]] of later.entries())
+      toldHidden(kind, await attempt(403, `veiled-${index}`));
+    toldHidden(
+      "a new session",
+      await call("/v1/sessions", { problem_id: veiled.id, intent: "explore" }, author, 403),
+    );
+    assert.equal(
+      await fixtures.screeningCalls(),
+      screenings,
+      "a hidden problem: no paid screening",
+    );
+    assert.deepEqual(await attempted(), reserved, "a hidden problem: no attempt is counted");
+    assert.deepEqual(await onRecord(veiled.id), unchanged, "a hidden problem: nothing recorded");
+    for (const [kind, attempt] of veiled.accepted.filter(goesOn))
+      await mustAccept("hidden", kind, attempt);
+    await control("restore", veiled.id);
+
+    // The same when it is hidden during the write. Then the write is recorded, or its author
+    // learns the reason. Shown again, the problem takes each of them under the same key.
+    const hide = (id) => `INSERT INTO content_controls (control_id, problem_id, target_kind,
+        target_ref, visibility, source, reason_category, actor, reason, version, created_at)
+      SELECT 'CC-' || hex(randomblob(16)), ${id}, 'problem', 'problem', 'hidden', 'operator',
+        'privacy', 'test-operator', 'Hidden during a write.', 1 + COALESCE(MAX(version), 0),
+        strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      FROM content_controls WHERE problem_id = ${id} AND target_ref = 'problem'`;
+    const final = veiled.refused.at(-1);
+    const told = [];
+    for (const [index, entry] of [...later.filter((entry) => entry !== final), final].entries()) {
+      const [kind, attempt] = entry;
+      const key = `veiled-${later.indexOf(entry)}`;
+      if (kind.startsWith("lease-challenge")) await looksInactive(veiled);
+      await env.DB.prepare(
+        `CREATE TRIGGER test_problem_is_hidden AFTER INSERT ON public_write_attempt_reservations
+         BEGIN ${hide("NEW.problem_id")}; END`,
+      ).run();
+      if (unreserved[kind])
+        await fixtures.armRaceBeforeNextBatch(hide("?1"), [veiled.id], unreserved[kind]);
+      const answer = await attempt(null, key);
+      if (answer?.status >= 400) {
+        toldHidden(kind, answer);
+        told.push(kind);
+      }
+      assert.equal(await fixtures.raceStillArmed(), false, `${kind} never reached its write`);
+      await env.DB.prepare("DROP TRIGGER test_problem_is_hidden").run();
+      if ((await get(`/p/${veiled.id}.json`)).status !== 200) await control("restore", veiled.id);
+      await mustAccept("shown again", kind, attempt, key);
+      if (index % 8 === 7) await anHourLater();
+    }
+    assert.ok(told.length > 0, "at least one write met the hiding");
+    console.log(
+      JSON.stringify({
+        stage: "hidden-problem-writes",
+        refused: later.length + 1,
+        went_on: veiled.accepted.filter(goesOn).length,
+        told_meanwhile: told,
+        closed_by: final[0],
+        not_sent: leaving[0],
         status: "pass",
       }),
     );

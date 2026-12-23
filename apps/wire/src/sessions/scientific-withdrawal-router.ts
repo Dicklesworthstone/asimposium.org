@@ -17,6 +17,7 @@ import {
   ScientificWithdrawalError,
   withdrawScientificInput,
 } from "../ledger/scientific-withdrawals.ts";
+import { refuseSessionWhileHidden } from "../problems/closed-problem.ts";
 import { screenPromotionWithWorkersAI, type WorkersAiBinding } from "../screening/workers-ai.ts";
 import { closedSessionRefusal } from "./closed-session.ts";
 import {
@@ -91,11 +92,11 @@ export function scientificWithdrawalOperations(
           throw new WithdrawalHttpError("DENIED", 30, problemMembershipAdmissionProblem());
         if (error instanceof ScientificWithdrawalError) {
           if (withoutReason(error)) {
-            const closed = await closedSessionRefusal(env.DB, {
-              sessionId: session,
-              fellowId: actor.fellowId,
-            });
-            if (closed) throw new WithdrawalHttpError("DENIED", 30, closed);
+            const own = { sessionId: session, fellowId: actor.fellowId };
+            const refusal =
+              (await closedSessionRefusal(env.DB, own)) ??
+              (await refuseSessionWhileHidden(env.DB, own));
+            if (refusal) throw new WithdrawalHttpError("DENIED", 30, refusal);
           }
           const code =
             error.code === "NOT_ALLOWED" || error.code === "NOT_FOUND"

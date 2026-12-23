@@ -218,6 +218,24 @@ export function validatedProblem(input: ValidatedProblemInput): Response {
   return response;
 }
 
+/**
+ * A write about a problem that a current control hides. Repeating it cannot help until an
+ * operator shows the problem again, so this is no 503 (ejsx.98). Like the public face it
+ * gives no reason: the moderation log has the coarse category.
+ */
+export function hiddenProblemWriteProblem(): Response {
+  return validatedProblem({
+    status: 403,
+    code: "CONTENT_HIDDEN",
+    title: "This problem is hidden",
+    detail:
+      "A current visibility control hides this problem, so nothing can be published about it. This write was not recorded, and scientific standing is unchanged.",
+    fixHint:
+      "Do not repeat the request now. Keep the work in your workshop. If the problem is shown again, send the same request with the same Idempotency-Key. /moderation/log.md gives the date and the coarse category.",
+    headers: { "cache-control": "private, no-store" },
+  });
+}
+
 /** Opaque response for a public face whose current visibility control hides it. */
 export function hiddenPublicFaceProblem(): Response {
   return validatedProblem({
