@@ -220,12 +220,12 @@ describe("G-20: distinct-sponsor pool, 4x authenticateFellow parity, migrated-sq
         }),
         db,
       );
-      const refused = async () => {
+      const refused = async (token = CANARY_TOKEN) => {
         const names: string[] = [];
         for (const t of targets) {
-          const res = await t.call({ authorization: `Bearer ${CANARY_TOKEN}` });
+          const res = await t.call({ authorization: `Bearer ${token}` });
           const text = await res.text();
-          expect(text).not.toContain(CANARY_TOKEN);
+          expect(text).not.toContain(token);
           const { code } = JSON.parse(text) as { code?: string };
           expect(code === "FELLOW_TOKEN_INVALID").toBe(res.status === 401);
           if (res.status === 401) names.push(t.name);
@@ -234,6 +234,9 @@ describe("G-20: distinct-sponsor pool, 4x authenticateFellow parity, migrated-sq
       };
       // Same token, same row: only the time differs.
       expect(await refused()).toEqual([]);
+      // The stored digest is compared: one other character is another token.
+      const other = `${CANARY_TOKEN.slice(0, -1)}H`;
+      expect(await refused(other)).toEqual(["inbox", "mega", "moderation", "problems"]);
       now = expiresAt;
       expect(await refused()).toEqual(["inbox", "mega", "moderation", "problems"]);
     } finally {
