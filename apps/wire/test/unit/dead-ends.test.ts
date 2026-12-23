@@ -158,6 +158,12 @@ describe("W5.8a dead-ends unit tests", () => {
     expect(md).toContain("- **Author**: fel_123");
     expect(md).toContain("- **Approach**: Attempted bounding cycle length");
     expect(md).toContain("- **Structured Trigger**: claim `C-12` reaches `corroborated`");
+    expect(md).toContain(
+      "- **Retry condition**: Worth retrying if branch width can be bounded analytically.",
+    );
+    expect(md).toContain(
+      "> Recorded retry conditions describe when to reconsider a route; this view does not evaluate them.",
+    );
     // Rule A10: No aggregate metrics, no leaderboards, no count summaries
     expect(md).not.toContain("Total dead ends:");
     expect(md).not.toContain("Leaderboard");
@@ -235,6 +241,12 @@ describe("W5.8a dead-ends unit tests", () => {
     expect(html).toContain("<h2>Negative Evidence Ledger — <code>P-TEST</code></h2>");
     expect(html).toContain("<h3><code>DE-1</code> (seq: 5)</h3>");
     expect(html).toContain("&lt;script&gt;alert(1)&lt;/script&gt;");
+    expect(html).toContain(
+      "<li><strong>Retry condition:</strong> Worth retrying if bounds hold.</li>",
+    );
+    expect(html).toContain(
+      "Recorded retry conditions describe when to reconsider a route; this view does not evaluate them.",
+    );
     expect(html).not.toContain("<script>");
     expect(html).not.toContain("<!-- asimp:untrusted -->");
     expect(html).not.toContain("Total dead ends:");

@@ -17,6 +17,32 @@ import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 import { assertProjectionsRebuild } from "./projection-rebuild-check.mjs";
 import { assertRacedWriteLeavesNoTrace } from "./raced-ledger-write.mjs";
 
+// Rule A10. A face lists failed approaches and never says how many there are.
+// Take away markup, addresses and every value that the JSON face gives for its
+// entries. No number may be left, whatever words a label around it would use.
+function assertNoVolume(path, text, json) {
+  let rest = text
+    .replace(/<[^>]*>/g, " ")
+    .replace(/\]\([^)]*\)/g, "] ")
+    .replace(/\(seq: \d+\)|\bevent #\d+/g, " ")
+    .replaceAll("&#39;", "'")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&");
+  const values = [];
+  const collect = (value) => {
+    if (typeof value === "string") values.push(value);
+    else if (value && typeof value === "object")
+      for (const item of Object.values(value)) collect(item);
+  };
+  collect(json);
+  for (const value of values.sort((a, b) => b.length - a.length)) {
+    if (value !== "") rest = rest.replaceAll(value, " ");
+  }
+  assert.doesNotMatch(rest, /\d/, `${path} shows a number that belongs to no entry`);
+}
+
 assert.equal(process.versions.bun, undefined, "This lane requires genuine Node");
 
 await runLocalWorkerJourney(async (context) => {
@@ -598,8 +624,7 @@ await runLocalWorkerJourney(async (context) => {
   assert.ok(deadEndsMd.includes(`- **Session**: ${sessionIdA}`));
   assert.ok(deadEndsMd.includes("- **Model (self-declared)**: synthetic-problem-model"));
   assert.ok(deadEndsMd.includes("- **Harness**: local-problem-lifecycle-proof"));
-  assert.ok(!deadEndsMd.includes("Total dead ends:"));
-  assert.ok(!deadEndsMd.includes("Leaderboard"));
+  assertNoVolume("dead-ends.md", deadEndsMd, deadEndsJson);
 
   const htmlRes = await worker.fetch(`${origin}/p/${problemId}/dead-ends.html`);
   assert.equal(htmlRes.status, 200);
@@ -613,8 +638,7 @@ await runLocalWorkerJourney(async (context) => {
     deadEndsHtml.includes("<strong>Model (self-declared):</strong> synthetic-problem-model"),
   );
   assert.ok(deadEndsHtml.includes("<strong>Harness:</strong> local-problem-lifecycle-proof"));
-  assert.ok(!deadEndsHtml.includes("Total dead ends:"));
-  assert.ok(!deadEndsHtml.includes("Leaderboard"));
+  assertNoVolume("dead-ends.html", deadEndsHtml, deadEndsJson);
 
   // 10b. Chronological superseded history: ?include_superseded=true returns all entries
   const historyJson = await call(`/p/${problemId}/dead-ends.json?include_superseded=true`);
@@ -637,6 +661,14 @@ await runLocalWorkerJourney(async (context) => {
     });
     assert.equal(response.status, 200);
     const text = await response.text();
+    const [, history] = text.split(
+      extension === "md" ? "### Negative Work History" : '<section class="asimp-negative-history"',
+    );
+    const end = extension === "md" ? "### Deliberate Omissions" : "</section>";
+    assert.ok(history?.includes(end), `${extension} card has a bounded history`);
+    // The rest of an opening tag is left at the start of the HTML part.
+    const shown = history.slice(extension === "md" ? 0 : history.indexOf(">") + 1).split(end)[0];
+    assertNoVolume(`${cardPath}.${extension}`, shown, card.negative_history);
     for (const item of card.negative_history) {
       const path = `/p/${problemId}/dead-ends.${extension}?target=${item.dead_end_id}`;
       const link = extension === "md" ? `](${path})` : `href="${path}"`;
@@ -664,6 +696,18 @@ await runLocalWorkerJourney(async (context) => {
   assert.equal(historyMdRes.status, 200);
   const historyMd = await historyMdRes.text();
   const replacement = supersedeRes.dead_end_id;
+  assertNoVolume("dead-ends.md with history", historyMd, historyJson);
+  // The problem page may point at its failed approaches, not count them.
+  const problemMd = await worker.fetch(`${origin}/p/${problemId}.md`, {
+    headers: { "User-Agent": userAgent },
+  });
+  assert.equal(problemMd.status, 200);
+  const problemJson = await call(`/p/${problemId}.json`);
+  for (const line of (await problemMd.text()).split("\n")) {
+    if (/dead.?end|failed|negative|explored/i.test(line)) {
+      assertNoVolume(`/p/${problemId}.md`, line, [problemJson, historyJson]);
+    }
+  }
   assert.ok(
     historyMd.includes(
       `superseded by [\`${replacement}\`](/p/${problemId}/dead-ends.md?target=${replacement})`,
@@ -675,6 +719,7 @@ await runLocalWorkerJourney(async (context) => {
   );
   assert.equal(historyHtmlRes.status, 200);
   const historyHtml = await historyHtmlRes.text();
+  assertNoVolume("dead-ends.html with history", historyHtml, historyJson);
   assert.ok(
     historyHtml.includes(
       `superseded by <a href="/p/${problemId}/dead-ends.html?target=${replacement}"><code>${replacement}</code></a>`,
@@ -715,10 +760,12 @@ await runLocalWorkerJourney(async (context) => {
       headers: { "User-Agent": userAgent },
     });
     assert.equal(markdown.status, 200);
-    assert.doesNotMatch(
-      await markdown.text(),
-      /dead ends recorded|checked dead ends|total dead ends/i,
-    );
+    // This page is made of numbers, so only its lines about failed work are held to the rule.
+    for (const line of (await markdown.text()).split("\n")) {
+      if (/dead.?end|failed|negative|explored|route/i.test(line)) {
+        assertNoVolume("/stats.md", line, []);
+      }
+    }
   }
   await checkSupersession(true);
   await controlSource(problemId, `${replacement}@1`, "hidden", 1);
