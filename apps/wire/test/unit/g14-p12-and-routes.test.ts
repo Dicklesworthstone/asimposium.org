@@ -71,6 +71,18 @@ describe("G-14: P12 direct guard, unified isEnrollmentPath, hiddenFaceTarget, 30
     });
     expect(s2Res.status).toBe(201);
     const s2 = (await s2Res.json()) as { session_id: string };
+    // A live reservation, so that the review pack has one to leave out.
+    const leaseRes = await call(f.router, `/v1/sessions/${s2.session_id}/leases`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "idempotency-key": "p12-lease" },
+      body: JSON.stringify({
+        object: "C-1",
+        objective: "Check the smallest cases.",
+        deliverable: "A scoped calculation.",
+        ttl_seconds: 1800,
+      }),
+    });
+    expect(leaseRes.status).toBe(201);
 
     // 3. Direct call to router-core (bypassing router.ts selectIsolatedReviewPack).
     const reviewRes = await call(core, `/v1/sessions/${s2.session_id}/pack?profile=review`);
@@ -85,6 +97,7 @@ describe("G-14: P12 direct guard, unified isEnrollmentPath, hiddenFaceTarget, 30
     expect(workingRes.status).toBe(200);
     const workingBody = await workingRes.text();
     expect(workingBody).toContain(handbackCanary);
+    expect(workingBody).toContain("SYS-active-leases");
   });
 
   test("isEnrollmentPath handles malformed %ZZ in every dynamic slot identically to normal paths", () => {
@@ -112,6 +125,7 @@ describe("G-14: P12 direct guard, unified isEnrollmentPath, hiddenFaceTarget, 30
       "/v1/operators/problems/%ZZ/search-index/rebuild",
       "/v1/operators/sponsors/%ZZ/fellow-cap",
       "/v1/operators/sponsors/%ZZ/suspension",
+      "/v1/operators/sponsors/%ZZ/reinstatement",
       "/v1/operators/sponsors/%ZZ/fellow-cap/history",
       "/v1/operators/sponsors/%ZZ/fellow-cap/history/after/%ZZ",
       "/v1/sponsors/problems/%ZZ/syntheses/drafts",
