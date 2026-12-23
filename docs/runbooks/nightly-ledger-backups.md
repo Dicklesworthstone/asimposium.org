@@ -306,6 +306,23 @@ The first wait time is durable. If the signature is still unavailable after
 continues to other scopes; the final report is incomplete. Retries never reset
 that deadline. A broken signer cannot silently stall every other archive forever.
 
+A failed or unanswered D1 or R2 call does not end a problem's day either. The
+scheduler records `waiting-for-storage`, keeps the same prefix and tries again on
+the next tick. After 15 minutes it records the failure, reports it, and goes on
+with the next problem. This wait also ends at midnight UTC, so that it cannot
+eat into the next day's run. Both kinds of wait count from the same first
+failure. A problem captured before its first event has no prefix to keep: each
+new try reads its head again. Each wait is logged as
+`stage: nightly-ledger-backup-wait` with the date, the problem, the code and the
+time at which the wait ends.
+
+Some faults do not pass, and are recorded at once: redacted or missing content, a
+limit, or a history, checkpoint or signature that does not verify. The receipt
+names the fault (`BACKUP_CONTENT_UNAVAILABLE`, `BACKUP_HEAD_INVALID` and so on;
+the list is `LASTING_BACKUP_FAULTS` in `backup-scheduler.ts`). The words of the
+storage service itself are never kept: `BACKUP_STORAGE_UNAVAILABLE` stands for all
+of them. The final report of the day stays incomplete after any failure.
+
 ## Storage and monitoring
 
 - `backups/control/nightly-v1.json`: current run, cursor, pending prefix, lease,

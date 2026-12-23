@@ -107,7 +107,8 @@ export async function readBackupSnapshot(
     .prepare("SELECT COUNT(*) AS n FROM events WHERE problem_id = ? AND seq > ? AND seq <= ?")
     .bind(problemId, start, cut.cursor)
     .first<{ n: number }>();
-  if (eventCount?.n !== cut.cursor - start) throw new Error("BACKUP_HEAD_INVALID");
+  if (!eventCount) throw new Error("BACKUP_READ_UNAVAILABLE");
+  if (eventCount.n !== cut.cursor - start) throw new Error("BACKUP_HEAD_INVALID");
   if (limits) {
     // Bound allocation before fetching a page of bodies. The event-count cap
     // bounds this aggregate too; a single large row cannot defeat the budget.
@@ -146,7 +147,7 @@ export async function readBackupSnapshot(
       WHERE e.problem_id = ? AND e.seq > ? AND e.seq <= ? ORDER BY e.seq LIMIT ?`)
       .bind(problemId, after, cut.cursor, limit)
       .all<EventRow>();
-    const eventRows = checkedD1Rows(page, "BACKUP_EVENT_PREFIX_INCOMPLETE");
+    const eventRows = checkedD1Rows(page, "BACKUP_READ_UNAVAILABLE");
     if (eventRows.length !== limit) throw new Error("BACKUP_EVENT_PREFIX_INCOMPLETE");
     for (const row of eventRows) {
       const {
@@ -175,9 +176,7 @@ export async function readBackupSnapshot(
         (redactedAt !== null && removed === undefined) ||
         contentSha256 !== row.payloadSha256
       )
-        throw new Error(
-          `backup of ${problemId} is missing event_content payload bytes for ${row.eventId}`,
-        );
+        throw new Error("BACKUP_CONTENT_UNAVAILABLE");
       payloadBytes += new TextEncoder().encode(payloadJson).byteLength;
       if (limits && payloadBytes > limits.maxPayloadBytes) throw new Error("BACKUP_LIMIT_EXCEEDED");
       events.push({ ...event, payloadJson, ...(removed === undefined ? {} : { removed }) });
@@ -201,7 +200,7 @@ export async function readBackupSnapshot(
       ORDER BY c.checkpoint_seq LIMIT ?`)
       .bind(problemId, after, cut.cursor, PAGE)
       .all<KraterCheckpoint>();
-    const checkpointRows = checkedD1Rows(page, "BACKUP_CHECKPOINT_PAGE_INVALID");
+    const checkpointRows = checkedD1Rows(page, "BACKUP_READ_UNAVAILABLE");
     if (checkpointRows.length > PAGE) throw new Error("BACKUP_CHECKPOINT_PAGE_INVALID");
     for (const pin of checkpointRows) {
       if (

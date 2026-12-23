@@ -97,6 +97,7 @@ import {
 import { checkAndReserveQuota, parseSponsorLimit } from "../../src/sessions/quota.ts";
 import { createSessionRouter } from "../../src/sessions/router.ts";
 import { normHash } from "../../src/split/policy.ts";
+import { archiveStorage, type StorageFault } from "../support/backup-faults.ts";
 import { syntheticScoreBands, syntheticScreeningObservation } from "../support/screening.ts";
 
 export { HeraldRoom } from "../../src/herald/room.ts";
@@ -1882,6 +1883,13 @@ export default class DiscoveryLocalWorker extends WorkerEntrypoint<Env> {
    * writes. A supplied clock makes lease expiry and daily rollover observable. */
   async backupSchedulerTick(now: number) {
     return runScheduledBackup(this.env, now);
+  }
+
+  /** The same tick, in which one real storage call of the archive step fails. Without a
+   * fault it only lists those calls. */
+  async faultyBackupSchedulerTick(now: number, fault?: StorageFault) {
+    const { calls, ...storage } = archiveStorage(this.env, fault);
+    return { tick: await runScheduledBackup({ ...this.env, ...storage }, now), calls };
   }
 
   async databaseBackupTick(

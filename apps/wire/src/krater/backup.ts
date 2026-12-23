@@ -126,9 +126,8 @@ export async function backupProblem(
     checkpointSeq: snapshot.cursor,
     rootChainDigest: snapshot.chainDigest,
   });
-  if (!verification.intact) {
-    throw new Error(`backup chain verification failed for ${problemId}: ${verification.detail}`);
-  }
+  if (!verification.intact)
+    throw new Error("BACKUP_EXPORT_INVALID", { cause: verification.detail });
 
   const key = backupKeyFor(datePrefix, problemId, verification.finalChainDigest);
   let signaturesKey: string | null = null;

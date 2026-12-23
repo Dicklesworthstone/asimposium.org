@@ -4,7 +4,10 @@ import {
   BACKUP_LEASE_MS,
   BACKUP_RUN_KEY,
   BACKUP_SIGNATURE_WAIT_MS,
+  BACKUP_STORAGE_WAIT_MS,
 } from "../../src/krater/backup-scheduler.ts";
+import { genesisChainDigest } from "../../src/krater/krater.ts";
+import { STORAGE_WORDS } from "../support/backup-faults.ts";
 import {
   CHECKPOINT_KEY_ID,
   CHECKPOINT_PUBLIC_KEY_HEX,
@@ -204,6 +207,174 @@ await runLocalWorkerJourney(async (journey) => {
   assert.equal(alerts[1].observed_value, 0);
   assert.ok(!JSON.stringify(alerts).includes(absent));
 
+  // ejsx.68: a storage call that fails once costs a problem five minutes, not its archive
+  // of the day. The run starts again before its first problem, at noon of the same date.
+  const noon = Date.parse(`${date}T12:00:00Z`);
+  const minutes = (n) => n * 60 * 1000;
+  const begin = async (more = {}) => {
+    const state = {
+      ...finishedState,
+      after: null,
+      pending: null,
+      status: "running",
+      written: 0,
+      reportKey: null,
+      ...more,
+    };
+    await env.ARTIFACTS.put(BACKUP_RUN_KEY, JSON.stringify(state));
+    for (const { key } of await objects(`backups/receipts/${date}/`))
+      await env.ARTIFACTS.delete(key);
+  };
+  const receiptsOf = async (id) =>
+    Promise.all(
+      (await objects(`backups/receipts/${date}/${id}/`)).map(async ({ key }) =>
+        (await env.ARTIFACTS.get(key)).json(),
+      ),
+    );
+  const finish = async (at) => {
+    for (let tick = 0; tick < 6; tick++) {
+      const last = await fixtures.backupSchedulerTick(at + tick);
+      if (["complete", "incomplete"].includes(last.status)) return last;
+      assert.equal(last.status, "advanced");
+    }
+    throw new Error("the run did not end");
+  };
+  await begin();
+  const { tick: undisturbed, calls: storageCalls } = await fixtures.faultyBackupSchedulerTick(noon);
+  assert.equal(undisturbed.written, 1);
+  assert.ok(storageCalls.length >= 8, storageCalls.join(" | "));
+  assert.equal(storageCalls.filter((call) => call.startsWith("put ")).length, 2);
+  const archivedKey = (await receiptsOf(pending.id))[0].archive.key;
+  for (const [index, call] of storageCalls.entries())
+    for (const when of ["before", "after", ...(call.startsWith("all ") ? ["no-result"] : [])]) {
+      const what = `${when} ${call}`;
+      await begin();
+      const fault = { call: index + 1, when };
+      const { tick } = await fixtures.faultyBackupSchedulerTick(noon, fault);
+      assert.equal(tick.status, "waiting-for-storage", what);
+      assert.equal(tick.totalFailed, 0, what);
+      const held = (await readState()).pending;
+      assert.deepEqual(
+        Object.keys(held).sort(),
+        ["chainDigest", "cursor", "id", "segmented", "title", "waitingSince"],
+        "an older Worker can still read the state",
+      );
+      assert.equal(held.waitingSince, noon);
+      assert.deepEqual(await receiptsOf(pending.id), [], what);
+      assert.equal((await fixtures.backupSchedulerTick(noon + minutes(5))).written, 1, what);
+      const [receipt, ...others] = await receiptsOf(pending.id);
+      assert.deepEqual(others, []);
+      assert.equal(receipt.archive.key, archivedKey, what);
+      assert.equal(receipt.cursor, receipt.archive.eventCount);
+      const ended = await finish(noon + minutes(10));
+      assert.equal(ended.status, "complete", what);
+      assert.equal(ended.totalWritten, 2);
+    }
+
+  // Storage that stays down for one problem: fifteen minutes, one failure, then the others.
+  await begin();
+  const down = async (at) =>
+    (
+      await fixtures.faultyBackupSchedulerTick(noon + minutes(at), {
+        call: "every",
+        when: "before",
+      })
+    ).tick;
+  for (const at of [0, 5, 10]) assert.equal((await down(at)).status, "waiting-for-storage");
+  assert.equal((await readState()).pending.waitingSince, noon);
+  const givenUp = await down(BACKUP_STORAGE_WAIT_MS / minutes(1));
+  assert.equal(givenUp.status, "advanced");
+  assert.equal(givenUp.failed, 1);
+  const [storageReceipt] = await receiptsOf(pending.id);
+  assert.equal(storageReceipt.status, "failed");
+  assert.equal(storageReceipt.code, "BACKUP_STORAGE_UNAVAILABLE");
+  const afterwards = await finish(noon + minutes(20));
+  assert.equal(afterwards.status, "incomplete");
+  assert.equal(afterwards.totalWritten, 1, "the next problem has its archive on the same day");
+  assert.equal((await worker.scheduled({ cron: "*/5 * * * *" })).outcome, "exception");
+  assert.equal(backupAlerts().length, 3);
+  assert.equal(backupAlerts()[2].state, "firing");
+
+  // Late on the same day it still waits. Past midnight every problem has one try.
+  await begin();
+  const once = { call: 1, when: "before" };
+  const late = Date.parse(`${date}T23:50:00Z`);
+  assert.equal(
+    (await fixtures.faultyBackupSchedulerTick(late, once)).tick.status,
+    "waiting-for-storage",
+  );
+  const yesterday = (await fixtures.faultyBackupSchedulerTick(late + minutes(10), once)).tick;
+  assert.equal(yesterday.status, "advanced");
+  assert.equal(yesterday.failed, 1);
+
+  // The two waits share one start: a long wait for a signature leaves none for storage.
+  const awaiting = { ...pending, waitingSince: noon - minutes(60) };
+  await begin({ pending: awaiting });
+  assert.equal((await fixtures.faultyBackupSchedulerTick(noon, once)).tick.failed, 1);
+  await begin({ pending: { ...awaiting, waitingSince: noon - minutes(14) } });
+  assert.equal(
+    (await fixtures.faultyBackupSchedulerTick(noon, once)).tick.status,
+    "waiting-for-storage",
+  );
+  assert.equal((await readState()).pending.waitingSince, noon - minutes(14));
+
+  // A problem without events, as an old import can leave one: there is no prefix to keep.
+  const silent = "P-ZZZZ-WITHOUT-EVENTS";
+  const quietSince = finishedState.startedAt;
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO problems (id, title, status, created_at, updated_at, public_seq, chain_digest,
+         chain_version) VALUES (?1, 'A quiet problem', 'active', ?2, ?2, 0, ?3, 2)`,
+    ).bind(silent, quietSince, await genesisChainDigest(silent)),
+    env.DB.prepare(
+      `INSERT INTO krater_integrity_backfill
+         (problem_id, state, legacy_event_count, completed_at, chain_version)
+         VALUES (?, 'complete', 0, ?, 2)`,
+    ).bind(silent, quietSince),
+  ]);
+  const only = { upper: silent, after: finishedState.upper };
+  await begin(only);
+  assert.equal(
+    (await fixtures.faultyBackupSchedulerTick(noon, once)).tick.status,
+    "waiting-for-storage",
+  );
+  assert.equal((await fixtures.backupSchedulerTick(noon + minutes(5))).status, "advanced");
+  assert.deepEqual(
+    (await receiptsOf(silent)).map(({ status, cursor }) => ({ status, cursor })),
+    [{ status: "empty", cursor: 0 }],
+  );
+  await begin(only);
+  await fixtures.faultyBackupSchedulerTick(noon, once);
+  await fixtures.appendBackupHistory(silent, 2);
+  // Its new head has no signature yet. From here on that head is what the archive keeps.
+  assert.equal(
+    (await fixtures.backupSchedulerTick(noon + minutes(5))).status,
+    "waiting-for-signature",
+  );
+  assert.equal((await readState()).pending.cursor, 2);
+  assert.equal((await readState()).pending.waitingSince, noon);
+  await fixtures.signCheckpointsTick();
+  await fixtures.appendBackupHistory(silent, 1);
+  assert.equal((await fixtures.backupSchedulerTick(noon + minutes(10))).written, 1);
+  const [firstEvents] = await receiptsOf(silent);
+  assert.equal(firstEvents.cursor, 2);
+  assert.equal(firstEvents.archive.eventCount, 2);
+  assert.equal(firstEvents.chainDigest, firstEvents.archive.chainDigest);
+  await env.DB.prepare("UPDATE problems SET status = 'private-draft' WHERE id = ?")
+    .bind(silent)
+    .run();
+
+  const logged = JSON.stringify(workerLogs());
+  assert.ok(logged.includes("nightly-ledger-backup-wait"), "a wait is logged");
+  assert.ok(!logged.includes("7f3e-canary"), "the words of the storage are not logged");
+  const kept = await Promise.all(
+    (await objects("backups/")).map(async ({ key }) => (await env.ARTIFACTS.get(key)).text()),
+  );
+  assert.ok(!kept.some((text) => text.includes(STORAGE_WORDS)));
+  await env.ARTIFACTS.put(BACKUP_RUN_KEY, JSON.stringify(finishedState));
+  assert.equal((await worker.scheduled({ cron: "*/5 * * * *" })).outcome, "ok");
+  assert.equal(backupAlerts().at(-1).state, "recovered");
+
   // A real content redaction makes a whole-content archive unavailable. The
   // next daily sweep records failure and still archives the other problem;
   // it must never call that run complete or leak the old bytes into a new file.
@@ -221,6 +392,12 @@ await runLocalWorkerJourney(async (journey) => {
   assert.equal(failed.status, "advanced");
   assert.equal(failed.failed, 1);
   assert.equal(failed.totalFailed, 1);
+  const [redactedReceipt] = await objects(`backups/receipts/${nextDate}/${pending.id}/`);
+  assert.equal(
+    (await (await env.ARTIFACTS.get(redactedReceipt.key)).json()).code,
+    "BACKUP_CONTENT_UNAVAILABLE",
+    "a lasting fault is recorded at once, by its name",
+  );
   const continued = await fixtures.backupSchedulerTick(tomorrow + 1000);
   assert.equal(continued.written, 1, "a failed problem does not starve other backups");
   const incomplete = await fixtures.backupSchedulerTick(tomorrow + 2000);

@@ -27,7 +27,56 @@ import { checkpointSigningKey, checkpointVerifyKeys } from "./checkpoint-signing
 export const BACKUP_RUN_KEY = "backups/control/nightly-v1.json";
 export const BACKUP_LEASE_MS = 10 * 60 * 1000;
 export const BACKUP_SIGNATURE_WAIT_MS = 24 * 60 * 60 * 1000;
+export const BACKUP_STORAGE_WAIT_MS = 15 * 60 * 1000;
 export const SCHEDULED_BACKUP_LIMITS = BACKUP_SEGMENT_LIMITS;
+
+/** What another try cannot repair: it is recorded at once. */
+export const LASTING_BACKUP_FAULTS: ReadonlySet<string> = new Set([
+  "BACKUP_LIMITS_INVALID",
+  "BACKUP_LIMIT_EXCEEDED",
+  "BACKUP_PROBLEM_NOT_FOUND",
+  "BACKUP_HEAD_INVALID",
+  "BACKUP_HEAD_PREFIX_MISMATCH",
+  "BACKUP_CUT_INVALID",
+  "BACKUP_EVENT_PREFIX_INCOMPLETE",
+  "BACKUP_EVENT_IDENTITY_INVALID",
+  "BACKUP_CONTENT_UNAVAILABLE",
+  "BACKUP_CHECKPOINT_PAGE_INVALID",
+  "BACKUP_CHECKPOINT_IDENTITY_INVALID",
+  "BACKUP_EXPORT_INVALID",
+  "BACKUP_SEGMENT_INDEX_INVALID",
+  "BACKUP_SEGMENT_PROGRESS_INVALID",
+  "BACKUP_SEGMENT_VERIFICATION_FAILED",
+  "BACKUP_MANIFEST_UNAVAILABLE",
+  "BACKUP_SIGNATURE_INVALID",
+  "BACKUP_SIGNATURE_SNAPSHOT_MISMATCH",
+  "CHECKPOINT_SIGNATURE_CUT_INVALID",
+  "CHECKPOINT_SIGNATURE_CURSOR_INVALID",
+  "CHECKPOINT_SIGNATURE_PAGE_OVERFLOW",
+  "EXPORT_CHECKPOINT_CUT_MISMATCH",
+  "EXPORT_PAYLOAD_REQUIRED",
+]);
+/** Our own names for a read that gave no answer. D1 and R2 have more, in their own words. */
+export const PASSING_BACKUP_FAULTS: ReadonlySet<string> = new Set([
+  "BACKUP_READ_UNAVAILABLE",
+  "BACKUP_SIZE_UNAVAILABLE",
+  "CHECKPOINT_SIGNATURES_UNAVAILABLE",
+]);
+
+/** The code for the receipt, and how long the problem may wait for a better answer.
+ * An error that is on neither list is taken for a passing storage fault: a wrong guess
+ * costs fifteen minutes. The words of the storage service are never kept. */
+export function archiveFault(error: unknown): { readonly code: string; readonly waitMs: number } {
+  const code = error instanceof Error ? error.message : "";
+  if (code === "BACKUP_SIGNATURE_UNAVAILABLE") return { code, waitMs: BACKUP_SIGNATURE_WAIT_MS };
+  if (LASTING_BACKUP_FAULTS.has(code)) return { code, waitMs: 0 };
+  if (error instanceof z.ZodError || error instanceof SyntaxError)
+    return { code: "BACKUP_EXPORT_INVALID", waitMs: 0 };
+  return {
+    code: PASSING_BACKUP_FAULTS.has(code) ? code : "BACKUP_STORAGE_UNAVAILABLE",
+    waitMs: BACKUP_STORAGE_WAIT_MS,
+  };
+}
 
 const count = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const digest = z.string().regex(/^[a-f0-9]{64}$/);
@@ -153,6 +202,7 @@ export type BackupTickResult =
         | "busy"
         | "advanced"
         | "waiting-for-signature"
+        | "waiting-for-storage"
         | "segment-written"
         | "complete"
         | "incomplete"
@@ -276,9 +326,9 @@ async function freshState(env: BackupEnv, now: number): Promise<RunState> {
   });
 }
 
-/** One safe, restartable cron tick. A missing terminal signature keeps the
- * exact captured prefix pending, so a continuously active problem can still
- * finish once the separately bounded signer reaches that checkpoint. */
+/** One safe, restartable cron tick. A missing terminal signature or a failed
+ * storage call keeps the exact captured prefix pending, so a continuously active
+ * problem can still finish once the signer or the storage has caught up. */
 export async function runScheduledBackup(
   env: BackupEnv,
   now = Date.now(),
@@ -352,6 +402,17 @@ export async function runScheduledBackup(
   let receipt: Record<string, unknown>;
   try {
     let archived: Awaited<ReturnType<typeof backupProblem>>;
+    if (pending.cursor === 0 && pending.waitingSince !== null) {
+      // Captured without events, so there is no prefix to keep. Take today's head, or
+      // events that arrived during the wait would stand under a receipt that says 0.
+      const head = await env.DB.prepare(
+        "SELECT public_seq AS cursor, chain_digest AS chainDigest FROM problems WHERE id = ?",
+      )
+        .bind(pending.id)
+        .first<Pick<z.infer<typeof PendingSchema>, "cursor" | "chainDigest">>();
+      if (head === null) throw new Error("BACKUP_PROBLEM_NOT_FOUND");
+      pending = PendingSchema.parse({ ...pending, ...head });
+    }
     try {
       if (pending.segmented !== null) throw new Error("BACKUP_LIMIT_EXCEEDED");
       archived = await backupProblem(env.DB, env.ARTIFACTS, pending.id, pending.title, state.date, {
@@ -389,36 +450,38 @@ export async function runScheduledBackup(
       if (!segment.archive) throw new Error("BACKUP_MANIFEST_UNAVAILABLE");
       archived = segment.archive;
     }
+    // The first event can arrive between the capture and the read.
+    if (archived !== null && pending.cursor === 0)
+      pending = { ...pending, cursor: archived.eventCount, chainDigest: archived.chainDigest };
     written = archived === null ? 0 : 1;
     empty = archived === null ? 1 : 0;
     receipt = { status: archived === null ? "empty" : "written", archive: archived };
   } catch (error) {
-    const signatureUnavailable =
-      error instanceof Error && error.message === "BACKUP_SIGNATURE_UNAVAILABLE";
-    if (signatureUnavailable) {
-      const waitingSince = pending.waitingSince ?? now;
-      // The signer may be permanently unable to validate a later checkpoint
-      // in this scope. Preserve the first wait across retries, then record a
-      // failed archive so that one unsigned scope cannot starve every other one.
-      if (now - waitingSince < BACKUP_SIGNATURE_WAIT_MS) {
-        const waiting: RunState = {
-          ...state,
-          pending: { ...pending, waitingSince },
-          lease: null,
-        };
-        return (await putState(env.ARTIFACTS, waiting, owned.etag)) === null
-          ? result(state, "lost-lease")
-          : result(waiting, "waiting-for-signature");
-      }
+    const { code, waitMs } = archiveFault(error);
+    // The first wait counts for both kinds, so taking turns cannot prolong it: the signer
+    // may never reach this checkpoint, and one problem must not starve the others. A
+    // wait for storage also ends with the day, or it would eat into the next day's run.
+    const waitingSince = pending.waitingSince ?? now;
+    const forSignature = code === "BACKUP_SIGNATURE_UNAVAILABLE";
+    if (now - waitingSince < waitMs && (forSignature || state.date === today)) {
+      const waiting: RunState = { ...state, pending: { ...pending, waitingSince }, lease: null };
+      if ((await putState(env.ARTIFACTS, waiting, owned.etag)) === null)
+        return result(state, "lost-lease");
+      if (forSignature) return result(waiting, "waiting-for-signature");
+      console.warn(
+        JSON.stringify({
+          stage: "nightly-ledger-backup-wait",
+          date: state.date,
+          problem_id: pending.id,
+          code,
+          until: new Date(waitingSince + waitMs).toISOString(),
+        }),
+      );
+      return result(waiting, "waiting-for-storage");
     }
     // Record the failure and continue other scopes. Raw SQL/provider messages
     // and private payloads never reach cron logs or persisted failure reports.
     failed = 1;
-    const code = signatureUnavailable
-      ? "BACKUP_SIGNATURE_UNAVAILABLE"
-      : error instanceof Error && error.message === "BACKUP_LIMIT_EXCEEDED"
-        ? "BACKUP_LIMIT_EXCEEDED"
-        : "BACKUP_EXPORT_FAILED";
     receipt = { status: "failed", code };
   }
   await env.ARTIFACTS.put(

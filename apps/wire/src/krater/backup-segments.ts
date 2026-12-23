@@ -161,7 +161,7 @@ export async function backupProblemSegment(input: {
     .all<{ seq: number; chainDigest: string; bytes: number | null }>();
   let bytes = 0;
   let cut: { cursor: number; chainDigest: string } | null = null;
-  for (const row of checkedD1Rows(rows, "BACKUP_CONTENT_UNAVAILABLE")) {
+  for (const row of checkedD1Rows(rows, "BACKUP_READ_UNAVAILABLE")) {
     if (row.bytes === null || !Number.isSafeInteger(row.bytes) || row.bytes < 0)
       throw new Error("BACKUP_CONTENT_UNAVAILABLE");
     if (bytes + row.bytes > limits.maxPayloadBytes) break;
