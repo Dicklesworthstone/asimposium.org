@@ -169,7 +169,10 @@ def count_degree_sequences(ones, twos, threes):
 
 def check_census(report):
     require(report["matches"] == 1, "constructed witness missing or repeated")
-    require([r["vertices"] for r in report["counts"]] == [4, 6, 8, 10], "orders")
+    orders = [r["vertices"] for r in report["counts"]]
+    require(orders[-1:] == [10], "witness order missing")
+    # Without every smaller order the witness still stands, but not that it is a smallest one.
+    require(orders == [4, 6, 8, 10], "minimality unsupported")
     connected = {}
     for row in report["counts"]:
         n = row["vertices"]
@@ -179,7 +182,7 @@ def check_census(report):
             comb(n - 1, k - 1) * value * count_degree_sequences(0, 0, n - k)
             for k, value in connected.items()
         )
-        require(row["generated"] == total and row["connected"] == connected[n], "coverage")
+        require(row["generated"] == total and row["connected"] == connected[n], "incomplete census")
         require(0 <= row["withoutCycle"] <= connected[n], "cycle count")
         if row["withoutCycle"]:
             require(not has_cycle(n, row["firstWitness"], 10), "spurious counterexample")
@@ -187,21 +190,22 @@ def check_census(report):
 
 
 def controls():
-    def reject(fn, *args):
+    def reject(category, fn, *args):
         try:
             fn(*args)
-        except ValueError:
+        except ValueError as error:
+            require(str(error) == category, f"refused as {error}, not as {category}")
             return
-        raise ValueError("invalid control accepted")
+        raise ValueError(f"accepted despite {category}")
 
     k4 = [[a, b] for a in range(4) for b in range(a + 1, 4)]
     require(has_cycle(4, k4, 10), "known cycle missed")
-    reject(has_cycle, 8, k4 + [[a + 4, b + 4] for a, b in k4], 10)
-    reject(has_cycle, 4, k4, None)
-    reject(has_cycle, 4, k4[::-1], 10)
-    reject(has_cycle, 4, [[0, 0]] + k4[1:], 10)
-    reject(has_cycle, 4, [k4[1]] + k4[1:], 10)
-    reject(has_cycle, 12, construct_graph(), 10)
+    reject("disconnected", has_cycle, 8, k4 + [[a + 4, b + 4] for a, b in k4], 10)
+    reject("missing graph detection floor", has_cycle, 4, k4, None)
+    reject("edge order", has_cycle, 4, k4[::-1], 10)
+    reject("edge", has_cycle, 4, [[0, 0]] + k4[1:], 10)
+    reject("parallel edge", has_cycle, 4, [k4[1]] + k4[1:], 10)
+    reject("domain", has_cycle, 12, construct_graph(), 10)
     require(not has_cycle(10, construct_graph(), 10), "witness has a cycle")
     # Fix the first vertex and choose one of the two traversal directions.
     # This deliberately does no adjacency pruning while generating orders.
@@ -224,18 +228,46 @@ def controls():
             require(has_cycle(10, graph, 10) == (count > 0), "switched graph")
             require(circular_orders(graph) == count, "cycle count or relabeling")
     require(count_degree_sequences(0, 0, 4) == 1, "K4 count")
-    reject(check_census, {"counts": [], "matches": 1})
-    reject(check_census, {"counts": [], "matches": 0})
+    cube = sorted([a, a | bit] for a in range(8) for bit in (1, 2, 4) if not a & bit)
+
+    def census(changes=None, orders=(4, 6, 8, 10), matches=1):
+        rows = {4: (1, 1, 0), 6: (70, 70, 0), 8: (19355, 19320, 0),
+                10: (11180820, 11166120, 143640)}
+        rows = {n: dict(zip(("generated", "connected", "withoutCycle"), row), vertices=n,
+                        firstWitness=edges if n == 10 else cube) for n, row in rows.items()}
+        for (n, name), value in (changes or {}).items():
+            rows[n][name] = value
+        return {"counts": [rows[n] for n in orders], "matches": matches}
+
+    check_census(census())
+    for n, row in {row["vertices"]: row for row in census()["counts"]}.items():
+        for name in ("generated", "connected"):
+            for change in (-1, 1):
+                reject("incomplete census", check_census, census({(n, name): row[name] + change}))
+        if n < 10:
+            orders = [order for order in (4, 6, 8, 10) if order != n]
+            reject("minimality unsupported", check_census, census(orders=orders))
+    reject("minimality unsupported", check_census, census(orders=[10]))
+    reject("witness order missing", check_census, census(orders=[4, 6, 8]))
+    reject("witness order missing", check_census, census(orders=[]))
+    reject("spurious counterexample", check_census, census({(8, "withoutCycle"): 1}))
+    reject("missing counterexample", check_census, census({(10, "withoutCycle"): 0}))
+    reject("cycle count", check_census, census({(10, "withoutCycle"): 11166121}))
+    for matches in (0, 2):
+        reject("constructed witness missing or repeated", check_census, census(matches=matches))
     value = "2.404825557695772768621631879326" + "0" * 49
-    validate_root(value, "2.404825557695772768621631879325")
-    reject(validate_root, value, "2.404825557695772768621631879324999999")
-    reject(validate_root, "2." + "0" * 79, "2")
-    reject(validate_root, "2.4", "2.4")
+    target = "2.404825557695772768621631879325"
+    validate_root(value, target)
+    reject("decimal tolerance", validate_root, value, "2.404825557695772768621631879324999999")
+    reject("first root", validate_root, "2." + "0" * 79, "2")
+    # The same number, written with one digit less and one digit more.
+    for precision in (value[:-1], value + "0", "2.4"):
+        reject("reported precision", validate_root, precision, target)
     key = json.loads((ROOT / "oracles.json").read_text())["oracles"][1]["data"]
     check_root_binding(key)
     for change in [dict(zero="j_{0,2}"), dict(function="J_1"), dict(tool_artifact={}),
                    dict(precision_digits=79), dict(absolute_error_limit="1e-29")]:
-        reject(check_root_binding, {**key, **change})
+        reject("root input or tool binding", check_root_binding, {**key, **change})
 
 
 def run(mode):

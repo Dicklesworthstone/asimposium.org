@@ -14,10 +14,10 @@
     "docs/seed/rungs-1-5/manifest.json": "c6670dc187a5897a8b44d31f668d7ab431a2efae9b00b76479814a78b0a11a03",
     "docs/seed/rungs-1-5/oracles.json": "60b2a84630f5a1998f602ba39a5895dcacbbcee287cdc30920e42ac9a69006ec",
     "docs/seed/rungs-1-5/check.mjs": "2efb5d5cd93ef512a0a59257fe2cb7d337278158e702fac9ba0e9796e7ccac0f",
-    "docs/seed/rungs-1-5/compute.py": "b298b0bb4e96d8f1d2de3a6b649fab3c03f5c1d4b3573a8709a0b97fed7c7465",
+    "docs/seed/rungs-1-5/compute.py": "2a3a9d1c5a0c5cc725b005920a42d81be528517ad4c94f7bf90fe58b3ba58d1a",
     "docs/seed/rungs-1-5/cubic.mjs": "5e45a3a6c386be4c9f4b7c9a7695e027a62f5ff7158ce02bfe12a29d4a7af5ff",
     "docs/seed/rungs-1-5/calibration.mjs": "53cbb5b5b031a4f3141e9d82a0a0134eb04ff1592d0b1eb9bb874f12ff0a92cc",
-    "docs/seed/rungs-1-5/check.test.mjs": "a3d5c1b5acbba495aac5a1a153b42beb927ee5d700cfa1698cbd23250539bc2c"
+    "docs/seed/rungs-1-5/check.test.mjs": "58b8113ead84b97c73ab6df868a57dbde3bb7c2b2d79cccc9d8a94405a40d63a"
   },
   "rungs": [
     {
@@ -103,7 +103,7 @@
     "unit_suite": {
       "status": "passed",
       "command": "node docs/seed/rungs-1-5/check.test.mjs",
-      "tests": 30,
+      "tests": 31,
       "detail": "All declared tests pass. The suite binds this count to its own test declarations, so adding a test without refreshing this record is a refusal."
     },
     "oracle_disclosure": {

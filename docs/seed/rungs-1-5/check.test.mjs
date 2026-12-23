@@ -61,6 +61,16 @@ test("root tolerance, graph domain and exhaustive cycle controls run off-platfor
   assert.equal(result.status, 0, String(result.error ?? result.stderr));
 });
 
+test("without mpmath the evaluator is unavailable, not passed and not failed", () => {
+  // -S leaves out the installed packages, so the pinned library is not there.
+  for (const mode of ["preflight", "root"]) {
+    const result = spawnSync("python3", ["-ISB", resolve(here, "compute.py"), mode], {
+      encoding: "utf8",
+    });
+    assert.deepEqual([mode, result.status, result.stdout], [mode, 78, ""], result.stderr);
+  }
+});
+
 test("Nat includes zero and two is the least prime", () => {
   for (const n of [-1, 0.5, 2, 10, "0", undefined, NaN]) assert.equal(refutesCandidate(n), false);
   for (const n of [0, 1]) assert.equal(refutesCandidate(n), true);

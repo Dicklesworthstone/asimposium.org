@@ -97,10 +97,23 @@ function ledgerItem(face, kind, id) {
 }
 
 const evaluator = "docs/seed/rungs-1-5/compute.py";
+const digestOf = (path) => sha256(readFileSync(`${REPO_ROOT}${path}`));
 function compute(mode) {
   return JSON.parse(
     execFileSync("python3", ["-IB", evaluator, mode], { encoding: "utf8", cwd: REPO_ROOT }),
   );
+}
+
+/** A result counts only when it names the very programs that are here. A stored result, or one
+ * from another version of the checker, is not a computation of this run. */
+function assertComputedHere(mode, result) {
+  assert.equal(result.evaluator_sha256, digestOf(evaluator), "not computed by this evaluator");
+  if (mode === "graph")
+    assert.equal(
+      result.parameters.census_sha256,
+      digestOf("docs/seed/rungs-1-5/cubic.mjs"),
+      "not counted by this census",
+    );
 }
 
 const rungReports = [];
@@ -354,6 +367,13 @@ await runLocalWorkerJourney(
       // must preserve the actual result and the exact version it bears on.
       async function publishComputation(claim, mode, result) {
         assert.equal(result.statement_sha256, statementDigest);
+        assertComputedHere(mode, result);
+        const unknown = "0".repeat(64);
+        assert.throws(() => assertComputedHere(mode, { ...result, evaluator_sha256: unknown }));
+        if (mode === "graph") {
+          const parameters = { ...result.parameters, census_sha256: unknown };
+          assert.throws(() => assertComputedHere(mode, { ...result, parameters }));
+        }
         const command = `python3 -IB ${evaluator} ${mode}`;
         const floor =
           mode === "root"
@@ -666,21 +686,25 @@ await runLocalWorkerJourney(
         );
         createdObjects.push(dlmfCit.citation_id);
 
+        // The reviewer computes and writes the review before the expected decimal is public.
         const initial = compute("root");
-        const isolatedPack = PackResponseSchema.parse(
-          await call(
-            `/v1/sessions/${reviewerSession.session_id}/pack?profile=review&target=${reproClaim.claim_id}@1&max_tokens=8000`,
-            undefined,
-            reviewer,
-          ),
-        );
-        const visible = JSON.stringify(isolatedPack);
-        assert.ok(!visible.includes(initial.result.decimal.slice(0, 20)));
-        assert.ok(!visible.includes(privateProbe));
+        const assertAnswerIsHidden = async () => {
+          const isolatedPack = PackResponseSchema.parse(
+            await call(
+              `/v1/sessions/${reviewerSession.session_id}/pack?profile=review&target=${reproClaim.claim_id}@1&max_tokens=8000`,
+              undefined,
+              reviewer,
+            ),
+          );
+          assert.ok(!isolatedPack.items.some((item) => item.kind === "claim-evidence"));
+          const visible = JSON.stringify(isolatedPack);
+          assert.ok(!visible.includes(initial.result.decimal.slice(0, 20)));
+          assert.ok(!visible.includes(privateProbe));
+        };
+        await assertAnswerIsHidden();
         const repeated = compute("root");
         assert.equal(repeated.input_sha256, initial.input_sha256);
-        assert.equal(repeated.output_sha256, initial.output_sha256);
-        await publishComputation(reproClaim, "root", initial);
+        assertComputedHere("root", repeated);
 
         const pState = ProblemDetailSchema.parse((await call(`/v1/problems/${problemId}`)).problem);
         const rerunRev = await call(
@@ -697,6 +721,11 @@ await runLocalWorkerJourney(
           201,
         );
         createdObjects.push(rerunRev.review_id);
+        await assertAnswerIsHidden();
+        await publishComputation(reproClaim, "root", initial);
+        // Both computations are on the record now, and they agree.
+        const { review } = await readReview(rerunRev.review_id, `${reproClaim.claim_id}@1`);
+        assert.ok(review.body_md.includes(initial.output_sha256), "the two computations differ");
       } else if (dossier.rung === 3) {
         // Rung 3: Counterexample conjecture + P11 duplicate refusal + P6 dead-end refusal + Petersen dead-end.
         const cubicClaim = await call(
