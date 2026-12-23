@@ -298,11 +298,17 @@ blocked exit code. Symlinks, special nodes, and externally linked regular files
 also disqualify `archive_candidate`. Even `archive_candidate: true` is only an
 observed precondition summary, never permission to move or delete evidence.
 This census and locator are source-wired only and have not executed at this
-revision under the required low-load RCH gate. There is still no operator
-maintenance-acquisition or move path, and Node's path APIs do not provide a
-race-free `openat` snapshot: an ancestor or in-place pathname ABA can evade a
-path-based before/after comparison. Moving or rotating `e2e/artifacts` therefore
-remains unsafe.
+revision under the required low-load RCH gate. Node's path APIs do not provide a
+race-free `openat` snapshot: an ancestor or in-place pathname ABA can evade the
+census's path-based before/after comparison.
+
+To copy old runs into an archive, the operator uses
+`bun scripts/archive-e2e-artifacts.ts` (try `--dry-run` first). It works on open
+directory handles, takes the maintenance fence, refuses an open writer lease or a
+symlink, and selects the runs in which nothing changed for `--older-than-days`. It
+writes the archive and its checksum file outside `e2e/artifacts`, replaces no
+existing file and deletes nothing. Moving `e2e/artifacts` itself, or removing
+archived runs, still needs the operator's written approval.
 S-6 has a separate fixed contract:
 it requires `ASIMP_S6_EVIDENCE_DIR=e2e/artifacts/s6-cross-plane-auth` and
 accepts neither of those command-line flags.

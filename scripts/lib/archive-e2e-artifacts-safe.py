@@ -14,8 +14,10 @@ Properties:
   (SPECIAL_NODE_REFUSED).
 - Skips .sbh-protect protected directories (e.g. retained Chromium 1254 cache)
   unless --include-protected is explicitly supplied.
-- Writes a deterministic .tar.gz archive + <dest>.sha256.json manifest strictly
-  OUTSIDE e2e/artifacts, then re-reads and verifies every member's SHA-256.
+- Selects a run by the newest change anywhere in it, not by its top folder alone.
+- Writes a .tar.gz archive + <dest>.sha256.json manifest strictly OUTSIDE
+  e2e/artifacts, then re-reads and verifies every member's SHA-256. Both files are
+  created new: an existing one is refused (ARCHIVE_DEST_ALREADY_EXISTS), never replaced.
 - NEVER deletes any artifact file or run directory (AGENTS.md Rule 1). Emits
   the verified operator-approval cleanup plan for explicit human sign-off.
 """
@@ -126,6 +128,33 @@ def has_sbh_protect(run_fd: int) -> bool:
         return stat.S_ISREG(st.st_mode) and not stat.S_ISLNK(st.st_mode)
     except FileNotFoundError:
         return False
+
+
+def changed_since(dir_fd: int, cutoff: float) -> bool:
+    """Whether anything in this run changed after the cutoff. A folder's own time does
+    not move when a file further down is written, so the top folder looks old too early."""
+    if os.fstat(dir_fd).st_mtime > cutoff:
+        return True
+    for name in os.listdir(dir_fd):
+        st = os.lstat(name, dir_fd=dir_fd)
+        if st.st_mtime > cutoff:
+            return True
+        if stat.S_ISDIR(st.st_mode):
+            child_fd = open_dir_nofollow(name, dir_fd=dir_fd)
+            try:
+                if changed_since(child_fd, cutoff):
+                    return True
+            finally:
+                os.close(child_fd)
+    return False
+
+
+def refuse_existing(path: Path) -> ArchivalError:
+    return ArchivalError(
+        "ARCHIVE_DEST_ALREADY_EXISTS",
+        f"Refusing to overwrite an existing file: {path.name}. Choose another --dest.",
+        64,
+    )
 
 
 def walk_run_dir(
@@ -257,6 +286,7 @@ def run_archival(args: argparse.Namespace) -> int:
         raise ArchivalError("E2E_ROOT_MISSING", "e2e/ directory not found under root.", 78)
 
     dest_path: Path | None = None
+    manifest_path: Path | None = None
     if not args.dry_run:
         if not args.dest:
             raise ArchivalError("ARCHIVE_DEST_REQUIRED", "--dest <path.tar.gz> is required unless --dry-run is set.", 64)
@@ -268,12 +298,10 @@ def run_archival(args: argparse.Namespace) -> int:
                 "Archive destination must lie strictly outside e2e/artifacts.",
                 64,
             )
-        if dest_path.exists() or dest_path.is_symlink():
-            raise ArchivalError(
-                "ARCHIVE_DEST_ALREADY_EXISTS",
-                "Refusing to overwrite an existing archive destination.",
-                64,
-            )
+        manifest_path = Path(f"{dest_path}.sha256.json")
+        for path in (dest_path, manifest_path):
+            if path.exists() or path.is_symlink():
+                raise refuse_existing(path)
 
     e2e_fd = open_dir_nofollow(str(e2e_dir))
     fence_acquired = False
@@ -321,11 +349,10 @@ def run_archival(args: argparse.Namespace) -> int:
                     )
                 run_fd = open_dir_nofollow(entry, dir_fd=artifacts_fd)
                 try:
-                    run_st = os.fstat(run_fd)
                     if not args.include_protected and has_sbh_protect(run_fd):
                         skipped_protected.append(entry)
                         continue
-                    if args.older_than_days > 0 and run_st.st_mtime > cutoff_epoch:
+                    if args.older_than_days > 0 and changed_since(run_fd, cutoff_epoch):
                         skipped_recent.append(entry)
                         continue
                     selected_runs.append(entry)
@@ -335,7 +362,6 @@ def run_archival(args: argparse.Namespace) -> int:
             file_hashes: dict[str, str] = {}
             stats = {"dir_count": 0, "file_count": 0, "total_bytes": 0}
             archive_sha256: str | None = None
-            manifest_path: Path | None = None
 
             if args.dry_run:
                 for run_name in selected_runs:
@@ -346,9 +372,14 @@ def run_archival(args: argparse.Namespace) -> int:
                     finally:
                         os.close(run_fd)
             else:
-                assert dest_path is not None
+                assert dest_path is not None and manifest_path is not None
                 dest_path.parent.mkdir(parents=True, exist_ok=True)
-                with tarfile.open(dest_path, "w:gz") as tar:
+                # "x" creates the file or fails: one that appeared since the check stays.
+                try:
+                    archive = tarfile.open(dest_path, "x:gz")
+                except FileExistsError as exc:
+                    raise refuse_existing(dest_path) from exc
+                with archive as tar:
                     for run_name in selected_runs:
                         run_fd = open_dir_nofollow(run_name, dir_fd=artifacts_fd)
                         try:
@@ -369,7 +400,6 @@ def run_archival(args: argparse.Namespace) -> int:
                     raise ArchivalError("FILESYSTEM_DRIFT_DETECTED", "Artifact root identity changed during archival.", 1)
 
                 archive_sha256 = verify_archive_integrity(dest_path, file_hashes)
-                manifest_path = Path(f"{dest_path}.sha256.json")
                 manifest = {
                     "schema_version": 1,
                     "epoch": epoch_name,
@@ -388,7 +418,11 @@ def run_archival(args: argparse.Namespace) -> int:
                     "rule_1_notice": "No source files were deleted. Operator must explicitly approve and run cleanup separately after verifying the archive.",
                     "files_sha256": file_hashes,
                 }
-                manifest_path.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+                try:
+                    with manifest_path.open("x", encoding="utf-8") as out:
+                        out.write(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+                except FileExistsError as exc:
+                    raise refuse_existing(manifest_path) from exc
 
             emit(
                 "pass",
