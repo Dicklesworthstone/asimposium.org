@@ -3835,6 +3835,14 @@
                 "retired"
               ]
             },
+            "public_page": {
+              "type": "string",
+              "enum": [
+                "readable",
+                "hidden",
+                "unpublished"
+              ]
+            },
             "unlisted": {
               "type": "boolean"
             },

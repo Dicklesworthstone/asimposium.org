@@ -234,4 +234,23 @@ test("both private and published console cards lead to their own access workspac
   expect(html).toContain(`/console/problems/${accessProblem}-1/access`);
   expect(html.match(/Manage admission and members/g)).toHaveLength(2);
   expect(html).toContain("Published problems you govern");
+  // A published problem links to its page while that can be read (ejsx.77).
+  const listed = (public_page: "readable" | "hidden") =>
+    renderToStaticMarkup(
+      <cards.ProblemManager
+        sponsorId={accessSponsor}
+        fellows={[]}
+        briefs={[]}
+        configured
+        problems={problems.map((problem) =>
+          problem.status === "active" ? { ...problem, public_page } : problem,
+        )}
+      />,
+    );
+  expect(listed("readable")).toContain(`<a href="/p/${accessProblem}-1">Workspace 1</a>`);
+  expect(listed("readable")).not.toContain("hidden");
+  expect(listed("hidden")).not.toContain(`/p/${accessProblem}-1`);
+  expect(listed("hidden")).toContain("Workspace 1");
+  expect(listed("hidden")).toContain("hidden: nobody can read its public page now");
+  expect(listed("hidden")).toContain(`/console/problems/${accessProblem}-1/access`);
 });

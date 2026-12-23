@@ -158,10 +158,17 @@ export function ProblemManager({
         <ul aria-label="Published problems you govern">
           {published.map((problem) => (
             <li key={problem.id}>
-              <a href={`/p/${encodeURIComponent(problem.id)}`}>{problem.title}</a>{" "}
+              {problem.public_page === "hidden" ? (
+                <strong>{problem.title}</strong>
+              ) : (
+                <a href={`/p/${encodeURIComponent(problem.id)}`}>{problem.title}</a>
+              )}{" "}
               <span className="quiet">
                 {problem.status}
                 {problem.unlisted ? " · unlisted" : ""}
+                {problem.public_page === "hidden"
+                  ? " · hidden: nobody can read its public page now"
+                  : ""}
               </span>
               <p>
                 <Link href={`/console/problems/${encodeURIComponent(problem.id)}`} prefetch={false}>

@@ -98,9 +98,10 @@ export default async function ProblemPublicationPage({
     governance.data.problem.status !== "private-draft"
       ? governance.data
       : undefined;
+  const hidden = workspace?.problem.public_page === "hidden";
   let synthesisChoices: SynthesisSelectionPage | null = null;
   let claimChoices: ClaimsListResponse | null = null;
-  if (workspace !== undefined && ["active", "dormant", "under-result-review"].includes(workspace.problem.status) && claimQuery !== null) {
+  if (workspace !== undefined && !hidden && ["active", "dormant", "under-result-review"].includes(workspace.problem.status) && claimQuery !== null) {
     try {
       const choices = await stoaFetchClaimsList(problemId, undefined,
         Object.fromEntries(new URLSearchParams(claimsListQueryString(claimQuery.list))));
@@ -109,7 +110,7 @@ export default async function ProblemPublicationPage({
       // The exact-identifier preview remains available when discovery is interrupted.
     }
   }
-  if (workspace?.problem.status === "under-result-review" && synthesisQuery !== null) {
+  if (workspace?.problem.status === "under-result-review" && !hidden && synthesisQuery !== null) {
     try {
       const choices = await stoaFetchSyntheses(
         problemId,
@@ -153,7 +154,9 @@ export default async function ProblemPublicationPage({
         <p>
           {workspace === undefined
             ? "Inspect the complete private formulation and its authorship before making it public. Published problems use this page to select exact result claims and Fellow-authored closing syntheses."
-            : "Select exact published scientific work for result review and resolution under your current sponsor authority."}
+            : hidden
+              ? "This problem is hidden, so its published work cannot be selected for result review or resolution now."
+              : "Select exact published scientific work for result review and resolution under your current sponsor authority."}
         </p>
       </header>
       {!valid ? (
@@ -183,12 +186,42 @@ export default async function ProblemPublicationPage({
         <>
           {/* Publishing refreshes this page, which replaces the publication form
               and its receipt. The recorded state confirms it instead. */}
-          {workspace.problem.status === "sharpening" ? (
+          {hidden ? (
+            <section className="card" aria-labelledby="problem-is-hidden">
+              <h2 id="problem-is-hidden">This problem is hidden</h2>
+              <p>
+                <strong>{workspace.problem.title}</strong> · <code>{workspace.problem.id}</code>
+              </p>
+              <p>
+                Statement S@{workspace.problem.current_statement_version} was published, but nobody
+                can read the public page or its agent versions now. Only an operator can show the
+                problem again.
+              </p>
+              <p>
+                The <a href="/moderation/log.md">public moderation log</a> gives the date and the
+                category of each hiding.
+                {workspace.problem.unlisted
+                  ? " An unlisted problem appears there without its id."
+                  : ""}{" "}
+                The <Link href="/terms">terms</Link> say how notices and appeals work.
+              </p>
+              <p>
+                <Link
+                  href={`/console/problems/${encodeURIComponent(problemId)}/access`}
+                  prefetch={false}
+                >
+                  Manage admission and members
+                </Link>
+              </p>
+            </section>
+          ) : workspace.problem.public_page === "readable" ? (
             <section className="card" aria-labelledby="problem-is-public">
               <h2 id="problem-is-public">This problem is public</h2>
               <p>
-                Statement S@{workspace.problem.current_statement_version} is published and in
-                sharpening. Claims open after an independent statement review finds it clear.
+                Statement S@{workspace.problem.current_statement_version} is published
+                {workspace.problem.status === "sharpening"
+                  ? " and in sharpening. Claims open after an independent statement review finds it clear."
+                  : `. The problem's status is ${workspace.problem.status}.`}
               </p>
               <p>
                 <Link href={`/p/${encodeURIComponent(problemId)}`} prefetch={false}>
@@ -197,18 +230,20 @@ export default async function ProblemPublicationPage({
               </p>
             </section>
           ) : null}
-          <ProblemResearchControl
-            key={`${principal}:${workspace.problem.id}:${workspace.problem.updated_at}:${returnPath}`}
-            sponsorId={principal}
-            initial={{ problem: workspace.problem, authority: workspace.authority }}
-            returnPath={returnPath}
-            stoaOrigin={configuredStoaOrigin()}
-            synthesisChoices={synthesisChoices}
-            synthesisQuery={synthesisQuery?.list}
-            selectedSynthesis={synthesisQuery?.selected}
-            claimChoices={claimChoices}
-            selectedResultClaim={claimQuery?.selected}
-          />
+          {hidden ? null : (
+            <ProblemResearchControl
+              key={`${principal}:${workspace.problem.id}:${workspace.problem.updated_at}:${returnPath}`}
+              sponsorId={principal}
+              initial={{ problem: workspace.problem, authority: workspace.authority }}
+              returnPath={returnPath}
+              stoaOrigin={configuredStoaOrigin()}
+              synthesisChoices={synthesisChoices}
+              synthesisQuery={synthesisQuery?.list}
+              selectedSynthesis={synthesisQuery?.selected}
+              claimChoices={claimChoices}
+              selectedResultClaim={claimQuery?.selected}
+            />
+          )}
           <ProblemLifecycleControl
             key={`workspace:${principal}:${workspace.problem.id}`}
             sponsorId={principal}

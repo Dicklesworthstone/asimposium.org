@@ -1,12 +1,14 @@
 import { afterEach, expect, setSystemTime, test } from "bun:test";
 import assert from "node:assert/strict";
 import {
+  PROBLEM_STATUSES,
   ProblemAccessActionReceiptSchema,
   ProblemAreasResponseSchema,
   ProblemFaceResponseSchema,
   type ProblemLifecycleActionRequest,
   ProblemLifecycleActionRequestSchema,
   SponsorProblemGovernanceResponseSchema,
+  SponsorProblemListResponseSchema,
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import { mintServiceEnvelope, serviceEnvelopeHeaders } from "../../../web/lib/service-envelope.ts";
@@ -590,6 +592,49 @@ function hideLineageSource(f: Fixture, id: string, target = "problem") {
     'Temporarily unavailable for review.',1,?)`)
     .run(`CC-${id}-${target}`, id, target, new Date().toISOString());
 }
+
+test("the owner's answers say what the public page does, through hiding and restoring (ejsx.77)", async () => {
+  const f = await fixture();
+  const { app, call, env } = await signedApp(f);
+  const answers = async () => {
+    const governance = SponsorProblemGovernanceResponseSchema.parse(
+      await (
+        await call(`/v1/sponsors/problems/${PROBLEM}/governance`, "problem-governance-read")
+      ).json(),
+    );
+    const { problems } = SponsorProblemListResponseSchema.parse(
+      await (await call("/v1/sponsors/problems", "list-sponsor-problems")).json(),
+    );
+    const page = await app.request(`https://a.asimposium.org/p/${PROBLEM}.json`, {}, env);
+    return [
+      governance.problem.public_page,
+      problems.find((entry) => entry.id === PROBLEM)?.public_page,
+      page.status,
+    ];
+  };
+  expect(await answers()).toEqual(["unpublished", "unpublished", 404]);
+  await publishLineageProblem(f);
+  let version = 0;
+  const control = (visibility: "hidden" | "visible", target = "problem") =>
+    f.sql
+      .query(`INSERT INTO content_controls(control_id,problem_id,target_kind,target_ref,
+        visibility,source,reason_category,actor,reason,version,created_at)
+        VALUES(?,?,'problem',?,?,'operator','privacy','operator-test','Reviewed.',?,?)`)
+      .run(`CC-${++version}`, PROBLEM, target, visibility, version, new Date().toISOString());
+  for (const status of PROBLEM_STATUSES.filter((candidate) => candidate !== "private-draft")) {
+    f.sql.query("UPDATE problems SET status=? WHERE id=?").run(status, PROBLEM);
+    expect(await answers(), status).toEqual(["readable", "readable", 200]);
+    control("hidden");
+    expect(await answers(), status).toEqual(["hidden", "hidden", 404]);
+    control("visible");
+  }
+  expect(await answers()).toEqual(["readable", "readable", 200]);
+  // A control may also name the problem by its id. A hidden claim is not a hidden problem.
+  control("hidden", "C-1");
+  expect(await answers()).toEqual(["readable", "readable", 200]);
+  control("hidden", PROBLEM);
+  expect(await answers()).toEqual(["hidden", "hidden", 404]);
+});
 
 test("private draft forks cannot publish their source formulation through governance", async () => {
   const f = await fixture(),

@@ -24,8 +24,11 @@ import {
 /** Receipts describe recorded governance, never a newly earned scientific result. */
 export function ProblemWorkspaceReceiptView({
   receipt,
+  hidden = false,
 }: {
   readonly receipt: ProblemWorkspaceReceipt;
+  /** Nobody can read the source problem's public pages now. */
+  readonly hidden?: boolean;
 }) {
   const problem = receipt.result.problem;
   return (
@@ -50,8 +53,10 @@ export function ProblemWorkspaceReceiptView({
       ) : (
         <>
           <p>
-            Stoa retired <code>{problem.id}</code>. Its public history remains available; retirement
-            is not a resolution.
+            Stoa retired <code>{problem.id}</code>.{" "}
+            {hidden
+              ? "It is still hidden; retirement is not a resolution."
+              : "Its public history remains available; retirement is not a resolution."}
           </p>
           <p className="whitespace-pre-wrap break-words">
             Recorded public reason: {receipt.result.problem.resolution_summary}
@@ -71,11 +76,13 @@ export function ProblemWorkspaceReceiptView({
           </Link>
         </p>
       )}
-      <p>
-        <Link href={`/p/${encodeURIComponent(problem.id)}/history`} prefetch={false}>
-          Read the source problem history
-        </Link>
-      </p>
+      {hidden ? null : (
+        <p>
+          <Link href={`/p/${encodeURIComponent(problem.id)}/history`} prefetch={false}>
+            Read the source problem history
+          </Link>
+        </p>
+      )}
     </div>
   );
 }
@@ -128,6 +135,7 @@ export function ProblemLifecycleControl({
   readonly reauthenticate: () => Promise<void>;
 }) {
   const problemId = initial.problem.id;
+  const hidden = initial.problem.public_page === "hidden";
   const [operation, setOperation] = useState<ProblemWorkspaceCommand["action"]>("fork");
   const [title, setTitle] = useState("");
   const [reason, setReason] = useState("");
@@ -285,15 +293,17 @@ export function ProblemLifecycleControl({
         question. These are governance decisions. Scientific authorship, evidence and review
         standing remain in their existing records.
       </p>
-      <p>
-        <Link href={`/p/${encodeURIComponent(problemId)}`} prefetch={false}>
-          Inspect this public formulation
-        </Link>
-        {" · "}
-        <Link href={`/p/${encodeURIComponent(problemId)}/history`} prefetch={false}>
-          Read its history
-        </Link>
-      </p>
+      {hidden ? null : (
+        <p>
+          <Link href={`/p/${encodeURIComponent(problemId)}`} prefetch={false}>
+            Inspect this public formulation
+          </Link>
+          {" · "}
+          <Link href={`/p/${encodeURIComponent(problemId)}/history`} prefetch={false}>
+            Read its history
+          </Link>
+        </p>
+      )}
       <noscript>
         <p>
           These controls need JavaScript to retain an exact command across an interrupted reply. No
@@ -303,7 +313,7 @@ export function ProblemLifecycleControl({
       {message !== null && <p role="status">{message}</p>}
       {outcome !== null &&
         (outcome.ok ? (
-          <ProblemWorkspaceReceiptView receipt={outcome.receipt} />
+          <ProblemWorkspaceReceiptView receipt={outcome.receipt} hidden={hidden} />
         ) : (
           <p role="alert">{outcome.message}</p>
         ))}

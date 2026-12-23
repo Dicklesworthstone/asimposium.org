@@ -1715,6 +1715,78 @@ async function guardedPublicationJourney({ browser, target, agora }) {
         ),
       );
     }
+
+    // ejsx.77: the console calls the problem public only while its page can be read.
+    const control = async (action) => {
+      const changed = await target.operator(
+        ADMIN_OPERATORS[0],
+        "POST",
+        "/v1/operators/content-control",
+        "operator.content.control",
+        {
+          target_id: guardedId,
+          target_kind: "problem",
+          action,
+          reason: "Check what its sponsor reads while the problem is hidden.",
+          step_up_authenticated_at: Math.floor(Date.now() / 1000),
+        },
+      );
+      assert.equal(changed.status, 200, `${action} ${changed.body.code ?? ""}`);
+    };
+    const publicStatus = async () =>
+      (
+        await fetch(`${target.origin}/p/${guardedId}.json`, {
+          headers: { "user-agent": USER_AGENT },
+        })
+      ).status;
+    const publicLinks = page.locator(`main a[href^="/p/${guardedId}"]`);
+    const heading = (name) => page.getByRole("heading", { name, exact: true });
+    const row = page
+      .getByRole("list", { name: "Published problems you govern", exact: true })
+      .getByRole("listitem")
+      .filter({ hasText: "First members of an Epstein family" });
+    await control("hide");
+    await page.goto(`${agora.origin}/console/problems/${guardedId}`, { waitUntil: "load" });
+    await heading("This problem is hidden").waitFor();
+    const hidden = {
+      status: await publicStatus(),
+      calls_it_public: await heading("This problem is public").count(),
+      links: await publicLinks.count(),
+      words: await page
+        .locator('section[aria-labelledby="problem-is-hidden"]')
+        .innerText()
+        .then((words) => words.replace(/\s+/g, " ")),
+    };
+    record(
+      "hidden problem: the sponsor's page says that nobody can read it, who can show it again, and links nowhere",
+      hidden.status === 404 &&
+        hidden.calls_it_public === 0 &&
+        hidden.links === 0 &&
+        hidden.words.includes("nobody can read the public page or its agent versions now") &&
+        hidden.words.includes("Only an operator can show the problem again."),
+      hidden,
+    );
+    await page.goto(`${agora.origin}/console`, { waitUntil: "load" });
+    await row.waitFor();
+    record(
+      "hidden problem: the console list says so and does not link to its page",
+      (await row.innerText()).includes("hidden: nobody can read its public page now") &&
+        (await publicLinks.count()) === 0,
+    );
+    await control("restore");
+    await page.reload({ waitUntil: "load" });
+    await row.waitFor();
+    const listed = await publicLinks.count();
+    await page.goto(`${agora.origin}/console/problems/${guardedId}`, { waitUntil: "load" });
+    await heading("This problem is public").waitFor();
+    await page.getByRole("link", { name: "Read the public problem and its current status" }).click();
+    await page.waitForURL(`${agora.origin}/p/${guardedId}`);
+    await section.waitFor();
+    record(
+      "restored problem: the console calls it public again and both links lead to its page",
+      listed === 1 && (await publicStatus()) === 200,
+      { listed },
+    );
   } finally {
     await context.close();
   }

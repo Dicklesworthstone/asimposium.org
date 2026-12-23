@@ -494,10 +494,63 @@ test("terminal and sharpening problems report their real boundary instead of ena
     expect(html).toContain(message);
     expect(html).not.toContain('name="closing_synthesis_id"');
     expect(html).not.toContain('name="result_claim_id"');
-    // The page a sponsor lands on after publishing says that it is public.
-    expect(html.includes("This problem is public")).toBe(status === "sharpening");
   }
   expect(synthesisReads).toHaveLength(0);
+});
+
+test("a published problem is called public, and linked, only while its page can be read (ejsx.77)", async () => {
+  readResult = { ok: false, reason: "refused", status: 404 };
+  const page = `href="/p/${publicationProblem}`;
+  const statuses = [
+    "sharpening",
+    "active",
+    "dormant",
+    "under-result-review",
+    "resolved",
+    "retired",
+  ] as const;
+  for (const status of statuses) {
+    const data = publicGovernance(status);
+    const shown = async (public_page: "readable" | "hidden" | undefined) => {
+      governanceResult = { ok: true, data: { ...data, problem: { ...data.problem, public_page } } };
+      return render();
+    };
+    const readable = await shown("readable");
+    expect(readable, status).toContain("This problem is public");
+    expect(readable, status).toContain(
+      status === "sharpening" ? "in sharpening" : `status is ${status}.`,
+    );
+    expect(readable, status).toContain("Read the public problem and its current status");
+    expect(readable, status).toContain(page);
+    expect(readable, status).not.toContain("is hidden");
+
+    const hidden = await shown("hidden");
+    expect(hidden, status).toContain("This problem is hidden");
+    expect(hidden, status).toContain("Only an operator can show the");
+    expect(hidden, status).toContain('href="/moderation/log.md"');
+    expect(hidden, status).toContain('href="/terms"');
+    expect(hidden, status).toContain("Governed public research");
+    expect(hidden, status).not.toContain("is public");
+    expect(hidden, status).not.toContain(page);
+    // Published work cannot be read, so there is nothing to select it from.
+    expect(hidden, status).not.toContain("problem-research-heading");
+    expect(hidden, status).toContain("Problem lineage and retirement");
+    expect(hidden, status).toContain(`/console/problems/${publicationProblem}/access`);
+
+    // A Worker that does not say it yet: no claim either way.
+    const unknown = await shown(undefined);
+    expect(unknown, status).not.toContain("This problem is public");
+    expect(unknown, status).not.toContain("This problem is hidden");
+  }
+  const unlisted = publicGovernance("active");
+  governanceResult = {
+    ok: true,
+    data: {
+      ...unlisted,
+      problem: { ...unlisted.problem, unlisted: true, public_page: "hidden" },
+    },
+  };
+  expect(await render()).toContain("An unlisted problem appears there without its id.");
 });
 
 test("a private preview denial never grants public governance without the matching current authority", async () => {

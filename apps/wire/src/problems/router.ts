@@ -11,6 +11,7 @@ import {
   SponsorProblemBriefListResponseSchema,
   SponsorProblemGovernanceQuerySchema,
   SponsorProblemListResponseSchema,
+  type SponsorProblemPublicPage,
   WithdrawProblemBriefRequestSchema,
 } from "@asimposium/contracts";
 import type { D1PreparedStatement } from "@cloudflare/workers-types";
@@ -50,6 +51,7 @@ import { problemBoundaryFields, type StoredProblemBoundaries } from "./boundarie
 import { privateBriefResponse, runSponsorBriefCommand } from "./brief-commands.ts";
 import { createFellowBriefRouter } from "./fellow-briefs.ts";
 import {
+  PUBLIC_PAGE_SQL,
   privateProblemGovernanceResponse,
   readSponsorProblemGovernance,
 } from "./governance-read.ts";
@@ -707,8 +709,8 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
     );
     if (verified instanceof Response) return verified;
     const rows = await c.env.DB.prepare(
-      `SELECT id, title, status, unlisted, created_by_fellow_id, current_statement_version,
-              created_at, updated_at
+      `SELECT id, title, status, ${PUBLIC_PAGE_SQL}, unlisted, created_by_fellow_id,
+              current_statement_version, created_at, updated_at
          FROM problems p WHERE (sponsor_id = ? OR EXISTS (
            SELECT 1 FROM problem_stewards WHERE problem_id = p.id AND sponsor_id = ?))
            AND NOT EXISTS (SELECT 1 FROM private_draft_erasures WHERE problem_id = p.id)
@@ -726,6 +728,7 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
         id: string;
         title: string;
         status: string;
+        public_page: SponsorProblemPublicPage;
         unlisted: number;
         created_by_fellow_id: string | null;
         current_statement_version: number;

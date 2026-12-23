@@ -26,6 +26,28 @@ test("governance controls are present and safe before client recovery is initial
   expect(html).not.toContain("Stoa created private draft");
 });
 
+test("a hidden problem has no link to its public pages in the control or a receipt (ejsx.77)", () => {
+  const control = (public_page: "readable" | "hidden") =>
+    renderToStaticMarkup(
+      <ProblemLifecycleControl
+        sponsorId={workspaceSponsor}
+        initial={{ ...workspace, problem: { ...workspace.problem, public_page } }}
+        returnPath="/console/problems/P-LINEAGE"
+        reauthenticate={async () => {}}
+      />,
+    );
+  expect(control("readable")).toContain('href="/p/P-LINEAGE"');
+  expect(control("readable")).toContain('href="/p/P-LINEAGE/history"');
+  expect(control("hidden")).not.toContain('href="/p/P-LINEAGE');
+  expect(control("hidden")).toContain("Create a private fork");
+  for (const { receipt } of workspaceCases) {
+    const html = renderToStaticMarkup(<ProblemWorkspaceReceiptView receipt={receipt} hidden />);
+    expect(html).toContain("Recorded at");
+    expect(html).not.toContain("/p/P-LINEAGE");
+    expect(html).not.toContain("public history remains available");
+  }
+});
+
 test("closed problem controls do not offer a second retirement or merge", () => {
   for (const status of ["resolved", "retired"] as const) {
     const html = renderToStaticMarkup(

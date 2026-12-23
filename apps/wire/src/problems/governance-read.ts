@@ -3,8 +3,16 @@ import {
   type SponsorProblemGovernanceQuery,
   type SponsorProblemGovernanceResponse,
   SponsorProblemGovernanceResponseSchema,
+  type SponsorProblemPublicPage,
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
+import { hiddenByContentControlSql } from "../krater/public-content.ts";
+
+/** The public page's own rule: not a private draft, and not hidden by a current
+ * control. Select it from `problems p`. */
+export const PUBLIC_PAGE_SQL = `CASE WHEN p.status = 'private-draft' THEN 'unpublished'
+    WHEN ${hiddenByContentControlSql("p.id", "'problem'")} THEN 'hidden'
+    ELSE 'readable' END AS public_page`;
 
 /** The authorization and all displayed membership state share one SQL snapshot. */
 export async function readSponsorProblemGovernance(
@@ -14,7 +22,7 @@ export async function readSponsorProblemGovernance(
   query: SponsorProblemGovernanceQuery = {},
 ): Promise<SponsorProblemGovernanceResponse | undefined> {
   const row = await db
-    .prepare(`SELECT p.id, p.title, p.status, p.unlisted,
+    .prepare(`SELECT p.id, p.title, p.status, ${PUBLIC_PAGE_SQL}, p.unlisted,
     p.current_statement_version, p.admission_mode, p.writer_cap, p.updated_at,
     p.stewardship_version, p.sponsor_id AS accountable_sponsor_id,
     p.sponsor_id = ? AS is_owner,
@@ -57,6 +65,7 @@ export async function readSponsorProblemGovernance(
       id: string;
       title: string;
       status: string;
+      public_page: SponsorProblemPublicPage;
       unlisted: number;
       current_statement_version: number;
       admission_mode: string;
@@ -85,6 +94,7 @@ export async function readSponsorProblemGovernance(
       id: row.id,
       title: row.title,
       status: row.status,
+      public_page: row.public_page,
       unlisted: row.unlisted === 1,
       current_statement_version: row.current_statement_version,
       admission_mode: row.admission_mode,

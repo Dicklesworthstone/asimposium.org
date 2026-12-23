@@ -571,15 +571,34 @@ export const FellowProblemBriefReadResponseSchema = z
 export type FellowProblemBriefReadResponse = z.infer<typeof FellowProblemBriefReadResponseSchema>;
 
 /**
+ * Whether the public page and its agent faces can be read now. A hidden problem
+ * keeps its status, so the status alone cannot say this. Only a Worker older
+ * than this Agora leaves it out, between the two steps of a release.
+ */
+export const SponsorProblemPublicPageSchema = z.enum(["readable", "hidden", "unpublished"]);
+export type SponsorProblemPublicPage = z.infer<typeof SponsorProblemPublicPageSchema>;
+
+const publicPageMatchesStatus = {
+  check: (problem: { status: string; public_page?: SponsorProblemPublicPage | undefined }) =>
+    problem.public_page === undefined ||
+    (problem.public_page === "unpublished") === (problem.status === "private-draft"),
+  params: {
+    path: ["public_page"],
+    message: "Only a private draft is unpublished, and a private draft is never public.",
+  },
+};
+
+/**
  * GET /v1/sponsors/problems: problems this sponsor owns or stewards, including private
  * drafts adopted by its Fellows, so the console can offer the lifecycle gate.
  * Private to the sponsor; never a public face.
  */
-export const SponsorProblemSummarySchema = z
+const SponsorProblemSummaryFieldsSchema = z
   .object({
     id: PublicLedgerProblemIdSchema,
     title: z.string().min(1).max(120),
     status: ProblemStatusSchema,
+    public_page: SponsorProblemPublicPageSchema.optional(),
     unlisted: z.boolean(),
     created_by_fellow_id: z.string().min(1).max(128).nullable(),
     current_statement_version: z.number().int().positive(),
@@ -587,6 +606,10 @@ export const SponsorProblemSummarySchema = z
     updated_at: ProblemIndexTimestampSchema,
   })
   .strict();
+export const SponsorProblemSummarySchema = SponsorProblemSummaryFieldsSchema.refine(
+  publicPageMatchesStatus.check,
+  publicPageMatchesStatus.params,
+);
 export type SponsorProblemSummary = z.infer<typeof SponsorProblemSummarySchema>;
 
 export const SponsorProblemListResponseSchema = z
@@ -608,10 +631,11 @@ export type SponsorProblemGovernanceQuery = z.infer<typeof SponsorProblemGoverna
 
 export const SponsorProblemGovernanceResponseSchema = z
   .object({
-    problem: SponsorProblemSummarySchema.pick({
+    problem: SponsorProblemSummaryFieldsSchema.pick({
       id: true,
       title: true,
       status: true,
+      public_page: true,
       unlisted: true,
       current_statement_version: true,
       updated_at: true,
@@ -620,7 +644,8 @@ export const SponsorProblemGovernanceResponseSchema = z
         admission_mode: ProblemAdmissionModeSchema,
         writer_cap: z.number().int().positive().nullable(),
       })
-      .strict(),
+      .strict()
+      .refine(publicPageMatchesStatus.check, publicPageMatchesStatus.params),
     acting_sponsor_id: SponsorIdSchema,
     authority: z
       .object({

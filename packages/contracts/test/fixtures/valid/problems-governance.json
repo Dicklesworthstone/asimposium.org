@@ -3,6 +3,7 @@
     "id": "P-ACCESS",
     "title": "A governed workspace",
     "status": "active",
+    "public_page": "readable",
     "unlisted": false,
     "current_statement_version": 1,
     "updated_at": "2026-10-26T12:00:00.000Z",

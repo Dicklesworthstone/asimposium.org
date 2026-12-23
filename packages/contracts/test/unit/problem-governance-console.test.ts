@@ -6,6 +6,7 @@ import {
   ProblemAccessActionReceiptSchema,
   SponsorProblemGovernanceQuerySchema,
   SponsorProblemGovernanceResponseSchema,
+  SponsorProblemListResponseSchema,
 } from "../../src/problems.ts";
 
 const fixture = JSON.parse(
@@ -45,6 +46,44 @@ test("the governance contract bounds membership pages and discloses current auth
   };
   expect(SponsorProblemGovernanceResponseSchema.safeParse(excessive).success).toBe(false);
   expect(published(excessive)).toBe(false);
+});
+
+test("the owner's answers say whether the public page can be read, and only a draft is unpublished (ejsx.77)", () => {
+  const published = ajv.compile(artifacts.properties.governance_response);
+  const summary = {
+    ...fixture.problem,
+    created_by_fellow_id: null,
+    created_at: fixture.problem.updated_at,
+  };
+  delete summary.admission_mode;
+  delete summary.writer_cap;
+  for (const [status, public_page, valid] of [
+    ["active", "readable", true],
+    ["active", "hidden", true],
+    ["retired", "hidden", true],
+    ["private-draft", "unpublished", true],
+    // The answer of a Worker that does not know the field yet.
+    ["active", undefined, true],
+    ["active", "unpublished", false],
+    ["private-draft", "readable", false],
+    ["private-draft", "hidden", false],
+    ["active", "visible", false],
+  ] as const) {
+    const patch = { status, public_page };
+    const governance = {
+      ...fixture,
+      problem: { ...fixture.problem, ...patch },
+      authority: { ...fixture.authority, can_edit_access: status !== "retired" },
+    };
+    const label = `${status} ${public_page}`;
+    expect(SponsorProblemGovernanceResponseSchema.safeParse(governance).success, label).toBe(valid);
+    expect(
+      SponsorProblemListResponseSchema.safeParse({ problems: [{ ...summary, ...patch }] }).success,
+      label,
+    ).toBe(valid);
+  }
+  const unknown = { ...fixture, problem: { ...fixture.problem, public_page: "visible" } };
+  expect(published(unknown)).toBe(false);
 });
 
 test("access receipts bind exact modes or member actions without granting a steward role", () => {

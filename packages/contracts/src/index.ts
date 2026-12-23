@@ -1068,6 +1068,8 @@ export {
   SponsorProblemGovernanceResponseSchema,
   type SponsorProblemListResponse,
   SponsorProblemListResponseSchema,
+  type SponsorProblemPublicPage,
+  SponsorProblemPublicPageSchema,
   type SponsorProblemSummary,
   SponsorProblemSummarySchema,
   type WithdrawProblemBriefRequest,
