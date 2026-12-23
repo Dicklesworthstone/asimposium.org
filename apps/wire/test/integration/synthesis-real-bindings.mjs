@@ -19,6 +19,7 @@ import {
   verifyPublicProblemExportChain,
 } from "../../src/krater/export.ts";
 import { checkSynthesisTrigger } from "../../src/mega-commands/materiality.ts";
+import { famousResolutionJourney } from "./famous-resolution.mjs";
 import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 import { assertProjectionsRebuild } from "./projection-rebuild-check.mjs";
 
@@ -2081,6 +2082,17 @@ await runLocalWorkerJourney(
         status: "pass",
       }),
     );
+
+    await famousResolutionJourney({
+      call,
+      enroll,
+      sponsorCall,
+      operatorCall,
+      env,
+      worker,
+      origin,
+      userAgent,
+    });
 
     console.log(
       JSON.stringify({

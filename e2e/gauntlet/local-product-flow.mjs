@@ -134,7 +134,13 @@ export async function fellowPost(target, path, body, token) {
 }
 
 /** Setup-only Fellow: registered through the capsule routes and approved by its sponsor. */
-export async function enrollSetupFellow(target, sponsorId, name, scopes) {
+export async function enrollSetupFellow(
+  target,
+  sponsorId,
+  name,
+  scopes,
+  { model = "local/setup", harness = "gauntlet-setup" } = {},
+) {
   const boot = await target.sponsor(
     sponsorId,
     "POST",
@@ -149,8 +155,8 @@ export async function enrollSetupFellow(target, sponsorId, name, scopes) {
     enrollment_id: minted.enrollment_id,
     secret,
     name,
-    model: "local/setup",
-    harness: "gauntlet-setup",
+    model,
+    harness,
   });
   assert.equal(registered.status, 202, `register ${registered.body.code ?? ""}`);
   assert.ok(

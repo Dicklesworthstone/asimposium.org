@@ -96,6 +96,7 @@ import {
   seedClaimsList,
 } from "./claims-list-browsing.mjs";
 import { errorDictionaryBrowsing } from "./error-dictionary-browsing.ts";
+import { famousResolutionBrowsing } from "./famous-resolution-browsing.mjs";
 import { runGalleryJourney } from "./gallery-runner.ts";
 import {
   hypothesisLifecycleBrowsing,
@@ -5491,6 +5492,16 @@ async function main() {
       agora,
       target,
       fixture: syntheses,
+      record,
+      authSecret: AUTH_SECRET,
+      sessionCookie: SESSION_COOKIE,
+      encode: (await import(createRequire(`${root}apps/web/package.json`).resolve("next-auth/jwt")))
+        .encode,
+    });
+    await famousResolutionBrowsing({
+      browser,
+      agora,
+      target,
       record,
       authSecret: AUTH_SECRET,
       sessionCookie: SESSION_COOKIE,
