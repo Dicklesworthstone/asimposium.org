@@ -171,7 +171,10 @@ describe("the W2.8 backup export", () => {
     await seedClaimProblem(db, "P-FORGED-CHECKPOINT", "ff".repeat(32));
     await expect(
       backupProblem(db as never, bucket, "P-FORGED-CHECKPOINT", "forged", "2026-08-20"),
-    ).rejects.toThrow("checkpoint");
+    ).rejects.toMatchObject({
+      message: "BACKUP_EXPORT_INVALID",
+      cause: expect.stringContaining("checkpoint"),
+    });
     expect(bucket.writes.size).toBe(0);
   });
 
@@ -223,7 +226,7 @@ describe("the W2.8 backup export", () => {
       .run();
     await expect(
       backupProblem(db as never, bucket, "P-NO-PAYLOAD", "missing", "2026-08-20"),
-    ).rejects.toThrow("missing event_content payload");
+    ).rejects.toThrow("BACKUP_CONTENT_UNAVAILABLE");
     expect(bucket.writes.size).toBe(0);
   });
 });
