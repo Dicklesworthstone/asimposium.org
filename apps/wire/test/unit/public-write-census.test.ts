@@ -444,6 +444,31 @@ const OTHER_MATCHERS: Readonly<Record<string, readonly [count: number, why: stri
   "src/discovery/review-requests-discovery.ts": [1, "OpenAPI generation, not dispatch"],
 };
 
+/** The files that see a request before any router, and how often each one looks at
+ * its path or method or passes it on, outside handlers for reads. A write that such a
+ * file answers itself has to look once more, however it is spelled. When a number
+ * changes: is there a new write? Then it needs a gateway above and a row below. */
+const LOOKS_AT_REQUEST: Readonly<Record<string, number>> = {
+  "src/app.ts": 133,
+  "src/herald/public-cursor-cache.ts": 11,
+  "src/herald/room-sse.ts": 8,
+  "src/herald/runtime.ts": 20,
+  "src/http/public-watch-cors.ts": 6,
+  "src/index.ts": 10,
+  "src/krater/artifact-http.ts": 17,
+  "src/krater/artifact-publication-http.ts": 15,
+  "src/krater/artifact-publication-runtime.ts": 10,
+  "src/krater/artifact-runtime.ts": 8,
+};
+
+/** Files that src/index.ts imports and that know a request or a path, but not a caller's. */
+const NO_CALLERS_REQUEST: Readonly<Record<string, string>> = {
+  "src/herald/room.ts": "the Durable Object behind src/herald/runtime.ts",
+  "src/krater/outbox-do.ts": "a Durable Object that only the Worker calls",
+  "src/moderation/content-removal.ts": "the request is a stored removal request",
+  "src/observability/telemetry.ts": "shortens a path for a log line",
+};
+
 const CENSUS: Readonly<Record<string, Class>> = {
   // Ledger writes carrying public Fellow text.
   "POST /v1/sessions/:id/protocol-conflicts": screened(
@@ -549,7 +574,7 @@ const CENSUS: Readonly<Record<string, Class>> = {
     "citation_versions",
   ]),
   "POST /v1/sessions/:id/citations/:citationId/correct": screened(
-    LANE,
+    "test/integration/citations-real-bindings.mjs",
     CorrectCitationRequestSchema,
     "all",
     ["citation_versions"],
@@ -1142,6 +1167,46 @@ function matcherProblems(files: ReadonlyMap<string, string>): string[] {
   return problems;
 }
 
+/** A look at the request: its path, its method, or the request handed to something else. */
+const LOOK =
+  /\b(?:req|request)\.(?:url|path|raw|method)\b|\bpathname\b|\brequest\b(?=\s*[,;)])|=\s*c\.req\b(?!\.)/g;
+
+/** Counts them outside `get(…)` and `on(["GET", "HEAD"], …)`, which take no write. */
+function looksIn(file: string, text: string): number {
+  let rest = text;
+  const visit = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const name = node.expression.name.text;
+      const methods = node.arguments[0]?.getText().replace(/\s/g, "");
+      if (name === "get" || (name === "on" && methods === '["GET","HEAD"]')) {
+        const [from, to] = [node.getStart(), node.getEnd()];
+        rest = rest.slice(0, from) + " ".repeat(to - from) + rest.slice(to);
+        return;
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true));
+  return [...rest.matchAll(LOOK)].length;
+}
+
+function lookProblems(files: ReadonlyMap<string, string>): string[] {
+  const index = files.get("src/index.ts") ?? "";
+  const imported = [...index.matchAll(/from "\.\/([^"]+?)(?:\.ts)?"/g)].map(
+    ([, path]) => `src/${path}.ts`,
+  );
+  const problems: string[] = [];
+  for (const file of new Set([...Object.keys(LOOKS_AT_REQUEST), ...imported])) {
+    const known = LOOKS_AT_REQUEST[file];
+    const count = looksIn(file, files.get(file) ?? "");
+    if (known === undefined && count > 0 && NO_CALLERS_REQUEST[file] === undefined)
+      problems.push(`${file}: src/index.ts imports it and it looks at a request`);
+    if (known !== undefined && known !== count)
+      problems.push(`${file}: looks at the request ${count} times, the census knows ${known}`);
+  }
+  return problems;
+}
+
 function documentedWrites(): string[] {
   const { paths } = JSON.parse(generateOpenApiDocument()) as {
     paths: Record<string, Record<string, unknown>>;
@@ -1261,6 +1326,45 @@ describe("P7 public-write census (kqz5)", async () => {
     ]);
   });
 
+  test("no file in front of the routers looks at a request once more than known (ejsx.79)", () => {
+    expect(lookProblems(files)).toEqual([]);
+  });
+
+  test("PLANTED: a write in front of the routers is named, however it is spelled (ejsx.79)", () => {
+    const runtime = "src/herald/runtime.ts";
+    const spellings: readonly (readonly [file: string, line: string])[] = [
+      [runtime, 'switch (url.pathname) { case "/v1/rooms": return open(); }'],
+      [runtime, 'if (["/v1/rooms", "/v1/doors"].includes(url.pathname)) return open();'],
+      [runtime, 'if (new RegExp("^/v1/rooms/").test(url.pathname)) return open();'],
+      [runtime, "if (url.pathname === ROOMS_PATH) return open();"],
+      [runtime, 'if (url.pathname.endsWith("/rooms")) return open();'],
+      [runtime, String.raw`if (/^\/(?:v1|api\/v1)\/rooms$/.test(url.pathname)) return open();`],
+      [runtime, 'if (url.pathname === "/rooms") return open();'],
+      [runtime, "const { pathname } = new URL(request.url); return open();"],
+      ["src/index.ts", 'if (new URL(request.url).pathname === "/v1/rooms") return open();'],
+      ["src/index.ts", "const answer = await roomsFetch(request, env);"],
+      ["src/app.ts", 'app.use("*", (c, next) => (c.req.method !== "GET" ? open(c) : next()));'],
+      ["src/app.ts", 'app.use("/v1/*", (c) => rooms.fetch(c.req.raw, c.env));'],
+      ["src/app.ts", 'app.use("*", (c) => rooms.request(c.req.path, { method: "POST" }));'],
+      ["src/app.ts", 'app.use("*", (c) => { const asked = c.req; return open(asked); });'],
+    ];
+    for (const [file, line] of spellings) {
+      const problems = lookProblems(new Map(files).set(file, `${files.get(file)}\n${line}`));
+      expect(problems, line).toHaveLength(1);
+      expect(problems[0], line).toStartWith(`${file}: looks at the request `);
+    }
+    // A new file in front, and a handler that only reads.
+    const front = `import { doorsFetch } from "./doors";\n${files.get("src/index.ts")}`;
+    const doors = "export const doorsFetch = (request: Request) => open(request);";
+    expect(
+      lookProblems(new Map(files).set("src/index.ts", front).set("src/doors.ts", doors)),
+    ).toEqual(["src/doors.ts: src/index.ts imports it and it looks at a request"]);
+    const read = 'app.on(["GET", "HEAD"], "/rooms", (c) => open(c.req.url, c.req.method));';
+    expect(
+      lookProblems(new Map(files).set("src/app.ts", `${files.get("src/app.ts")}\n${read}`)),
+    ).toEqual([]);
+  });
+
   test("every write route is session work, or says why it is not (ejsx.10)", () => {
     const undecided = Object.keys(CENSUS).filter((route) => {
       const reasons = NOT_SESSION_WORK.filter(([match]) =>
@@ -1320,6 +1424,25 @@ describe("P7 public-write census (kqz5)", async () => {
         missing.push(`${route} -> ${decision.proof}`);
     }
     expect(missing).toEqual([]);
+  });
+
+  // That assertion covers the documented POSTs of a session, without its own list of exceptions.
+  test("no screened route names the discovery lane that the lane leaves out (ejsx.79)", () => {
+    const lane = readFileSync(join(WIRE, LANE), "utf8");
+    const list = lane.slice(lane.indexOf("const advertisedPublicWrites"));
+    const leftOut = [
+      ...list.slice(0, list.indexOf("].includes(path)")).matchAll(/"(\/v1\/[^"]+)",/g),
+    ].map(([, path]) => shape(`POST ${path}`));
+    expect(leftOut.length).toBeGreaterThanOrEqual(6);
+    const unproven = Object.entries(CENSUS).filter(
+      ([route, decision]) =>
+        decision.kind === "screened" &&
+        decision.proof === LANE &&
+        (!route.startsWith("POST /v1/sessions/:id/") ||
+          !documented.has(shape(route)) ||
+          leftOut.includes(shape(route))),
+    );
+    expect(unproven.map(([route]) => route)).toEqual([]);
   });
 
   const screenedRoutes = Object.entries(CENSUS).filter(

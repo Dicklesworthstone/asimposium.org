@@ -734,8 +734,9 @@ await runLocalWorkerJourney(async (context) => {
   assert.equal(frozenNext.searchParams.get("after"), String(recordedArxiv.seq));
   assert.equal(frozenNext.searchParams.get("limit"), "1");
 
+  // The other address of the same correction.
   const laterCorrection = await call(
-    `/v1/sessions/${sessionIdA}/citations/correct`,
+    `/v1/sessions/${sessionIdA}/citations/${cit2Id}/correct`,
     {
       ...validArxivPayload,
       citation_id: cit2Id,
