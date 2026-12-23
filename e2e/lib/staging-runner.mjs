@@ -13,6 +13,8 @@
  *    and the SHA-256 of the fetched `/capabilities` payload.
  *  - Enforces the strict `status <-> exit` law:
  *      pass -> 0 | fail -> 1 | invalid_arg -> 2 | blocked -> 78.
+ *  - Never ends with `pass`: it only reads, and each lane's scenarios have to write. When
+ *    staging answers, the lane is `blocked` with `STAGING_<LANE>_SCENARIOS_NOT_RUN`.
  *  - Emits one OPS.2a secret-redacted JSONL record (checked via `containsCredentialShape`,
  *    never echoing URLs, tokens, cookies, fragments, or raw response bodies).
  *  - Read-only HTTPS probes NEVER claim mutating write coverage or deployed acceptance
@@ -29,6 +31,19 @@ import { FellowTokenSchema, STAGING_STOA_ORIGIN } from "../../packages/contracts
 export const STAGING_AGORA_ORIGIN = "https://staging.asimposium.org";
 const USER_AGENT = "asimposium.org-agent (+https://github.com/Dicklesworthstone/asimposium.org)";
 const FETCH_TIMEOUT_MS = 15_000;
+const LANES = new Set([
+  "auth-races",
+  "dual-use-review",
+  "integrity-cases",
+  "migrations",
+  "observability",
+  "ops-runbooks",
+  "processor-audit",
+  "reports-appeals",
+  "seed-frontier",
+  "seed-ladder",
+  "transactional-email",
+]);
 const PRODUCTION_HOSTS = new Set([
   "asimposium.org",
   "www.asimposium.org",
@@ -456,15 +471,18 @@ export async function runStagingLane(options) {
     };
   }
 
+  // These reads show that staging answers. They are no result of the lane's own scenarios, which
+  // have to write, so the lane stays blocked and nobody can close a staging item with it.
   return {
-    exitCode: 0,
+    exitCode: 78,
     record: baseRecord(
-      "pass",
-      options.passCode ?? `STAGING_${options.lane.toUpperCase().replace(/-/g, "_")}_PROBE_PASS`,
+      "blocked",
+      `STAGING_${options.lane.toUpperCase().replace(/-/g, "_")}_SCENARIOS_NOT_RUN`,
       {
         capabilities_sha256: capabilitiesSha256,
         checks_passed: checksPassed,
         does_not_prove: [
+          `${options.lane.replace(/-/g, "_")}_scenarios_on_staging`,
           "mutating_staging_write_roundtrip_without_designated_sandbox_problem",
           "production_deployment_or_live_google_oauth_consent",
         ],
@@ -482,7 +500,6 @@ function parseCli(argv) {
     missingCode: "STAGING_CREDENTIALS_UNPROVISIONED",
     unrecognizedCode: undefined,
     unrecognizedAgoraCode: undefined,
-    passCode: undefined,
     requireAgora: false,
     requireToken: true,
     requireReviewerToken: false,
@@ -529,9 +546,6 @@ function parseCli(argv) {
       case "--unrecognized-agora-code":
         opts.unrecognizedAgoraCode = needVal();
         break;
-      case "--pass-code":
-        opts.passCode = needVal();
-        break;
       case "--token-fd":
         opts.tokenFd = needVal();
         break;
@@ -559,6 +573,9 @@ function parseCli(argv) {
       code: "LANE_AND_SUITE_REQUIRED",
       exitCode: 2,
     });
+  }
+  if (!LANES.has(opts.lane)) {
+    throw Object.assign(new Error("UNKNOWN_LANE"), { code: "UNKNOWN_LANE", exitCode: 2 });
   }
   return opts;
 }

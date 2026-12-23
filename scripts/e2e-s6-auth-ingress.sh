@@ -2121,7 +2121,13 @@ run_nested_lifecycle_matrix() {
 # binding; it is not a second schema or proof of the full migration chain.
 prepare_nested_nonce_fixture() {
   assert_work_budget || return 1
-  if ! NESTED_NONCE_FIXTURE_STATEMENTS="$(node --input-type=module --eval '
+  local node_binary
+  # shellcheck source=e2e/lib/run-diagnostics.sh
+  node_binary="$(source "${ROOT}/e2e/lib/run-diagnostics.sh" && e2e_select_node_runtime)" || {
+    fail_record "nested_nonce_fixture_applied" "genuine Node runtime unavailable for the nonce fixture"
+    return 1
+  }
+  if ! NESTED_NONCE_FIXTURE_STATEMENTS="$("${node_binary}" --input-type=module --eval '
     import { readFileSync } from "node:fs";
     import { createRequire } from "node:module";
     const fromWire = createRequire(process.cwd() + "/apps/wire/package.json");

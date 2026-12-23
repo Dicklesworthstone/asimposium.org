@@ -80,7 +80,11 @@ case "$TARGET" in
   staging)
     # The disposable staging database, its deploy and smoke need the operator's
     # deploy authority (asimposiumorg-rs5n). Presence is tested, nothing is read
-    # or simulated.
+    # or simulated. A wrong origin is an error, not a missing setting, and comes first.
+    if [ -n "${ASIMPOSIUM_STAGING_AGENT_BASE_URL:-}" ]; then
+      e2e_require_staging_origin AGENT 0 "$RUN_ID" migration-e2e "$PHASE_STARTED_AT" \
+        "scripts/e2e-migrations.sh staging" || exit $?
+    fi
     missing=()
     for required in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID ASIMP_D1_DATABASE_ID_STAGING; do
       if [ -z "${!required:-}" ]; then missing+=("$required"); fi

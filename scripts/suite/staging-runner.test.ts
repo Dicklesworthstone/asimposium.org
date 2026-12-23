@@ -1,6 +1,8 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { join, resolve } from "node:path";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join, resolve } from "node:path";
 
 const REPO_ROOT = resolve(import.meta.dir, "../..");
 const RUNNER = join(REPO_ROOT, "e2e/lib/staging-runner.mjs");
@@ -8,6 +10,8 @@ const VALID_TOKEN =
   "asimp_ag_01ARZ3NDEKTSV4RRFFQ69G5FAV_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
 let serverMode: "valid" | "fake-html" | "fake-empty-json" | "prod-env" = "valid";
+/** Whether the public pages that a lane reads are there. */
+let surfaces = false;
 const CAPS_BODY = JSON.stringify({
   schema_version: "1",
   version: "0.2.0-draft",
@@ -40,6 +44,9 @@ const server = Bun.serve({
       });
     }
     if (url.pathname === "/cursor") return new Response("42\n", { status: 200 });
+    if (surfaces && /\.md$/.test(url.pathname))
+      return new Response("# text", { headers: { "content-type": "text/markdown" } });
+    if (surfaces && /\.json$|^\/internal\/health$/.test(url.pathname)) return Response.json({});
     if (url.pathname === "/v1/hello") {
       if (req.headers.get("cookie")) return new Response("nope", { status: 403 });
       if (req.headers.get("authorization") === `Bearer ${VALID_TOKEN}`) {
@@ -54,6 +61,53 @@ const server = Bun.serve({
 afterAll(() => {
   server.stop(true);
 });
+
+/** The eleven wrappers, their kernel lane and the option that selects staging. */
+const WRAPPERS: Readonly<Record<string, readonly string[]>> = {
+  "auth-races": ["--staging"],
+  "dual-use-review": ["--target", "staging"],
+  "integrity-cases": ["--target", "staging"],
+  migrations: ["staging"],
+  observability: ["--target", "staging"],
+  "ops-runbooks": ["--staging"],
+  "processor-audit": ["--staging"],
+  "reports-appeals": ["--target", "staging"],
+  "seed-frontier": ["--target", "staging"],
+  "seed-ladder": ["--target", "staging"],
+  "transactional-email": ["--staging"],
+};
+const LANES = Object.keys(WRAPPERS);
+const TOKEN_SETTINGS = [
+  "ASIMPOSIUM_STAGING_FELLOW_TOKEN",
+  "ASIMPOSIUM_STAGING_REVIEWER_TOKEN",
+  "ASIMPOSIUM_SEED_FELLOW_TOKEN",
+  "ASIMPOSIUM_SEED_REVIEWER_TOKEN",
+];
+const tokens = Object.fromEntries(TOKEN_SETTINGS.map((name) => [name, VALID_TOKEN]));
+
+async function runWrapper(name: string, settings: Record<string, string>, bin = "") {
+  const proc = Bun.spawn(
+    ["bash", join(REPO_ROOT, `scripts/e2e-${name}.sh`), ...(WRAPPERS[name] ?? [])],
+    {
+      cwd: REPO_ROOT,
+      env: {
+        PATH: `${bin}${process.env.PATH ?? ""}`,
+        HOME: process.env.HOME ?? "",
+        ...settings,
+      },
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  const [stdout, stderr, exit] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  const output = stdout + stderr;
+  return { exit, status: [...output.matchAll(/"status":"([a-z]+)"/g)].at(-1)?.[1], output };
+}
 
 async function runCli(args: string[], envExtra: Record<string, string>, stdinText?: string) {
   const proc = Bun.spawn(["bun", RUNNER, ...args], {
@@ -175,7 +229,7 @@ describe("shared staging-runner kernel & shell hygiene (G-11 / v8oa)", () => {
       },
       `${VALID_TOKEN}\n`,
     );
-    expect(res.exitCode).toBe(0);
+    expect(res.exitCode).toBe(78);
     expect(res.stdout).not.toContain(VALID_TOKEN);
     expect(res.stdout).not.toContain("http://");
     const rec = JSON.parse(res.stdout.trim()) as {
@@ -184,7 +238,7 @@ describe("shared staging-runner kernel & shell hygiene (G-11 / v8oa)", () => {
       checks_passed: string[];
       does_not_prove: string[];
     };
-    expect(rec.status).toBe("pass");
+    expect(rec.status).toBe("blocked");
     expect(rec.capabilities_sha256).toBe(createHash("sha256").update(CAPS_BODY).digest("hex"));
     expect(rec.checks_passed).toEqual([
       "capabilities",
@@ -193,8 +247,90 @@ describe("shared staging-runner kernel & shell hygiene (G-11 / v8oa)", () => {
       "anon_hello_401",
       "cookie_rejected",
     ]);
-    expect(rec.does_not_prove.length).toBeGreaterThanOrEqual(1);
+    expect(rec.does_not_prove).toContain("auth_races_scenarios_on_staging");
   });
+
+  test("no lane passes on reading public pages, and an unknown lane is refused (v8oa)", async () => {
+    serverMode = "valid";
+    const lane = async (name: string) => {
+      const res = await runCli(
+        ["--lane", name, "--suite", name, "--run-id", "r5", "--token-fd", "0"],
+        {
+          ASIMPOSIUM_STAGING_AGENT_BASE_URL: `http://127.0.0.1:${server.port}`,
+          ASIMPOSIUM_STAGING_RUNNER_ALLOW_LOOPBACK: "1",
+          ASIMPOSIUM_FRONTIER_EXPERT_SIGNOFF_SHA256: "a".repeat(64),
+        },
+        `${VALID_TOKEN}\n`,
+      );
+      const { status, code } = JSON.parse(res.stdout.trim()) as { status: string; code: string };
+      return [res.exitCode, status, code];
+    };
+    surfaces = true;
+    for (const name of LANES)
+      expect(await lane(name), name).toEqual([
+        78,
+        "blocked",
+        `STAGING_${name.toUpperCase().replaceAll("-", "_")}_SCENARIOS_NOT_RUN`,
+      ]);
+    expect(await lane("no-such-lane")).toEqual([2, "fail", "UNKNOWN_LANE"]);
+    // Without its page a lane fails. Auth races reads none beyond the shared ones.
+    surfaces = false;
+    for (const name of LANES.filter((item) => item !== "auth-races"))
+      expect((await lane(name)).slice(0, 2), name).toEqual([1, "fail"]);
+  }, 60_000);
+
+  test("every wrapper keeps the exit law and the token to itself (v8oa)", async () => {
+    // Stands in for bun: it writes down what a wrapper would start and starts nothing.
+    const bin = mkdtempSync(join(tmpdir(), "asimposium-staging-wrappers-"));
+    writeFileSync(
+      join(bin, "bun"),
+      '#!/usr/bin/env bash\n[ "$1" = --version ] && exit 0\n' +
+        '{ printf "%s\\n" "$@"; env; } > "$RECORD"\nexit 78\n',
+    );
+    chmodSync(join(bin, "bun"), 0o755);
+    const staging = {
+      ASIMPOSIUM_STAGING_AGENT_BASE_URL: "https://a-staging.asimposium.org",
+      ASIMPOSIUM_STAGING_AGORA_BASE_URL: "https://staging.asimposium.org",
+    };
+    const wrong = [
+      { ASIMPOSIUM_STAGING_AGENT_BASE_URL: "https://a.asimposium.org" },
+      { ASIMPOSIUM_STAGING_AGENT_BASE_URL: "https://a-staging.example.org/x" },
+    ];
+    for (const name of LANES) {
+      expect(await runWrapper(name, {}), name).toMatchObject({ exit: 78, status: "blocked" });
+      expect(await runWrapper(name, staging), name).toMatchObject({ exit: 78, status: "blocked" });
+      for (const origin of wrong) {
+        const refused = await runWrapper(name, { ...origin, ...tokens });
+        expect(refused, name).toMatchObject({ exit: 1, status: "fail" });
+        expect(refused.output, name).not.toContain(origin.ASIMPOSIUM_STAGING_AGENT_BASE_URL);
+        expect(refused.output, name).not.toContain(VALID_TOKEN);
+      }
+      const record = join(bin, `${name}.txt`);
+      const started = await runWrapper(
+        name,
+        {
+          ...staging,
+          // The seed lanes need a second Fellow; the others start with one token.
+          ...(name.startsWith("seed-") ? tokens : { ASIMPOSIUM_STAGING_FELLOW_TOKEN: VALID_TOKEN }),
+          RECORD: record,
+          ASIMPOSIUM_FRONTIER_EXPERT_SIGNOFF_SHA256: "a".repeat(64),
+          ASIMPOSIUM_STAGING_EMAIL_SINK_URL: "https://sink.example.org",
+          CLOUDFLARE_API_TOKEN: "made-up-cloudflare-token",
+          CLOUDFLARE_ACCOUNT_ID: "made-up-account",
+          ASIMP_D1_DATABASE_ID_STAGING: "made-up-database",
+        },
+        `${bin}${delimiter}`,
+      );
+      expect(started.exit, name).toBe(78);
+      expect(started.output, name).not.toContain(VALID_TOKEN);
+      expect(existsSync(record), `${name} starts the kernel`).toBe(true);
+      const passed = readFileSync(record, "utf8");
+      expect(passed, name).toContain(`--lane\n${name}\n`);
+      expect(passed, name).toContain("--token-fd\n");
+      expect(passed, name).not.toContain(VALID_TOKEN);
+      expect(passed, name).not.toContain("made-up-cloudflare-token");
+    }
+  }, 120_000);
 
   test("e2e_probe_public_path does not abort under set -euo pipefail when curl fails outside if/||", async () => {
     const script = `
