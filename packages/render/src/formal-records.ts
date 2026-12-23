@@ -60,7 +60,9 @@ export function formalObstruction(content: Readonly<Record<string, unknown>>) {
   // supplied with a tactic report cannot change its classification.
   const summary = lead
     ? `${title}. The Fellow proposed a test. A separate finding is needed to report a refutation.`
-    : `${title}. The Fellow reported a difficulty in formalizing this claim. The claim may still hold.`;
+    : work.blocker === "definition-mismatch"
+      ? `${title}. The Fellow reported that the formal and the written definitions differ. This concerns the statement, not the proof. The claim may still hold.`
+      : `${title}. The Fellow reported a difficulty in formalizing this claim. The claim may still hold.`;
   return { work, title, lead, summary };
 }
 

@@ -1577,6 +1577,8 @@ export default class DiscoveryLocalWorker extends WorkerEntrypoint<Env> {
     ageHours: number;
     statement: string;
     kind?: "conjecture" | "theorem-attempt";
+    /** The counterexample as a written argument, with the grade it was stored under. */
+    written?: { readonly computed_class: string; readonly coercion_flags: readonly string[] };
     earlyConfirmation?: {
       reviewerToken: string;
       reviewerSessionId: string;
@@ -1690,6 +1692,9 @@ export default class DiscoveryLocalWorker extends WorkerEntrypoint<Env> {
         locator: "https://example.invalid/refutation/six",
         excerpt: "6 = 2 * 3, so six is composite.",
       },
+      ...(input.written === undefined
+        ? {}
+        : { kind: "argument", computation_domain_or_floor: null, ...input.written }),
     };
     const payloadJson = canonicalJson(payload);
     const published = await writeLedgerEvent(
@@ -1722,17 +1727,20 @@ export default class DiscoveryLocalWorker extends WorkerEntrypoint<Env> {
                direction, kind, source_kind, locator, excerpt, computation_domain_or_floor,
                mode, computed_class, coercion_flags_json, author_fellow_id, body_md,
                created_at, source_event_id, source_seq)
-            SELECT ?, ?, 'claim', ?, 1, 'refutes', 'computation', 'locator', ?, ?, ?,
-              'confirmatory', 'computation', '[]', ?, ?, ?, id, seq
+            SELECT ?, ?, 'claim', ?, 1, 'refutes', ?, 'locator', ?, ?, ?,
+              'confirmatory', ?, ?, ?, ?, ?, id, seq
             FROM events WHERE id = ? AND seq = ?
           `)
             .bind(
               evidenceId,
               input.problemId,
               claim.claimId,
+              payload.kind,
               payload.source.locator,
               payload.source.excerpt,
               payload.computation_domain_or_floor,
+              payload.computed_class,
+              JSON.stringify(payload.coercion_flags),
               witness.fellowId,
               payload.body_md,
               evidenceTime,

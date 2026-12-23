@@ -340,8 +340,21 @@ describe("author concession", () => {
       evidenceBody,
       "evidence-racing-concession",
     );
-    expect(response.status, await response.clone().text()).toBe(422);
-    expect(await response.json()).toMatchObject({ code: "EVIDENCE_BODY_INVALID" });
+    expect(response.status, await response.clone().text()).toBe(409);
+    const concession = await f.db
+      .prepare("SELECT id, seq FROM events WHERE type='object.retracted'")
+      .first<{ id: string; seq: number }>();
+    expect(await response.json()).toMatchObject({
+      code: "STALE_ROUTE",
+      stale_routes: [
+        {
+          ref: `${f.claim.claim_id}@1`,
+          state: "claim-retracted",
+          closed_by_event_id: concession?.id,
+          closed_at_seq: concession?.seq,
+        },
+      ],
+    });
     expect(await f.count("claim_concessions")).toBe(1);
     expect(await f.count("events")).toBe(events + 1);
     expect(await f.count("evidence")).toBe(evidence);

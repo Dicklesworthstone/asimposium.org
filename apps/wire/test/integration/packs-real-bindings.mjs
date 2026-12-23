@@ -882,8 +882,13 @@ await runLocalWorkerJourney(
         kind: "formalization-friction",
         mode: "exploratory",
         source: { kind: "model_memory" },
-        body_md:
-          "An alternative encoding has an unresolved coercion; this is not a counterexample.",
+        body_md: JSON.stringify({
+          format: "asimposium.formalization-friction.v1",
+          blocker: "tactic-only",
+          toolchain: "Lean fixture",
+          blocked_obligation: "An alternative encoding has an unresolved coercion.",
+          analysis: "The coercion stops the elaborator; this is not a counterexample.",
+        }),
       },
       author,
       201,

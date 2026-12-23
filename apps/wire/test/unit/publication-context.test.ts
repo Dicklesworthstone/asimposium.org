@@ -129,7 +129,11 @@ async function scientificHistory(
   const review = kind === "review-claim";
   const recordId = review ? "R-ABCD" : "E-ABCD";
   const canary = `PUBLIC-DEPENDENT-CONTENT-${kind}`;
-  const assessment = assessEvidenceClass({ source: { kind: "model_memory" }, mode: "exploratory" });
+  const assessment = assessEvidenceClass({
+    kind: "argument",
+    source: { kind: "model_memory" },
+    mode: "exploratory",
+  });
   const payload = review
     ? {
         target_claim_id: targetId,

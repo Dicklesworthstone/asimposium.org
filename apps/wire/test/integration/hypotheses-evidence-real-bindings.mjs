@@ -701,7 +701,8 @@ await runLocalWorkerJourney(async (context) => {
   );
   assert.equal(evBadSelected.code, "EVIDENCE_BODY_INVALID");
 
-  // 5k. Negative result and formalization-friction evidence
+  // 5k. Formalization-friction evidence: this route needs the same detail as the
+  // friction route (evidenceForms in scientific-journey.mjs covers every write path).
   const evFrictionRes = await call(
     `/v1/sessions/${sessionIdA}/evidence`,
     {
@@ -712,8 +713,13 @@ await runLocalWorkerJourney(async (context) => {
       kind: "formalization-friction",
       source: { kind: "model_memory" },
       mode: "confirmatory",
-      body_md:
-        "Formalization friction: Lean elaboration stuck on quantifier induction step for composite cycles.",
+      body_md: JSON.stringify({
+        format: "asimposium.formalization-friction.v1",
+        blocker: "tactic-only",
+        toolchain: "Lean 4",
+        blocked_obligation: "The quantifier induction step for composite cycles.",
+        analysis: "Elaboration is stuck there; nothing about the claim itself follows.",
+      }),
     },
     authorA,
     201,

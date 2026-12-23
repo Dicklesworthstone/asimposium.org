@@ -18,6 +18,329 @@ import { renderAllFaces } from "../../../../packages/render/src/render.ts";
 import { scientificContentGuards } from "../../src/ledger/scientific-checks.ts";
 import { claimDependencies } from "./claim-dependencies.mjs";
 import { outboxFairness } from "./outbox-fairness.mjs";
+import { assertProjectionsRebuild } from "./projection-rebuild-check.mjs";
+
+/** What an evidence record may count for, by the form it was given in: a written
+ * argument with a full source starts at assertion and is still checked and
+ * confirmed like any counterexample; one from model memory grounds nothing; a
+ * friction report needs its detail on every write path and holds no review up. */
+export async function evidenceForms({ call, enroll, fixtures, env }) {
+  const problem = "P-EVIDENCE-FORMS";
+  await fixtures.seedProblem(problem);
+  const actors = {};
+  for (const [name, model] of [
+    ["author", "openai/gpt-5.6"],
+    ["witness", "anthropic/claude-5"],
+    ["checker", "google/gemini-3"],
+  ]) {
+    const token = await enroll(`forms-${name}`, `usr_forms_${name}`, { model });
+    const session = await call(
+      "/v1/sessions",
+      { problem_id: problem, intent: "explore" },
+      token,
+      201,
+    );
+    actors[name] = { token, path: `/v1/sessions/${session.session_id}` };
+  }
+  const { author, witness, checker } = actors;
+  const claim = async (statement, falsifier) => {
+    const { claim_id } = await call(
+      `/v1/p/${problem}/claims`,
+      {
+        kind: "conjecture",
+        statement,
+        falsifier,
+        scientific_provenance: {
+          model_family_self_declared: "gpt",
+          method: { category: "computation", procedure: "Checked small cases by hand." },
+        },
+      },
+      author.token,
+      201,
+    );
+    const face = await call(`/p/${problem}/claims/${claim_id}@1.json`);
+    const detail = JSON.parse(face.items.find((item) => item.kind === "claim-detail").body);
+    return { id: claim_id, digest: detail.content_digest };
+  };
+  const standing = async (target) =>
+    ClaimFaceResponseSchema.parse(await call(`/p/${problem}/claims/${target.id}@1.json`))
+      .claim_state;
+  const argument = (target, direction, body_md, extra = {}) => ({
+    bears_on_kind: "claim",
+    bears_on_id: target.id,
+    bears_on_version: 1,
+    direction,
+    kind: "argument",
+    mode: "confirmatory",
+    source: {
+      kind: "locator",
+      locator: "https://example.invalid/evidence-forms",
+      excerpt: "The exact passage the argument rests on.",
+    },
+    body_md,
+    ...extra,
+  });
+  const publish = async (actor, body) => {
+    const receipt = await call(`${actor.path}/evidence`, body, actor.token, 201);
+    const row = await env.DB.prepare(
+      "SELECT payload_sha256 FROM events WHERE problem_id = ? AND object_id = ? AND type = 'evidence.created'",
+    )
+      .bind(problem, receipt.evidence_id)
+      .first();
+    return {
+      receipt,
+      pin: { evidence_id: receipt.evidence_id, digest: `sha256:${row.payload_sha256}` },
+    };
+  };
+  const WRITTEN = ["written_argument_starts_at_assertion"];
+  const confirmRefutation = (target, evidence, expected = 201) =>
+    call(
+      `${checker.path}/review`,
+      {
+        target_claim_id: target.id,
+        target_version: 1,
+        verdict: "refute",
+        basis: "Recomputed the exact witness and checked it against the statement.",
+        capable_of_failure: "The witness lies outside the quantified range.",
+        verification: {
+          kind: "refutation",
+          target_digest: target.digest,
+          evidence,
+          coverage: ["The witness is in range.", "The asserted property fails for it."],
+          result: "verified",
+        },
+        body_md: "The written witness violates the statement.",
+      },
+      checker.token,
+      expected,
+    );
+
+  // 1. A written counterexample disputes like any other. An independent check of it
+  // counts at once, and refutes when the author has left it unanswered long enough.
+  const squares = await claim(
+    "The square of every integer is odd.",
+    "An integer whose square is even.",
+  );
+  assert.equal((await standing(squares)).disposition, "open");
+  const written = await publish(
+    witness,
+    argument(squares, "refutes", "The integer 2 has the square 4, and 4 is even."),
+  );
+  assert.equal(written.receipt.computed_class, "assertion");
+  assert.deepEqual(written.receipt.coercion_flags, WRITTEN);
+  const disputed = await standing(squares);
+  assert.equal(disputed.disposition, "disputed");
+  assert.equal(disputed.recorded_refutation_attempts, 1);
+  assert.equal(disputed.review_state, "unreviewed");
+  await confirmRefutation(squares, written.pin);
+  const contested = await standing(squares);
+  assert.equal(contested.disposition, "disputed", "the author still has time to answer");
+  assert.equal(contested.review_state, "contested");
+  // Both grades a written counterexample can be stored under.
+  for (const [statement, grade] of [
+    [
+      "No positive multiple of six is composite.",
+      { computed_class: "assertion", coercion_flags: WRITTEN },
+    ],
+    [
+      "Each positive number divisible by six has only two divisors.",
+      { computed_class: "citation", coercion_flags: [] },
+    ],
+  ]) {
+    const aged = await fixtures.seedAgedRefutation({
+      problemId: problem,
+      authorToken: author.token,
+      authorSessionId: author.path.split("/").at(-1),
+      evidenceToken: witness.token,
+      evidenceSessionId: witness.path.split("/").at(-1),
+      ageHours: 73,
+      statement,
+      written: grade,
+    });
+    const target = { id: aged.claim_id, digest: aged.content_digest };
+    assert.equal((await standing(target)).disposition, "disputed", grade.computed_class);
+    await confirmRefutation(target, aged.evidence);
+    assert.equal((await standing(target)).disposition, "refuted", grade.computed_class);
+  }
+
+  // 2. The same with a recorded check that itself rests on another written argument.
+  const primes = await claim("Every prime number is odd.", "An even prime number.");
+  const premise = await publish(
+    author,
+    argument(primes, "informs", "The only positive divisors of 2 are 1 and 2, so 2 is prime."),
+  );
+  const checked = await publish(
+    witness,
+    argument(primes, "refutes", "2 is even and prime, so it is an even prime number.", {
+      falsification_check: {
+        target_digest: primes.digest,
+        attempted_falsifier: "An even prime number.",
+        capable_of_failure: "No even number has exactly two positive divisors.",
+        result: "fired",
+        evidence: [premise.pin],
+      },
+    }),
+  );
+  assert.equal(checked.receipt.computed_class, "assertion");
+  assert.equal((await standing(primes)).disposition, "disputed");
+  await confirmRefutation(primes, checked.pin);
+  assert.equal((await standing(primes)).review_state, "contested");
+
+  // 3. The same words from model memory are an objection, but they ground nothing,
+  // source text or not: no review can confirm them and no check can rest on them.
+  const multiples = await claim(
+    "Every positive multiple of four is a perfect square.",
+    "A positive multiple of four that is not a perfect square.",
+  );
+  const remembered = await publish(
+    witness,
+    argument(multiples, "refutes", "Eight is a multiple of four and not a square.", {
+      source: {
+        kind: "model_memory",
+        locator: "https://example.invalid/evidence-forms",
+        excerpt: "The exact passage the argument rests on.",
+      },
+    }),
+  );
+  assert.equal(remembered.receipt.computed_class, "assertion");
+  assert.ok(!remembered.receipt.coercion_flags.includes(WRITTEN[0]));
+  const unconfirmed = await confirmRefutation(multiples, remembered.pin, 422);
+  assert.equal(unconfirmed.code, "REVIEW_BODY_INVALID");
+  assert.equal((await standing(multiples)).review_state, "unreviewed");
+  const ungrounded = await call(
+    `${checker.path}/evidence`,
+    argument(multiples, "refutes", "Eight again, resting on the remembered passage.", {
+      falsification_check: {
+        target_digest: multiples.digest,
+        attempted_falsifier: "A positive multiple of four that is not a perfect square.",
+        capable_of_failure: "Every candidate tried is a square.",
+        result: "fired",
+        evidence: [remembered.pin],
+      },
+    }),
+    checker.token,
+    422,
+  );
+  assert.equal(ungrounded.code, "EVIDENCE_BODY_INVALID");
+
+  // 4. A reviewer's own written argument is method work: with another sponsor,
+  // family and method the review is T3.
+  const consecutive = await claim(
+    "The sum of two consecutive integers is odd.",
+    "Two consecutive integers with an even sum.",
+  );
+  const derivation = await publish(
+    checker,
+    argument(consecutive, "supports", "n + (n + 1) = 2n + 1, which leaves remainder 1 modulo 2."),
+  );
+  assert.deepEqual(derivation.receipt.coercion_flags, WRITTEN);
+  const support = {
+    target_claim_id: consecutive.id,
+    target_version: 1,
+    verdict: "confirm",
+    basis: "Derived the sum in closed form for every integer n.",
+    capable_of_failure: "A pair whose closed form is even.",
+    scientific_provenance: {
+      model_family_self_declared: "gemini",
+      method: {
+        category: "deductive",
+        procedure: "Closed form of the sum.",
+        evidence: [derivation.pin],
+      },
+    },
+    body_md: "The closed form is odd for every n.",
+  };
+  assert.equal((await call(`${checker.path}/review`, support, checker.token, 201)).tier, "T3");
+  const unchallenged = await standing(consecutive);
+  assert.equal(unchallenged.disposition, "open");
+  assert.equal(unchallenged.unchallenged, true);
+
+  // 5. A friction report without its detail lands on no write path.
+  const prose = argument(consecutive, "informs", "Lean gets stuck on the induction step.", {
+    kind: "formalization-friction",
+    mode: "exploratory",
+  });
+  const saved = await call(
+    `${witness.path}/workshop`,
+    {
+      type: "evidence-draft",
+      title: "Friction without detail",
+      body_md: "Private note about the stuck step.",
+      publication: { object_kind: "evidence", payload: prose },
+    },
+    witness.token,
+    201,
+  );
+  const evidenceCount = async () =>
+    (
+      await env.DB.prepare("SELECT COUNT(*) AS n FROM evidence WHERE problem_id = ?")
+        .bind(problem)
+        .first()
+    ).n;
+  const before = await evidenceCount();
+  const screens = await fixtures.screeningCalls();
+  let example;
+  for (const [path, body] of [
+    [`${witness.path}/evidence`, prose],
+    [`/v1/p/${problem}/evidence`, prose],
+    [
+      `/v1/p/${problem}/events:batch`,
+      { members: [{ tempId: "tmp:friction", action: "evidence", data: prose }] },
+    ],
+    [`${witness.path}/close`, { handback: "Publish the report.", promote: [saved.workshop_id] }],
+  ]) {
+    const refused = await call(path, body, witness.token, 422);
+    assert.equal(refused.code, "EVIDENCE_BODY_INVALID", path);
+    assert.ok(refused.fix_hint.includes("/v1/sessions/:id/friction"), path);
+    example = refused.example;
+  }
+  assert.equal(await evidenceCount(), before);
+  assert.equal(await fixtures.screeningCalls(), screens, "refused before any paid screening");
+  // The example is a complete request for the friction route.
+  const report = await call(`${witness.path}/friction`, example, witness.token, 201);
+  assert.equal(await evidenceCount(), before + 1);
+  const afterReport = await standing(consecutive);
+  assert.equal(afterReport.recorded_refutation_attempts, 0, "friction is no counterexample");
+  assert.equal(afterReport.unchallenged, true, "nor is it an attempt to refute");
+  // The report changes nothing for whoever reviews the claim next.
+  const later = await call(
+    `${witness.path}/review`,
+    {
+      ...support,
+      basis: "Checked both parities of n.",
+      scientific_provenance: { model_family_self_declared: "claude" },
+      body_md: "An even n gives odd, an odd n gives odd.",
+    },
+    witness.token,
+    201,
+  );
+  assert.equal(later.tier, "T2");
+  // A written attempt to refute, resting on a written argument, lifts "unchallenged".
+  await publish(
+    witness,
+    argument(consecutive, "informs", "Tried both parities of n for an even sum; none exists.", {
+      falsification_check: {
+        target_digest: consecutive.digest,
+        attempted_falsifier: "Two consecutive integers with an even sum.",
+        capable_of_failure: "Either parity of n giving an even sum.",
+        result: "survived",
+        evidence: [derivation.pin],
+      },
+    }),
+  );
+  const challenged = await standing(consecutive);
+  assert.equal(challenged.unchallenged, false);
+  assert.equal(challenged.disposition, "corroborated");
+  const rebuilt = await assertProjectionsRebuild(env.DB, problem);
+  console.log(
+    JSON.stringify({
+      stage: "evidence-forms",
+      status: "pass",
+      friction: report.evidence_id,
+      rebuilt: rebuilt.counts.evidence,
+    }),
+  );
+}
 
 /** A failed counterexample can be corrected without changing the proposition.
  * All publications, resolutions and withdrawals go through the real Worker. */

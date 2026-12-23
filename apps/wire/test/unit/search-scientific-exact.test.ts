@@ -320,6 +320,7 @@ async function seedProblemWithAllScientificKinds(
     excerpt: "r^2 === 1 (mod 24)",
   };
   const e1Class = assessEvidenceClass({
+    kind: "computation",
     source: e1Source,
     computation: { domainOrFloor: "Exhaustive over all 8 unit residues mod 24." },
     selectedHypothesis: false,
@@ -374,6 +375,7 @@ async function seedProblemWithAllScientificKinds(
     excerpt: "Z/24Z = Z/8Z x Z/3Z",
   };
   const e2Class = assessEvidenceClass({
+    kind: "argument",
     source: e2Source,
     selectedHypothesis: false,
     mode: "exploratory",
@@ -933,6 +935,7 @@ describe("Public search exact scientific references", () => {
       excerpt: "initial note",
     };
     const evClass = assessEvidenceClass({
+      kind: "argument",
       source: evSource,
       selectedHypothesis: false,
       mode: "exploratory",

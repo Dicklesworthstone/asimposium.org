@@ -37,7 +37,7 @@ async function event(
     payload,
   };
 }
-async function fixture() {
+async function fixture(evidencePatch: Record<string, unknown> = {}) {
   const claim = await event(1, "claim.created", "C-1", 1, {
     claim_id: "C-1",
     kind: "conjecture",
@@ -61,6 +61,7 @@ async function fixture() {
       selected_hypothesis_id: null,
       body_md: "Integer 1 has remainder 1 modulo 2.",
       source: { kind: "locator" },
+      ...evidencePatch,
     },
     "F-counterexample",
   );
@@ -220,6 +221,21 @@ test("historical concession reconstruction satisfies the real trigger after late
     ]);
   } finally {
     db.close();
+  }
+});
+
+test("a concession to a written counterexample replays under both its grades, one to a bare assertion does not", async () => {
+  const flag = "written_argument_starts_at_assertion";
+  for (const [patch, restored] of [
+    [{ computed_class: "assertion", coercion_flags: [flag] }, true],
+    [{ computed_class: "citation", coercion_flags: [] }, true],
+    [{ computed_class: "assertion", coercion_flags: [] }, false],
+    [{ computed_class: "assertion", coercion_flags: ["p8_model_memory_caps_at_assertion"] }, false],
+  ] as const) {
+    const f = await fixture({ kind: "argument", ...patch });
+    const replay = await replayProjections(problem, f.events);
+    expect([patch, replay.rows.claim_concessions.has(f.concession.id)]).toEqual([patch, restored]);
+    expect(replay.unreplayable).toEqual(restored ? [] : [f.concession.id]);
   }
 });
 

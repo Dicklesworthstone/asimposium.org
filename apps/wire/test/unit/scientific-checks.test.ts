@@ -51,7 +51,7 @@ for (const kind of ["argument", "construction"] as const) {
         mode: "confirmatory",
         body_md: "For every natural n, n + 0 = n by the defining recursion for addition.",
       });
-      const assessment = assessEvidenceClass({ source: request.source, mode: request.mode });
+      const assessment = assessEvidenceClass({ kind, source: request.source, mode: request.mode });
       expect(assessment.class).toBe("assertion");
       const reference = f.add("E-proof", { ...request, computed_class: assessment.class });
       const claim: ScientificClaim = {

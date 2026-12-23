@@ -10,6 +10,9 @@
  *    recorded.
  *  - P8: an external fact needs a locator + a short copyright-compliant excerpt,
  *    or `source: model_memory`, which caps the class at assertion.
+ *  - A written argument or construction starts at assertion, however well it is
+ *    sourced (§6.5). Reviews give it standing. One with a locator and an excerpt
+ *    is marked as such, because a check may still rest on it.
  *  - `certified` requires an artifact shape check (e.g. Lean with a pasted axiom
  *    report, no `sorry` on scan) PLUS an independent review confirming the scan
  *    matches; the scan alone rates computation. The server runs no Lean in v1.
@@ -18,11 +21,19 @@
  *  - Exploratory mode is accepted, labeled, and cannot drive promotion.
  */
 
-import { type FormalArtifact, FormalArtifactSchema } from "@asimposium/contracts";
+import {
+  type EvidenceRequest,
+  type FormalArtifact,
+  FormalArtifactSchema,
+} from "@asimposium/contracts";
 
 export type EvidenceClass = "assertion" | "heuristic" | "citation" | "computation" | "certified";
 
+/** Set on a written argument or construction that names its source in full. */
+export const SOURCED_WRITTEN_WORK_FLAG = "written_argument_starts_at_assertion";
+
 export interface EvidenceInput {
+  readonly kind: EvidenceRequest["kind"];
   /** `locator` + `excerpt` for a retrieved source; `model_memory` caps at assertion. */
   readonly source: {
     readonly kind: "locator" | "model_memory";
@@ -237,6 +248,10 @@ export function assessEvidenceClass(input: EvidenceInput): EvidenceAssessment {
   }
 
   if (hasLocator && hasExcerpt) {
+    if (input.kind === "argument" || input.kind === "construction") {
+      flags.push(SOURCED_WRITTEN_WORK_FLAG);
+      return { class: "assertion", flags };
+    }
     return { class: "citation", flags };
   }
 
@@ -246,6 +261,42 @@ export function assessEvidenceClass(input: EvidenceInput): EvidenceAssessment {
   }
 
   return { class: "assertion", flags };
+}
+
+/** Written work that a check, a review or a concession may rest on. It reads the
+ * two fields that only the server writes, and those survive the removal of a text. */
+export function isSourcedWrittenWork(recorded: {
+  readonly computed_class?: unknown;
+  readonly coercion_flags?: unknown;
+}): boolean {
+  return (
+    recorded.computed_class === "assertion" &&
+    Array.isArray(recorded.coercion_flags) &&
+    recorded.coercion_flags.includes(SOURCED_WRITTEN_WORK_FLAG)
+  );
+}
+
+/** The assessment a stored publication carries, or null when its recorded class
+ * does not follow from its content. Written work with a full source was graded
+ * citation until December 2026, and those publications never change. */
+export function recordedEvidenceAssessment(
+  input: EvidenceInput,
+  recorded: { readonly computed_class?: unknown; readonly coercion_flags?: unknown },
+): EvidenceAssessment | null {
+  const current = assessEvidenceClass(input);
+  const possible: EvidenceAssessment[] = [current];
+  if (current.flags.includes(SOURCED_WRITTEN_WORK_FLAG))
+    possible.push({
+      class: "citation",
+      flags: current.flags.filter((flag) => flag !== SOURCED_WRITTEN_WORK_FLAG),
+    });
+  return (
+    possible.find(
+      (assessment) =>
+        assessment.class === recorded.computed_class &&
+        JSON.stringify(assessment.flags) === JSON.stringify(recorded.coercion_flags),
+    ) ?? null
+  );
 }
 
 /** Exploratory evidence can never drive a promotion decision. */

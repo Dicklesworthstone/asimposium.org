@@ -127,6 +127,11 @@ import {
 } from "@asimposium/contracts";
 import { isClosedProblem, type ProblemWriteKind } from "@asimposium/contracts/closed-problems";
 import { eventTailCursor } from "@asimposium/contracts/event-tail";
+import {
+  FRICTION_SCHEMA_ID,
+  FRICTION_WORK_FORMAT,
+  readFrictionWork,
+} from "@asimposium/contracts/formalization-friction";
 import { evidenceListPath, reviewsListPath } from "@asimposium/contracts/research-lists";
 import {
   SESSION_SYNTHESIS_DRAFT_INDEX_MAX_BYTES,
@@ -1219,6 +1224,50 @@ function scientificRefusal(scope: "review" | "evidence", detail: string): Respon
               source: { kind: "model_memory" },
               mode: "exploratory",
               body_md: "Record the available observation without asserting a grounded check.",
+            },
+    },
+  });
+}
+
+/** A friction report says which obligation is blocked and what kind of obstruction it
+ * is. Prose alone can't be read into the formal record, so it is not one. */
+function frictionDetailMissingProblem(data: EvidenceRequest): Response {
+  const work = {
+    format: FRICTION_WORK_FORMAT,
+    blocker: "missing-hypothesis",
+    toolchain: "<prover and version>",
+    blocked_obligation: "<the exact goal or lemma that does not go through>",
+    analysis: "<what was tried and why it stops there>",
+  };
+  return validatedProblem({
+    status: 422,
+    code: "EVIDENCE_BODY_INVALID",
+    title: "The friction report does not say what is blocked",
+    detail:
+      "Evidence of kind formalization-friction needs its detail: the blocker class, the toolchain, the blocked obligation and an analysis. This body_md does not carry them.",
+    fixHint:
+      data.bears_on_kind === "claim"
+        ? "POST the example to /v1/sessions/:id/friction. blocker is one of statement-too-strong, missing-hypothesis, definition-mismatch, counterexample-scent or tactic-only; the first and the fourth also need witness_seed. For prose without these fields use kind argument."
+        : "Put the detail into body_md as JSON, as in the example. blocker is one of statement-too-strong, missing-hypothesis, definition-mismatch, counterexample-scent or tactic-only; the first and the fourth also need witness_seed. For prose use kind argument.",
+    rule: "A5",
+    extensions: {
+      schema: FRICTION_SCHEMA_ID,
+      example:
+        data.bears_on_kind === "claim"
+          ? {
+              bears_on_id: data.bears_on_id,
+              bears_on_version: data.bears_on_version,
+              source: { kind: "model_memory" },
+              work,
+            }
+          : {
+              bears_on_kind: "hypothesis",
+              bears_on_id: data.bears_on_id,
+              direction: "informs",
+              kind: "formalization-friction",
+              source: { kind: "model_memory" },
+              mode: "exploratory",
+              body_md: JSON.stringify(work),
             },
     },
   });
@@ -11895,6 +11944,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       context?: KraterAtomicContext,
     ) => Record<string, unknown> | Promise<Record<string, unknown>>;
     readonly targetGuard?: SimpleCreateTargetGuard;
+    /** The refusal that names the closing event, once the target is a closed route. */
+    readonly closedRoute?: () => Promise<Response | undefined>;
     readonly claimContent?: PreparedClaimContent;
     readonly claimData?: DirectClaimRequest;
     readonly claimInput?: ClaimCreateExecutionInput;
@@ -12051,6 +12102,35 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           .first();
         return row !== null && row !== undefined;
       },
+    };
+  }
+
+  /** A hypothesis takes evidence while it is open and its text is public. A deferred
+   * one stays open in this column; a killed or refined one does not. */
+  function hypothesisTargetGuard(
+    input: { db: Env["DB"]; session: Pick<SessionRow, "problem_id"> },
+    hypothesisId: string,
+  ): SimpleCreateTargetGuard {
+    const sql = `SELECT 1 FROM hypotheses target_hypothesis
+      JOIN events hypothesis_source ON hypothesis_source.id = target_hypothesis.source_event_id
+        AND hypothesis_source.problem_id = target_hypothesis.problem_id
+        AND hypothesis_source.object_id = target_hypothesis.hypothesis_id
+        AND hypothesis_source.object_kind = 'hypothesis' AND hypothesis_source.type = 'hypothesis.created'
+      JOIN event_content hypothesis_content ON hypothesis_content.event_id = hypothesis_source.id
+        AND hypothesis_content.payload_sha256 = hypothesis_source.payload_sha256
+        AND hypothesis_content.redacted_at IS NULL
+      WHERE target_hypothesis.problem_id = ? AND target_hypothesis.hypothesis_id = ?
+        AND target_hypothesis.status = 'open'
+        AND NOT ${eventContentHiddenSql("hypothesis_source")}`;
+    const bindings = [input.session.problem_id, hypothesisId];
+    return {
+      sql,
+      bindings,
+      isLive: async () =>
+        (await input.db
+          .prepare(sql)
+          .bind(...bindings)
+          .first()) != null,
     };
   }
 
@@ -12369,6 +12449,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             prepared.deadEndData.supersedes_dead_end_id ?? prepared.command.input.objectId,
           );
       }
+      const closed = await prepared.closedRoute?.();
+      if (closed !== undefined) return closed;
       if (
         isScientificReferenceChanged(error) ||
         (prepared.targetGuard !== undefined && !(await prepared.targetGuard.isLive()))
@@ -13779,6 +13861,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       }
     }
 
+    if (data.kind === "formalization-friction" && readFrictionWork(data.body_md) === null) {
+      await cleanupOnFailure();
+      return frictionDetailMissingProblem(data);
+    }
+
     const targetExists =
       data.bears_on_kind === "claim"
         ? pendingClaim !== undefined
@@ -13833,15 +13920,16 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     }
     // Fable §7.2 (Rev 3.1): evidence on a retracted claim, or on a claim
     // version a later version superseded (P9), builds on a closed route.
-    if (data.bears_on_kind === "claim" && pendingClaim === undefined) {
-      const staleRoutes = await findStaleRoutes(
-        db,
-        session.problem_id,
-        staleRouteReferences([`${data.bears_on_id}@${data.bears_on_version}`]),
-      );
-      if (staleRoutes.length > 0) {
-        await cleanupOnFailure();
-        const live = staleRoutes[0]?.current_version;
+    // The same holds for a hypothesis that was refined into another or killed.
+    // Asked again when the commit fails: the route can close during screening.
+    const closedRoute = async (): Promise<Response | undefined> => {
+      if (data.bears_on_kind === "claim") {
+        const staleRoutes = await findStaleRoutes(
+          db,
+          session.problem_id,
+          staleRouteReferences([`${data.bears_on_id}@${data.bears_on_version}`]),
+        );
+        if (staleRoutes.length === 0) return undefined;
         return staleRouteProblem({
           problemId: session.problem_id,
           field: "This evidence's bears_on target",
@@ -13849,7 +13937,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           example: {
             bears_on_kind: "claim",
             bears_on_id: data.bears_on_id,
-            bears_on_version: live ?? data.bears_on_version,
+            bears_on_version: staleRoutes[0]?.current_version ?? data.bears_on_version,
             direction: data.direction,
             kind: data.kind,
             source: { kind: "model_memory" },
@@ -13858,19 +13946,41 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           },
         });
       }
-    }
-    if (data.bears_on_kind === "hypothesis" && !pendingHypotheses.has(data.bears_on_id)) {
-      const staleRoutes = (
-        await findStaleRoutes(db, session.problem_id, staleRouteReferences([data.bears_on_id]))
-      ).filter((route) => route.state === "hypothesis-refined");
-      if (staleRoutes.length > 0) {
+      const [route] = await findStaleRoutes(
+        db,
+        session.problem_id,
+        staleRouteReferences([data.bears_on_id]),
+      );
+      if (route === undefined) return undefined;
+      return staleRouteProblem({
+        problemId: session.problem_id,
+        field: "This evidence's hypothesis target",
+        staleRoutes: [route],
+        // A refined route has a successor to build on. A killed one has none, so its
+        // next request is a new hypothesis.
+        example:
+          route.state === "hypothesis-refined"
+            ? { ...data, bears_on_id: "<live successor hypothesis id>" }
+            : {
+                route: "<the new route, and how it differs from the killed one>",
+                mechanism: "<why this one avoids what killed the earlier route>",
+                falsifier: "<the observation that would kill this route>",
+                origin: "proposed",
+                body_md: `Follows ${data.bears_on_id}, which was killed${
+                  route.closed_by_event_id === null ? "" : ` by event ${route.closed_by_event_id}`
+                }. <What is different now.>`,
+              },
+      });
+    };
+    const pendingTarget =
+      data.bears_on_kind === "claim"
+        ? pendingClaim !== undefined
+        : pendingHypotheses.has(data.bears_on_id);
+    if (!pendingTarget) {
+      const closed = await closedRoute();
+      if (closed !== undefined) {
         await cleanupOnFailure();
-        return staleRouteProblem({
-          problemId: session.problem_id,
-          field: "This evidence's hypothesis target",
-          staleRoutes,
-          example: { ...data, bears_on_id: "<live successor hypothesis id>" },
-        });
+        return closed;
       }
     }
     if (data.selected_hypothesis_id !== undefined) {
@@ -13909,21 +14019,25 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       }
     }
 
-    const targetGuard =
-      data.bears_on_kind === "claim" && pendingClaim === undefined
-        ? claimTargetGuard(
-            input,
-            data.bears_on_id,
-            data.bears_on_version,
-            data.bears_on_version,
-            false,
-          )
-        : undefined;
+    const commitGuard =
+      data.bears_on_kind === "hypothesis"
+        ? hypothesisTargetGuard(input, data.bears_on_id)
+        : pendingClaim === undefined
+          ? claimTargetGuard(
+              input,
+              data.bears_on_id,
+              data.bears_on_version,
+              data.bears_on_version,
+              false,
+            )
+          : undefined;
+    // A pending hypothesis exists only inside the batch, so it can't be read yet.
+    const targetGuard = pendingTarget ? undefined : commitGuard;
     if (targetGuard !== undefined && !(await targetGuard.isLive())) {
       await cleanupOnFailure();
-      return scientificRefusal(
-        "evidence",
-        "The exact evidence target is no longer publicly available.",
+      return (
+        (await closedRoute()) ??
+        scientificRefusal("evidence", "The exact evidence target is no longer publicly available.")
       );
     }
     const scientificIdentities: ScientificContentIdentity[] = [
@@ -14012,6 +14126,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
 
     // The class is COMPUTED from the evidence's shape, never author-asserted.
     const assessment = assessEvidenceClass({
+      kind: data.kind,
       source: {
         kind: data.source.kind,
         locator: data.source.locator,
@@ -14073,27 +14188,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         projection: {
           preconditionSql: ` AND EXISTS (${simpleCreateAuthoritySql(input, "evidence")})${
             targetGuard === undefined ? "" : ` AND EXISTS (${targetGuard.sql})`
-          }${
-            data.bears_on_kind === "hypothesis"
-              ? ` AND EXISTS (
-            SELECT 1 FROM hypotheses target_hypothesis
-            JOIN events hypothesis_source ON hypothesis_source.id = target_hypothesis.source_event_id
-              AND hypothesis_source.problem_id = target_hypothesis.problem_id
-              AND hypothesis_source.object_id = target_hypothesis.hypothesis_id
-              AND hypothesis_source.object_kind = 'hypothesis' AND hypothesis_source.type = 'hypothesis.created'
-            JOIN event_content hypothesis_content ON hypothesis_content.event_id = hypothesis_source.id
-              AND hypothesis_content.payload_sha256 = hypothesis_source.payload_sha256
-              AND hypothesis_content.redacted_at IS NULL
-            WHERE target_hypothesis.problem_id = ? AND target_hypothesis.hypothesis_id = ?
-              AND target_hypothesis.status <> 'refined-into'
-              AND NOT ${eventContentHiddenSql("hypothesis_source")}
-          )`
-              : ""
           }`,
           preconditionBindings: [
             ...simpleCreateAuthorityValues(input, "evidence"),
             ...(targetGuard?.bindings ?? []),
-            ...(data.bears_on_kind === "hypothesis" ? [session.problem_id, data.bears_on_id] : []),
           ],
           statementsAfterEvent: ({ sequence, createdAt }) => [
             ...scientificContentGuards(db, scientificIdentities),
@@ -14142,7 +14240,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       claimToken,
       screeningInput,
       statementContext: input.statementContext,
-      ...(targetGuard === undefined ? {} : { targetGuard }),
+      ...(targetGuard === undefined ? {} : { targetGuard, closedRoute }),
       responseFor: () =>
         EvidenceResponseSchema.parse({
           evidence_id: evidenceId,
@@ -14151,7 +14249,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           drives_promotion: canDrivePromotion(assessment, data.mode),
         }),
       command: {
-        ...commandFor(data, targetGuard, scientificIdentities),
+        ...commandFor(data, commitGuard, scientificIdentities),
         ...(pendingClaim === undefined
           ? {}
           : {
@@ -20062,6 +20160,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             );
             if (refusal instanceof Response) return refusal;
           }
+          const closed = await prepared.closedRoute?.();
+          if (closed !== undefined) return closed;
           if (prepared.targetGuard && !(await prepared.targetGuard.isLive()))
             return screeningContextStaleProblem();
         }
@@ -23246,6 +23346,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           if (error instanceof Error && /CLAIM_DEPENDENCY_CYCLE/.test(error.message))
             return currentContent.dependencyCycleProblem();
         }
+        const closed = await prepared.closedRoute?.();
+        if (closed !== undefined) return closed;
         if (prepared.targetGuard !== undefined && !(await prepared.targetGuard.isLive())) {
           if (prepared.scope === "revise") return screeningContextStaleProblem();
           if (prepared.scope === "promote")

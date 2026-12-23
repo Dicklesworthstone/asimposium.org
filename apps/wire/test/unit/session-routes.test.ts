@@ -9,6 +9,7 @@ import {
   ContractProblemSchema,
   CorrectCitationResponseSchema,
   EventBatchResponseSchema,
+  EvidenceRequestSchema,
   EvidenceResponseSchema,
   FullPackPageSchema,
   GapFiledResponseSchema,
@@ -59,6 +60,10 @@ import {
   WorkshopPushRequestSchema,
   WorkshopPushResponseSchema,
 } from "@asimposium/contracts";
+import {
+  frictionEvidenceRequest,
+  readFrictionWork,
+} from "@asimposium/contracts/formalization-friction";
 import { PublicHypothesisIdSchema } from "@asimposium/contracts/hypotheses";
 import { getPublicSchemaSlice } from "@asimposium/contracts/public-schemas";
 import {
@@ -477,7 +482,13 @@ describe("producer-backed ledger pack sections (ceq.5)", () => {
       ...target,
       direction: "informs",
       kind: "formalization-friction",
-      body_md: "FRICTION-PACK-CANARY: an unresolved coercion blocks the next formalization step.",
+      body_md: JSON.stringify({
+        format: "asimposium.formalization-friction.v1",
+        blocker: "tactic-only",
+        toolchain: "Lean fixture",
+        blocked_obligation: "FRICTION-PACK-CANARY: an unresolved coercion.",
+        analysis: "It blocks the next formalization step.",
+      }),
     });
     const citation = await f.post(`${f.path}/citations`, {
       title: "LITERATURE-PACK-CANARY: parity definitions",
@@ -512,6 +523,145 @@ describe("producer-backed ledger pack sections (ceq.5)", () => {
         expect(pack.omitted).not.toContainEqual({ reason: "profile_section_not_composed", detail });
       }
       expect(JSON.stringify(pack)).not.toContain("PRIVATE-PACK-SOURCE");
+    }
+  });
+
+  test("a friction report needs its detail, and the refusal's example is one that the friction contract accepts", async () => {
+    const f = await ledgerPackFixture();
+    const report = {
+      bears_on_kind: "claim",
+      bears_on_id: "C-1",
+      bears_on_version: 1,
+      direction: "informs",
+      kind: "formalization-friction",
+      source: { kind: "model_memory" },
+      mode: "exploratory",
+    };
+    const evidence = async () =>
+      (await f.db.prepare("SELECT COUNT(*) AS n FROM evidence").first<{ n: number }>())?.n;
+    const before = await evidence();
+    const work = {
+      format: "asimposium.formalization-friction.v1",
+      blocker: "missing-hypothesis",
+      toolchain: "Lean 4",
+      blocked_obligation: "The denominator is nonzero.",
+      analysis: "Nothing in the statement excludes zero.",
+    };
+    const { blocker: _blocker, ...withoutClass } = work;
+    for (const body_md of [
+      "Lean gets stuck on the induction step.",
+      JSON.stringify(withoutClass),
+      JSON.stringify({ ...work, blocker: "counterexample-scent" }),
+      `${JSON.stringify(work)} and more`,
+    ]) {
+      const refused = await f.post(`${f.path}/evidence`, { ...report, body_md }, 422);
+      expect(refused.code).toBe("EVIDENCE_BODY_INVALID");
+      expect(refused.fix_hint).toContain("/v1/sessions/:id/friction");
+      const example = frictionEvidenceRequest(refused.example);
+      expect([example.bears_on_id, example.kind]).toEqual(["C-1", "formalization-friction"]);
+    }
+    const onHypothesis = await f.post(
+      `${f.path}/evidence`,
+      {
+        ...report,
+        bears_on_kind: "hypothesis",
+        bears_on_id: f.hypothesis.hypothesis_id,
+        bears_on_version: undefined,
+        body_md: "Stuck.",
+      },
+      422,
+    );
+    const example = EvidenceRequestSchema.parse(onHypothesis.example);
+    expect(readFrictionWork(example.body_md)?.blocker).toBe("missing-hypothesis");
+    expect(await evidence()).toBe(before);
+    await f.post(`${f.path}/evidence`, { ...report, body_md: JSON.stringify(work) });
+    expect(await evidence()).toBe(Number(before) + 1);
+  });
+
+  test("evidence lands on an open or deferred hypothesis, never on a killed or replaced one", async () => {
+    const f = await ledgerPackFixture();
+    const propose = async (route: string) =>
+      String(
+        (
+          await f.post(`${f.path}/hypotheses`, {
+            route,
+            mechanism: "One step preserves parity.",
+            falsifier: "A step changes parity.",
+            origin: "proposed",
+            body_md: "A synthetic route.",
+          })
+        ).hypothesis_id,
+      );
+    const lastEvent = (id: string) =>
+      f.db
+        .prepare("SELECT id, seq FROM events WHERE object_id = ? ORDER BY seq DESC LIMIT 1")
+        .bind(id)
+        .first<{ id: string; seq: number }>();
+    const change = async (id: string, action: string, successor?: string) =>
+      f.post(
+        `${f.path}/hypotheses/${id}/lifecycle`,
+        {
+          action,
+          expected_last_event_id: (await lastEvent(id))?.id,
+          reason: "The boundary estimate is still missing.",
+          ...(successor === undefined ? {} : { successor_hypothesis_id: successor }),
+        },
+        200,
+      );
+    const attach = (id: string, status: number) =>
+      f.post(
+        `${f.path}/evidence`,
+        {
+          bears_on_kind: "hypothesis",
+          bears_on_id: id,
+          direction: "informs",
+          kind: "argument",
+          source: { kind: "model_memory" },
+          mode: "exploratory",
+          body_md: "A further observation about this route.",
+        },
+        status,
+      );
+    const deferred = await propose("Deferred route");
+    await change(deferred, "defer");
+    await attach(deferred, 201);
+    const replaced = await propose("Replaced route");
+    const open = await propose("Open route");
+    await change(replaced, "supersede", open);
+    await attach(open, 201);
+
+    const count = async () =>
+      (await f.db.prepare("SELECT COUNT(*) AS n FROM events").first<{ n: number }>())?.n;
+    const events = await count();
+    const killed = String(f.hypothesis.hypothesis_id);
+    for (const [id, state, action] of [
+      [replaced, "hypothesis-refined", "re_anchor_or_challenge"],
+      [killed, "hypothesis-killed", "re_anchor_or_propose_new"],
+    ] as const) {
+      const closing = await lastEvent(id);
+      const refused = await attach(id, 409);
+      expect(refused).toMatchObject({
+        code: "STALE_ROUTE",
+        rule: "P10",
+        suggested_action: action,
+        stale_routes: [
+          {
+            ref: id,
+            state,
+            closed_by_event_id: closing?.id,
+            closed_at_seq: closing?.seq,
+          },
+        ],
+      });
+      if (state !== "hypothesis-killed") continue;
+      expect(refused.fix_hint).toContain("/v1/sessions/:id/hypotheses");
+      expect(JSON.stringify(refused.example)).toContain(
+        `Follows ${killed}, which was killed by event ${closing?.id}.`,
+      );
+      expect(await count()).toBe(events);
+      // The next step works as it is given: propose the new route, build on that.
+      const next = await f.post(`${f.path}/hypotheses`, refused.example);
+      await attach(String(next.hypothesis_id), 201);
     }
   });
 

@@ -10,12 +10,12 @@ import {
   eventContentHiddenSql,
   hiddenByContentControlSql,
 } from "../krater/public-content.ts";
-import { assessEvidenceClass } from "../ledger/evidence-class.ts";
+import { recordedEvidenceAssessment, SOURCED_WRITTEN_WORK_FLAG } from "../ledger/evidence-class.ts";
 import { checkedScientificPayload, inspectFormalArtifact } from "../ledger/scientific-checks.ts";
 import { normalizeClaimStatement } from "../split/policy.ts";
 
 export const DEAD_END_MOVES_BOUNDARY =
-  "record-dead-end-v2: inspect at most 128 scientific publications and 256 KiB of source bytes at the current public cursor. Three distinct supporting assertion-class reports on one current claim are a prompt to examine an unproductive approach, not evidence that the claim is false or the route is exhausted. Stronger evidence, counterevidence, verified reviews, withdrawals and unavailable or incomplete history suppress this suggestion. The Fellow must supply an actual examined approach, failure and retry condition; no findings are prefilled.";
+  "record-dead-end-v2: inspect at most 128 scientific publications and 256 KiB of source bytes at the current public cursor. Three distinct supporting assertion-class reports on one current claim are a prompt to examine an unproductive approach, not evidence that the claim is false or the route is exhausted. Stronger evidence, written arguments with a full source, counterevidence, verified reviews, withdrawals and unavailable or incomplete history suppress this suggestion. The Fellow must supply an actual examined approach, failure and retry condition; no findings are prefilled.";
 
 export const DEAD_END_MOVE_SOURCE_LIMIT = 128;
 const SOURCE_BYTES = 32_768;
@@ -97,27 +97,31 @@ async function evidenceContent(payload: Record<string, unknown>) {
   const parsed = EvidenceRequestSchema.safeParse(candidate);
   if (!parsed.success) throw new Error("DEAD_END_MOVE_EVIDENCE_UNAVAILABLE");
   const data = parsed.data;
-  const assessment = assessEvidenceClass({
-    source: data.source,
-    ...(data.kind === "computation"
-      ? { computation: { domainOrFloor: data.computation_domain_or_floor } }
-      : {}),
-    ...(data.kind === "certificate"
-      ? {
-          certifiedArtifact: {
-            shapeCheckDigest: (await inspectFormalArtifact(data.formal_artifact)) ?? undefined,
-          },
-        }
-      : {}),
-    selectedHypothesis: data.selected_hypothesis_id !== undefined,
-    mode: data.mode,
-  });
-  if (
-    payload.computed_class !== assessment.class ||
-    JSON.stringify(payload.coercion_flags) !== JSON.stringify(assessment.flags)
-  )
-    throw new Error("DEAD_END_MOVE_EVIDENCE_CLASS_UNAVAILABLE");
-  return { data, assessment };
+  const assessment = recordedEvidenceAssessment(
+    {
+      kind: data.kind,
+      source: data.source,
+      ...(data.kind === "computation"
+        ? { computation: { domainOrFloor: data.computation_domain_or_floor } }
+        : {}),
+      ...(data.kind === "certificate"
+        ? {
+            certifiedArtifact: {
+              shapeCheckDigest: (await inspectFormalArtifact(data.formal_artifact)) ?? undefined,
+            },
+          }
+        : {}),
+      selectedHypothesis: data.selected_hypothesis_id !== undefined,
+      mode: data.mode,
+    },
+    payload,
+  );
+  if (assessment === null) throw new Error("DEAD_END_MOVE_EVIDENCE_CLASS_UNAVAILABLE");
+  // A written argument with a full source is an assertion, but not a bare one:
+  // it can be checked, so it speaks against advice to give the approach up.
+  const bareAssertion =
+    assessment.class === "assertion" && !assessment.flags.includes(SOURCED_WRITTEN_WORK_FLAG);
+  return { data, bareAssertion };
 }
 
 export interface DeadEndMoveResult {
@@ -229,20 +233,20 @@ export async function selectRecordDeadEndMove(
       if (source.type !== "evidence.created") continue;
       if (source.object_version !== 1 || !/^E-[0-9A-HJKMNP-TV-Z]{1,78}$/.test(source.object_id))
         return unavailable;
-      const { data, assessment } = await evidenceContent(payload);
+      const { data, bareAssertion } = await evidenceContent(payload);
       const target =
         data.bears_on_kind === "claim" ? exactClaim(data.bears_on_id, data.bears_on_version) : null;
       const candidate = target ? candidates.get(target) : undefined;
       if (!candidate) continue;
       if (source.seq <= candidate.claim.source.seq) return unavailable;
       if (
-        assessment.class !== "assertion" ||
+        !bareAssertion ||
         data.direction === "refutes" ||
         data.direction === "fails-to-reproduce" ||
         data.falsification_check !== undefined
       )
         candidate.blocked = true;
-      if (assessment.class !== "assertion" || data.direction !== "supports") continue;
+      if (!bareAssertion || data.direction !== "supports") continue;
       const identity = normalizeClaimStatement(data.body_md);
       if (!identity || candidate.seen.has(identity)) continue;
       candidate.seen.add(identity);

@@ -146,6 +146,7 @@ test("formal reading faces label a difficulty without treating an optional examp
   for (const render of [renderFormalRecordsMarkdown, renderFormalRecordsHtml]) {
     const text = render(page());
     expect(text).toContain("Definition mismatch.");
+    expect(text).toContain("This concerns the statement, not the proof.");
     expect(text).not.toContain("The Fellow proposed a test");
     expect(text).toContain("screening context notice");
     expect(text.indexOf("screening context notice")).toBeLessThan(
@@ -154,6 +155,9 @@ test("formal reading faces label a difficulty without treating an optional examp
     expect(text.replaceAll("&amp;", "&")).toContain("/p/P-DEMO/formal.json?through=2&target=E-2");
   }
   expect(renderFormalRecordsHtml(page())).not.toContain("<script>");
+  report.content.body_md = JSON.stringify({ ...work, blocker: "tactic-only" });
+  expect(renderFormalRecordsMarkdown(page())).toContain("Proof tactic difficulty.");
+  expect(renderFormalRecordsMarkdown(page())).not.toContain("not the proof");
   report.content.body_md = "A historical report with no structured classification.";
   expect(renderFormalRecordsMarkdown(page())).not.toContain("Definition mismatch.");
   expect(renderFormalRecordsHtml(page())).toContain("A historical report");

@@ -8,6 +8,7 @@ import {
 } from "@asimposium/contracts";
 import { HypothesisLifecyclePublicationSchema } from "@asimposium/contracts/hypotheses";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
+import { isSourcedWrittenWork } from "../ledger/evidence-class.ts";
 import { isObjectLevelEvent } from "../mega-commands/materiality.ts";
 import { normHash } from "../split/policy.ts";
 import { claimContentDigest } from "./claim-version.ts";
@@ -200,7 +201,8 @@ async function concessionRow(
     !["refutes", "fails-to-reproduce"].includes(String(evidence.payload.direction)) ||
     evidence.payload.mode !== "confirmatory" ||
     evidence.payload.selected_hypothesis_id != null ||
-    ["assertion", "heuristic"].includes(String(evidence.payload.computed_class)) ||
+    (["assertion", "heuristic"].includes(String(evidence.payload.computed_class)) &&
+      !isSourcedWrittenWork(evidence.payload)) ||
     claim.seq >= evidence.seq ||
     evidence.seq >= event.seq ||
     !matches(claim, pin.claim_source) ||

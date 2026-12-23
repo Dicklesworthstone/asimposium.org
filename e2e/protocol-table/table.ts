@@ -703,6 +703,7 @@ export async function runScientificStateMachineTable(): Promise<
     const cleanSubstance = validateDeadEndSubstance(cleanDeadEnd);
     const search = (domainOrFloor?: string) =>
       assessEvidenceClass({
+        kind: "computation",
         source: { kind: "locator", locator: "search.log", excerpt: "No counterexamples found." },
         mode: "confirmatory",
         computation: { domainOrFloor },

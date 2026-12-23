@@ -194,6 +194,38 @@ describe("grounded record-dead-end recommendations", () => {
     },
   );
 
+  test("written arguments with a full source are no reason to record a dead end", async () => {
+    const sourced = {
+      source: {
+        kind: "locator",
+        locator: "https://example.org/report",
+        excerpt: "Reported observation.",
+      },
+      computed_class: "assertion",
+      coercion_flags: ["written_argument_starts_at_assertion"],
+    };
+    // Three of them alone, and one beside three bare ones.
+    for (const bare of [0, 3]) {
+      const f = await fixture();
+      try {
+        if (bare > 0) await f.plateau();
+        for (const id of bare > 0 ? ["E-4"] : ["E-4", "E-5", "E-6"]) await f.evidence(id, sourced);
+        expect(await f.read()).toEqual({ move: null, degraded: false });
+      } finally {
+        f.sql.close();
+      }
+    }
+    // A class that does not follow from the content makes the history unusable.
+    const f = await fixture();
+    try {
+      await f.plateau();
+      await f.evidence("E-4", { ...sourced, coercion_flags: [] });
+      expect(await f.read()).toEqual({ move: null, degraded: true });
+    } finally {
+      f.sql.close();
+    }
+  });
+
   test("assertions on a superseded version do not describe the new claim", async () => {
     const f = await fixture();
     try {

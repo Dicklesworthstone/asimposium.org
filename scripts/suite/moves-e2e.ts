@@ -457,7 +457,7 @@ async function runMovesE2E() {
     bearsOnId: string;
     bearsOnVersion?: number;
     direction: "supports" | "refutes" | "neutral";
-    kind: "computation" | "empirical" | "argument" | "certificate" | "literature";
+    kind: "computation" | "argument" | "certificate";
     seq: number;
     fellowId: string;
     sponsorId?: string;
@@ -472,6 +472,7 @@ async function runMovesE2E() {
     const computationDomainOrFloor =
       input.kind === "computation" ? "finite exhaustive check n <= 1000" : undefined;
     const assessment = assessEvidenceClass({
+      kind: input.kind,
       source,
       ...(input.kind === "computation"
         ? { computation: { domainOrFloor: computationDomainOrFloor } }

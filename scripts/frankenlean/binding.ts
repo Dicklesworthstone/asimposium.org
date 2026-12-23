@@ -18,6 +18,7 @@ import { computeDependencyCeilings } from "../../apps/wire/src/ledger/dependency
 import {
   assessEvidenceClass,
   hasReplayTheoremShape,
+  recordedEvidenceAssessment,
   scanFormalArtifact,
 } from "../../apps/wire/src/ledger/evidence-class.ts";
 import {
@@ -220,17 +221,24 @@ async function projectedEvidence(
   const artifact = data.formal_artifact && scanFormalArtifact(data.formal_artifact);
   if (data.formal_artifact && (!artifact || data.kind !== "certificate"))
     throw new Error("Invalid formal artifact");
-  const assessment = assessEvidenceClass({
-    source: data.source,
-    computation:
-      data.kind === "computation" ? { domainOrFloor: data.computation_domain_or_floor } : undefined,
-    certifiedArtifact:
-      data.kind === "certificate"
-        ? { shapeCheckDigest: artifact ? `sha256:${await digest(artifact.source)}` : undefined }
-        : undefined,
-    selectedHypothesis: data.selected_hypothesis_id !== undefined,
-    mode: data.mode,
-  });
+  const assessment = recordedEvidenceAssessment(
+    {
+      kind: data.kind,
+      source: data.source,
+      computation:
+        data.kind === "computation"
+          ? { domainOrFloor: data.computation_domain_or_floor }
+          : undefined,
+      certifiedArtifact:
+        data.kind === "certificate"
+          ? { shapeCheckDigest: artifact ? `sha256:${await digest(artifact.source)}` : undefined }
+          : undefined,
+      selectedHypothesis: data.selected_hypothesis_id !== undefined,
+      mode: data.mode,
+    },
+    body,
+  );
+  if (assessment === null) throw new Error("Evidence class mismatch");
   const payload = evidencePayload(data, assessment);
   compareEvidenceFields(body, payload);
   if ((await digest(canonicalJson(payload))) !== publication.payload_sha256)
@@ -1097,6 +1105,7 @@ export async function bindStudy(
   const payload = evidencePayload(
     evidence.content,
     assessEvidenceClass({
+      kind: "certificate",
       source: evidence.content.source,
       certifiedArtifact: { shapeCheckDigest: `sha256:${study.source_sha256}` },
       selectedHypothesis: false,

@@ -1,14 +1,22 @@
 import { describe, expect, test } from "bun:test";
 
+import { EvidenceRequestSchema } from "@asimposium/contracts";
 import {
   assessEvidenceClass,
   canDrivePromotion,
   type EvidenceInput,
+  isSourcedWrittenWork,
+  recordedEvidenceAssessment,
+  SOURCED_WRITTEN_WORK_FLAG,
 } from "../../src/ledger/evidence-class.ts";
+import { scientificEvidenceClassEligible } from "../../src/ledger/evidence-grounding.ts";
 
 function input(overrides: Partial<EvidenceInput>): EvidenceInput {
-  return { source: { kind: "model_memory" }, mode: "confirmatory", ...overrides };
+  return { kind: "citation", source: { kind: "model_memory" }, mode: "confirmatory", ...overrides };
 }
+
+const KINDS = EvidenceRequestSchema.options[0].shape.kind.options;
+const FULL_SOURCE = { kind: "locator", locator: "https://x", excerpt: "take n = 1" } as const;
 
 describe("W5.6 evidence classes (computed, never asserted)", () => {
   test("P8: model_memory caps at assertion", () => {
@@ -116,6 +124,93 @@ describe("W5.6 evidence classes (computed, never asserted)", () => {
         expect(assessEvidenceClass(input({ source })).class).toBe("assertion");
       }
     }
+  });
+
+  test("a written argument starts at assertion however well it is sourced, every other kind keeps its class", () => {
+    const graded = Object.fromEntries(
+      KINDS.map((kind) => [
+        kind,
+        assessEvidenceClass(
+          input({
+            kind,
+            source: FULL_SOURCE,
+            ...(kind === "computation" ? { computation: { domainOrFloor: "n <= 10" } } : {}),
+            ...(kind === "certificate"
+              ? { certifiedArtifact: { shapeCheckDigest: `sha256:${"a".repeat(64)}` } }
+              : {}),
+          }),
+        ),
+      ]),
+    );
+    expect(graded).toEqual({
+      citation: { class: "citation", flags: [] },
+      computation: { class: "computation", flags: [] },
+      certificate: {
+        class: "computation",
+        flags: ["certified_requires_shape_check_plus_independent_review"],
+      },
+      construction: { class: "assertion", flags: [SOURCED_WRITTEN_WORK_FLAG] },
+      argument: { class: "assertion", flags: [SOURCED_WRITTEN_WORK_FLAG] },
+      "negative-result": { class: "citation", flags: [] },
+      "null-result": { class: "citation", flags: [] },
+      "formalization-friction": { class: "citation", flags: [] },
+    });
+  });
+
+  test("a check may rest on written work with a full source, never on memory or a bare link", () => {
+    for (const kind of KINDS) {
+      const written = kind === "argument" || kind === "construction";
+      for (const [source, grounds] of [
+        [FULL_SOURCE, true],
+        [{ kind: "locator", locator: "https://x" }, false],
+        [{ kind: "locator", locator: " ", excerpt: "take n = 1" }, false],
+        [{ kind: "model_memory" }, false],
+        // P8: naming a source from memory does not make it a retrieved one.
+        [{ ...FULL_SOURCE, kind: "model_memory" }, false],
+      ] as const) {
+        const { class: computed_class, flags } = assessEvidenceClass(input({ kind, source }));
+        const recorded = { kind, computed_class, coercion_flags: flags };
+        expect([kind, source, isSourcedWrittenWork(recorded)]).toEqual([
+          kind,
+          source,
+          written && grounds,
+        ]);
+        expect([kind, source, scientificEvidenceClassEligible(recorded)]).toEqual([
+          kind,
+          source,
+          grounds,
+        ]);
+      }
+    }
+  });
+
+  test("a stored argument stays readable under the class it was given, and under no other", () => {
+    const citation = { computed_class: "citation", coercion_flags: [] };
+    const assertion = {
+      computed_class: "assertion",
+      coercion_flags: [SOURCED_WRITTEN_WORK_FLAG],
+    };
+    for (const kind of ["argument", "construction"] as const) {
+      const sourced = input({ kind, source: FULL_SOURCE });
+      expect(recordedEvidenceAssessment(sourced, citation)).toEqual({
+        class: "citation",
+        flags: [],
+      });
+      expect(recordedEvidenceAssessment(sourced, assertion)).toEqual({
+        class: "assertion",
+        flags: [SOURCED_WRITTEN_WORK_FLAG],
+      });
+      for (const wrong of [
+        { computed_class: "computation", coercion_flags: [] },
+        { computed_class: "assertion", coercion_flags: [] },
+        { ...citation, coercion_flags: [SOURCED_WRITTEN_WORK_FLAG] },
+        { computed_class: "citation" },
+      ])
+        expect(recordedEvidenceAssessment(sourced, wrong)).toBeNull();
+      // The old grade needed the full source, so it is not accepted without one.
+      expect(recordedEvidenceAssessment(input({ kind }), citation)).toBeNull();
+    }
+    expect(recordedEvidenceAssessment(input({ source: FULL_SOURCE }), assertion)).toBeNull();
   });
 
   test("exploratory evidence never drives promotion", () => {

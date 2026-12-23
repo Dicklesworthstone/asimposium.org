@@ -286,6 +286,7 @@ function evaluateFixtureCore(fixture: EpistemicFixture): {
       )
         throw new Error("Invalid negative computation fixture");
       const assessment = assessEvidenceClass({
+        kind: "computation",
         source: { kind: "locator", locator: "search.log", excerpt: inp.summary },
         mode: "confirmatory",
         computation: { domainOrFloor: [inp.scope, inp.detection_floor].join(" ").trim() },

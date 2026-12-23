@@ -521,7 +521,7 @@
         "value": "assertion",
         "producer": "apps/wire/src/ledger/evidence-class.ts:assessEvidenceClass",
         "consumer": "apps/wire/src/ledger/claim-dependency-assessment.ts:composeDependencyAssessment",
-        "decision_changed": "Lowest computed class (e.g. model_memory per P8); cannot establish high-confidence scientific support alone.",
+        "decision_changed": "Lowest computed class: model memory (P8), and every written argument or construction, which gains standing through review and not through its class. Only written work with a locator and an excerpt can still ground a check.",
         "status": "active"
       },
       {
@@ -579,14 +579,14 @@
         "value": "construction",
         "producer": "apps/wire/src/sessions/router-core.ts:createSessionRouter",
         "consumer": "apps/wire/src/ledger/evidence-grounding.ts:readEvidenceGrounding",
-        "decision_changed": "Evaluates explicit mathematical witness constructions for claim/hypothesis grounding.",
+        "decision_changed": "Starts at assertion. With a locator and an excerpt, a mathematical witness construction can still be confirmed, conceded to and cited by a check.",
         "status": "active"
       },
       {
         "value": "argument",
         "producer": "apps/wire/src/sessions/router-core.ts:createSessionRouter",
         "consumer": "apps/wire/src/ledger/evidence-grounding.ts:readEvidenceGrounding",
-        "decision_changed": "Evaluates structured proof/refutation arguments in review-independence and grounding checks.",
+        "decision_changed": "Starts at assertion. With a locator and an excerpt, a written proof or refutation can still be confirmed, conceded to, cited by a check and used as deductive review method evidence.",
         "status": "active"
       },
       {

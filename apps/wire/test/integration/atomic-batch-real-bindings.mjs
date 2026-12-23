@@ -1119,8 +1119,23 @@ await runLocalWorkerJourney(
       assert.equal(revised.version, 2);
       const afterRevision = await snapshot();
       const refused = await pending;
-      assert.equal(refused.status, 422);
-      assert.equal(refused.body.code, "EVIDENCE_BODY_INVALID");
+      // The refusal names the event that closed the version and the one to build on.
+      assert.equal(refused.status, 409);
+      assert.equal(refused.body.code, "STALE_ROUTE");
+      const revision = await env.DB.prepare(
+        "SELECT id, seq FROM events WHERE problem_id = ? AND object_id = ? AND object_version = 2 AND type = 'claim.revised'",
+      )
+        .bind(problem, scientificClaim.claim_id)
+        .first();
+      assert.deepEqual(refused.body.stale_routes, [
+        {
+          ref: `${scientificClaim.claim_id}@1`,
+          state: "claim-version-superseded",
+          closed_by_event_id: revision.id,
+          closed_at_seq: revision.seq,
+          current_version: 2,
+        },
+      ]);
       assert.deepEqual(
         await snapshot(),
         afterRevision,

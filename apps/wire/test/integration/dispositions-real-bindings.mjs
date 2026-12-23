@@ -16,7 +16,7 @@ import { runCliScientificCorrection } from "./cli-scientific-corrections.mjs";
 import { opsRecords, runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 import { assertProjectionsRebuild } from "./projection-rebuild-check.mjs";
 import { reductionReviewNeedsJourney } from "./reduction-review-needs.mjs";
-import { refutationResolutionJourney } from "./scientific-journey.mjs";
+import { evidenceForms, refutationResolutionJourney } from "./scientific-journey.mjs";
 
 assert.equal(process.versions.bun, undefined, "This lane requires genuine Node");
 
@@ -1459,6 +1459,8 @@ await runLocalWorkerJourney(async (context) => {
     reviewerB,
     201,
   );
+  // Written work starts at assertion, and it can still be conceded and rebuilt.
+  assert.equal(counterexample.computed_class, "assertion");
   await assertStanding(concessionClaimId, "disputed", "unreviewed");
   const claimSource = await env.DB.prepare(`SELECT e.id, e.payload_sha256,
     e.actor_fellow_id, e.actor_sponsor_id, v.content_digest
@@ -2648,6 +2650,7 @@ await runLocalWorkerJourney(async (context) => {
   );
 
   await reductionReviewNeedsJourney(context);
+  await evidenceForms(context);
 
   // Its final lawful redaction deliberately makes a whole-content archive unavailable.
   // Keep that negative control after the healthy production-cron assertions above.

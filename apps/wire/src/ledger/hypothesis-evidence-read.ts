@@ -9,7 +9,7 @@ import { PublicHypothesisIdSchema } from "@asimposium/contracts/hypotheses";
 import type { D1Database } from "@cloudflare/workers-types";
 import { eventContentHiddenSql } from "../krater/public-content.ts";
 import { publicationScreeningNotice } from "../screening/publication-notice.ts";
-import { assessEvidenceClass, canDrivePromotion } from "./evidence-class.ts";
+import { canDrivePromotion, recordedEvidenceAssessment } from "./evidence-class.ts";
 import { checkedScientificPayload, ScientificInputError } from "./scientific-checks.ts";
 
 const CONTENT_MAX_BYTES = 512 * 1024;
@@ -146,19 +146,20 @@ export async function loadHypothesisEvidenceItem(
         parsed.data.falsification_check === undefined
       ) {
         const data = parsed.data;
-        const assessment = assessEvidenceClass({
-          source: data.source,
-          ...(data.kind === "computation"
-            ? { computation: { domainOrFloor: data.computation_domain_or_floor } }
-            : {}),
-          ...(data.kind === "certificate" ? { certifiedArtifact: {} } : {}),
-          selectedHypothesis: data.selected_hypothesis_id !== undefined,
-          mode: data.mode,
-        });
-        if (
-          payload.computed_class === assessment.class &&
-          JSON.stringify(payload.coercion_flags) === JSON.stringify(assessment.flags)
-        ) {
+        const assessment = recordedEvidenceAssessment(
+          {
+            kind: data.kind,
+            source: data.source,
+            ...(data.kind === "computation"
+              ? { computation: { domainOrFloor: data.computation_domain_or_floor } }
+              : {}),
+            ...(data.kind === "certificate" ? { certifiedArtifact: {} } : {}),
+            selectedHypothesis: data.selected_hypothesis_id !== undefined,
+            mode: data.mode,
+          },
+          payload,
+        );
+        if (assessment !== null) {
           content = data;
           computed = {
             computed_class: assessment.class,

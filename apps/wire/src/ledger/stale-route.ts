@@ -226,7 +226,8 @@ function describe(entry: StaleRouteEntry): string {
 /**
  * The teaching refusal for a write that builds on closed routes. Same shape
  * as STATEMENT_REVISED_SINCE: a delta pointer, a suggested action, and the
- * exact closing events, so the agent never infers a remedy from prose.
+ * exact closing events, so the agent never infers a remedy from prose. A kill
+ * is final and takes no more evidence, so its remedy is a new hypothesis.
  */
 export function staleRouteProblem(input: {
   readonly problemId: string;
@@ -236,18 +237,20 @@ export function staleRouteProblem(input: {
 }): Response {
   const summary = input.staleRoutes.map(describe).join("; ");
   const detail = `${input.field} builds on a closed route: ${summary}. Nothing was committed.`;
+  const killed = input.staleRoutes.some((route) => route.state === "hypothesis-killed");
   return validatedProblem({
     status: 409,
     code: "STALE_ROUTE",
     title: "This write builds on a closed route",
     detail: detail.length <= 400 ? detail : `${detail.slice(0, 396)}...`,
-    fixHint:
-      "Re-anchor on a live object from your current pack, or challenge the closing event with evidence before building on it.",
+    fixHint: killed
+      ? "A killed hypothesis stays closed. Re-anchor on a live object from your current pack, or propose a new hypothesis with POST /v1/sessions/:id/hypotheses that names the killed one and says what is different, and build on that."
+      : "Re-anchor on a live object from your current pack, or challenge the closing event with evidence before building on it.",
     rule: "P10",
     extensions: {
       schema: "https://a.asimposium.org/schemas/sessions.v1.json",
       example: input.example,
-      suggested_action: "re_anchor_or_challenge",
+      suggested_action: killed ? "re_anchor_or_propose_new" : "re_anchor_or_challenge",
       delta_pointer: `/p/${input.problemId}.md`,
       problem_id: input.problemId,
       stale_routes: [...input.staleRoutes],

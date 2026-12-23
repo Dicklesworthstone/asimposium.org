@@ -427,6 +427,38 @@ for (const format of ["json", "md", "html"] as const) {
   );
 }
 
+test.each([
+  ["today's grade", "assertion", ["written_argument_starts_at_assertion"], true],
+  ["the grade before it", "citation", [], true],
+  ["a grade no rule gave", "computation", [], false],
+  ["today's grade without its reason", "assertion", [], false],
+] as const)(
+  "a written argument with a full source is served as it was recorded: %s",
+  async (_name, computed_class, coercion_flags, readable) => {
+    const f = fixture();
+    try {
+      f.replacePayload({ ...f.payload, kind: "argument", computed_class, coercion_flags });
+      const response = await f.request();
+      expect(response.status).toBe(200);
+      const face = HypothesisEvidenceItemResponseSchema.parse(await response.json());
+      if (readable) {
+        expect(face.computed).toEqual({
+          computed_class,
+          coercion_flags: [...coercion_flags],
+          drives_promotion: false,
+        });
+        expect(JSON.stringify(face.content)).toContain(f.payload.body_md);
+      } else {
+        expect(face.computed).toBeNull();
+        expect(face.content).toBeNull();
+        expect(face.omitted).toContain("content_unavailable");
+      }
+    } finally {
+      f.sql.close();
+    }
+  },
+);
+
 test.each(["redacted", "wrong digest", "malformed class", "invented claim pin"])(
   "evidence %s never leaks retained projection/body through an item or cached response",
   async (reason) => {

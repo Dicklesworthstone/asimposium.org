@@ -5,8 +5,15 @@ import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 // A write that builds on a closed route — a retracted claim, a superseded
 // claim version, a killed hypothesis — is refused 409 STALE_ROUTE carrying the
 // public event that closed the route, and commits nothing: the problem's
-// public cursor does not move. The same writes against live objects succeed.
+// public cursor does not move. The same writes against live objects succeed,
+// and so does the new hypothesis a refusal gives as its example.
 // Not covered: a live screening provider (the harness screener passes).
+
+/** A killed hypothesis can't be reopened, so its next step is a new one. */
+const nextStep = (refusal) =>
+  refusal.stale_routes.some((route) => route.state === "hypothesis-killed")
+    ? "re_anchor_or_propose_new"
+    : "re_anchor_or_challenge";
 
 await runLocalWorkerJourney(async (context) => {
   const { call, enroll, sponsorCall, env } = context;
@@ -83,7 +90,7 @@ await runLocalWorkerJourney(async (context) => {
     assert.equal(refusal.code, "STALE_ROUTE", JSON.stringify(refusal).slice(0, 400));
     assert.equal(refusal.status, 409);
     assert.equal(refusal.rule, "P10");
-    assert.equal(refusal.suggested_action, "re_anchor_or_challenge");
+    assert.equal(refusal.suggested_action, nextStep(refusal));
     assert.equal(refusal.problem_id, problem);
     const entry = refusal.stale_routes.find((candidate) => candidate.ref === ref);
     assert.ok(entry, `stale_routes names ${ref}: ${JSON.stringify(refusal.stale_routes)}`);
@@ -257,6 +264,32 @@ await runLocalWorkerJourney(async (context) => {
   assert.equal(killed.closed_by_event_id, killEvent.id);
   assert.equal(await cursor(), before);
 
+  // Evidence on it is refused too, and the example is the request that works.
+  const evidenceFor = (id, expected) =>
+    call(
+      `/v1/sessions/${session}/evidence`,
+      {
+        bears_on_kind: "hypothesis",
+        bears_on_id: id,
+        direction: "supports",
+        kind: "argument",
+        source: { kind: "model_memory" },
+        mode: "exploratory",
+        body_md: "The successor case follows once the axiom is stated.",
+      },
+      author,
+      expected,
+    );
+  const onKilled = await evidenceFor(hypothesis, 409);
+  assert.equal(
+    assertStale(onKilled, hypothesis, "hypothesis-killed").closed_by_event_id,
+    killEvent.id,
+  );
+  assert.equal(await cursor(), before);
+  assert.ok(onKilled.example.body_md.includes(killEvent.id));
+  const renewed = await call(`/v1/sessions/${session}/hypotheses`, onKilled.example, author, 201);
+  await evidenceFor(renewed.hypothesis_id, 201);
+
   // Several closed routes are reported together, in request order.
   const both = await promote(
     "For all natural n, n + 0 = 0 + n.",
@@ -381,9 +414,13 @@ async function staleRoutePublicationRaces({ call, enroll, sponsorCall, env, fixt
       FROM problems p WHERE id = ?`)
       .bind(problem)
       .first(),
-    session: await env.DB.prepare("SELECT closed_at, handback FROM sessions WHERE session_id = ?")
-      .bind(session)
-      .first(),
+    sessions: (
+      await env.DB.prepare(
+        "SELECT session_id, closed_at, handback FROM sessions WHERE problem_id = ? ORDER BY session_id",
+      )
+        .bind(problem)
+        .all()
+    ).results,
     workshop: (
       await env.DB.prepare(
         "SELECT workshop_id, current_version, state FROM workshop_objects WHERE problem_id = ? ORDER BY workshop_id",
@@ -392,8 +429,14 @@ async function staleRoutePublicationRaces({ call, enroll, sponsorCall, env, fixt
         .all()
     ).results,
   });
-  const race = async ({ attempt, change, reference, state }) => {
-    await fixtures.holdNextRead("SELECT ref, closure_json FROM closures");
+  const race = async ({
+    attempt,
+    change,
+    reference,
+    state,
+    hold = "SELECT ref, closure_json FROM closures",
+  }) => {
+    await fixtures.holdNextRead(hold);
     const pending = attempt();
     // The original promise is still awaited below; this only prevents a
     // setup assertion from turning its later rejection into an unhandled one.
@@ -412,7 +455,7 @@ async function staleRoutePublicationRaces({ call, enroll, sponsorCall, env, fixt
       await fixtures.releaseRead();
       const refusal = await pending;
       assert.equal(refusal.code, "STALE_ROUTE");
-      assert.equal(refusal.suggested_action, "re_anchor_or_challenge");
+      assert.equal(refusal.suggested_action, nextStep(refusal));
       const closure = refusal.stale_routes.find((route) => route.ref === reference);
       assert.equal(closure?.state, state);
       const event = await env.DB.prepare(
@@ -558,6 +601,91 @@ async function staleRoutePublicationRaces({ call, enroll, sponsorCall, env, fixt
     state: "claim-version-superseded",
   });
 
+  // Evidence on a hypothesis that is killed while the request is under way: after
+  // the first route read, and after the last read before screening. The commit
+  // refuses it on each write path, and the refusal names the kill.
+  const observer = await enroll("stale-race-observer", "usr_stale_race_observer");
+  const observerSession = (
+    await call("/v1/sessions", { problem_id: problem, intent: "refute" }, observer, 201)
+  ).session_id;
+  const observing = `/v1/sessions/${observerSession}`;
+  const lastRead = "SELECT 1 FROM hypotheses target_hypothesis";
+  for (const [name, hold] of [
+    ["session-first", undefined],
+    ["session-last", lastRead],
+    ["batch-last", lastRead],
+    ["close-last", lastRead],
+  ]) {
+    const target = (
+      await call(
+        `${observing}/hypotheses`,
+        {
+          route: `Finite enumeration, ${name}`,
+          mechanism: "Evaluate each case of the stated range.",
+          falsifier: "A case the enumeration can't evaluate.",
+          origin: "proposed",
+          body_md: `Enumerate the range, ${name}.`,
+        },
+        observer,
+        201,
+      )
+    ).hypothesis_id;
+    const on = (direction, body_md) => ({
+      bears_on_kind: "hypothesis",
+      bears_on_id: target,
+      direction,
+      kind: "negative-result",
+      source: { kind: "model_memory" },
+      mode: "exploratory",
+      body_md,
+    });
+    const killer = await call(
+      `${observing}/evidence`,
+      on("refutes", `One case has no evaluation, ${name}.`),
+      observer,
+      201,
+    );
+    const late = on("supports", `All other cases evaluate, ${name}.`);
+    let route = `${observing}/evidence`;
+    let body = late;
+    if (name === "batch-last") {
+      route = `/v1/p/${problem}/events:batch`;
+      body = { members: [{ tempId: "tmp:late", action: "evidence", data: late }] };
+    }
+    if (name === "close-last") {
+      const saved = await call(
+        `${observing}/workshop`,
+        {
+          type: "evidence-draft",
+          title: "Remaining cases",
+          body_md: "Private table of cases.",
+          publication: { object_kind: "evidence", payload: late },
+        },
+        observer,
+        201,
+      );
+      route = `${observing}/close`;
+      body = { handback: "Publish the remaining cases.", promote: [saved.workshop_id] };
+    }
+    await race({
+      hold,
+      attempt: () => call(route, body, observer, 409, `stale-race-evidence-${name}`),
+      change: () =>
+        call(
+          `${observing}/hypotheses/${target}/kill`,
+          {
+            hypothesis_id: target,
+            killed_by_evidence_id: killer.evidence_id,
+            reason: "A case without evaluation fires the falsifier.",
+          },
+          observer,
+          200,
+        ),
+      reference: target,
+      state: "hypothesis-killed",
+    });
+  }
+
   // A failed close leaves the working session usable. A current reference
   // publishes once; the completed receipt remains replayable after closure.
   const liveData = claim("For each integer n from zero to nine, n + 0 = n + 0.", [
@@ -587,6 +715,6 @@ console.log(
     kind: "stale-route-real-bindings",
     status: "pass",
     boundary:
-      "real local Workerd/D1; promote/evidence refusals and atomic claim admission across concurrent mounted revise/kill/retract writes; harness screener",
+      "real local Workerd/D1; promote/evidence refusals and atomic claim and evidence admission across concurrent mounted revise/kill/retract writes; harness screener",
   }),
 );

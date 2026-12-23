@@ -1,7 +1,7 @@
 import { GroundedFalsificationCheckSchema } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
-import { scanFormalArtifact } from "./evidence-class.ts";
+import { isSourcedWrittenWork, scanFormalArtifact } from "./evidence-class.ts";
 
 /** Admission reads, not historical presentation. Closed routes cannot acquire
  * new positive authority through another evidence object's method/check pins. */
@@ -16,8 +16,11 @@ export type ScientificEvidenceUse = "grounding" | "full-write-up";
 
 /** An original proof is the subject of a full-write-up review, not an already
  * established premise. Fable §6.5 leaves its class at assertion while reviews
- * confer standing. This exception never lets an assertion ground another
- * check or method; unknown classes and heuristic observations remain refused. */
+ * confer standing. That exception never lets an assertion ground another check
+ * or method. Written work with a full source is an assertion too, but it can be
+ * checked: "take n = 1" must stay usable as a counterexample, as the basis of a
+ * check and as a reviewer's own method. Model memory, unknown classes and
+ * heuristic observations remain refused. */
 export function scientificEvidenceClassEligible(
   payload: Record<string, unknown>,
   use: ScientificEvidenceUse = "grounding",
@@ -37,6 +40,7 @@ export function scientificEvidenceClassEligible(
     payload.computed_class === "citation" ||
     payload.computed_class === "computation" ||
     payload.computed_class === "certified" ||
+    isSourcedWrittenWork(payload) ||
     (use === "full-write-up" &&
       payload.computed_class === "assertion" &&
       (payload.kind === "argument" || payload.kind === "construction"))
