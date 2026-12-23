@@ -11,6 +11,7 @@ import {
 } from "@asimposium/contracts/artifact-publications";
 import { cancelUnconsumedRequestBody } from "../auth/http.ts";
 import { validatedProblem } from "../http/envelope.ts";
+import { refuseAfterClosing } from "../problems/closed-problem.ts";
 import { mergeLinks, withMergeNotice } from "../problems/merges-http.ts";
 import { readMergeNotice } from "../problems/merges-read.ts";
 import {
@@ -120,7 +121,10 @@ export function artifactPublicationOperations(env: ArtifactRuntimeEnv): Publicat
     publish: (actor, upload, input, key) =>
       mapped(async () => {
         const artifactOrigin = originFor(env);
+        // The last step before anything is recorded, and after a replay was answered.
         const reserve: PublicationCommandOptions["reserve"] = async (params) => {
+          const closed = await refuseAfterClosing(env.DB, params.problemId, "artifact-publication");
+          if (closed) throw new PublicationHttpError("DENIED", undefined, closed);
           const result = await checkAndReserveQuota(env.DB, {
             ...params,
             sponsorLimit: parseSponsorLimit(env.SPONSOR_PROMOTION_RATE_LIMIT),

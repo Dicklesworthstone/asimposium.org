@@ -748,8 +748,9 @@ await runLocalWorkerJourney(
     await govern({ action: "retire", reason: "Statement review test has completed." }, "retire");
     const terminal = await state();
     assert.equal(
-      (await call(route, body(staleReviewer, "statement-clear", 3), staleReviewer.token, 409)).code,
-      "OBJECT_VERSION_CONFLICT",
+      (await call(route, body(staleReviewer, "statement-clear", 3), staleReviewer.token, 422)).code,
+      "CLAIMS_BOARD_LOCKED",
+      "a retired problem says that it is closed, not that a newer version exists",
     );
     assert.deepEqual(await state(), terminal);
     // Current controls also withhold earlier-version reviews. The global

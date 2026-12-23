@@ -1,4 +1,5 @@
 import { SessionIdSchema, SessionOpenRequestSchema } from "@asimposium/contracts";
+import { acceptedAfterClosing, isClosedProblem } from "@asimposium/contracts/closed-problems";
 import { eventTailCursor, eventTailPath } from "@asimposium/contracts/event-tail";
 import {
   type CreateReviewRequest,
@@ -18,6 +19,7 @@ import {
   effectiveReviewRequestStatus,
   mayCoordinateReviewRequest,
   REVIEW_OFFER_MS,
+  ReviewProblemClosedError,
   ReviewRequestError,
   transitionReviewRequest,
 } from "./model.ts";
@@ -158,6 +160,9 @@ export async function authorizeRequest(
     });
     if (result.decision !== "allow") throw new ReviewRequestError("INELIGIBLE");
   }
+  // Both effects that reach this line, asking for a review and agreeing to one, want new work.
+  if (!acceptedAfterClosing("review-request") && isClosedProblem(row.status))
+    throw new ReviewProblemClosedError(row.status);
   return row;
 }
 export async function createReviewRequest(

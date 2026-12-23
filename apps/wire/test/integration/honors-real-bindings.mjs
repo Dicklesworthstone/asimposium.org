@@ -901,9 +901,9 @@ await runLocalWorkerJourney(
         body_md: "A fresh scientific publication is still refused after resolution.",
       },
       author,
-      403,
+      422,
     );
-    assert.equal(refusedNewEvidence.code, "WRITE_REFUSED");
+    assert.equal(refusedNewEvidence.code, "CLAIMS_BOARD_LOCKED");
     const proofSource = await env.DB.prepare(
       "SELECT id,payload_sha256 FROM events WHERE problem_id=? AND object_id=? AND type='evidence.created'",
     )

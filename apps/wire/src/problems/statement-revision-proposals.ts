@@ -26,6 +26,7 @@ import { checkedD1Batch, checkedD1Rows } from "../krater/public-content.ts";
 import { sessionActivityStatements } from "../sessions/activity.ts";
 import { normHash } from "../split/policy.ts";
 import { problemBoundariesRequired, problemBoundaryFields } from "./boundaries.ts";
+import { refuseAfterClosing } from "./closed-problem.ts";
 
 const SCHEMA = "https://a.asimposium.org/schemas/problems.v1.json";
 const TTL = 86_400_000;
@@ -337,6 +338,8 @@ export async function submitStatementProposal(
       ))
   )
     return denied();
+  const closed = await refuseAfterClosing(db, problemId, "statement-proposal");
+  if (closed) return privateStatementResponse(closed);
   if (
     state.current_statement_version !== request.base_statement_version ||
     !["private-draft", "sharpening", "active", "dormant", "under-result-review"].includes(

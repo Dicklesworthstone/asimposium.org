@@ -107,13 +107,17 @@ export class PublicationHttpError extends Error {
     | "THROTTLED"
     | "UNAVAILABLE";
   readonly retryAfterSeconds?: number;
+  /** A refusal that already teaches, in place of the general one for this code. */
+  readonly refusal?: Response;
   constructor(
     code: "AUTH" | "DENIED" | "NOT_FOUND" | "CONFLICT" | "BUSY" | "THROTTLED" | "UNAVAILABLE",
     retryAfterSeconds?: number,
+    refusal?: Response,
   ) {
     super(`PUBLICATION_HTTP_${code}`);
     this.code = code;
     this.retryAfterSeconds = retryAfterSeconds;
+    this.refusal = refusal;
   }
 }
 
@@ -198,6 +202,7 @@ function failure(
   error: unknown,
   example: PublicationExample = EXAMPLE,
 ): Response {
+  if (error instanceof PublicationHttpError && error.refusal) return error.refusal;
   const code = error instanceof PublicationHttpError ? error.code : "UNAVAILABLE";
   const retry =
     error instanceof PublicationHttpError &&

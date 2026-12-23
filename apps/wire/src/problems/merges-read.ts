@@ -1,4 +1,5 @@
 import { PublicLedgerProblemIdSchema } from "@asimposium/contracts";
+import { isClosedProblem } from "@asimposium/contracts/closed-problems";
 import {
   CLAIM_MAPPING_MAX_ENTRIES,
   type MergedHere,
@@ -26,6 +27,8 @@ export interface MergeDestination {
   readonly problem_id: string | null;
   /** A current control hides it: its address gives the ordinary refusal. */
   readonly hidden: boolean;
+  /** It ended too, so new work does not belong there either. */
+  readonly closed: boolean;
 }
 
 const nameableSql = (problem: string) =>
@@ -43,7 +46,7 @@ const DESTINATION_SQL = `WITH RECURSIVE chain(id, next, hop) AS (
 )
 SELECT last.id, last.next, last.hop,
   ${hiddenByContentControlSql("last.id", "'problem'")} AS hidden,
-  ${nameableSql("destination")} AS nameable
+  ${nameableSql("destination")} AS nameable, destination.status
 FROM chain last JOIN problems destination ON destination.id = last.id
 ORDER BY last.hop DESC LIMIT 1`;
 
@@ -53,6 +56,7 @@ interface DestinationRow {
   hop: number;
   hidden: number;
   nameable: number;
+  status: string;
 }
 
 function destinationOf(rows: readonly DestinationRow[]): MergeDestination | null {
@@ -61,14 +65,16 @@ function destinationOf(rows: readonly DestinationRow[]): MergeDestination | null
   if (rows.length !== 1 || ![0, 1].includes(last.hidden) || ![0, 1].includes(last.nameable))
     throw new Error("PROBLEM_MERGES_INVALID");
   // A loop, a chain that is too long, or a problem that is not public.
-  if (last.hop === 0 || last.next !== null) return { problem_id: null, hidden: false };
-  if (last.hidden === 1) return { problem_id: null, hidden: true };
+  const unnamed = { problem_id: null, closed: false };
+  if (last.hop === 0 || last.next !== null) return { ...unnamed, hidden: false };
+  if (last.hidden === 1) return { ...unnamed, hidden: true };
   return {
     problem_id:
       last.nameable === 1 && PublicLedgerProblemIdSchema.safeParse(last.id).success
         ? last.id
         : null,
     hidden: false,
+    closed: isClosedProblem(last.status),
   };
 }
 

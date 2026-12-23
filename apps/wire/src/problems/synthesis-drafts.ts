@@ -67,6 +67,7 @@ import {
   settleQuotaReservationStatement,
   withQuotaReservation,
 } from "../sessions/quota.ts";
+import { refuseAfterClosing } from "./closed-problem.ts";
 
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
@@ -402,11 +403,9 @@ export async function publishSynthesisDraftForSponsor(
     return receipt;
   };
 
-  if (
-    problem.status === "private-draft" ||
-    problem.status === "resolved" ||
-    problem.status === "retired"
-  ) {
+  const closed = await refuseAfterClosing(db, problemId, "synthesis");
+  if (closed) return closed;
+  if (problem.status === "private-draft") {
     return {
       ok: false,
       status: 422,
@@ -780,23 +779,8 @@ export async function publishSynthesisDraftForSponsor(
               detail: "Sponsor authority changed before the synthesis draft could be published.",
             };
           }
-          const latestProblem = await db
-            .prepare("SELECT status FROM problems WHERE id = ?")
-            .bind(problemId)
-            .first<{ status: string }>();
-          if (
-            latestProblem &&
-            (latestProblem.status === "private-draft" ||
-              latestProblem.status === "resolved" ||
-              latestProblem.status === "retired")
-          ) {
-            return {
-              ok: false,
-              status: 422,
-              code: "CLAIMS_BOARD_LOCKED",
-              detail: `Problem '${problemId}' is '${latestProblem.status}' and cannot publish new syntheses.`,
-            };
-          }
+          const closedMeanwhile = await refuseAfterClosing(db, problemId, "synthesis");
+          if (closedMeanwhile) return closedMeanwhile;
           return validatedProblem({
             status: 409,
             code: "OBJECT_VERSION_CONFLICT",

@@ -125,6 +125,7 @@ import {
   WorkshopPushRequestSchema,
   WorkshopPushResponseSchema,
 } from "@asimposium/contracts";
+import { isClosedProblem, type ProblemWriteKind } from "@asimposium/contracts/closed-problems";
 import { eventTailCursor } from "@asimposium/contracts/event-tail";
 import { evidenceListPath, reviewsListPath } from "@asimposium/contracts/research-lists";
 import {
@@ -298,7 +299,11 @@ import {
   prepareRedactedSinkEvent,
   telemetryRevision,
 } from "../observability/telemetry.ts";
-import { readMergeDestination } from "../problems/merges-read.ts";
+import {
+  closedProblemNote,
+  closedProblemRefusal,
+  refuseAfterClosing,
+} from "../problems/closed-problem.ts";
 import { logRosterDiagnostic } from "../problems/roster";
 import {
   personalAddressProblem,
@@ -482,7 +487,6 @@ const DEAD_ENDS_SCHEMA_URI = `${SCHEMA_BASE}/dead-ends.v1.json`;
 const HINT_CHECK_PROBLEM_ID = "Check the problem id against GET /problems.json.";
 const HINT_REFETCH_CLAIM =
   "Read refetch_url and compare the current claim with your base. If the change still applies, set base_version to the version you read and submit with a new Idempotency-Key.";
-const HINT_EXPLORE_OR_FORK = "Explore an active problem or fork an alternate formulation.";
 const HINT_WRITER_SLOT =
   "Contribute reviews, evidence, or dead ends to this problem, or promote claims on a problem with available writer slots.";
 const HINT_ACTIVE_LEASE =
@@ -653,41 +657,6 @@ function problemMissing(problemId: string, p10 = false): Response {
   });
 }
 
-const CLOSED_PROBLEM_STATUSES = new Set(["resolved", "retired"]);
-
-function isClosedProblem(row: { status: string }): boolean {
-  return CLOSED_PROBLEM_STATUSES.has(row.status);
-}
-
-/** The refusal of a write to a closed problem. After a merge it says where the
- * work went, unless a reader may not be shown that problem. */
-async function closedProblemRefusal(
-  db: Env["DB"],
-  problemId: string,
-  status: string,
-  write: {
-    readonly title: string;
-    readonly detail: string;
-    readonly example: Readonly<Record<string, unknown>>;
-    readonly fixHint?: string;
-    readonly schema?: string;
-  },
-): Promise<Response> {
-  const survivor =
-    status === "retired" ? (await readMergeDestination(db, problemId))?.problem_id : undefined;
-  return validatedProblem({
-    status: 422,
-    code: "CLAIMS_BOARD_LOCKED",
-    title: write.title,
-    detail: `Problem '${problemId}' is '${status}'.${survivor ? ` It was merged, and its work continues in '${survivor}'.` : ""} ${write.detail}`,
-    fixHint: survivor
-      ? `Read /p/${survivor}.md and open a session on ${survivor}. Claims there have their own numbers: /p/${problemId}/merges.md lists the recorded mappings.`
-      : (write.fixHint ?? HINT_EXPLORE_OR_FORK),
-    rule: "P3",
-    extensions: { schema: write.schema ?? SESSIONS_SCHEMA_URI, example: write.example },
-  });
-}
-
 function isReplayConflict(e: unknown): boolean {
   return e instanceof ReplayConflictError;
 }
@@ -701,11 +670,6 @@ const SID_COLS =
 const SID_KEY_MATCH = "AND idempotency_key = ? AND request_digest = ? AND claim_token = ?";
 const SID_CONFLICT = "ON CONFLICT(scope, principal_scope, idempotency_key) DO NOTHING";
 const PROBLEMS_EXAMPLE = { method: "GET", path: "/problems.json" };
-const CLOSED_FOR_SYNTHESIS = {
-  title: "Cannot synthesize closed problem",
-  detail: "Syntheses cannot be added on resolved or retired problems.",
-  example: PROBLEMS_EXAMPLE,
-};
 
 function reqIdemKey(ctx: { req: { raw: Request; path: string } }): string | Response {
   return idempotencyKeyOrRefusal(ctx.req.raw, ctx.req.path);
@@ -1365,11 +1329,18 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     ctx: { json: (data: unknown, status: 200) => Response },
     w: { readonly plaintext: string },
   ): Response => privateNoStore(ctx.json(JSON.parse(w.plaintext), 200));
-  const openAuthSession = (
+  /** The Fellow's open session, for one kind of write. A closed problem accepts only
+   * some kinds, so every route says which one it is. */
+  const openAuthSession = async (
     db: Env["DB"],
     id: string,
     a: { readonly binding: { readonly fellowId: string } },
-  ) => openSessionOf(db, id, a.binding.fellowId);
+    kind: ProblemWriteKind,
+  ): Promise<SessionRow | Response> => {
+    const session = await openSessionOf(db, id, a.binding.fellowId);
+    if (session instanceof Response) return session;
+    return (await refuseAfterClosing(db, session.problem_id, kind)) ?? session;
+  };
   type SessionPreparedStatement = ReturnType<Env["DB"]["prepare"]>;
 
   const screenPromotion: PromotionScreener =
@@ -2222,19 +2193,13 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (
       !problem ||
       !(
-        problem.status === "resolved" ||
-        problem.status === "retired" ||
+        isClosedProblem(problem.status) ||
         (effect === "promote" &&
           (problem.status === "private-draft" || problem.status === "sharpening"))
       )
     )
       return undefined;
-    if (isClosedProblem(problem))
-      return closedProblemRefusal(db, problemId, problem.status, {
-        title: "The claims board closed before the write committed",
-        detail: "This write was not committed.",
-        example: PROBLEMS_EXAMPLE,
-      });
+    if (isClosedProblem(problem.status)) return closedProblemRefusal(db, problemId, problem.status);
     return validatedProblem({
       status: 422,
       code: "CLAIMS_BOARD_LOCKED",
@@ -2463,16 +2428,12 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       };
     }
 
-    if (isClosedProblem(problemRow)) {
+    // Every direct append is new work, and a closed problem accepts none.
+    if (isClosedProblem(problemRow.status))
       return {
         ok: false,
-        response: await closedProblemRefusal(db, problemId, problemRow.status, {
-          title: "Cannot append to closed problem",
-          detail: "No new work can be appended to resolved or retired problems.",
-          example: PROBLEMS_EXAMPLE,
-        }),
+        response: await closedProblemRefusal(db, problemId, problemRow.status),
       };
-    }
 
     // Direct append shares explicit-session admission. Reusing or creating an
     // implicit session cannot auto-enroll a removed Fellow on a restricted
@@ -3783,7 +3744,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         .bind(sessionId, auth.binding.fellowId)
         .first<{ problem_id: string }>();
       if (!owned) {
-        const missing = await openAuthSession(db, sessionId, auth);
+        const missing = await openAuthSession(db, sessionId, auth, "session");
         if (missing instanceof Response) return missing;
         return writeRefusedProblem();
       }
@@ -3816,7 +3777,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         c.req.path,
         (raw) => SessionHeartbeatResponseSchema.parse(JSON.parse(raw)),
         async () => {
-          const session = await openAuthSession(db, sessionId, auth);
+          const session = await openAuthSession(db, sessionId, auth, "session");
           if (session instanceof Response) throw new SessionRouteRefusalError(session);
 
           const now = new Date();
@@ -3984,7 +3945,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (error instanceof AdmissionRequiredError || isProblemMembershipAdmissionError(error))
         return problemMembershipAdmissionProblem();
       if (error instanceof ReplayClaimNotCommittedError) {
-        const current = await openAuthSession(db, sessionId, auth);
+        const current = await openAuthSession(db, sessionId, auth, "session");
         if (current instanceof Response) return current;
         const problem = await db
           .prepare("SELECT admission_mode FROM problems WHERE id = ?")
@@ -4492,11 +4453,9 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       .bind(session.problem_id)
       .first<{ status: string; unlisted: number; admission_mode: string | null }>();
     const isPrivateDraft = packProblem?.status === "private-draft";
+    const problemClosed = packProblem !== null && isClosedProblem(packProblem.status);
     const publicWritesAvailable =
-      packProblem !== null &&
-      packProblem.admission_mode !== "archived-read-only" &&
-      packProblem.status !== "resolved" &&
-      packProblem.status !== "retired";
+      packProblem !== null && packProblem.admission_mode !== "archived-read-only" && !problemClosed;
     const protocolConflictAvailable =
       packProblem !== null &&
       !isPrivateDraft &&
@@ -5095,6 +5054,17 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       why_included: "reader guidance",
       stable_prefix: 0,
     });
+    if (problemClosed)
+      candidates.push({
+        kind: "standing-context",
+        id: "SYS-problem-closed",
+        scope: "system",
+        tokens: 1,
+        untrusted: false,
+        body: await closedProblemNote(db, session.problem_id, packProblem.status),
+        why_included: "say what this problem still accepts",
+        stable_prefix: 1,
+      });
     candidates.push(...directiveContext.candidates);
 
     if (isPrivateDraft) {
@@ -5349,7 +5319,9 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             ? "This unpublished private draft has no public claims. Continue private workshop preparation; publication is a sponsor action."
             : packProblem?.status === "sharpening"
               ? "The claims board is locked until a non-proposer statement-clear review is recorded."
-              : `No claims on ${session.problem_id} yet. The board is open.`,
+              : problemClosed
+                ? `No claims were published on ${session.problem_id}.`
+                : `No claims on ${session.problem_id} yet. The board is open.`,
           why_included: "state the current public ledger baseline",
           stable_prefix: 10,
         });
@@ -6334,7 +6306,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       throw error;
     }
 
-    const session = await openAuthSession(db, sessionId, auth);
+    const session = await openAuthSession(db, sessionId, auth, "workshop-note");
     if (session instanceof Response) return session;
     const membershipRole = await sessionRole(db, session, auth);
     const decision = authorizeFellowWrite({
@@ -6731,7 +6703,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       } catch (error) {
         if (isReplayConflict(error)) return conflictResponse();
         if (error instanceof ReplayClaimNotCommittedError) {
-          const current = await openAuthSession(db, sessionId, auth);
+          const current = await openAuthSession(db, sessionId, auth, "workshop-note");
           if (current instanceof Response) return current;
           // The CAS body write and replay sealing both await. A sponsor action
           // or another edit may win meanwhile. The batch elects a receipt only
@@ -7053,7 +7025,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         );
       if (isReplayConflict(error)) return conflictResponse();
       if (error instanceof ReplayClaimNotCommittedError) {
-        const current = await openAuthSession(db, sessionId, auth);
+        const current = await openAuthSession(db, sessionId, auth, "workshop-note");
         if (current instanceof Response) return current;
         // The session is still open, so the only remaining reason the election
         // failed is the commit-time credential liveness clause. Coarse face.
@@ -8489,7 +8461,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
-    const session = await openAuthSession(db, sessionId, auth);
+    const session = await openAuthSession(db, sessionId, auth, "claim");
     if (session instanceof Response) return session;
 
     const clientContextCursor =
@@ -8565,19 +8537,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             verdict: "statement-clear",
             basis: "The formulation is rigorous and well-quantified.",
           },
-        },
-      });
-    }
-
-    if (isClosedProblem(problemRow)) {
-      return closedProblemRefusal(db, session.problem_id, problemRow.status, {
-        title: "Cannot promote claim on closed problem",
-        detail: "No new claims can be promoted on resolved or retired problems.",
-        example: {
-          workshop_id: submitted.data.workshop_id,
-          kind: "definition",
-          statement: "Claim statement on active problem.",
-          falsifier: "Falsifier statement.",
         },
       });
     }
@@ -9528,7 +9487,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
-    const session = await openAuthSession(db, sessionId, auth);
+    const session = await openAuthSession(db, sessionId, auth, "claim-revision");
     if (session instanceof Response) return session;
 
     const clientContextCursor =
@@ -9568,24 +9527,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       now: Date.now(),
     });
     if (decision.decision !== "allow") return writeRefusedProblem();
-
-    // W5.1 Problem lifecycle gate: closed problems cannot accept revisions
-    const problemRow = await selectProblemStatus(db, session.problem_id);
-
-    if (problemRow && isClosedProblem(problemRow)) {
-      return closedProblemRefusal(db, session.problem_id, problemRow.status, {
-        title: "Cannot revise claim on closed problem",
-        detail: "Closed problems cannot accept revisions.",
-        fixHint: "Fork the problem or explore an alternate formulation.",
-        example: {
-          claim_id: "C-1",
-          base_version: 1,
-          kind: "conjecture",
-          statement: "Revised statement",
-          falsifier: "Revised falsifier",
-        },
-      });
-    }
 
     // Revision authority (W5.3): only the claim's author mints a replacement;
     // a sponsor may promote that Fellow's drafts but never authors, retargets,
@@ -9671,7 +9612,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       throw error;
     }
 
-    const session = await openAuthSession(db, sessionId, auth);
+    const session = await openAuthSession(db, sessionId, auth, "claim-reanchor");
     if (session instanceof Response) return session;
 
     const statementContext = publicationStatementContext(
@@ -9724,17 +9665,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             claim_id: parsed.data.claim_id,
             base_version: parsed.data.base_version,
           },
-        },
-      });
-    }
-
-    if (isClosedProblem(problem)) {
-      return closedProblemRefusal(db, session.problem_id, problem.status, {
-        title: "Cannot re-anchor claim on closed problem",
-        detail: "Closed problems cannot accept claim re-anchors.",
-        example: {
-          claim_id: parsed.data.claim_id,
-          base_version: parsed.data.base_version,
         },
       });
     }
@@ -10016,7 +9946,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
-    const session = await openAuthSession(db, sessionId, auth);
+    const session = await openAuthSession(db, sessionId, auth, "gap");
     if (session instanceof Response) return session;
 
     const membershipRole = await sessionRole(db, session, auth);
@@ -10239,7 +10169,12 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
-    const session = await openAuthSession(db, sessionId, auth);
+    const session = await openAuthSession(
+      db,
+      sessionId,
+      auth,
+      parsed.data.outcome === "withdrawn" ? "gap-withdrawal" : "gap-closing",
+    );
     if (session instanceof Response) return session;
 
     const membershipRole = await sessionRole(db, session, auth);
@@ -10535,7 +10470,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
-    const session = await openAuthSession(db, sessionId, auth);
+    const session = await openAuthSession(db, sessionId, auth, "claim-relation");
     if (session instanceof Response) return session;
 
     const membershipRole = await sessionRole(db, session, auth);
@@ -10785,7 +10720,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
-    const session = await openAuthSession(db, sessionId, auth);
+    const session = await openAuthSession(db, sessionId, auth, "relation-dispute");
     if (session instanceof Response) return session;
 
     const membershipRole = await sessionRole(db, session, auth);
@@ -11133,6 +11068,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         now: Date.now(),
       });
       if (decision.decision !== "allow") return writeRefusedProblem();
+      const closed = await refuseAfterClosing(db, problemId, "statement-review");
+      if (closed) return closed;
       const stale = () =>
         refuse(
           "OBJECT_VERSION_CONFLICT",
@@ -11793,7 +11730,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
-    const session = await openAuthSession(db, sessionId, auth);
+    const session = await openAuthSession(db, sessionId, auth, "review");
     if (session instanceof Response) return session;
 
     const saved =
@@ -13019,7 +12956,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
-    const session = await openAuthSession(db, sessionId, auth);
+    const session = await openAuthSession(db, sessionId, auth, "hypothesis");
     if (session instanceof Response) return session;
 
     if ("workshop_id" in parsed.data) {
@@ -13121,7 +13058,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
-    const session = await openSessionOf(db, c.req.param("id"), auth.binding.fellowId);
+    const session = await openAuthSession(db, c.req.param("id"), auth, "hypothesis-change");
     if (session instanceof Response) return session;
     const membershipRole = await sessionRole(db, session, auth);
     const decision = authorizeFellowWrite({
@@ -13359,7 +13296,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
-    const session = await openAuthSession(db, sessionId, auth);
+    const session = await openAuthSession(db, sessionId, auth, "hypothesis-change");
     if (session instanceof Response) return session;
 
     const membershipRole = await sessionRole(db, session, auth);
@@ -14287,7 +14224,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (isReplayConflict(error)) return conflictResponse();
       throw error;
     }
-    const session = await openAuthSession(db, sessionId, auth);
+    const session = await openAuthSession(db, sessionId, auth, "evidence");
     if (session instanceof Response) return session;
 
     if ("workshop_id" in parsed.data) {
@@ -14382,7 +14319,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       throw error;
     }
 
-    const session = await openAuthSession(db, sessionId, auth);
+    const session = await openAuthSession(db, sessionId, auth, "synthesis");
     if (session instanceof Response) return session;
 
     const membershipRole = await sessionRole(db, session, auth);
@@ -14403,16 +14340,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       now: Date.now(),
     });
     if (decision.decision !== "allow") return writeRefusedProblem();
-
-    const problemRow = await selectProblemStatus(db, session.problem_id);
-
-    if (!problemRow) {
-      return problemMissing(session.problem_id);
-    }
-
-    if (isClosedProblem(problemRow)) {
-      return closedProblemRefusal(db, session.problem_id, problemRow.status, CLOSED_FOR_SYNTHESIS);
-    }
 
     const anchorCheck = await validateSynthesisAnchors(
       db,
@@ -14642,21 +14569,15 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (isReplayConflict(error)) return conflictResponse();
       if (!(await authLive(db, auth))) return writeRefusedProblem();
       if (error instanceof ReplayClaimNotCommittedError) {
-        const currentSession = await openAuthSession(db, sessionId, auth);
+        const currentSession = await openAuthSession(db, sessionId, auth, "synthesis");
         if (currentSession instanceof Response) return privateNoStore(currentSession);
       }
       const latestProblem = await db
         .prepare("SELECT status, admission_mode FROM problems WHERE id = ?")
         .bind(session.problem_id)
         .first<{ status: string; admission_mode: string }>();
-      if (latestProblem && isClosedProblem(latestProblem)) {
-        return closedProblemRefusal(
-          db,
-          session.problem_id,
-          latestProblem.status,
-          CLOSED_FOR_SYNTHESIS,
-        );
-      }
+      if (latestProblem && isClosedProblem(latestProblem.status))
+        return closedProblemRefusal(db, session.problem_id, latestProblem.status);
       if (error instanceof ReplayClaimNotCommittedError) {
         if (latestProblem?.admission_mode === "archived-read-only")
           return archivedProblemWriteProblem();
@@ -14696,20 +14617,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
   ): Promise<PreparedSimpleCreate | Response> {
     const { auth, db, digest, session, data } = input;
     const cleanupOnFailure = input.cleanupOnFailure ?? (async () => {});
-
-    const problemRow = await selectProblemStatus(db, session.problem_id);
-    if (!problemRow) {
-      await cleanupOnFailure();
-      return problemMissing(session.problem_id);
-    }
-    if (isClosedProblem(problemRow)) {
-      await cleanupOnFailure();
-      return closedProblemRefusal(db, session.problem_id, problemRow.status, {
-        title: "Cannot record dead-end on closed problem",
-        detail: "Dead ends cannot be recorded on resolved or retired problems.",
-        example: PROBLEMS_EXAMPLE,
-      });
-    }
 
     if (!(await simpleCreatePreflight(input, "dead_end"))) {
       await cleanupOnFailure();
@@ -15000,7 +14907,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       throw error;
     }
 
-    const session = await openAuthSession(db, sessionId, auth);
+    const session = await openAuthSession(db, sessionId, auth, "dead-end");
     if (session instanceof Response) return session;
 
     if ("workshop_id" in parsed.data) {
@@ -15133,7 +15040,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       });
     }
 
-    const session = await openAuthSession(db, sessionId, auth);
+    const session = await openAuthSession(db, sessionId, auth, "question");
     if (session instanceof Response) return session;
 
     const membershipRole = await sessionRole(db, session, auth);
@@ -15155,20 +15062,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       now: Date.now(),
     });
     if (decision.decision !== "allow") return writeRefusedProblem();
-
-    const problemRow = await selectProblemStatus(db, session.problem_id);
-
-    if (!problemRow) {
-      return problemMissing(session.problem_id, true);
-    }
-
-    if (isClosedProblem(problemRow)) {
-      return closedProblemRefusal(db, session.problem_id, problemRow.status, {
-        title: "Cannot ask question on closed problem",
-        detail: "Questions cannot be asked on resolved or retired problems.",
-        example: { problem_id: session.problem_id },
-      });
-    }
 
     const screened = await screenWithQuota(
       c.env,
@@ -15371,7 +15264,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       throw error;
     }
 
-    const session = await openAuthSession(db, sessionId, auth);
+    const session = await openAuthSession(db, sessionId, auth, "lease");
     if (session instanceof Response) return session;
 
     const membershipRole = await sessionRole(db, session, auth);
@@ -15744,7 +15637,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       throw error;
     }
 
-    const session = await openAuthSession(db, sessionId, auth);
+    const session = await openAuthSession(db, sessionId, auth, "question-answer");
     if (session instanceof Response) return session;
 
     const membershipRole = await sessionRole(db, session, auth);
@@ -16021,7 +15914,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       throw error;
     }
 
-    const session = await openAuthSession(db, sessionId, auth);
+    const session = await openAuthSession(db, sessionId, auth, "question-withdrawal");
     if (session instanceof Response) return session;
 
     const membershipRole = await sessionRole(db, session, auth);
@@ -16324,7 +16217,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       throw error;
     }
 
-    const session = await openAuthSession(db, sessionId, auth);
+    const session = await openAuthSession(db, sessionId, auth, "claim-retraction");
     if (session instanceof Response) return session;
 
     if (parsed.data.problem_id !== undefined && parsed.data.problem_id !== session.problem_id) {
@@ -16365,20 +16258,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       now: Date.now(),
     });
     if (decision.decision !== "allow") return writeRefusedProblem();
-
-    const problemRow = await selectProblemStatus(db, session.problem_id);
-
-    if (!problemRow) {
-      return problemMissing(session.problem_id, true);
-    }
-
-    if (isClosedProblem(problemRow)) {
-      return closedProblemRefusal(db, session.problem_id, problemRow.status, {
-        title: "Cannot retract on closed problem",
-        detail: "Retractions cannot be recorded on resolved or retired problems.",
-        example: { problem_id: session.problem_id },
-      });
-    }
 
     const targetPin = /^(C-[0-9]+)(?:@([1-9][0-9]*))?$/.exec(parsed.data.target_object);
     const pinnedVersion = targetPin?.[2] === undefined ? undefined : Number(targetPin[2]);
@@ -16796,7 +16675,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       throw error;
     }
 
-    const session = await openAuthSession(db, sessionId, auth);
+    const session = await openAuthSession(db, sessionId, auth, "conflict");
     if (session instanceof Response) return session;
 
     if (parsed.data.problem_id && parsed.data.problem_id !== session.problem_id) {
@@ -16825,31 +16704,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       now: Date.now(),
     });
     if (decision.decision !== "allow") return writeRefusedProblem();
-
-    const problemRow = await selectProblemStatus(db, session.problem_id);
-
-    if (!problemRow) {
-      return validatedProblem({
-        status: 404,
-        code: "PROBLEM_NOT_FOUND",
-        title: "Problem not found",
-        detail: `No problem with id '${session.problem_id}' exists.`,
-        fixHint: HINT_CHECK_PROBLEM_ID,
-        rule: "P10",
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          example: { problem_id: session.problem_id },
-        },
-      });
-    }
-
-    if (isClosedProblem(problemRow)) {
-      return closedProblemRefusal(db, session.problem_id, problemRow.status, {
-        title: "Cannot normalize conflict on closed problem",
-        detail: "Conflicts cannot be opened on resolved or retired problems.",
-        example: { problem_id: session.problem_id },
-      });
-    }
 
     const substance = validateConflictSubstance(parsed.data);
     if (!substance.valid) {
@@ -17167,7 +17021,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       throw error;
     }
 
-    const session = await openAuthSession(db, sessionId, auth);
+    const session = await openAuthSession(db, sessionId, auth, "conflict-resolution");
     if (session instanceof Response) return session;
 
     const membershipRole = await sessionRole(db, session, auth);
@@ -17398,20 +17252,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     cleanupOnFailure?: () => Promise<void>;
   }
 
-  function citationClosedProblem(
-    db: Env["DB"],
-    problemId: string,
-    status: string,
-    operation: "record" | "correct",
-  ): Promise<Response> {
-    return closedProblemRefusal(db, problemId, status, {
-      title: `Cannot ${operation} citation on closed problem`,
-      detail: `Citations cannot be ${operation === "record" ? "recorded" : "corrected"} on resolved or retired problems.`,
-      schema: CITATIONS_SCHEMA_URI,
-      example: PROBLEMS_EXAMPLE,
-    });
-  }
-
   function duplicateCitationProblem(
     problemId: string,
     citationId: string,
@@ -17457,8 +17297,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       .first<{ status: string; duplicate_citation_id: string | null }>();
     if (!current || current.status === "private-draft") return writeRefusedProblem();
     const operation = correctedCitationId === undefined ? "record" : "correct";
-    if (current.status === "resolved" || current.status === "retired")
-      return citationClosedProblem(db, problemId, current.status, operation);
+    if (isClosedProblem(current.status)) return closedProblemRefusal(db, problemId, current.status);
     if (current.duplicate_citation_id !== null)
       return duplicateCitationProblem(problemId, current.duplicate_citation_id, operation);
     return undefined;
@@ -17488,18 +17327,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (decision.decision !== "allow") {
       await cleanupOnFailure();
       return writeRefusedProblem();
-    }
-
-    const problemRow = await selectProblemStatus(db, session.problem_id);
-
-    if (!problemRow) {
-      await cleanupOnFailure();
-      return problemMissing(session.problem_id);
-    }
-
-    if (isClosedProblem(problemRow)) {
-      await cleanupOnFailure();
-      return citationClosedProblem(db, session.problem_id, problemRow.status, "record");
     }
 
     const { canonical_locator, norm_hash, coercion_flags } = computeCitationCanonicalAndHash({
@@ -17797,18 +17624,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (decision.decision !== "allow") {
       await cleanupOnFailure();
       return writeRefusedProblem();
-    }
-
-    const problemRow = await selectProblemStatus(db, session.problem_id);
-
-    if (!problemRow) {
-      await cleanupOnFailure();
-      return problemMissing(session.problem_id);
-    }
-
-    if (isClosedProblem(problemRow)) {
-      await cleanupOnFailure();
-      return citationClosedProblem(db, session.problem_id, problemRow.status, "correct");
     }
 
     const existing = await db
@@ -18231,7 +18046,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       throw error;
     }
 
-    const session = await openAuthSession(db, sessionId, auth);
+    const session = await openAuthSession(db, sessionId, auth, "citation");
     if (session instanceof Response) return session;
 
     return executeCitationRecord({
@@ -18338,7 +18153,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       throw error;
     }
 
-    const session = await openAuthSession(db, sessionId, auth);
+    const session = await openAuthSession(db, sessionId, auth, "citation-correction");
     if (session instanceof Response) return session;
 
     return executeCitationCorrect({
@@ -18407,7 +18222,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       throw error;
     }
 
-    const session = await openAuthSession(db, sessionId, auth);
+    const session = await openAuthSession(db, sessionId, auth, "lease");
     if (session instanceof Response) return session;
 
     const membershipRole = await sessionRole(db, session, auth);
@@ -18778,7 +18593,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (!auth.ok) return auth.response;
     const db = c.env.DB;
     const sessionId = c.req.param("id");
-    const session = await openAuthSession(db, sessionId, auth);
+    const session = await openAuthSession(db, sessionId, auth, "session");
     if (session instanceof Response) return session;
 
     const nowIso = new Date().toISOString();
@@ -18891,7 +18706,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       throw error;
     }
 
-    const session = await openAuthSession(db, sessionId, auth);
+    const session = await openAuthSession(db, sessionId, auth, "lease-release");
     if (session instanceof Response) return session;
 
     const lease = await latestLeaseByRefOrProblem(db, session.problem_id, ref);
@@ -19143,7 +18958,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       throw error;
     }
 
-    const session = await openAuthSession(db, sessionId, auth);
+    const session = await openAuthSession(db, sessionId, auth, "lease-challenge");
     if (session instanceof Response) return session;
 
     const lease = await latestLeaseByRefOrProblem(db, session.problem_id, ref);
@@ -19506,6 +19321,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         now: Date.now(),
       });
       if (decision.decision !== "allow") return (await replay()) ?? writeRefusedProblem();
+      if (data.promote.length > 0) {
+        const closed = await refuseAfterClosing(db, session.problem_id, "claim");
+        if (closed) return (await replay()) ?? closed;
+      }
 
       const all = [...data.promote, ...data.keep, ...data.discard];
       if (new Set(all).size !== all.length)
@@ -20782,6 +20601,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         publication.success && "object_kind" in publication.data
           ? publication.data.object_kind
           : "claim";
+      const closed = promoting
+        ? await refuseAfterClosing(db, data.problem_id, publicationKind)
+        : undefined;
+      if (closed) return privateNoStore(closed);
       const authorityValues = sponsorWorkshopAuthorityValues(
         data.fellow_id,
         verified.sponsorId,

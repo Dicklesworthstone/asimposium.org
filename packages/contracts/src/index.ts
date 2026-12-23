@@ -181,6 +181,7 @@ export {
   claimsListQueryString,
   generateClaimsListSchema,
 } from "./claims-list.ts";
+export * from "./closed-problems.ts";
 export * from "./commentary.ts";
 export {
   CONFLICT_STATUSES,

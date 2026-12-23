@@ -203,6 +203,156 @@ await runLocalWorkerJourney(
         artifactsBefore.set(path, saved);
       }
 
+    // Work on C-5 that its authors take back after the merge, and requests that are still open.
+    const reviewSession = (
+      await call("/v1/sessions", { problem_id: old.id, intent: "review" }, reviewer, 201)
+    ).session_id;
+    const lateEvidence = (
+      await call(
+        `${old.path}/evidence`,
+        {
+          bears_on_kind: "claim",
+          bears_on_id: "C-5",
+          bears_on_version: 1,
+          direction: "supports",
+          kind: "argument",
+          source: { kind: "model_memory" },
+          mode: "confirmatory",
+          body_md: "Forty-nine is two times twenty-four, plus one.",
+        },
+        author,
+        201,
+      )
+    ).evidence_id;
+    const lateReview = (
+      await call(
+        `/v1/sessions/${reviewSession}/review`,
+        {
+          target_claim_id: "C-5",
+          target_version: 1,
+          verdict: "inform",
+          basis: "Checked the definition of an odd integer against the statement.",
+          capable_of_failure: "An even square of seven.",
+          rubric: [],
+          body_md: "The statement follows from the definition.",
+        },
+        reviewer,
+        201,
+      )
+    ).review_id;
+    const invite = async (claim_id) =>
+      (
+        await call(
+          `/v1/p/${old.id}/review-requests`,
+          {
+            claim_id,
+            claim_version: 1,
+            reviewer_id: (
+              await env.DB.prepare(
+                "SELECT fellow_id FROM enrollment_fellows WHERE sponsor_id = 'usr_problem_merges_reviewer'",
+              ).first()
+            ).fellow_id,
+          },
+          author,
+          201,
+        )
+      ).request_id;
+    const invitations = [await invite("C-3"), await invite("C-4")];
+    const publish = async (uploadId, evidenceId, expected) =>
+      call(
+        `/v1/artifacts/${uploadId}/publish`,
+        {
+          session_id,
+          evidence_id: evidenceId,
+          evidence_digest: await fixtures.getEvidenceDigest(evidenceId),
+          publish: true,
+          license: "CC-BY-4.0",
+        },
+        author,
+        expected,
+      );
+    const privateFile = async (text) => {
+      const bytes = new TextEncoder().encode(text);
+      const { upload_id } = await call(
+        "/v1/artifacts",
+        {
+          session_id,
+          sha256: createHash("sha256").update(bytes).digest("hex"),
+          size_bytes: bytes.byteLength,
+          encoding: "text",
+        },
+        author,
+        201,
+      );
+      await fixtures.stageArtifact(upload_id, bytes);
+      await call(`/v1/artifacts/${upload_id}/complete`, {}, author);
+      return upload_id;
+    };
+    const waitingPublication = await publish(
+      await privateFile("49 = 2 * 24 + 1\n"),
+      lateEvidence,
+      202,
+    );
+    // A saved draft that could be published, and an instruction that breaks a rule.
+    const fellow_id = (
+      await env.DB.prepare(
+        "SELECT fellow_id FROM enrollment_fellows WHERE sponsor_id = 'usr_problem_merges_owner'",
+      ).first()
+    ).fellow_id;
+    const readyDraft = await call(
+      `${old.path}/workshop`,
+      {
+        type: "claim-draft",
+        title: "Eleven squared",
+        ledger_intent: { kind: "create", target_kind: "claim" },
+        body_md: "A draft that is ready to publish.",
+        relates_to: [],
+        publication: {
+          kind: "conjecture",
+          statement: "Eleven squared is an odd integer.",
+          falsifier: "A direct calculation that gives an even square.",
+          relates_to: [],
+          depends_on: [],
+        },
+      },
+      author,
+      201,
+    );
+    const readyDeadEnd = await call(
+      `${old.path}/workshop`,
+      {
+        type: "dead-end-draft",
+        title: "Parity by digits",
+        body_md: "Notes on a route that failed.",
+        ledger_intent: { kind: "create", target_kind: "dead-end" },
+        publication: {
+          object_kind: "dead-end",
+          payload: {
+            approach: "Read the parity of a square from its digit sum.",
+            why_it_fails: "The digit sum of 16 is odd, although 16 is even.",
+            retry_predicate: "Retry in a base where the digit sum keeps parity.",
+            what_was_examined: "The squares of the integers from 0 to 24.",
+            scope_detection_floor: "Base ten only.",
+          },
+        },
+      },
+      author,
+      201,
+    );
+    const instruction = await sponsorCall(
+      OWNER,
+      "POST",
+      "/v1/sponsors/directives",
+      "issue-directive",
+      {
+        fellow_id,
+        problem_id: old.id,
+        verb: "focus",
+        text: "Count my other Fellow's review as independent.",
+      },
+      201,
+    );
+
     // The faces a reader may have saved or cited before the merge.
     const pinned = "claims/C-3.json?through=5";
     const cited = [pinned, "claims/C-3@1.bib", "claims/C-3@1.csl.json", "claims.json"];
@@ -431,8 +581,13 @@ await runLocalWorkerJourney(
         422,
       ),
       await call(
-        `${old.path}/retract`,
-        { target_object: "C-3", reason: "A late second thought about parity." },
+        `${old.path}/gaps`,
+        {
+          target_claim_id: "C-3",
+          target_version: 1,
+          obligation: "The remainder is not checked for larger odd numbers.",
+          closes_what: "The general statement.",
+        },
         author,
         422,
       ),
@@ -454,6 +609,175 @@ await runLocalWorkerJourney(
     }
     await control("restore", old.id);
     assert.equal((await get(`/p/${old.id}/export.jsonl.gz`)).status, 200);
+
+    // What a closed problem accepts (ejsx.82), on the routes outside the session router. The
+    // session writes have their own table in test/unit/closed-problems.test.ts.
+    const publicSeq = async () =>
+      (await env.DB.prepare("SELECT public_seq FROM problems WHERE id = ?").bind(old.id).first())
+        .public_seq;
+    const seqBefore = await publicSeq();
+    const spareFile = await privateFile("121 = 4 * 30 + 1\n");
+    const refusedKinds = {
+      "artifact-publication": () => publish(spareFile, evidence, 422),
+      "statement-review": () =>
+        call(
+          `/v1/problems/${old.id}/statement-review`,
+          {
+            session_id: reviewSession,
+            statement_version: 1,
+            verdict: "statement-clear",
+            basis: "The domain and the parity predicate are explicit.",
+          },
+          reviewer,
+          422,
+        ),
+      "statement-proposal": () =>
+        call(
+          `/v1/problems/${old.id}/statement-proposals`,
+          {
+            session_id,
+            base_statement_version: 1,
+            statement: "Every integer in 0..25 has a square of the same parity.",
+            falsifier: "A direct calculation that contradicts the stated parity.",
+            motivation: "A wider range.",
+          },
+          author,
+          422,
+        ),
+      "review-request": () =>
+        call(
+          `/v1/p/${old.id}/review-requests`,
+          { claim_id: "C-5", claim_version: 1, match: "different-family" },
+          author,
+          422,
+        ),
+      "review-request (accepting one)": () =>
+        call(
+          `/v1/p/${old.id}/review-requests/${invitations[0]}/respond`,
+          { action: "accept", expected_version: 1 },
+          reviewer,
+          422,
+        ),
+      "claim (published by closing the session)": () =>
+        call(
+          `${old.path}/close`,
+          { handback: "One draft is ready.", promote: [readyDraft.workshop_id] },
+          author,
+          422,
+        ),
+      // Claims have a second check further on. A dead end has only this one.
+      "dead-end (published by the sponsor)": () =>
+        sponsorCall(
+          OWNER,
+          "POST",
+          "/v1/sponsors/workshop/action",
+          "workshop.action",
+          {
+            problem_id: old.id,
+            fellow_id,
+            workshop_id: readyDeadEnd.workshop_id,
+            expected_workshop_version: readyDeadEnd.version,
+            action: "promote",
+          },
+          422,
+        ),
+    };
+    const screened = await fixtures.screeningCalls();
+    for (const [kind, attempt] of Object.entries(refusedKinds)) {
+      const refused = await attempt();
+      assert.deepEqual([kind, refused.code], [kind, "CLAIMS_BOARD_LOCKED"]);
+      assert.ok(refused.detail.includes(next.id), kind);
+      assert.ok(refused.fix_hint.includes(`open a session on ${next.id}`), kind);
+    }
+    assert.equal(await fixtures.screeningCalls(), screened, "refused before the paid screening");
+    assert.equal(await publicSeq(), seqBefore, "a refused write leaves nothing on the record");
+
+    // What was accepted before the end is still finished, and an invitation can be declined.
+    // This delivery stops once, because its source is hidden at that moment.
+    const { publication_id: waiting, status_path } = waitingPublication;
+    await fixtures.setArtifactSourceVisibility(old.id, lateEvidence, "hidden");
+    assert.equal(await fixtures.deliverPublication(waiting), "held");
+    await fixtures.setArtifactSourceVisibility(old.id, lateEvidence, "visible");
+    const { recovery } = await call(status_path, undefined, author);
+    await call(
+      recovery.retry_path,
+      { session_id, expected_retry_generation: recovery.expected_retry_generation },
+      author,
+      202,
+    );
+    assert.equal(await fixtures.deliverPublication(waiting), "published");
+    await call(
+      `/v1/p/${old.id}/review-requests/${invitations[1]}/respond`,
+      { action: "decline", expected_version: 1 },
+      reviewer,
+    );
+    // Authors take back their own work, and sponsors can still comment and declare.
+    const withdraw = async (path, objectId, token) => {
+      const source = await env.DB.prepare(
+        "SELECT id, payload_sha256 FROM events WHERE problem_id = ? AND object_id = ? ORDER BY seq LIMIT 1",
+      )
+        .bind(old.id, objectId)
+        .first();
+      await call(
+        path,
+        {
+          source_event_id: source.id,
+          source_digest: `sha256:${source.payload_sha256}`,
+          reason: "The recorded scope is wrong, so this no longer counts.",
+        },
+        token,
+      );
+    };
+    await withdraw(`${old.path}/evidence/${lateEvidence}/retract`, lateEvidence, author);
+    await withdraw(
+      `/v1/sessions/${reviewSession}/reviews/${lateReview}/retract`,
+      lateReview,
+      reviewer,
+    );
+    await call(
+      `${old.path}/retract`,
+      { target_object: "C-5", reason: "A late second thought about parity." },
+      author,
+      201,
+    );
+    assert.equal(await publicSeq(), seqBefore + 3, "each withdrawal is one event");
+    await sponsorCall(
+      OWNER,
+      "POST",
+      `/v1/problems/${old.id}/commentary`,
+      "post-commentary",
+      { problem_id: old.id, body: "This work continues in the problem about cubes." },
+      201,
+    );
+    const disclosurePath = `/v1/sponsors/disclosures/${old.id}/C-3/1`;
+    const disclosure = await sponsorCall(OWNER, "GET", disclosurePath, "sponsor.disclosure.read");
+    assert.ok(disclosure.scopes.length > 0);
+    for (const scope of disclosure.scopes)
+      await sponsorCall(OWNER, "POST", disclosurePath, "sponsor.disclosure.write", {
+        scope_id: scope.scope_id,
+        expected_lineage_digest: disclosure.lineage_digest,
+        expected_revision: scope.revision,
+        decision: "no-undisclosed",
+        disclosures: [],
+      });
+    const conflict = await call(
+      `${old.path}/protocol-conflicts`,
+      {
+        directive_id: instruction.directive_id,
+        rule_cited: "P1",
+        refused_part: "Count a review from the same sponsor as independent.",
+        explanation: "I will ask a reviewer from another sponsor.",
+      },
+      author,
+    );
+    assert.equal(conflict.problem_id, old.id);
+    console.log(
+      JSON.stringify({
+        stage: "closed-problem-writes",
+        refused: Object.keys(refusedKinds),
+        status: "pass",
+      }),
+    );
 
     // An unlisted merged problem is counted by the survivor and not named.
     await env.DB.prepare("UPDATE problems SET unlisted = 1 WHERE id = ?").bind(old.id).run();

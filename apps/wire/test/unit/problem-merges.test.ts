@@ -250,12 +250,14 @@ describe("destinations that cannot be named", () => {
     expect(await readMergeDestination(f.db, chain[0]!)).toEqual({
       problem_id: chain[8]!,
       hidden: false,
+      closed: false,
     });
     f.problem("P-HOP-9");
     f.merge(chain[8]!, "P-HOP-9");
     expect(await readMergeDestination(f.db, chain[0]!)).toEqual({
       problem_id: null,
       hidden: false,
+      closed: false,
     });
     expect(await readMergeDestination(f.db, "P-HOP-9")).toBeNull();
   });

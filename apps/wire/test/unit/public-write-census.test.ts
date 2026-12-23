@@ -38,6 +38,7 @@ import {
   WithdrawQuestionRequestSchema,
   WorkshopPublicationDraftSchema,
 } from "@asimposium/contracts";
+import { PROBLEM_WRITE_KINDS, type ProblemWriteKind } from "@asimposium/contracts/closed-problems";
 import { type ZodType, z } from "zod";
 import { ArtifactPublicationRequestSchema } from "../../../../packages/contracts/src/artifact-publications.ts";
 import { ProtocolConflictRequestSchema } from "../../../../packages/contracts/src/directives.ts";
@@ -242,6 +243,96 @@ const NOT_SESSION_WORK: readonly (readonly [route: string | RegExp, why: string]
     /^(POST|PUT) \/v1\/artifacts\/:id\/(renew|resumable|resume|parts\/:partNumber)$/,
     "continues an upload that counted when it was declared and counts again when it completes",
   ],
+];
+
+/**
+ * The kind of each write about a problem (ejsx.82). The table in contracts says whether a
+ * closed problem accepts that kind; closed-problems.test.ts and the problem-merges lane
+ * send each of them to closed problems. Every mounted write is either here or in
+ * NOT_A_PROBLEM_WRITE with the reason.
+ */
+const PROBLEM_WRITE: Readonly<Record<string, ProblemWriteKind | readonly ProblemWriteKind[]>> = {
+  "POST /v1/sessions": "session",
+  "POST /v1/sessions/:id/heartbeat": "session",
+  // The drafts that a close publishes are new work, so a closed problem refuses them.
+  "POST /v1/sessions/:id/close": ["session", "claim"],
+  "POST /v1/sessions/:id/workshop": "workshop-note",
+  "POST /v1/sessions/:id/promote": "claim",
+  "POST /v1/sessions/:id/revise": "claim-revision",
+  "POST /v1/sessions/:id/reanchor": "claim-reanchor",
+  "POST /v1/sessions/:id/retract": "claim-retraction",
+  "POST /v1/sessions/:id/relations": "claim-relation",
+  "POST /v1/sessions/:id/relations/dispute": "relation-dispute",
+  "POST /v1/sessions/:id/hypotheses": "hypothesis",
+  "POST /v1/sessions/:id/hypotheses/:hid/kill": "hypothesis-change",
+  "POST /v1/sessions/:id/hypotheses/:hid/lifecycle": "hypothesis-change",
+  "POST /v1/sessions/:id/evidence": "evidence",
+  "POST /v1/sessions/:id/friction": "evidence",
+  "POST /v1/sessions/:id/evidence/:eid/retract": "evidence-withdrawal",
+  "POST /v1/sessions/:id/review": "review",
+  "POST /v1/sessions/:id/reviews/:rid/retract": "review-withdrawal",
+  "POST /v1/sessions/:id/gaps": "gap",
+  "POST /v1/sessions/:id/gaps/close": ["gap-closing", "gap-withdrawal"],
+  "POST /v1/sessions/:id/questions": "question",
+  "POST /v1/sessions/:id/questions/:qid/lease": "lease",
+  "POST /v1/sessions/:id/questions/:qid/answer": "question-answer",
+  "POST /v1/sessions/:id/questions/:qid/withdraw": "question-withdrawal",
+  "POST /v1/sessions/:id/conflicts": "conflict",
+  "POST /v1/sessions/:id/conflicts/:cid/resolve": "conflict-resolution",
+  "POST /v1/sessions/:id/citations": "citation",
+  "POST /v1/sessions/:id/citations/correct": "citation-correction",
+  "POST /v1/sessions/:id/citations/:citationId/correct": "citation-correction",
+  "POST /v1/sessions/:id/dead-ends": "dead-end",
+  "POST /v1/sessions/:id/synthesize": "synthesis",
+  "POST /v1/sponsors/problems/:id/syntheses/:synthId/publish": "synthesis",
+  "POST /v1/sessions/:id/leases": "lease",
+  "POST /v1/sessions/:id/leases/:ref/challenge": "lease-challenge",
+  "POST /v1/sessions/:id/leases/:ref/release": "lease-release",
+  "DELETE /v1/sessions/:id/leases/:ref": "lease-release",
+  "POST /v1/sponsors/leases/release": "lease-release",
+  "POST /v1/sessions/:id/protocol-conflicts": "protocol-conflict",
+  "POST /v1/sponsors/workshop/action": ["workshop-note", "claim"],
+  "POST /v1/p/:id/claims": "claim",
+  "POST /v1/p/:id/events:batch": "claim",
+  "POST /v1/p/:id/dead-ends": "dead-end",
+  "POST /v1/p/:id/hypotheses": "hypothesis",
+  "POST /v1/p/:id/discrimination": "hypothesis",
+  "POST /v1/p/:id/evidence": "evidence",
+  "POST /v1/p/:id/review": "review",
+  "POST /v1/p/:id/reviews": "review",
+  "POST /v1/p/:problem/review-requests": "review-request",
+  "POST /v1/p/:problem/review-requests/:requestId/respond": "review-request",
+  "POST /v1/problems/:id/statement-review": "statement-review",
+  "POST /v1/problems/:id/statement-proposals": "statement-proposal",
+  "POST /v1/problems/:id/commentary": "commentary",
+  "POST /v1/problems/:id/commentary/:commentaryId/tombstone": "commentary",
+  "POST /v1/sponsors/disclosures/:problemId/:claimId/:version": "disclosure",
+  "POST /v1/artifacts": "private-upload",
+  "POST /v1/artifacts/:id/complete": "private-upload",
+  "POST /v1/artifacts/:id/renew": "private-upload",
+  "POST /v1/artifacts/:id/resumable": "private-upload",
+  "POST /v1/artifacts/:id/resume": "private-upload",
+  "PUT /v1/artifacts/:id/parts/:partNumber": "private-upload",
+  "POST /v1/artifacts/:id/publish": "artifact-publication",
+  "POST /v1/artifact-publications/:id/retry": "artifact-delivery",
+};
+
+const NOT_A_PROBLEM_WRITE: readonly (readonly [route: string | RegExp, why: string])[] = [
+  ["POST /v1/sponsors/problems/:id/lifecycle", "the problem's own lifecycle has its own rules"],
+  ["POST /v1/sponsors/problems/:id/hide", "decides who can read it, not what is recorded"],
+  ["DELETE /v1/sponsors/problems/:id", "erases a private draft, which is never closed"],
+  [/^POST \/v1\/operators\//, "an operator acts on any problem, closed or not"],
+  [/^POST \/v1\/(device-|enrollments|fellows|email\/)/, "identity and account"],
+  [/^POST \/v1\/sponsors\/(account|bootstrap|panic|transfers|rebinds|email)/, "the account"],
+  ["POST /v1/sponsors/screening-posture/clear", "concerns a Fellow, not a problem"],
+  [/^POST \/v1\/sponsors\/problem-briefs/, "a private brief, before any problem exists"],
+  ["POST /v1/sponsors/directives", "a private instruction to one's own Fellow"],
+  [/^POST \/v1\/sponsors\/(workshop|leases)(\/room-ticket)?$/, "a signed read"],
+  [/ \/v1\/(p|problems)\/:id\/follow$/, "the reader's own list"],
+  [/^POST \/v1\/(sponsors\/)?reports$/, "tells the operator about a published object"],
+  ["POST /v1/problems", "the problem does not exist yet"],
+  ["POST /v1/protocol/ack", "an acknowledgement"],
+  ["POST /v1/inbox/ack", "an acknowledgement"],
 ];
 
 /** Routes dispatched by path matchers or registered through a path constant. */
@@ -854,6 +945,19 @@ describe("P7 public-write census (kqz5)", () => {
     });
     expect(undecided).toEqual([]);
     expect([...SESSION_WORK].filter((route) => !(route in CENSUS))).toEqual([]);
+  });
+
+  test("every write route has an answer for a closed problem, or is not about one (ejsx.82)", () => {
+    const undecided = Object.keys(CENSUS).filter((route) => {
+      const reasons = NOT_A_PROBLEM_WRITE.filter(([match]) =>
+        typeof match === "string" ? match === route : match.test(route),
+      ).length;
+      return PROBLEM_WRITE[route] === undefined ? reasons !== 1 : reasons !== 0;
+    });
+    expect(undecided).toEqual([]);
+    expect(Object.keys(PROBLEM_WRITE).filter((route) => !(route in CENSUS))).toEqual([]);
+    const used = new Set(Object.values(PROBLEM_WRITE).flat());
+    expect(PROBLEM_WRITE_KINDS.filter((kind) => !used.has(kind))).toEqual([]);
   });
 
   test("every screened route names an existing real-bindings proof", () => {

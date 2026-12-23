@@ -43,6 +43,18 @@ describe("the notice above a merged problem's records", () => {
     for (const line of markdown.trimEnd().split("\n")) expect(line.startsWith(">")).toBe(true);
   });
 
+  test("the notice says where new work belongs, and what the old problem no longer takes", () => {
+    const markdown = renderMergeNoticeMarkdown(mapped);
+    expect(markdown).toContain("It accepts no new claims or reviews: they belong in ");
+    // The other problem can end too. The sentence stays true when it does.
+    expect(markdown).toContain("P-NEW while that problem is open.");
+    // Withdrawals and commentary are still accepted, so this would be wrong.
+    expect(markdown).not.toContain("accepts no new work");
+    expect(
+      renderMergeNoticeMarkdown({ problem_id: "P-OLD", surviving_problem_id: null }),
+    ).toContain("It accepts no new claims or reviews.");
+  });
+
   test("an unmapped claim warns about the same number in the surviving problem", () => {
     const markdown = renderMergeNoticeMarkdown({
       ...mapped,

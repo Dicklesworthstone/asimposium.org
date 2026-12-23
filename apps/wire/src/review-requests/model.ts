@@ -35,6 +35,15 @@ export class ReviewRequestError extends Error {
     this.name = "ReviewRequestError";
   }
 }
+/** The problem ended, so nobody can be asked for a review of it, or agree to one. */
+export class ReviewProblemClosedError extends ReviewRequestError {
+  readonly status: string;
+  constructor(status: string) {
+    super("CONFLICT");
+    this.status = status;
+    this.name = "ReviewProblemClosedError";
+  }
+}
 export function effectiveReviewRequestStatus(
   state: ReviewRequestState,
   now: number,

@@ -21,9 +21,10 @@ import { wrongPrincipalProblem } from "../auth/refusal.ts";
 import type { EnrollmentService, FellowCredentialBinding } from "../enrollment/service.ts";
 import type { Env } from "../env.ts";
 import { validatedProblem as problem } from "../http/envelope.ts";
+import { closedProblemRefusal } from "../problems/closed-problem.ts";
 import { reviewRequestReleaseRefusal } from "./access.ts";
 import { ReviewMatchNotFoundError } from "./matching.ts";
-import { REVIEW_REQUEST_PAGE_SIZE, ReviewRequestError } from "./model.ts";
+import { REVIEW_REQUEST_PAGE_SIZE, ReviewProblemClosedError, ReviewRequestError } from "./model.ts";
 import { createReviewRequest, respondReviewRequest, reviewRequestView } from "./service.ts";
 import { listRequests, REQUEST_NOTICE, type ReplayProtector, readRequest } from "./store.ts";
 
@@ -265,6 +266,11 @@ export function createReviewRequestRouter(options: Options): Hono<{ Bindings: En
         ? refusal(denied, c.req.method)
         : respond(c, receipt, operation === "create" ? 201 : 200);
     } catch (error) {
+      if (error instanceof ReviewProblemClosedError)
+        return privateRefusal(
+          await closedProblemRefusal(c.env.DB, c.req.param("problem") ?? "", error.status),
+          c.req.method,
+        );
       if (error instanceof ReviewMatchNotFoundError) return refusal("match", c.req.method);
       const code = error instanceof ReviewRequestError ? error.code : "UNAVAILABLE";
       return refusal(

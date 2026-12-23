@@ -1787,13 +1787,17 @@ test("suspended stewards are refused and concurrent draft publishers share one p
         return typeof val === "function" ? val.bind(target) : val;
       },
     });
-    const racedPublish = await publish(racingDb, PROBLEM, raceDraftId, SPONSOR);
+    const racedPublish = await publishSynthesisDraftForSponsor(
+      racingDb,
+      PROBLEM,
+      raceDraftId,
+      SPONSOR,
+      draftScreening(racingDb),
+    );
     expect(injectedLock).toBe(true);
-    expect(racedPublish.ok).toBe(false);
-    if (!racedPublish.ok) {
-      expect(racedPublish.status).toBe(422);
-      expect(racedPublish.code).toBe("CLAIMS_BOARD_LOCKED");
-    }
+    if (!(racedPublish instanceof Response)) throw new Error("Expected the closed-problem refusal");
+    expect(racedPublish.status).toBe(422);
+    expect(((await racedPublish.json()) as { code: string }).code).toBe("CLAIMS_BOARD_LOCKED");
     const postRaceDraft = f.sql
       .query(
         "SELECT state, published_event_id FROM synthesis_drafts WHERE problem_id = ? AND synthesis_id = ?",
@@ -1804,6 +1808,15 @@ test("suspended stewards are refused and concurrent draft publishers share one p
     expect(
       f.sql.query("SELECT synthesis_id FROM syntheses WHERE synthesis_id = ?").get(raceDraftId),
     ).toBeNull();
+    // The problem is closed now, so the next attempt is refused before the paid screening.
+    const late = await publishSynthesisDraftForSponsor(f.db, PROBLEM, raceDraftId, SPONSOR, {
+      sponsorLimit: 60,
+      screen: () => {
+        throw new Error("Nothing is screened for a closed problem");
+      },
+    });
+    if (!(late instanceof Response)) throw new Error("Expected the closed-problem refusal");
+    expect(late.status).toBe(422);
     // Restore problem status to active so subtest (e) exercises external-expert-review race cleanly.
     f.sql.query("UPDATE problems SET status = 'active' WHERE id = ?").run(PROBLEM);
 
