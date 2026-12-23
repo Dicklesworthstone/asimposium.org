@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { ContractProblemSchema, OpaqueProblemSchema } from "@asimposium/contracts";
+import {
+  ContractProblemSchema,
+  OpaqueProblemSchema,
+  ProblemDocumentSchema,
+} from "@asimposium/contracts";
 
 import { D1EnrollmentStore } from "../../src/enrollment/d1-store.ts";
 import {
@@ -10,6 +14,7 @@ import {
   AesGcmEnrollmentReplayProtector,
   DEVICE_START_RATE_LIMIT_ATTEMPTS,
   EnrollmentError,
+  type EnrollmentErrorCode,
   EnrollmentService,
   FELLOW_TOKEN_TTL_MS,
   InMemoryEnrollmentStore,
@@ -2165,5 +2170,98 @@ describe("S-1 mountable enrollment router", () => {
         expect(text, scenario.name).not.toContain(forbidden);
       }
     }
+  });
+
+  // A refusal whose text exceeds its schema throws while it is built, and the caller
+  // hears a server error in place of the reason. No route test shows that by itself.
+  const REFUSALS = {
+    CREDENTIAL_REVOKE_BODY_INVALID: true,
+    // Its own route answers this one before the shared refusals.
+    DECISION_BODY_INVALID: "PAIRING_INVALID",
+    DECISION_TARGET_MISMATCH: true,
+    DEVICE_CODE_BODY_INVALID: true,
+    DEVICE_CODE_UNKNOWN: true,
+    DEVICE_LOOKUP_BODY_INVALID: true,
+    DEVICE_LOOKUP_LOCKED: true,
+    DEVICE_START_RATE_LIMITED: true,
+    ENROLLMENT_LINK_NOT_ACTIVE: true,
+    FELLOW_CAP_REACHED: true,
+    FELLOW_CLAIM_RATE_LIMITED: true,
+    FELLOW_CREDENTIAL_CAP_REACHED: true,
+    FELLOW_LIFECYCLE_BODY_INVALID: true,
+    FELLOW_LIFECYCLE_NOT_CURRENT: true,
+    FLOW_INVALID: true,
+    HARNESS_AS_NAME: true,
+    IDEMPOTENCY_CONFLICT: true,
+    LIFECYCLE_BUSY: true,
+    MODEL_AS_NAME: true,
+    NAME_INVALID: true,
+    NAME_RESERVED: true,
+    NAME_TAKEN: true,
+    OBJECT_VERSION_CONFLICT: true,
+    OPERATOR_FELLOW_CAP_BODY_INVALID: true,
+    OPERATOR_FELLOW_CAP_HISTORY_CURSOR_INVALID: true,
+    OPERATOR_FELLOW_CAP_NOT_CURRENT: true,
+    // Two answers that stay vague on purpose: they concern a secret.
+    PAIRING_EXPIRED: "PAIRING_INVALID",
+    PAIRING_INVALID: true,
+    PROPOSAL_EXPIRED: true,
+    PROPOSAL_NOT_PENDING: true,
+    REBIND_BODY_INVALID: true,
+    REBIND_CLAIM_INVALID: true,
+    REBIND_DECLARATION_MISMATCH: true,
+    REBIND_FELLOW_NOT_ELIGIBLE: true,
+    REBIND_NOT_DECIDABLE: true,
+    REBIND_NOT_FOUND: true,
+    REGISTRATION_BODY_INVALID: true,
+    SCOPE_ESCALATION: true,
+    SCOPE_NOT_REDUCED: true,
+    SPONSOR_ACCOUNT_DELETED: true,
+    SPONSOR_BOOTSTRAP_BODY_INVALID: true,
+    SPONSOR_DELETE_BODY_INVALID: true,
+    SPONSOR_ENROLLMENT_RATE_LIMITED: true,
+    SPONSOR_PANIC_BODY_INVALID: true,
+    STEP_UP_REQUIRED: true,
+    TOKEN_ALREADY_ISSUED: "FLOW_INVALID",
+    TRANSFER_BODY_INVALID: true,
+    TRANSFER_EXPIRED: true,
+    TRANSFER_FELLOW_NOT_OWNED: true,
+    TRANSFER_NOT_FOUND: true,
+    TRANSFER_NOT_PENDING: true,
+    TRANSFER_PENDING_EXISTS: true,
+    TRANSFER_SELF_FORBIDDEN: true,
+    TRANSFER_TARGET_INVALID: true,
+    TRANSFER_UNAUTHORIZED: true,
+    WRONG_PRINCIPAL: true,
+  } satisfies Record<EnrollmentErrorCode, true | EnrollmentErrorCode>;
+
+  test("every enrollment refusal reaches the caller as its own problem document", async () => {
+    const { router, service } = routerFixture();
+    const failures: string[] = [];
+    for (const [code, answer] of Object.entries(REFUSALS) as [
+      EnrollmentErrorCode,
+      true | EnrollmentErrorCode,
+    ][]) {
+      service.claimRebind = async () => {
+        throw new EnrollmentError(code);
+      };
+      const response = await request(router, "/v1/fellows/rebind", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      });
+      const text = await response.text();
+      const parsed = response.headers.get("content-type")?.startsWith("application/problem+json")
+        ? ProblemDocumentSchema.safeParse(JSON.parse(text))
+        : undefined;
+      const expected = answer === true ? code : answer;
+      if (
+        !parsed?.success ||
+        parsed.data.code !== expected ||
+        parsed.data.status !== response.status
+      )
+        failures.push(`${code}: ${response.status} ${text.slice(0, 120)}`);
+    }
+    expect(failures).toEqual([]);
   });
 });

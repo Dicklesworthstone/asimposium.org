@@ -841,7 +841,7 @@ test("the sponsor fellow list exposes hygiene metadata but no bearer or token ha
   ).toBe(false);
 });
 
-test("the fellow list names the one reason to rebind a Fellow that no transfer moved", async () => {
+test("the fellow list names the one reason why a Fellow can be rebound", async () => {
   const parsed = SponsorFellowListResponseSchema.parse(
     await fixture(
       new URL("../fixtures/valid/enrollment-fellow-list-reinstated.json", import.meta.url),
@@ -855,7 +855,10 @@ test("the fellow list names the one reason to rebind a Fellow that no transfer m
   const [fellow] = parsed.fellows;
   expect(
     SponsorFellowListResponseSchema.safeParse({
-      fellows: [{ ...fellow, status: "active", rebind_basis: "no-live-token" }],
+      fellows: [
+        { ...fellow, status: "active", rebind_basis: "no-live-token" },
+        { ...fellow, status: "paused", rebind_basis: "received-by-transfer" },
+      ],
       next_cursor: null,
     }).success,
   ).toBe(true);

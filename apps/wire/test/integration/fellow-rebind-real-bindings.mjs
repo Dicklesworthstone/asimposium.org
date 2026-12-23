@@ -449,15 +449,74 @@ await runLocalWorkerJourney(async (lane) => {
 
   // 6prt: the receiving sponsor's panic after the transfer ends rebinding on
   // that grant: an approved rebind expires and a new one is refused, never 503.
+  const ownOf = async (sponsor, id) =>
+    (await sponsorCall(sponsor, "GET", "/v1/fellows", "fellows.list")).fellows.find(
+      (fellow) => fellow.fellow_id === id,
+    );
+  // A received Fellow has one live token as well, never two: the next rebind waits.
+  assert.equal((await mintRebind(A, 409)).code, "REBIND_FELLOW_NOT_ELIGIBLE");
+  const held = await ownOf(A, movedId);
+  assert.equal(held.rebind_basis, undefined);
+  assert.equal(held.credentials.length, 1);
+  await sponsorCall(A, "POST", "/v1/fellows/credentials/revoke", "fellow.credential.revoke", {
+    fellow_id: movedId,
+    credential_id: held.credentials[0].credential_id,
+    confirm: "revoke-credential",
+    step_up_authenticated_at: now(),
+  });
+  assert.equal((await ownOf(A, movedId)).rebind_basis, "received-by-transfer");
   const late = await mintRebind(A);
   const lateClaim = await claim(late, identity);
-  await decide(A, late.rebind_id, "approve");
+
+  // A Fellow that cannot work again moves nowhere: marked compromised, or approved before
+  // the panic that comes now. An offer from before does not help either.
+  const offerOf = (fellowId, from, to, expected) =>
+    sponsorCall(
+      from,
+      "POST",
+      "/v1/sponsors/transfers",
+      "sponsor.transfer.initiate",
+      {
+        fellow_id: fellowId,
+        target_sponsor_id: to,
+        confirm: "initiate-fellow-transfer",
+        step_up_authenticated_at: now(),
+        directive_attestation: "no_directives",
+      },
+      expected,
+    );
+  assert.equal((await offerOf(unclaimed.id, B, A, 404)).code, "TRANSFER_FELLOW_NOT_OWNED");
+  assert.equal((await ownOf(B, unclaimed.id)).status, "compromised");
+  const beforePanic = await offerOf(movedId, A, B, 201);
   await sponsorCall(A, "POST", "/v1/sponsors/panic", "sponsor.panic", {
     confirm: "revoke-all-fellow-credentials",
     step_up_authenticated_at: now(),
   });
+  assert.equal(
+    (await decide(A, late.rebind_id, "approve", 409)).code,
+    "REBIND_NOT_DECIDABLE",
+    "an approval that can issue no token is refused",
+  );
   assert.equal((await poll(lateClaim.flow_handle)).status, "expired_token");
   assert.equal((await mintRebind(A, 409)).code, "REBIND_FELLOW_NOT_ELIGIBLE");
+  assert.equal(
+    (
+      await sponsorCall(
+        B,
+        "POST",
+        `/v1/sponsors/transfers/${beforePanic.transfer_id}/accept`,
+        "sponsor.transfer.accept",
+        {
+          transfer_id: beforePanic.transfer_id,
+          confirm: "accept-fellow-transfer",
+          step_up_authenticated_at: now(),
+        },
+        404,
+      )
+    ).code,
+    "TRANSFER_FELLOW_NOT_OWNED",
+  );
+  assert.equal(await ownOf(B, movedId), undefined);
 
   // ejsx.83: the sponsor of a Fellow that no transfer moved.
   const C = "usr_rebind_gamma";

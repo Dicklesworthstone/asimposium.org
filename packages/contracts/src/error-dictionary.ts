@@ -523,7 +523,10 @@ const teaching = {
     "The proposed receiving sponsor is not an eligible transfer target.",
     true,
   ],
-  TRANSFER_FELLOW_NOT_OWNED: ["The transferring sponsor does not own the selected Fellow.", false],
+  TRANSFER_FELLOW_NOT_OWNED: [
+    "The transferring sponsor does not own the selected Fellow, or that Fellow cannot work again.",
+    false,
+  ],
   TRANSFER_PENDING_EXISTS: ["A pending transfer already exists for this Fellow.", true],
   REBIND_BODY_INVALID: ["The rebind command does not satisfy its published schema.", true],
   REBIND_NOT_FOUND: ["The requested rebind is unavailable.", true],
@@ -532,7 +535,7 @@ const teaching = {
     true,
   ],
   REBIND_NOT_DECIDABLE: [
-    "The rebind has not reached a pending claimed state, or is already terminal.",
+    "The rebind has not reached a pending claimed state, is already terminal, or can no longer issue a token.",
     true,
   ],
   REBIND_DECLARATION_MISMATCH: [

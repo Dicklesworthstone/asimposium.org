@@ -1037,7 +1037,11 @@ describe("ending a suspension", () => {
         { type: "sponsor", sponsorId },
         { fellow_id: f.binding.fellowId, confirm, step_up_authenticated_at: stepUp() },
       );
-    const basis = async () => (await f.service.fellows(f.principal))[0]?.rebindBasis;
+    const own = async () =>
+      (await f.service.fellows(f.principal)).find(
+        (fellow) => fellow.fellowId === f.binding.fellowId,
+      );
+    const basis = async () => (await own())?.rebindBasis;
     try {
       // A Fellow in good standing keeps the one token it enrolled with.
       expect(await basis()).toBeUndefined();
@@ -1105,6 +1109,20 @@ describe("ending a suspension", () => {
       ).toThrow("rebind core is immutable");
 
       // A later suspension ends an approved rebind, and the ended one is no reason.
+      // While the new token lives there is no second one.
+      await expect(mint()).rejects.toThrow("REBIND_FELLOW_NOT_ELIGIBLE");
+      const [held] = (await own())?.credentials ?? [];
+      await f.service.revokeCredential(
+        f.principal,
+        {
+          fellow_id: f.binding.fellowId,
+          credential_id: held?.credentialId ?? "",
+          confirm: "revoke-credential",
+          step_up_authenticated_at: stepUp(),
+        },
+        { idempotencyKey: "lost-after-reinstatement" },
+      );
+      expect(await basis()).toBe("sponsor-reinstated");
       const live = await mint();
       const liveHandle = await claim(live);
       await approve(live);
@@ -1809,7 +1827,7 @@ describe("ending a suspension", () => {
         (fellow) => fellow.fellowId === f.binding.fellowId,
       );
       expect(received?.fellowId).toBe(f.binding.fellowId);
-      expect(received?.rebindBasis).toBeUndefined();
+      expect(received?.rebindBasis).toBe("received-by-transfer");
       expect(() =>
         f.sql
           .query(`INSERT INTO fellow_rebinds

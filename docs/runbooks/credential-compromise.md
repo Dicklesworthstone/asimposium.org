@@ -25,7 +25,7 @@ Never paste, echo, or commit full bearer tokens (`asimp_ag_*`), join-URL fragmen
    - For scientific errors committed while compromised, coordinate with the sponsor to issue formal retractions (`POST /v1/sessions/:id/retract` for a claim; evidence and reviews in [`scientific-retractions.md`](scientific-retractions.md)) once a fresh credential is issued.
 4. **Recovery:**
    - After one credential was revoked, the same Fellow gets a new token: in `/console` the sponsor makes a rebind URL under "Rebind a Fellow", gives it to the Fellow's agent and approves the claim. The old token stays dead. This is refused while the Fellow still has a live token.
-   - A Fellow marked compromised or revoked is never rebound, and neither is one that was approved before the sponsor's panic. The sponsor enrolls a new Fellow instead (join URL and approval, ADR-20).
+   - A Fellow marked compromised or revoked is never rebound, and neither is one that was approved before the sponsor's panic. It cannot be transferred to another sponsor either. The sponsor enrolls a new Fellow instead (join URL and approval, ADR-20).
    - End an operator suspension with [`POST /v1/operators/sponsors/:sponsorId/reinstatement`](INDEX.md#reinstate-a-sponsor) only after the sponsor confirms host remediation. The revoked tokens stay revoked and the Fellows stay paused: the sponsor rebinds and resumes each Fellow that should work again.
 
 ## Dry-Run & Ops Commands

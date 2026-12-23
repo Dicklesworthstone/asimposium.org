@@ -409,7 +409,7 @@ export interface SponsorFellowRecord {
   readonly grantedAt: number;
   readonly credentials: readonly SponsorCredentialRecord[];
   /** Why its sponsor may give it a new token (SponsorFellowSummary). */
-  readonly rebindBasis?: "sponsor-reinstated" | "no-live-token";
+  readonly rebindBasis?: "received-by-transfer" | "sponsor-reinstated" | "no-live-token";
 }
 
 /** One bounded, deterministic sponsor inventory page. */
@@ -3070,7 +3070,7 @@ export class InMemoryEnrollmentStore implements EnrollmentStore {
         throw new EnrollmentError("TRANSFER_FELLOW_NOT_OWNED");
       }
       const currentStatus = this.#fellowStatuses.get(attempt.fellowId) ?? "active";
-      if (currentStatus === "revoked") {
+      if (!this.#usableFellow(attempt.fellowId, attempt.sourceSponsorId)) {
         throw new EnrollmentError("TRANSFER_FELLOW_NOT_OWNED");
       }
 
@@ -3246,7 +3246,7 @@ export class InMemoryEnrollmentStore implements EnrollmentStore {
       if (
         targetRecord === undefined ||
         targetRecord.sponsorId !== t.sourceSponsorId ||
-        (this.#fellowStatuses.get(t.fellowId) ?? "active") === "revoked"
+        !this.#usableFellow(t.fellowId, t.sourceSponsorId)
       ) {
         throw new EnrollmentError("TRANSFER_FELLOW_NOT_OWNED");
       }
@@ -3385,23 +3385,28 @@ export class InMemoryEnrollmentStore implements EnrollmentStore {
     return undefined;
   }
 
-  /** The accepted transfer whose acceptance granted this sponsor the Fellow, if any. */
-  #rebindAuthority(fellowId: string, sponsorId: string): string | undefined {
+  /** xya1/6prt: only states a credential can serve or resume (0090), and only a grant
+   * that is newer than its sponsor's last panic. */
+  #usableFellow(fellowId: string, sponsorId: string): boolean {
     const fellow = this.#rebindFellow(fellowId);
     const status = this.#fellowStatuses.get(fellowId) ?? "active";
-    if (
-      fellow === undefined ||
-      fellow.record.sponsorId !== sponsorId ||
-      // xya1: only states a credential can serve or resume (0090).
-      (status !== "active" && status !== "paused" && status !== "suspicious_review")
-    ) {
-      return undefined;
-    }
-    const grantedAt = this.#transferGrantedAt.get(fellowId);
-    // 6prt: a panic after the transfer leaves this grant before the boundary.
+    const grantedAt = this.#transferGrantedAt.get(fellowId) ?? fellow?.proposal.grantedAt;
     const panicAt = this.#sponsorPanicAt.get(sponsorId);
-    if (grantedAt === undefined || (panicAt !== undefined && grantedAt <= panicAt)) {
-      return undefined;
+    return (
+      fellow?.record.sponsorId === sponsorId &&
+      (status === "active" || status === "paused" || status === "suspicious_review") &&
+      (panicAt === undefined || (grantedAt !== undefined && grantedAt > panicAt))
+    );
+  }
+
+  /** The accepted transfer whose acceptance granted this sponsor the Fellow, if any. A
+   * Fellow that has a live token at the moment `at` is not rebound. */
+  #rebindAuthority(fellowId: string, sponsorId: string, at: number): string | undefined {
+    const grantedAt = this.#transferGrantedAt.get(fellowId);
+    if (grantedAt === undefined || !this.#usableFellow(fellowId, sponsorId)) return undefined;
+    for (const token of this.#credentials.values()) {
+      if (token.fellowId === fellowId && token.revokedAt === undefined && token.expiresAt > at)
+        return undefined;
     }
     for (const transfer of this.#transfers.values()) {
       if (
@@ -3434,7 +3439,10 @@ export class InMemoryEnrollmentStore implements EnrollmentStore {
       model: fellow.proposal.model,
       harness: fellow.proposal.harness,
       current:
-        this.#rebindAuthority(rebind.fellowId, rebind.sponsorId) === rebind.transferId ? 1 : 0,
+        this.#rebindAuthority(rebind.fellowId, rebind.sponsorId, rebind.createdAt) ===
+        rebind.transferId
+          ? 1
+          : 0,
     };
   }
 
@@ -3447,7 +3455,7 @@ export class InMemoryEnrollmentStore implements EnrollmentStore {
       // This store knows only transfers. Suspensions and lost tokens need the database.
       const transferId =
         attempt.basis === "transfer"
-          ? this.#rebindAuthority(attempt.fellowId, attempt.sponsorId)
+          ? this.#rebindAuthority(attempt.fellowId, attempt.sponsorId, attempt.now)
           : undefined;
       if (transferId === undefined) throw new EnrollmentError("REBIND_FELLOW_NOT_ELIGIBLE");
       for (const rebind of this.#rebinds.values()) {
@@ -3481,7 +3489,7 @@ export class InMemoryEnrollmentStore implements EnrollmentStore {
         rebind === undefined ||
         rebind.status !== "awaiting-claim" ||
         rebind.expiresAt <= now ||
-        this.#rebindAuthority(rebind.fellowId, rebind.sponsorId) !== rebind.transferId
+        this.#rebindRow(rebind).current !== 1
       ) {
         throw new EnrollmentError("REBIND_CLAIM_INVALID");
       }
@@ -3503,7 +3511,7 @@ export class InMemoryEnrollmentStore implements EnrollmentStore {
         !constantTimeEqual(rebind.secretHash, attempt.secretHash) ||
         rebind.status !== "awaiting-claim" ||
         rebind.expiresAt <= attempt.now ||
-        this.#rebindAuthority(rebind.fellowId, rebind.sponsorId) !== rebind.transferId
+        this.#rebindRow(rebind).current !== 1
       ) {
         throw new EnrollmentError("REBIND_CLAIM_INVALID");
       }
@@ -3549,10 +3557,7 @@ export class InMemoryEnrollmentStore implements EnrollmentStore {
       ) {
         throw new EnrollmentError("REBIND_DECLARATION_MISMATCH");
       }
-      if (
-        attempt.decision === "approve" &&
-        this.#rebindAuthority(rebind.fellowId, rebind.sponsorId) === undefined
-      ) {
+      if (attempt.decision === "approve" && row.current !== 1) {
         throw new EnrollmentError("REBIND_NOT_DECIDABLE");
       }
       const response: SponsorFellowRebindDecisionResponse = {
@@ -3580,8 +3585,7 @@ export class InMemoryEnrollmentStore implements EnrollmentStore {
       if (rebind === undefined) throw new EnrollmentError("FLOW_INVALID");
       if (rebind.status === "redeemed") return { kind: "already-issued" };
       const live = rebind.status === "awaiting-approval" || rebind.status === "approved";
-      const current =
-        this.#rebindAuthority(rebind.fellowId, rebind.sponsorId) === rebind.transferId;
+      const current = this.#rebindRow(rebind).current === 1;
       if (rebind.status === "awaiting-approval" && attempt.now < rebind.expiresAt && current) {
         return { kind: "pending", retryAfterSeconds: REBIND_POLL_INTERVAL_SECONDS };
       }

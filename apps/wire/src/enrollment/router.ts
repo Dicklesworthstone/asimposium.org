@@ -849,8 +849,8 @@ function enrollmentErrorResponse(error: EnrollmentError, request: Request): Resp
         404,
         error.code,
         "Fellow not owned or eligible for transfer",
-        "The specified Fellow is not owned by the requesting sponsor or is revoked.",
-        "Only active or paused Fellows owned by the sponsor can be transferred.",
+        "The transferring sponsor does not own this Fellow, or the Fellow cannot work again: it is revoked, archived or marked compromised, or it was approved before that sponsor's panic.",
+        "Offer an active, paused or under-review Fellow. In place of one that cannot work again, the receiving sponsor enrolls a new Fellow.",
         lifecycleContractFields(TRANSFER_EXAMPLE),
       );
     case "TRANSFER_PENDING_EXISTS":
@@ -885,7 +885,7 @@ function enrollmentErrorResponse(error: EnrollmentError, request: Request): Resp
         409,
         error.code,
         "Fellow cannot be rebound",
-        "An active, paused or under-review Fellow of this sponsor can be rebound for one of three reasons: an accepted transfer brought it here (rebind-transferred-fellow), a suspension that has since ended revoked its tokens (rebind-reinstated-fellow), or it has no live token (rebind-fellow-without-token). None holds for a Fellow approved before this sponsor's panic.",
+        "An active, paused or under-review Fellow of this sponsor can be rebound while it has no live token and was approved after the sponsor's last panic. The confirmation names how it lost its token: an accepted transfer (rebind-transferred-fellow), a suspension that has since ended (rebind-reinstated-fellow), or anything else (rebind-fellow-without-token).",
         "Use the confirmation that fits the Fellow. If its agent lost a token that is still live, revoke that credential first; if a transfer is pending, accept it first.",
         lifecycleContractFields({ method: "GET", path: "/v1/sponsors/transfers" }),
       );
@@ -894,7 +894,7 @@ function enrollmentErrorResponse(error: EnrollmentError, request: Request): Resp
         409,
         error.code,
         "Rebind cannot be decided now",
-        "The rebind is not awaiting a decision: it has not been claimed yet, or it was already decided, redeemed, expired or superseded.",
+        "The rebind is not awaiting a decision: it has not been claimed yet, or it was already decided, redeemed, expired or superseded. An approval is also refused when its Fellow can no longer get a token from it: it was marked revoked or compromised, moved on, has a live token, or its sponsor used panic.",
         "Read the rebind's current status with GET /v1/sponsors/rebinds before deciding.",
         lifecycleContractFields({ method: "GET", path: "/v1/sponsors/rebinds" }),
       );

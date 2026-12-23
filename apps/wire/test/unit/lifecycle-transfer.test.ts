@@ -1049,6 +1049,20 @@ describe("post-transfer rebind parity (dwml)", () => {
     expect(binding?.fellowId).toBe(fellowId);
     expect(binding?.sponsorId).toBe(SPONSOR_B);
 
+    // One live token, never two: the next rebind waits until this one is revoked.
+    clock.value += 1_000;
+    await expect(rebindFor(b)).rejects.toThrow("REBIND_FELLOW_NOT_ELIGIBLE");
+    await service.revokeCredential(
+      b,
+      {
+        fellow_id: fellowId,
+        credential_id: binding?.credentialId ?? "",
+        confirm: "revoke-credential",
+        step_up_authenticated_at: stepUp(),
+      },
+      { idempotencyKey: "rebind-revoke-1" },
+    );
+
     // hmda: an approved rebind not yet redeemed dies with a later transfer.
     // glpz: a Fellow received while paused can be passed on.
     clock.value += 1_000;
@@ -1094,6 +1108,184 @@ describe("post-transfer rebind parity (dwml)", () => {
         (entry) => entry.rebind_id === stale.rebind_id,
       )?.status,
     ).toBe("superseded");
+  });
+
+  /** Sponsors A and B, and Fellows of A that hold their first token. */
+  const twoSponsors = async (store: EnrollmentStore) => {
+    const { service, clock } = await createTestHarness(store);
+    const a = { type: "sponsor" as const, sponsorId: SPONSOR_A };
+    const b = { type: "sponsor" as const, sponsorId: SPONSOR_B };
+    const stepUp = () => Math.floor(clock.now() / 1_000);
+    await service.bootstrapSponsor(a);
+    await service.bootstrapSponsor(b);
+    let commands = 0;
+    const key = () => ({ idempotencyKey: `two-sponsors-${++commands}` });
+    const enroll = async (name: string) => {
+      const mint = await service.mint(a, { requested_scopes: ["review"] });
+      const identity = { name, model: "openai/gpt-5", harness: "codex" };
+      const { flowHandle } = await service.claim({
+        enrollment_id: mint.enrollmentId,
+        secret: mint.secret,
+        ...identity,
+      });
+      await service.decide(a, mint.enrollmentId, {
+        enrollment_id: mint.enrollmentId,
+        decision: "approve",
+        step_up_authenticated_at: stepUp(),
+      });
+      const { token } = (await service.poll({ flow_handle: flowHandle })) as { token: string };
+      const id = (await service.credentialBinding(token))?.fellowId ?? "";
+      return { id, identity };
+    };
+    return {
+      service,
+      clock,
+      a,
+      b,
+      enroll,
+      offer: (id: string) => {
+        clock.value += 1_000;
+        return service.initiateSponsorFellowTransfer(a, {
+          fellow_id: id,
+          target_sponsor_id: SPONSOR_B,
+          confirm: "initiate-fellow-transfer",
+          step_up_authenticated_at: stepUp(),
+        });
+      },
+      accept: (transferId: string) => {
+        clock.value += 1_000;
+        return service.acceptSponsorFellowTransfer(b, {
+          transfer_id: transferId,
+          confirm: "accept-fellow-transfer",
+          step_up_authenticated_at: stepUp(),
+        });
+      },
+      mark: (id: string, status: "revoked" | "compromised" | "archived") => {
+        clock.value += 1_000;
+        return service.transitionFellow(
+          a,
+          {
+            fellow_id: id,
+            status,
+            confirm: "change-fellow-lifecycle",
+            step_up_authenticated_at: stepUp(),
+          },
+          key(),
+        );
+      },
+      panic: (sponsor: typeof a) => {
+        clock.value += 1_000;
+        return service.panicSponsor(
+          sponsor,
+          { confirm: "revoke-all-fellow-credentials", step_up_authenticated_at: stepUp() },
+          key(),
+        );
+      },
+      statusOf: async (sponsor: typeof a, id: string) =>
+        (await service.fellows(sponsor)).find((fellow) => fellow.fellowId === id)?.status,
+      /** B asks for a new token for a received Fellow, and the Fellow's agent claims it. */
+      claimed: async (fellow: Awaited<ReturnType<typeof enroll>>) => {
+        clock.value += 1_000;
+        const rebind = await service.createSponsorFellowRebind(b, {
+          fellow_id: fellow.id,
+          confirm: "rebind-transferred-fellow",
+          step_up_authenticated_at: stepUp(),
+        });
+        const { flowHandle } = await service.claimRebind({
+          rebind_id: rebind.rebind_id,
+          secret: rebind.secret,
+          ...fellow.identity,
+        });
+        return {
+          flowHandle,
+          decide: (decision: "approve" | "deny") =>
+            service.decideSponsorFellowRebind(b, {
+              rebind_id: rebind.rebind_id,
+              decision,
+              confirm: "decide-fellow-rebind",
+              step_up_authenticated_at: stepUp(),
+            }),
+        };
+      },
+    };
+  };
+
+  test.each(stores)(
+    "%s store: a transfer brings no withdrawn Fellow back",
+    async (_, makeStore) => {
+      const t = await twoSponsors(makeStore());
+      const refused = "TRANSFER_FELLOW_NOT_OWNED";
+      for (const status of ["revoked", "compromised", "archived"] as const) {
+        const { id } = await t.enroll(`withdrawn-${status}`);
+        const pending = await t.offer(id);
+        if (status === "archived") await t.mark(id, "revoked");
+        await t.mark(id, status);
+        // Neither an offer made before, nor a new one.
+        await expect(t.accept(pending.transfer_id), status).rejects.toThrow(refused);
+        await t.service.cancelSponsorFellowTransfer(t.a, {
+          transfer_id: pending.transfer_id,
+          confirm: "cancel-fellow-transfer",
+          step_up_authenticated_at: Math.floor(t.clock.now() / 1_000),
+        });
+        await expect(t.offer(id), status).rejects.toThrow(refused);
+        expect(await t.statusOf(t.a, id)).toBe(status);
+        expect(await t.statusOf(t.b, id)).toBeUndefined();
+      }
+      // A panic withdraws every grant made before it, and a transfer does not renew one.
+      const before = await t.enroll("approved-before-panic");
+      const pending = await t.offer(before.id);
+      const another = await t.enroll("never-offered");
+      await t.panic(t.a);
+      await expect(t.accept(pending.transfer_id)).rejects.toThrow(refused);
+      await expect(t.offer(another.id)).rejects.toThrow(refused);
+      // The next Fellow of the same sponsor moves as usual.
+      t.clock.value += 1_000;
+      const after = await t.enroll("approved-after-panic");
+      await t.accept((await t.offer(after.id)).transfer_id);
+      expect(await t.statusOf(t.b, after.id)).toBe("paused");
+    },
+  );
+
+  test.each(stores)(
+    "%s store: an approval that can issue nothing is refused",
+    async (_, makeStore) => {
+      const t = await twoSponsors(makeStore());
+      const [first, second] = [await t.enroll("approve-late"), await t.enroll("deny-late")];
+      for (const { id } of [first, second]) await t.accept((await t.offer(id)).transfer_id);
+      const approve = await t.claimed(first);
+      const deny = await t.claimed(second);
+      await t.panic(t.b);
+      await expect(approve.decide("approve")).rejects.toThrow("REBIND_NOT_DECIDABLE");
+      expect((await t.service.pollRebind({ flow_handle: approve.flowHandle })).status).toBe(
+        "expired_token",
+      );
+      // To say no stays possible, and the agent hears the true reason.
+      expect((await deny.decide("deny")).status).toBe("denied");
+      expect((await t.service.pollRebind({ flow_handle: deny.flowHandle })).status).toBe(
+        "access_denied",
+      );
+    },
+  );
+
+  test("a panic between the check and the write stops the acceptance", async () => {
+    const { db, raw } = createMigratedDb();
+    const t = await twoSponsors(new D1EnrollmentStore(db));
+    const { id } = await t.enroll("panic-in-between");
+    const pending = await t.offer(id);
+    const batch = db.batch.bind(db);
+    let late = 0;
+    db.batch = (async (statements: Parameters<typeof batch>[0]) => {
+      if (late++ === 0) await t.panic(t.a);
+      return batch(statements);
+    }) as typeof db.batch;
+    await expect(t.accept(pending.transfer_id)).rejects.toThrow("TRANSFER_FELLOW_NOT_OWNED");
+    expect(late).toBeGreaterThan(0);
+    expect(
+      raw.query("SELECT sponsor_id, status FROM enrollment_fellows WHERE fellow_id = ?").get(id),
+    ).toEqual({ sponsor_id: SPONSOR_A, status: "active" });
+    expect(raw.query("SELECT status FROM sponsor_fellow_transfers").get()).toEqual({
+      status: "pending",
+    });
   });
 
   // xya1: a rebind waiting on its claim or on approval dies with its Fellow's

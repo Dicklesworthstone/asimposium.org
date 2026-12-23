@@ -307,13 +307,16 @@ async function migrationPart() {
       await step("fill-the-previous-schema", async () => {
         ownToken = await enroll("reinstate-own", SPONSOR);
         await enroll("reinstate-moved", SPONSOR);
+        await enroll("reinstate-waiting", SPONSOR);
         own = await fellowIdOf(db, "reinstate-own");
         const moved = await fellowIdOf(db, "reinstate-moved");
         const identity = await db
           .prepare("SELECT name, model, harness FROM enrollment_fellows WHERE fellow_id = ?")
           .bind(moved)
           .first();
+        const waiting = await fellowIdOf(db, "reinstate-waiting");
         await fixtures.transferFellow(moved, SPONSOR, RECEIVER);
+        await fixtures.transferFellow(waiting, SPONSOR, RECEIVER);
         // One finished rebind with its token, and one that nobody has claimed.
         const finished = await fixtures.mintTransferRebind(RECEIVER, moved);
         const at = Date.now();
@@ -348,7 +351,7 @@ async function migrationPart() {
                 ?, ?, 'bearer', 'harness-migration' FROM enrollment_grants WHERE fellow_id = ?`)
             .bind(movedToken.id, movedToken.hash, at, at + DAY_MS, moved),
         ]);
-        await fixtures.mintTransferRebind(RECEIVER, moved);
+        await fixtures.mintTransferRebind(RECEIVER, waiting);
         await fixtures.seedProblem(SEEDED, SPONSOR);
         await db.batch([
           rejectedCaseRow(caseOf("1"), own, SPONSOR),

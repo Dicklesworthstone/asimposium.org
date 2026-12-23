@@ -1172,10 +1172,12 @@ export default class DiscoveryLocalWorker extends WorkerEntrypoint<Env> {
       type: "sponsor",
       sponsorId: targetSponsorId,
     };
+    // One sponsor can receive several Fellows, and its row is never written again.
     await this.env.DB.prepare(
-      "INSERT OR IGNORE INTO sponsors (sponsor_id, created_at, last_seen_at) VALUES (?, ?, ?)",
+      `INSERT INTO sponsors (sponsor_id, created_at, last_seen_at)
+       SELECT ?1, ?2, ?2 WHERE NOT EXISTS (SELECT 1 FROM sponsors WHERE sponsor_id = ?1)`,
     )
-      .bind(targetSponsorId, now, now)
+      .bind(targetSponsorId, now)
       .run();
 
     const nowSeconds = Math.floor(now / 1000);

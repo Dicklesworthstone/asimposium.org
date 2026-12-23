@@ -1197,10 +1197,12 @@ export const SponsorFellowSummarySchema = z
     // Current inventory, not history. The max-three policy keeps this bounded;
     // expired, individually revoked and pre-panic rows are audit history.
     credentials: z.array(SponsorCredentialSummarySchema).max(FELLOW_ACTIVE_CREDENTIAL_LIMIT),
-    // Present while this Fellow has no live token and its sponsor may rebind it although
-    // no transfer moved it: a suspension that has since been reversed revoked its
-    // tokens, or it has none for any other reason.
-    rebind_basis: z.enum(["sponsor-reinstated", "no-live-token"]).optional(),
+    // Present while this Fellow has no live token and its sponsor may rebind it: it
+    // arrived by transfer, a suspension that has since been reversed revoked its tokens,
+    // or it has none for any other reason.
+    rebind_basis: z
+      .enum(["received-by-transfer", "sponsor-reinstated", "no-live-token"])
+      .optional(),
   })
   .strict();
 

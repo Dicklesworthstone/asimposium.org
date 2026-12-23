@@ -32,6 +32,22 @@ import {
 
 const subscribeToBrowserState = () => () => undefined;
 
+/** The confirmation that Stoa asks for, and the reason in words. */
+const REBIND_REASONS = {
+  "received-by-transfer": {
+    confirm: "rebind-transferred-fellow",
+    reason: "received by transfer",
+  },
+  "sponsor-reinstated": {
+    confirm: "rebind-reinstated-fellow",
+    reason: "its tokens were revoked while your account was suspended",
+  },
+  "no-live-token": {
+    confirm: "rebind-fellow-without-token",
+    reason: "it has no working token",
+  },
+} as const;
+
 /** Transfer timestamps are epoch milliseconds (W3.8 contract). */
 function when(epochMs: number): string {
   return new Date(epochMs).toISOString().replace("T", " ").slice(0, 16);
@@ -388,39 +404,10 @@ export function TransferManager({
     );
   }
 
-  // Fellows received by an accepted transfer, once each.
-  const received = incoming
-    .filter((transfer) => transfer.status === "accepted")
-    .filter(
-      (transfer, index, all) =>
-        all.findIndex((other) => other.fellow_id === transfer.fellow_id) === index,
-    );
   // Stoa names the Fellows of this sponsor that have no live token, and why.
-  // A Fellow that a transfer brought here is a received one.
-  const rebindable = [
-    ...received.map((transfer) => ({
-      fellow_id: transfer.fellow_id,
-      name: transfer.manifest.name,
-      confirm: "rebind-transferred-fellow" as const,
-      reason: "received by transfer",
-    })),
-    ...fellows
-      .filter((fellow) => fellow.rebind_basis !== undefined)
-      .filter((fellow) => !received.some((transfer) => transfer.fellow_id === fellow.fellow_id))
-      .map((fellow) => ({
-        fellow_id: fellow.fellow_id,
-        name: fellow.name,
-        ...(fellow.rebind_basis === "sponsor-reinstated"
-          ? {
-              confirm: "rebind-reinstated-fellow" as const,
-              reason: "its tokens were revoked while your account was suspended",
-            }
-          : {
-              confirm: "rebind-fellow-without-token" as const,
-              reason: "it has no working token",
-            }),
-      })),
-  ];
+  const rebindable = fellows.flatMap(({ fellow_id, name, rebind_basis }) =>
+    rebind_basis === undefined ? [] : [{ fellow_id, name, ...REBIND_REASONS[rebind_basis] }],
+  );
   const pendingIncoming = incoming.filter((transfer) => transfer.status === "pending");
   const pendingOutgoing = outgoing.filter((transfer) => transfer.status === "pending");
   const resolved = [...incoming, ...outgoing].filter((transfer) => transfer.status !== "pending");

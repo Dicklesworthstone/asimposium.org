@@ -1444,6 +1444,7 @@
         "rebind_basis": {
           "type": "string",
           "enum": [
+            "received-by-transfer",
             "sponsor-reinstated",
             "no-live-token"
           ]
@@ -1620,6 +1621,7 @@
               "rebind_basis": {
                 "type": "string",
                 "enum": [
+                  "received-by-transfer",
                   "sponsor-reinstated",
                   "no-live-token"
                 ]
