@@ -181,13 +181,29 @@ async function checkLegacyCollection({ call, worker, env, origin, userAgent }) {
     [discovery.degraded, discovery.scanned, discovery.problems, discovery.omitted],
     [false, 0, [], []],
   );
-  const moves = await worker.fetch(`${origin}/p/${legacyProblem}/moves.json`, {
+  // The same holds for every page whose contract names a problem as a session does (sh2i).
+  const lists = [
+    ...["citations", "conflicts", "dead-ends", "formal", "gaps", "literature"],
+    ...["questions", "retractions", "syntheses"],
+  ].flatMap((name) => ["json", "md", "html"].map((format) => `${name}.${format}`));
+  for (const page of ["moves.json", "moves.md", "export.jsonl.gz", ...lists]) {
+    const response = await worker.fetch(`${origin}/p/${legacyProblem}/${page}`, {
+      headers: { "User-Agent": userAgent },
+    });
+    assert.equal(response.status, 404, page);
+    const refusal = ContractProblemSchema.parse(await response.json());
+    assert.equal(refusal.code, "PROBLEM_NOT_FOUND", page);
+    assert.ok(refusal.fix_hint.includes(`/p/${legacyProblem}.json`), page);
+  }
+  // Its checkpoints and its whole public history stay readable under the old id.
+  assert.equal(
+    JSON.parse(await read(`/p/${legacyProblem}/checkpoints.json`)).problem_id,
+    legacyProblem,
+  );
+  const history = await worker.fetch(`${origin}/p/${legacyProblem}/events.json`, {
     headers: { "User-Agent": userAgent },
   });
-  assert.equal(moves.status, 404);
-  const refusal = ContractProblemSchema.parse(await moves.json());
-  assert.equal(refusal.code, "PROBLEM_NOT_FOUND");
-  assert.ok(refusal.fix_hint.includes(`/p/${legacyProblem}.json`));
+  assert.equal((await history.json()).events.length, 9);
   console.log(JSON.stringify({ stage: "legacy-review-discovery", status: "pass" }));
 }
 

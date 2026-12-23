@@ -21,7 +21,7 @@ import {
 import { readCheckpointSignatures } from "./checkpoint-face.ts";
 import { checkpointVerifyKeys, verifyCheckpointSignature } from "./checkpoint-signing.ts";
 import { EXPORT_FORMAT, serializeProblemExport, verifyProblemExportChain } from "./export.ts";
-import { checkedD1Rows } from "./public-content.ts";
+import { checkedD1Rows, problemTitleOrId } from "./public-content.ts";
 
 /** The minimal bucket surface the backup writer needs. */
 export interface BackupBucket {
@@ -241,7 +241,7 @@ export async function backupProblemsPage(
         db,
         bucket,
         problem.id,
-        problem.title ?? problem.id,
+        problemTitleOrId(problem),
         datePrefix,
         {
           ...(options.checkpointVerifyKeys === undefined

@@ -20,6 +20,7 @@ import {
   ExportCheckpointBundleSchema,
   ExportPayloadOmissionAuthoritySchema,
   ExportPayloadOmissionSchema,
+  PublicLedgerProblemIdSchema,
   type ScreeningExportContext,
   ScreeningExportContextSchema,
 } from "@asimposium/contracts";
@@ -114,7 +115,6 @@ const EXPORT_EVENT_KEYS = [
 const EXPORT_REMOVED_EVENT_KEYS = [...EXPORT_EVENT_KEYS, "removed"].sort();
 
 const EXPORT_TRAILER_KEYS = ["control", "event_count", "final_cursor", "problem"] as const;
-const PROBLEM_ID = /^P-[A-Z0-9][A-Z0-9-]{1,30}$/;
 const SHA256_HEX = /^[a-f0-9]{64}$/;
 const UTC_TIMESTAMP = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,3})?Z$/;
 const MAX_IDENTIFIER_LENGTH = 160;
@@ -221,7 +221,7 @@ function nullableBoundedNonBlankString(value: unknown, maximum: number): value i
 }
 
 function isProblemId(value: unknown): value is string {
-  return typeof value === "string" && PROBLEM_ID.test(value);
+  return PublicLedgerProblemIdSchema.safeParse(value).success;
 }
 
 function isSha256Hex(value: unknown): value is string {

@@ -30,7 +30,7 @@ export function archiveStorage(
       first: () => attempt(`first ${sql.replace(/\s+/g, " ").slice(0, 60)}`, () => real.first()),
       all: () => attempt(`all ${sql.replace(/\s+/g, " ").slice(0, 60)}`, () => real.all()),
     }) as unknown as D1PreparedStatement;
-  const own = /MAX\(id\)|COALESCE\(title, id\)/;
+  const own = /MAX\(id\)|id <= \? ORDER BY id LIMIT 1/;
   const kept = /^backups\/(?:control|receipts|runs)\//;
   const bucket = env.ARTIFACTS;
   return {

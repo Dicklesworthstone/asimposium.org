@@ -18,7 +18,7 @@ import {
 } from "../http/envelope";
 import { selectMediaFace } from "../http/representation";
 import { readFailure } from "../http/storage-failure";
-import { hiddenByContentControlSql } from "../krater/public-content";
+import { hiddenByContentControlSql, problemTitleOrId } from "../krater/public-content";
 import { readPublicEventFeed } from "./event-feed-read";
 import { eventTailExportResponse, eventTailFeedResponse } from "./event-tail-feeds";
 import { eventTailResponse } from "./event-tail-http";
@@ -236,7 +236,7 @@ export function createEventTailRoutes(
       return await eventTailExportResponse(
         c.req.raw,
         problem.id,
-        problem.title || problem.id,
+        problemTitleOrId(problem),
         c.env.DB,
         Boolean(problem.unlisted),
         c.env.CHECKPOINT_VERIFY_KEYS,

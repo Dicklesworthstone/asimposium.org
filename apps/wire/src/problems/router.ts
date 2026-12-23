@@ -36,7 +36,7 @@ import { fellowCanAccessPrivateProblem } from "../enrollment/service";
 import type { Env } from "../env";
 import { hiddenPublicFaceProblem, validatedProblem } from "../http/envelope";
 import { unhandledErrorProblem } from "../http/storage-failure";
-import { checkedD1Batch, checkedD1Rows } from "../krater/public-content";
+import { checkedD1Batch, checkedD1Rows, problemTitleOrId } from "../krater/public-content";
 import { hardDeletePrivateDraft, RetentionError } from "../krater/retention";
 import {
   readPublishedProblemFormulation,
@@ -538,7 +538,7 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
       {
         problem: {
           id: problem.id,
-          title: publicFormulation?.problem.title ?? (problem.title || problem.id),
+          title: publicFormulation?.problem.title ?? problemTitleOrId(problem),
           status: problem.status,
           unlisted: problem.unlisted === 1,
           sponsor_id: problem.sponsor_id ?? undefined,

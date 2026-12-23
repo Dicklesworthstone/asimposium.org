@@ -145,7 +145,7 @@ async function runE2ETests(): Promise<void> {
   } as unknown as Env;
 
   // Seed sponsor, fellow, and problem
-  const problemId = "ASIMP-PR-0001";
+  const problemId = "P-0001";
   const now = "2026-09-16T00:00:00.000Z";
 
   sqlite.run(

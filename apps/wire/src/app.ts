@@ -1091,6 +1091,38 @@ export function hiddenFaceTarget(
   return claim?.[1] === undefined ? { problemId } : { problemId, claimId: claim[1] };
 }
 
+/** Pages whose contract names a problem the way a session does (P-4DSP). */
+const SESSION_ID_PAGE =
+  /^(?:conflicts|dead-ends|formal|gaps|literature|moves|questions|retractions|(?:citations|syntheses)(?:\/[^/]+)?)(?:\.(?:json|md|html))?$|^export\.jsonl\.gz$/;
+
+/** An older problem keeps its id and its public record, but has none of these pages. Decided
+ * from the id alone, so the answer never says whether such a problem exists. */
+function olderIdRefusal(request: Request, problemId: string): Response | undefined {
+  if (
+    ProblemIdSchema.safeParse(problemId).success ||
+    !PublicLedgerProblemIdSchema.safeParse(problemId).success ||
+    !SESSION_ID_PAGE.test(new URL(request.url).pathname.split("/").slice(3).join("/"))
+  )
+    return undefined;
+  const path = `/p/${encodeURIComponent(problemId)}.json`;
+  const refusal = problem({
+    status: 404,
+    code: "PROBLEM_NOT_FOUND",
+    title: "No such page for this problem id",
+    detail:
+      "Only problems with an id of the form P-4DSP have this page. An older problem with a different id keeps its public record without it.",
+    fixHint: `Read ${path} for the public record, or GET /problems.json for other problems.`,
+    rule: "A5",
+    extensions: {
+      schema: "https://a.asimposium.org/schemas/ledger.v1.json",
+      example: { method: "GET", path },
+    },
+  });
+  return request.method === "HEAD"
+    ? new Response(null, { status: refusal.status, headers: refusal.headers })
+    : refusal;
+}
+
 async function inspectFaceControl(
   db: Env["DB"],
   problemId: string,
@@ -1679,6 +1711,12 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env 
   // attestation endpoint, not an agent face.
   app.post(SCREENING_ROUTE_PATH, (c) => handleScreeningRequest(c.req.raw, c.env));
   app.get(SCREENING_OAUTH_DRY_CHECK_PATH, (c) => handleScreeningOAuthDryCheck(c.req.raw, c.env));
+
+  app.on(["GET", "HEAD"], "/p/:id/*", async (c, next) => {
+    const refusal = olderIdRefusal(c.req.raw, c.req.param("id"));
+    if (refusal) return refusal;
+    await next();
+  });
 
   // Exact contracted hypothesis routes validate their own IDs and queries.
   // Mount before the broad legacy digest/quarantine matcher can consume them.

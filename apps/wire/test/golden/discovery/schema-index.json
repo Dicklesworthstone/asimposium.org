@@ -477,7 +477,7 @@
       "id": "problems",
       "url": "https://a.asimposium.org/schemas/problems.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 257627,
+      "body_bytes": 257715,
       "slice_url_template": "https://a.asimposium.org/schemas/problems.v1/{property}.json",
       "slices": [
         "status",
@@ -602,7 +602,7 @@
       "id": "research-projects",
       "url": "https://a.asimposium.org/schemas/research-projects.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 20575,
+      "body_bytes": 20719,
       "slice_url_template": "https://a.asimposium.org/schemas/research-projects.v1/{property}.json",
       "slices": [
         "schema",

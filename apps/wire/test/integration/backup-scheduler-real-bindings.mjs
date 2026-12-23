@@ -18,7 +18,8 @@ import {
 // Production scheduler with real Workerd, D1 and R2 conditional writes.
 // The clock and abandoned lease are deliberate fault plants; cloud cron
 // delivery, provider lifecycle policies and full SQL recovery are not claimed.
-await runLocalWorkerJourney(async (journey) => {
+const OLDER_PROBLEM = "s2-older-problem";
+async function nightlyArchive(journey) {
   const { call, enroll, sponsorCall, fixtures, env, worker, workerLogs } = journey;
   const owners = new Map();
   for (const [name, statement] of [
@@ -321,17 +322,19 @@ await runLocalWorkerJourney(async (journey) => {
   // A problem without events, as an old import can leave one: there is no prefix to keep.
   const silent = "P-ZZZZ-WITHOUT-EVENTS";
   const quietSince = finishedState.startedAt;
-  await env.DB.batch([
-    env.DB.prepare(
-      `INSERT INTO problems (id, title, status, created_at, updated_at, public_seq, chain_digest,
+  const imported = async (id) =>
+    env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO problems (id, title, status, created_at, updated_at, public_seq, chain_digest,
          chain_version) VALUES (?1, 'A quiet problem', 'active', ?2, ?2, 0, ?3, 2)`,
-    ).bind(silent, quietSince, await genesisChainDigest(silent)),
-    env.DB.prepare(
-      `INSERT INTO krater_integrity_backfill
+      ).bind(id, quietSince, await genesisChainDigest(id)),
+      env.DB.prepare(
+        `INSERT INTO krater_integrity_backfill
          (problem_id, state, legacy_event_count, completed_at, chain_version)
          VALUES (?, 'complete', 0, ?, 2)`,
-    ).bind(silent, quietSince),
-  ]);
+      ).bind(id, quietSince),
+    ]);
+  await imported(silent);
   const only = { upper: silent, after: finishedState.upper };
   await begin(only);
   assert.equal(
@@ -360,9 +363,46 @@ await runLocalWorkerJourney(async (journey) => {
   assert.equal(firstEvents.cursor, 2);
   assert.equal(firstEvents.archive.eventCount, 2);
   assert.equal(firstEvents.chainDigest, firstEvents.archive.chainDigest);
-  await env.DB.prepare("UPDATE problems SET status = 'private-draft' WHERE id = ?")
-    .bind(silent)
-    .run();
+
+  // sh2i: an old problem can have an empty title, or an id that no session accepts. Neither
+  // costs it the archive of the night.
+  const older = OLDER_PROBLEM;
+  await imported(older);
+  await fixtures.appendBackupHistory(older, 1);
+  // One signing run goes on after the last problem it reached, the next starts at the first.
+  for (let run = 0; run < 2; run++) await fixtures.signCheckpointsTick();
+  const retitle = (id, title) =>
+    env.DB.prepare("UPDATE problems SET title = ? WHERE id = ?").bind(title, id).run();
+  const [emptied, blank] = [pending.id, finishedState.upper];
+  const written = new Map(
+    (await env.DB.prepare("SELECT id, title FROM problems").all()).results.map((row) => [
+      row.id,
+      row.title,
+    ]),
+  );
+  await retitle(emptied, "");
+  await retitle(blank, " \t ");
+  await begin({ upper: older });
+  const everyone = await finish(noon + minutes(30));
+  assert.deepEqual(
+    [everyone.status, everyone.totalWritten, everyone.totalFailed],
+    ["complete", 4, 0],
+  );
+  for (const [id, title] of [
+    [emptied, emptied],
+    [blank, blank],
+    [silent, "A quiet problem"],
+    [older, "A quiet problem"],
+  ]) {
+    const { archive } = (await receiptsOf(id))[0];
+    const [header] = (await (await env.ARTIFACTS.get(archive.key)).text()).split("\n");
+    assert.deepEqual([JSON.parse(header).problem, JSON.parse(header).title], [id, title]);
+  }
+  for (const id of [emptied, blank]) await retitle(id, written.get(id));
+  for (const id of [silent, older])
+    await env.DB.prepare("UPDATE problems SET status = 'private-draft' WHERE id = ?")
+      .bind(id)
+      .run();
 
   const logged = JSON.stringify(workerLogs());
   assert.ok(logged.includes("nightly-ledger-backup-wait"), "a wait is logged");
@@ -513,4 +553,9 @@ await runLocalWorkerJourney(async (journey) => {
       },
     },
   };
+}
+
+await runLocalWorkerJourney(nightlyArchive, {
+  // Written straight into the database, as an old import is.
+  projectionParitySeeded: (id) => id === OLDER_PROBLEM,
 });

@@ -1,6 +1,12 @@
 /** What stands in event_content once a payload is gone. */
 export const REDACTED_PAYLOAD_JSON = '{"control":"redacted"}';
 
+/** Problems created before titles had to say something can have an empty one. An archive,
+ * an export and a problem's detail then name the problem by its id. */
+export function problemTitleOrId(problem: { id: string; title: string | null }): string {
+  return problem.title?.trim() ? problem.title : problem.id;
+}
+
 /** Fail closed when D1 reports `{ success: false }` or omits `results[]`. */
 export function checkedD1Rows<T>(
   result: { readonly success?: boolean; readonly results?: T[] } | null | undefined,

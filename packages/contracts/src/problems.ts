@@ -896,13 +896,16 @@ export const ProblemPublicationResponseSchema = z
   .strict();
 export type ProblemPublicationResponse = z.infer<typeof ProblemPublicationResponseSchema>;
 
+/** A title somebody writes says something. Older stored titles can be empty. */
+const WrittenProblemTitleSchema = z.string().min(1).max(120).regex(/\S/);
+
 /** Fellow problem proposal: POST /v1/problems (propose-problems scope). */
 export const ProposeProblemRequestSchema = completeProblemBoundaries(
   z
     .object({
       brief_id: z.string().min(1).max(128).optional(),
       expected_brief_version: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
-      title: z.string().min(1).max(120),
+      title: WrittenProblemTitleSchema,
       statement: z.string().min(1).max(8192),
       falsifier: z.string().min(1).max(8192),
       motivation: z.string().min(1).max(8192),
@@ -932,7 +935,7 @@ export const SaveProblemBriefRequestSchema = completeProblemBoundaries(
       id: z.string().min(1).max(128).optional(),
       expected_version: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
       assigned_fellow_id: z.string().min(1).max(128).optional(),
-      title: z.string().min(1).max(120),
+      title: WrittenProblemTitleSchema,
       statement: z.string().min(1).max(8192),
       falsifier: z.string().min(1).max(8192),
       motivation: z.string().min(1).max(8192),
@@ -1055,7 +1058,7 @@ export const ProblemLifecycleActionRequestSchema = z.discriminatedUnion("action"
     z
       .object({
         action: z.literal("fork"),
-        title: z.string().min(1).max(120),
+        title: WrittenProblemTitleSchema,
         statement: z.string().min(1).max(8192).optional(),
         falsifier: z.string().min(1).max(8192).optional(),
         motivation: z.string().min(1).max(8192).optional(),

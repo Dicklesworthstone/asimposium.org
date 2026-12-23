@@ -23,6 +23,7 @@ import {
   backupProblemSegment,
 } from "./backup-segments.ts";
 import { checkpointSigningKey, checkpointVerifyKeys } from "./checkpoint-signing.ts";
+import { problemTitleOrId } from "./public-content.ts";
 
 export const BACKUP_RUN_KEY = "backups/control/nightly-v1.json";
 export const BACKUP_LEASE_MS = 10 * 60 * 1000;
@@ -360,13 +361,13 @@ export async function runScheduledBackup(
   // There is deliberately no finally-block that could release a newer lease.
   let pending = state.pending;
   if (pending === null && state.upper !== null) {
-    const next = await env.DB.prepare(`SELECT id, COALESCE(title, id) AS title,
+    const next = await env.DB.prepare(`SELECT id, title,
         public_seq AS cursor, chain_digest AS chainDigest
       FROM problems WHERE status <> 'private-draft' AND created_at <= ?
         AND id > ? AND id <= ? ORDER BY id LIMIT 1`)
       .bind(state.startedAt, state.after ?? "", state.upper)
-      .first<z.infer<typeof PendingSchema>>();
-    if (next) pending = PendingSchema.parse(next);
+      .first<{ id: string; title: string | null; cursor: number; chainDigest: string }>();
+    if (next) pending = PendingSchema.parse({ ...next, title: problemTitleOrId(next) });
   }
 
   if (pending === null) {

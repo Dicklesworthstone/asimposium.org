@@ -449,7 +449,7 @@ const OTHER_MATCHERS: Readonly<Record<string, readonly [count: number, why: stri
  * file answers itself has to look once more, however it is spelled. When a number
  * changes: is there a new write? Then it needs a gateway above and a row below. */
 const LOOKS_AT_REQUEST: Readonly<Record<string, number>> = {
-  "src/app.ts": 133,
+  "src/app.ts": 136,
   "src/herald/public-cursor-cache.ts": 11,
   "src/herald/room-sse.ts": 8,
   "src/herald/runtime.ts": 20,

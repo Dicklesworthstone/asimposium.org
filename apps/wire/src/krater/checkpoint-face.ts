@@ -10,6 +10,7 @@ import {
   CHECKPOINT_SIGNATURE_MESSAGE_FORMAT,
   type CheckpointSignaturesResponse,
   CheckpointSignaturesResponseSchema,
+  PublicLedgerProblemIdSchema,
 } from "@asimposium/contracts";
 import { type Context, Hono } from "hono";
 import type { Env } from "../env";
@@ -18,7 +19,6 @@ import { checkpointVerifyKeys } from "./checkpoint-signing.ts";
 import { checkedD1Rows } from "./public-content.ts";
 
 const PAGE = 500;
-const PROBLEM = /^P-[A-Z0-9][A-Z0-9-]{1,40}$/;
 
 async function strongEtag(face: string, body: string): Promise<string> {
   const digest = await crypto.subtle.digest(
@@ -167,7 +167,11 @@ export function createCheckpointFaceRoutes(): Hono<{ Bindings: Env }> {
     const problemId = c.req.param("id") ?? "";
     const afterRaw = new URL(c.req.url).searchParams.get("after");
     const after = afterRaw === null ? 0 : Number(afterRaw);
-    if (!PROBLEM.test(problemId) || !Number.isSafeInteger(after) || after < 0) {
+    if (
+      !PublicLedgerProblemIdSchema.safeParse(problemId).success ||
+      !Number.isSafeInteger(after) ||
+      after < 0
+    ) {
       return c.json(
         {
           type: "https://asimposium.org/errors/SCHEMA_INVALID",
