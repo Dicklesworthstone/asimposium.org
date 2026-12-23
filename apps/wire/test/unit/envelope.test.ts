@@ -70,6 +70,40 @@ describe("problem envelope", () => {
     });
   });
 
+  test("names what was sent, but never hands a credential back", () => {
+    const token = `asimp_ag_01ARZ3NDEKTSV4RRFFQ69G5FAV_${"t".repeat(43)}`;
+    const link = `https://a.asimposium.org/join/ASIMP-EN-1234#v1.${"s".repeat(43)}`;
+    const made = new Date("2026-12-23T00:00:00.000Z");
+    const envelope = problemEnvelope({
+      ...base,
+      title: `No hypothesis ${token}`,
+      detail: `No evidence ${link} exists on this problem.`,
+      fixHint: `Rename the field ${token}.`,
+      extensions: {
+        example: { evidence_id: "E-1", [token]: [link, { note: `see ${token}, v1.2` }], made },
+        attempts: 3,
+        missing: null,
+      },
+    });
+    const text = JSON.stringify(envelope);
+    for (const secret of [token, link, "ttttt", "sssss"]) expect(text).not.toContain(secret);
+    expect(envelope).toMatchObject({
+      title: "No hypothesis <redacted>",
+      detail: "No evidence https://a.asimposium.org/join/<redacted> exists on this problem.",
+      fix_hint: "Rename the field <redacted>.",
+      example: {
+        evidence_id: "E-1",
+        "<redacted>": [
+          "https://a.asimposium.org/join/<redacted>",
+          { note: "see <redacted>, v1.2" },
+        ],
+        made,
+      },
+      attempts: 3,
+      missing: null,
+    });
+  });
+
   test("omits rule unless one is cited", () => {
     expect(problemEnvelope(base)).not.toHaveProperty("rule");
     expect(problemEnvelope({ ...base, rule: "P3" })).toHaveProperty("rule", "P3");

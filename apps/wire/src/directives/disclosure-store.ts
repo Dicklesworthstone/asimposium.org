@@ -959,7 +959,7 @@ export async function recordDirectiveDisclosure(
       // Its claim is not found then, as at the start, and the route says why.
       if (
         error instanceof KraterLedgerPreconditionError &&
-        (await refuseWhileHidden(db, target.problemId).catch(() => undefined))
+        (await refuseWhileHidden(db, target.problemId))
       )
         throw new DirectiveDisclosureError("not-found");
       if (

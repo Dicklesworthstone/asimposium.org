@@ -227,6 +227,64 @@ test("withdrawal runtime returns coarse 403 only for exact membership admission 
       assert.equal(body.includes("PROBLEM_ADMISSION_REQUIRED"), false);
     }
   }));
+test("a closed session is named as the reason, and a reason that cannot be read blames no token", () =>
+  using(async (f) => {
+    const actor = { ...f.actor, issuedAt: Date.now() - 1000, expiresAt: Date.now() + 60_000 };
+    const sources = [f.source("review", "R-1"), f.source("evidence", "E-1")];
+    // The question whether the session is over asks this table whether the write has an answer.
+    f.sql.exec(`CREATE TABLE IF NOT EXISTS session_write_replays
+      (principal_scope TEXT, scope TEXT, idempotency_key TEXT, claim_token TEXT)`);
+    const over = "AS committed";
+    const hidden = "SELECT problem_id FROM sessions";
+    for (const s of sources)
+      for (const [error, read, expected] of [
+        [undefined, over, "409 SESSION_CLOSED"],
+        ["D1_ERROR: Network connection lost.", over, "503 INTERNAL_ERROR"],
+        ["D1_ERROR: no such table", over, "503 INTERNAL_ERROR"],
+        // Another Fellow's session, so the token is at fault, unless the problem may be hidden.
+        [undefined, hidden, "401 UNAUTHORIZED"],
+        ["D1_ERROR: Network connection lost.", hidden, "503 INTERNAL_ERROR"],
+        ["D1_ERROR: no such table", hidden, "503 INTERNAL_ERROR"],
+      ] as const) {
+        f.sql
+          .query("UPDATE sessions SET closed_at = ?, fellow_id = ?")
+          .run(
+            read === over ? "2026-12-23T00:00:00.000Z" : null,
+            read === over ? actor.fellowId : "F-SOMEBODY",
+          );
+        const db = {
+          ...f.options.db,
+          prepare(sql: string) {
+            return error !== undefined && sql.includes(read)
+              ? { bind: () => ({ first: async () => Promise.reject(new Error(error)) }) }
+              : f.options.db.prepare(sql);
+          },
+        };
+        const response = await handleScientificWithdrawalHttp(
+          new Request(
+            `https://a.asimposium.org/v1/sessions/${SESSION}/${s.kind === "review" ? "reviews" : "evidence"}/${s.id}/retract`,
+            {
+              method: "POST",
+              headers: {
+                authorization: "Bearer fixture-token",
+                "content-type": "application/json",
+                "idempotency-key": "after-the-session",
+              },
+              body: JSON.stringify(s.request),
+            },
+          ),
+          scientificWithdrawalOperations(
+            { DB: db } as unknown as Env,
+            {
+              service: { credentialBinding: async () => actor },
+            } as unknown as SessionRouterOptions,
+          ),
+        );
+        assert.ok(response);
+        const { code } = (await response.json()) as { code: string };
+        assert.equal(`${response.status} ${code}`, expected, s.kind);
+      }
+  }));
 test("same key with a changed reason conflicts even after the original session closes", () =>
   using(async (f) => {
     const s = f.source("review");

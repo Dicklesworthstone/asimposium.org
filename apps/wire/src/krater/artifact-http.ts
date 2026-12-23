@@ -476,7 +476,7 @@ export async function handleArtifactHttp(
 /**
  * Why work on an upload was refused, when the session that the upload belongs to has closed. The
  * request names only the upload. Its owner is checked again first, so a token that has just lost
- * its access keeps the plain refusal.
+ * its access keeps the plain refusal. A read that fails throws, as in `closedSessionRefusal`.
  */
 async function uploadSessionClosed(
   db: D1Database,
@@ -484,18 +484,20 @@ async function uploadSessionClosed(
   uploadId: string,
   now: number,
 ): Promise<Response | undefined> {
+  let upload: Awaited<ReturnType<typeof readArtifactManifest>>;
   try {
-    const upload = await readArtifactManifest(db, credential, uploadId, now);
-    if (upload.state !== "presigned" || now >= upload.expires_at) return undefined;
-    return await closedSessionRefusal(db, {
-      sessionId: upload.authorization_session_id,
-      fellowId: credential.fellowId,
-      now,
-      fixHint: `Open a new session on the same problem. Then send its session_id, with expected_generation from GET /v1/artifacts/${uploadId}, to POST /v1/artifacts/${uploadId}/resume and repeat this request. Stored parts and the deadline stay as they are.`,
-    });
-  } catch {
-    return undefined;
+    upload = await readArtifactManifest(db, credential, uploadId, now);
+  } catch (error) {
+    if (error instanceof ArtifactUploadError) return undefined;
+    throw error;
   }
+  if (upload.state !== "presigned" || now >= upload.expires_at) return undefined;
+  return closedSessionRefusal(db, {
+    sessionId: upload.authorization_session_id,
+    fellowId: credential.fellowId,
+    now,
+    fixHint: `Open a new session on the same problem. Then send its session_id, with expected_generation from GET /v1/artifacts/${uploadId}, to POST /v1/artifacts/${uploadId}/resume and repeat this request. Stored parts and the deadline stay as they are.`,
+  });
 }
 
 async function handleArtifactHttpRequest(
@@ -787,10 +789,14 @@ async function handleArtifactHttpRequest(
       (error.code === "NOT_ALLOWED" || error.code === "NOT_FOUND")
     ) {
       const now = (options.clock ?? Date.now)();
-      const closed = named
-        ? await closedSessionRefusal(options.db, { ...named, now })
-        : worker && (await uploadSessionClosed(options.db, worker, route.id!, now));
-      if (closed) return closed;
+      try {
+        const closed = named
+          ? await closedSessionRefusal(options.db, { ...named, now })
+          : worker && (await uploadSessionClosed(options.db, worker, route.id!, now));
+        if (closed) return closed;
+      } catch (unread) {
+        return failure(unread, request.method);
+      }
     }
     return failure(error, request.method);
   } finally {

@@ -2,6 +2,10 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { ProblemDocumentSchema } from "@asimposium/contracts";
 import type { ExecutionContext } from "@cloudflare/workers-types";
 import { DISCLOSED_OPERATIONS, type DisclosedOperation } from "../../src/discovery/discovery.ts";
+import {
+  CredentialLookupError,
+  credentialLookupProblem,
+} from "../../src/enrollment/credential-lookup.ts";
 import { D1EnrollmentStore } from "../../src/enrollment/d1-store.ts";
 import {
   AesGcmEnrollmentReplayProtector,
@@ -190,6 +194,26 @@ async function unexpected(
 }
 
 const UNAVAILABLE = { status: 503, code: "ENROLLMENT_UNAVAILABLE", retryAfter: "5" } as const;
+
+test("an overloaded store asks for the longer wait", async () => {
+  const lost = (text: string) =>
+    credentialLookupProblem(
+      new CredentialLookupError(new Error(`D1_ERROR: ${text}`)),
+      new Request(`${ORIGIN}/v1/hello`),
+    );
+  for (const [text, wait] of [
+    ["D1 DB is overloaded. Too many requests queued.", "30"],
+    ["Network connection lost.", "5"],
+    ["something that nobody has documented", "5"],
+  ] as const) {
+    const answer = lost(text);
+    expect([answer.status, answer.headers.get("retry-after")]).toEqual([503, wait]);
+    expect(await answer.json()).toMatchObject({
+      code: "ENROLLMENT_UNAVAILABLE",
+      fix_hint: expect.stringContaining(`Wait ${wait} seconds`),
+    });
+  }
+});
 
 describe("every route that takes a Fellow token", () => {
   test("is asked here", () => {

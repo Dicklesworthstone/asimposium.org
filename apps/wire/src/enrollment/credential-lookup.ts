@@ -2,9 +2,7 @@ import { cancelUnconsumedRequestBody } from "../auth/http.ts";
 import { validatedProblem } from "../http/envelope.ts";
 import { safeCorrelationRequestId } from "../http/face-log.ts";
 import { redactPathname } from "../http/redact.ts";
-
-/** How long an agent waits before it sends the same request again. */
-const RETRY_AFTER_SECONDS = 5;
+import { STORAGE_RETRY_SECONDS, storageRetryAfter } from "../http/storage-failure.ts";
 
 /** A stored credential fails its own checks. Repeating the request cannot repair it. */
 export class StoredCredentialDamagedError extends Error {
@@ -84,13 +82,14 @@ export function credentialLookupProblem(error: unknown, request: Request): Respo
         "Stop, keep your token, and tell your sponsor the time of this answer, so that the operator can repair the record.",
       headers: { "cache-control": "private, no-store" },
     });
+  const seconds = storageRetryAfter(cause) ?? STORAGE_RETRY_SECONDS;
   return validatedProblem({
     status: 503,
     code: "ENROLLMENT_UNAVAILABLE",
     title: "Your token could not be checked",
     detail:
       "The credential store did not answer. That says nothing about your token, and the request changed nothing.",
-    fixHint: `Wait ${RETRY_AFTER_SECONDS} seconds, then send the same request again with the same token and, for a write, the same Idempotency-Key. Do not enroll again.`,
-    headers: { "cache-control": "private, no-store", "retry-after": String(RETRY_AFTER_SECONDS) },
+    fixHint: `Wait ${seconds} seconds, then send the same request again with the same token and, for a write, the same Idempotency-Key. Do not enroll again.`,
+    headers: { "cache-control": "private, no-store", "retry-after": String(seconds) },
   });
 }

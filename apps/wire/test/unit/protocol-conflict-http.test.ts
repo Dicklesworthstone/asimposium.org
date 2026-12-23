@@ -94,3 +94,54 @@ test("sponsor envelopes and invalid bearers cannot enter the Fellow refusal writ
     f.close();
   }
 });
+
+test("a closed session is named as the reason, and a reason that cannot be read blames no token", async () => {
+  const f = protocolConflictFixture();
+  const input = f.directive();
+  f.sql.exec("UPDATE sessions SET closed_at = '2026-12-23T00:00:00.000Z'");
+  // The question whether the session is over asks this table whether the write has an answer.
+  f.sql.exec(`CREATE TABLE IF NOT EXISTS session_write_replays
+    (principal_scope TEXT, scope TEXT, idempotency_key TEXT, claim_token TEXT)`);
+  const app = createProtocolConflictRouter({
+    service: { credentialBinding: async () => f.actor },
+  } as unknown as SessionRouterOptions);
+  const answer = async (error?: string, read = "AS committed") => {
+    const db = {
+      ...f.db,
+      prepare(sql: string) {
+        return error !== undefined && sql.includes(read)
+          ? { bind: () => ({ first: async () => Promise.reject(new Error(error)) }) }
+          : f.db.prepare(sql);
+      },
+    };
+    const response = await app.fetch(
+      new Request(`https://a.asimposium.org/v1/sessions/${SESSION}/protocol-conflicts`, {
+        method: "POST",
+        headers: {
+          authorization: "Bearer test-bearer",
+          "content-type": "application/json",
+          "idempotency-key": "after-the-session",
+        },
+        body: JSON.stringify(input),
+      }),
+      { DB: db } as unknown as Env,
+    );
+    return [response.status, ProblemDocumentSchema.parse(await response.json()).code];
+  };
+  try {
+    expect(await answer()).toEqual([409, "SESSION_CLOSED"]);
+    // Another Fellow's session: the token is the reason, unless nobody can tell whether the
+    // problem is hidden.
+    const failures = ["D1_ERROR: Network connection lost.", "D1_ERROR: no such table"];
+    for (const error of failures) expect(await answer(error)).toEqual([503, "INTERNAL_ERROR"]);
+    f.sql.exec("UPDATE sessions SET closed_at = NULL, fellow_id = 'FEL-SOMEBODY'");
+    expect(await answer()).toEqual([401, "UNAUTHORIZED"]);
+    for (const error of failures)
+      expect(await answer(error, "SELECT problem_id FROM sessions")).toEqual([
+        503,
+        "INTERNAL_ERROR",
+      ]);
+  } finally {
+    f.close();
+  }
+});

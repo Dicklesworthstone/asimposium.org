@@ -185,17 +185,21 @@ export function createDirectiveDisclosureRouter(
       );
       return privateResponse(result instanceof Response ? result : Response.json(result));
     } catch (error) {
+      let failed = error;
       if (
         c.req.method === "POST" &&
         error instanceof DirectiveDisclosureError &&
         error.code === "not-found"
       ) {
-        const hidden = await refuseWhileHidden(c.env.DB, c.req.param("problemId")).catch(
-          () => undefined,
-        );
-        if (hidden) return privateResponse(hidden);
+        try {
+          const hidden = await refuseWhileHidden(c.env.DB, c.req.param("problemId"));
+          if (hidden) return privateResponse(hidden);
+        } catch (unread) {
+          // The problem may be hidden, so "not found" could be the wrong answer.
+          failed = unread;
+        }
       }
-      return failure(error, c.req.method);
+      return failure(failed, c.req.method);
     }
   });
 

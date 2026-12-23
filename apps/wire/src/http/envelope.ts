@@ -14,6 +14,7 @@ import {
   ProblemDocumentSchema,
   type ProblemRule,
 } from "@asimposium/contracts";
+import { withoutCredentials } from "../screening/credential-scan.ts";
 
 export const SCHEMA_BASE = "https://a.asimposium.org/schemas";
 export const ERROR_BASE = "https://asimposium.org/errors";
@@ -156,21 +157,35 @@ export function successEnvelope<T>(input: SuccessInput<T>): SuccessEnvelope<T> {
   };
 }
 
+/** A refusal may name what was sent, so that the caller finds it. A token in the wrong field must
+ * not come back with it: refusals end in transcripts and logs (Fable §14.3). */
+function repeatable(value: unknown): unknown {
+  if (typeof value === "string") return withoutCredentials(value);
+  if (Array.isArray(value)) return value.map(repeatable);
+  if (value === null || typeof value !== "object") return value;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null
+    ? Object.fromEntries(
+        Object.entries(value).map(([key, part]) => [withoutCredentials(key), repeatable(part)]),
+      )
+    : value;
+}
+
 export function problemEnvelope(input: ProblemInput): ProblemEnvelope {
   const extensions = problemExtensions(input);
   const envelope: ProblemEnvelope = {
     type: `${ERROR_BASE}/${input.code}`,
-    title: input.title,
+    title: withoutCredentials(input.title),
     status: input.status,
     code: input.code,
-    detail: input.detail,
-    fix_hint: input.fixHint,
+    detail: withoutCredentials(input.detail),
+    fix_hint: withoutCredentials(input.fixHint),
   };
   if (input.rule !== undefined) {
     envelope.rule = input.rule;
   }
   for (const [key, value] of extensions) {
-    envelope[key] = value;
+    envelope[key] = repeatable(value);
   }
   return envelope;
 }

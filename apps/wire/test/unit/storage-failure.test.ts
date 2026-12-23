@@ -38,6 +38,7 @@ const OVERLOADED: readonly Error[] = [
   d1("D1 DB is overloaded. Too many requests queued."),
   // Cloudflare asks not to repeat at once, also when it marks the error as passing.
   Object.assign(new Error("Durable Object is overloaded."), { retryable: true, overloaded: true }),
+  new CredentialLookupError(d1("D1 DB is overloaded. Too many requests queued.")),
 ];
 const LASTING: readonly unknown[] = [
   d1("UNIQUE constraint failed: events.id: SQLITE_CONSTRAINT"),

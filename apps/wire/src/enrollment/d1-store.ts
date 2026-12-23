@@ -723,16 +723,6 @@ function lifecycleLeaseRetryDelay(eventId: string, attempt: number): number {
   return Math.min(50, 10 + attempt * 3 + jitter);
 }
 
-/**
- * D1 implementation of the S-1 transition seam. All state-changing paths use
- * conditional statements or a D1 batch; no route receives a raw SQL error or
- * a plaintext credential. This is real binding code, not a D1 mock.
- *
- * D1 meta.changes includes AFTER-trigger writes, including private-export
- * revision updates. A single-row INSERT or an UPDATE constrained by a unique
- * key therefore succeeds with a positive count, not necessarily one. SQL
- * changes() guards stay exact: SQLite excludes trigger writes from that value.
- */
 /** An offer whose time is over has expired, whether or not a later write has marked it. */
 function transferStateAt(
   row: {
@@ -747,6 +737,16 @@ function transferStateAt(
     : { status: row.status, resolved_at: row.resolved_at };
 }
 
+/**
+ * D1 implementation of the S-1 transition seam. All state-changing paths use
+ * conditional statements or a D1 batch; no route receives a raw SQL error or
+ * a plaintext credential. This is real binding code, not a D1 mock.
+ *
+ * D1 meta.changes includes AFTER-trigger writes, including private-export
+ * revision updates. A single-row INSERT or an UPDATE constrained by a unique
+ * key therefore succeeds with a positive count, not necessarily one. SQL
+ * changes() guards stay exact: SQLite excludes trigger writes from that value.
+ */
 export class D1EnrollmentStore implements EnrollmentStore {
   readonly #db: D1Database;
   readonly #notifications: NotificationConfig | undefined;

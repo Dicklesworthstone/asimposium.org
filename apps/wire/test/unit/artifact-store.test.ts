@@ -328,6 +328,9 @@ async function fixture(withRetention = true) {
 // Keep this helper's name unambiguous so every fixture callback actually runs.
 async function withArtifactFixture(run: (f: Awaited<ReturnType<typeof fixture>>) => Promise<void>) {
   const f = await fixture();
+  // The refusal asks this table whether the write has a stored answer. Uploads keep none there.
+  f.sql.exec(`CREATE TABLE session_write_replays
+    (principal_scope TEXT, scope TEXT, idempotency_key TEXT, claim_token TEXT)`);
   try {
     await run(f);
   } finally {
@@ -677,8 +680,9 @@ for (const mode of ["revoked", "panic", "closed-session", "lost-grant"] as const
         {},
       );
       assert.ok(planted);
-      assert.equal(response.status, 401);
+      assert.equal(response.status, mode === "closed-session" ? 409 : 401);
       const problem = (await response.json()) as Record<string, unknown>;
+      assert.equal(problem.code, mode === "closed-session" ? "SESSION_CLOSED" : "UNAUTHORIZED");
       assert.equal(problem.artifact_part_repair, undefined);
       assert.notEqual(problem.code, "ARTIFACT_PARTS_MISSING");
       assert.equal(f.rows()[0]!.state, "presigned");
@@ -734,13 +738,14 @@ for (const mode of [
       );
       assert.equal(
         response.status,
-        mode === "revoked" || mode === "closed-session"
+        mode === "revoked"
           ? 401
-          : mode === "expired-lease"
+          : mode === "expired-lease" || mode === "closed-session"
             ? 409
             : 503,
       );
       const problem = (await response.json()) as Record<string, unknown>;
+      if (mode === "closed-session") assert.equal(problem.code, "SESSION_CLOSED");
       assert.notEqual(problem.code, "ARTIFACT_PARTS_MISSING");
       assert.equal(problem.artifact_part_repair, undefined);
       assert.equal(f.rows()[0]!.state, "presigned");
@@ -3092,9 +3097,6 @@ test("resumption preserves an interrupted part intent while recording its replac
 const UPLOAD_WRITES = ["renew", "resumable", "part", "complete"] as const;
 
 async function uploadAtWork(f: Awaited<ReturnType<typeof fixture>>) {
-  // The refusal asks this table whether the write has a stored answer. Uploads keep none there.
-  f.sql.exec(`CREATE TABLE session_write_replays
-    (principal_scope TEXT, scope TEXT, idempotency_key TEXT, claim_token TEXT)`);
   const fresh = await f.create("fresh");
   const created = await f.create();
   await startArtifactResumable(f.db, f.bucket, actor, created.upload_id, f.clock);
@@ -3208,6 +3210,66 @@ test("a session that closes during work on its upload never makes the token look
       });
     assert.deepEqual([write, ...[...seen].sort()], [write, "200 done", "409 SESSION_CLOSED"]);
   }
+});
+
+test("a session is over and the storage fails: no answer says that the token is at fault", async () => {
+  await withArtifactFixture(async (f) => {
+    const { pathOf, created, send, close } = await uploadAtWork(f);
+    close();
+    const h = http(f);
+    const { sessionId, sha256, size, encoding } = f.declaration;
+    const again = { "idempotency-key": "while-closed" };
+    const writes: Record<string, () => Promise<number>> = Object.fromEntries(
+      UPLOAD_WRITES.map((write) => [write, async () => (await send(write, h)).status]),
+    );
+    writes.declare = async () => {
+      const body = { session_id: sessionId, sha256, size_bytes: size, encoding };
+      return (await h.call("/v1/artifacts", "POST", body, again)).status;
+    };
+    writes.resume = async () => {
+      const body = { session_id: sessionId, expected_generation: 0 };
+      return (await h.call(`${pathOf("part")}/resume`, "POST", body, again)).status;
+    };
+    assert.ok(created.upload_id);
+    for (const [name, write] of Object.entries(writes)) {
+      const answers: number[] = [];
+      for (let step = 1, reached = true; reached; step += 1) {
+        let calls = 0;
+        const fail = () => {
+          calls += 1;
+          if (calls === step) throw new Error("D1_ERROR: Network connection lost.");
+        };
+        f.before(() => f.batching() || fail());
+        f.beforeBatch(fail);
+        answers.push(await write());
+        f.before(undefined);
+        f.beforeBatch(undefined);
+        reached = calls >= step;
+      }
+      // Once nothing fails, the closed session is the answer. A failure gives that or a 503.
+      assert.equal(answers.at(-1), 409, name);
+      assert.ok(answers.filter((status) => status === 503).length > 2, `${name}: ${answers}`);
+      assert.deepEqual([name, ...new Set(answers)].sort(), [409, 503, name], `${name}: ${answers}`);
+    }
+  });
+});
+
+test("an upload that was taken up again ends with its new session, not with the first", async () => {
+  await withArtifactFixture(async (f) => {
+    const { pathOf, send } = await uploadAtWork(f);
+    const { who, session } = replacementUploadActor(f);
+    const h = http(f, "valid-test-token", who);
+    for (const at of [pathOf("resumable"), pathOf("part")]) {
+      const resume = { session_id: session, expected_generation: 0 };
+      const key = { "idempotency-key": `resume-${at.slice(-8)}` };
+      assert.equal((await h.call(`${at}/resume`, "POST", resume, key)).status, 200);
+    }
+    f.sql.query("UPDATE sessions SET closed_at = ? WHERE session_id = ?").run(iso(), session);
+    for (const write of UPLOAD_WRITES) {
+      const { status, body } = await send(write, h);
+      assert.deepEqual([write, status, body.code], [write, 409, "SESSION_CLOSED"]);
+    }
+  });
 });
 
 test("resumption refuses an active lease and stale work cannot acquire a lease after generation changes", async () => {

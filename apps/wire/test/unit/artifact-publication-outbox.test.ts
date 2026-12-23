@@ -1,4 +1,4 @@
-import { test } from "bun:test";
+import { setSystemTime, test } from "bun:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
@@ -229,6 +229,59 @@ test("artifact runtime reports only exact workspace admission guards as coarse 4
       assert.equal(response.headers.has("retry-after"), expectedStatus === 503);
     }
   } finally {
+    f.sql.close();
+  }
+});
+
+test("a publication after its session names that, and a reason that cannot be read is no refusal", async () => {
+  const f = await publicationFixture();
+  // The question whether the session is over asks this table whether the write has an answer.
+  f.sql.exec(`CREATE TABLE IF NOT EXISTS session_write_replays
+    (principal_scope TEXT, scope TEXT, idempotency_key TEXT, claim_token TEXT)`);
+  const over = "AS committed";
+  const hidden = "SELECT problem_id FROM sessions";
+  setSystemTime(f.options.clock?.());
+  try {
+    for (const [closedAt, fellow, failing, expected] of [
+      ["2026-12-23T00:00:00.000Z", f.actor.fellowId, undefined, "409 SESSION_CLOSED"],
+      ["2026-12-23T00:00:00.000Z", f.actor.fellowId, over, "503 INTERNAL_ERROR"],
+      [null, "F-SOMEBODY", undefined, "403 WRITE_REFUSED"],
+      [null, "F-SOMEBODY", hidden, "503 INTERNAL_ERROR"],
+    ] as const) {
+      f.sql.query("UPDATE sessions SET closed_at = ?, fellow_id = ?").run(closedAt, fellow);
+      const db = {
+        ...f.options.db,
+        prepare(sql: string) {
+          const error = new Error("D1_ERROR: Network connection lost.");
+          return failing !== undefined && sql.includes(failing)
+            ? { bind: () => ({ first: async () => Promise.reject(error) }) }
+            : f.options.db.prepare(sql);
+        },
+      };
+      const response = await handleArtifactPublicationHttp(
+        new Request(`https://a.asimposium.org/v1/artifacts/${f.upload}/publish`, {
+          method: "POST",
+          headers: {
+            authorization: "Bearer fixture-token",
+            "content-type": "application/json",
+            "idempotency-key": "after-the-session",
+          },
+          body: JSON.stringify(f.input),
+        }),
+        {
+          ...artifactPublicationOperations({
+            STOA_ORIGIN: "https://a.asimposium.org",
+            DB: db,
+          } as unknown as ArtifactRuntimeEnv),
+          authenticate: async () => f.actor,
+        },
+      );
+      assert.ok(response);
+      const { code } = (await response.json()) as { code: string };
+      assert.equal(`${response.status} ${code}`, expected, failing ?? "readable");
+    }
+  } finally {
+    setSystemTime();
     f.sql.close();
   }
 });

@@ -257,6 +257,25 @@ describe("durable exact-result sponsor disclosures", () => {
     expect(status(f)).toEqual({ complete: 0, status: "missing" });
   });
 
+  test("a lost race is no conflict while nobody can tell whether the problem was hidden", async () => {
+    const f = await fixture();
+    const db = {
+      ...f.db,
+      prepare(sql: string) {
+        const error = new Error("D1_ERROR: Network connection lost.");
+        return / AS hidden\s+FROM problems p WHERE p\.id = \?$/.test(sql)
+          ? { bind: () => ({ first: async () => Promise.reject(error) }) }
+          : f.db.prepare(sql);
+      },
+    } as unknown as Fixture["db"];
+    const command = await f.command();
+    await expect(
+      recordDirectiveDisclosure(db, f.target, DISCLOSURE_SPONSOR, command, "raced", {
+        hooks: { afterReadHead: async () => void (await f.issueDirective("racing")) },
+      }),
+    ).rejects.toThrow("Network connection lost");
+  });
+
   test("only screened safe summaries publish; a held request can retry unchanged after release", async () => {
     const f = await fixture();
     const initial = (await f.read()).scopes[0]!.directives[0]!;

@@ -1335,7 +1335,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       (await closedProblemMeanwhile(c.env.DB, { ...work, principal: fellowId, idempotencyKey }));
     if (ended) answerInstead(c, ended);
     if (ended || c.error === undefined || c.res.status !== 500) return;
-    const closed = await closedSessionRefusal(c.env.DB, { sessionId, fellowId, idempotencyKey });
+    const closed = await closedSessionRefusal(c.env.DB, {
+      sessionId,
+      fellowId,
+      idempotencyKey,
+    }).catch(() => undefined); // The first failure keeps its answer.
     if (closed) answerInstead(c, closed);
   });
   // The same for two writes that name their session or draft in the body. When the problem
@@ -2668,7 +2672,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         sessionId: sessionResult.session.session_id,
         fellowId,
         idempotencyKey,
-      });
+      }).catch(() => undefined); // The first failure keeps its answer.
       if (closed) return closed;
       throw error;
     }

@@ -154,6 +154,34 @@ describe("signed sponsor disclosure and public canonical document routes", () =>
     });
   });
 
+  test("a declaration is not answered with not found while nobody can tell whether a control hides it", async () => {
+    const f = await fixture();
+    const body = JSON.stringify(await f.command());
+    const db = {
+      ...f.db,
+      prepare(sql: string) {
+        const error = new Error("D1_ERROR: Network connection lost.");
+        return / AS hidden\s+FROM problems p WHERE p\.id = \?$/.test(sql)
+          ? { bind: () => ({ first: async () => Promise.reject(error) }) }
+          : f.db.prepare(sql);
+      },
+    };
+    const declare = async (env: Env) => {
+      const response = await f.router.request(
+        privatePath.replace(DISCLOSURE_PROBLEM, "P-UNKNOWN"),
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", "idempotency-key": "unknown-problem" },
+          body,
+        },
+        env,
+      );
+      return [response.status, ((await response.json()) as { code: string }).code];
+    };
+    expect(await declare(f.env)).toEqual([404, "PROBLEM_NOT_FOUND"]);
+    expect(await declare({ DB: db } as unknown as Env)).toEqual([503, "INTERNAL_ERROR"]);
+  });
+
   test("screening holds remain private attempts and never become public receipt documents", async () => {
     const f = await fixture(),
       state = await f.read();

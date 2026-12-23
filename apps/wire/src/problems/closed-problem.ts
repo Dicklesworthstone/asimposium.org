@@ -122,21 +122,17 @@ export async function refuseWhileHidden(
 
 /** The same for a write that failed and names its session. Nobody is shown the sources of a hidden
  * problem, so such a write finds other reasons first: "not found", "not authorized". Another
- * Fellow's session gives nothing, and neither does a store that cannot be read: then the first
- * answer stands. */
+ * Fellow's session gives nothing: then the first answer stands. A read that fails throws, as in
+ * closedSessionRefusal, because nobody knows the reason then. */
 export async function refuseSessionWhileHidden(
   db: D1Database,
   input: { readonly sessionId: string; readonly fellowId: string },
 ): Promise<Response | undefined> {
-  try {
-    const session = await db
-      .prepare("SELECT problem_id FROM sessions WHERE session_id = ? AND fellow_id = ?")
-      .bind(input.sessionId, input.fellowId)
-      .first<{ problem_id: string }>();
-    return session ? await refuseWhileHidden(db, session.problem_id) : undefined;
-  } catch {
-    return undefined;
-  }
+  const session = await db
+    .prepare("SELECT problem_id FROM sessions WHERE session_id = ? AND fellow_id = ?")
+    .bind(input.sessionId, input.fellowId)
+    .first<{ problem_id: string }>();
+  return session ? await refuseWhileHidden(db, session.problem_id) : undefined;
 }
 
 /** A private draft has no public page that a control could hide. */

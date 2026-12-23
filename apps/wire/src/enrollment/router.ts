@@ -2779,7 +2779,7 @@ export function createEnrollmentRouter(options: EnrollmentRouterOptions): Hono<{
           422,
           "SCHEMA_INVALID",
           "Invalid protocol ack payload",
-          parsed.error.message,
+          "The body needs protocol_digest, the digest of the protocol text that was read, and accepts no other field.",
           "Send a JSON object with { protocol_digest }.",
           enrollmentContractFields({
             method: "POST",

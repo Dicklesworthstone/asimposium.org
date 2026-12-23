@@ -39,6 +39,8 @@ const R2_INTERRUPTED = /^[A-Za-z]+: .* \((?:10001|10043|10058)\)$/s;
  */
 export function storageRetryAfter(error: unknown): number | undefined {
   let at = error;
+  /** The lookup of a token failed, whatever the reason. The token itself was not judged. */
+  let lookup: number | undefined;
   for (let depth = 0; at instanceof Error && depth < 5; depth += 1) {
     if (at instanceof StoredCredentialDamagedError) return undefined;
     if (at instanceof PassingReadError) return STORAGE_RETRY_SECONDS;
@@ -52,12 +54,10 @@ export function storageRetryAfter(error: unknown): number | undefined {
       R2_INTERRUPTED.test(message)
     )
       return STORAGE_RETRY_SECONDS;
-    // The lookup of a token failed, whatever the reason. The token itself was not judged.
-    if (at instanceof CredentialLookupError && !(at.cause instanceof StoredCredentialDamagedError))
-      return STORAGE_RETRY_SECONDS;
+    if (at instanceof CredentialLookupError) lookup = STORAGE_RETRY_SECONDS;
     at = at.cause;
   }
-  return undefined;
+  return lookup;
 }
 
 /**

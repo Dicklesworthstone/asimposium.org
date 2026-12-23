@@ -173,17 +173,22 @@ export function createProtocolConflictRouter(
       if (isProblemMembershipAdmissionError(error)) return problemMembershipAdmissionProblem();
       if (error instanceof ProtocolConflictError && error.screeningResponse)
         return error.screeningResponse;
-      const code = error instanceof ProtocolConflictError ? error.code : "UNAVAILABLE";
+      let code = error instanceof ProtocolConflictError ? error.code : "UNAVAILABLE";
       if (
         actor !== undefined &&
         error instanceof ProtocolConflictError &&
         (code === "NOT_ALLOWED" || code === "UNAVAILABLE")
       ) {
         const own = { sessionId: c.req.param("id"), fellowId: actor.fellowId };
-        const refusal =
-          (await closedSessionRefusal(c.env.DB, own)) ??
-          (await refuseSessionWhileHidden(c.env.DB, own));
-        if (refusal) return refusal;
+        try {
+          const refusal =
+            (await closedSessionRefusal(c.env.DB, own)) ??
+            (await refuseSessionWhileHidden(c.env.DB, own));
+          if (refusal) return refusal;
+        } catch {
+          // The reason is not known, so this must not say that the token is at fault.
+          code = "UNAVAILABLE";
+        }
       }
       if (code === "NOT_ALLOWED")
         return problem({

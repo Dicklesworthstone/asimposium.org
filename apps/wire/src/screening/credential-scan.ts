@@ -72,6 +72,15 @@ export const CREDENTIAL_PATTERNS: readonly CredentialPattern[] = Object.freeze([
   },
 ]);
 
+const EVERY_CREDENTIAL = CREDENTIAL_PATTERNS.map(
+  ({ pattern }) => new RegExp(pattern.source, `${pattern.flags}g`),
+);
+
+/** The same text without its credentials, for an answer that repeats a part of the request. */
+export function withoutCredentials(text: string): string {
+  return EVERY_CREDENTIAL.reduce((kept, pattern) => kept.replace(pattern, "<redacted>"), text);
+}
+
 /** Match whole credential-name segments, never words such as token_count or
  * secreted. An underscore prefix is common in copied environment settings. */
 const CREDENTIAL_LABEL_SOURCE = String.raw`(?:[A-Za-z_][A-Za-z0-9_]*_)?(?:password|passwd|pwd|secret|token|api_?key|private_key|secret_access_key)`;

@@ -455,7 +455,7 @@ const LOOKS_AT_REQUEST: Readonly<Record<string, number>> = {
   "src/herald/runtime.ts": 20,
   "src/http/public-watch-cors.ts": 6,
   "src/index.ts": 10,
-  "src/krater/artifact-http.ts": 17,
+  "src/krater/artifact-http.ts": 18,
   "src/krater/artifact-publication-http.ts": 15,
   "src/krater/artifact-publication-runtime.ts": 10,
   "src/krater/artifact-runtime.ts": 8,

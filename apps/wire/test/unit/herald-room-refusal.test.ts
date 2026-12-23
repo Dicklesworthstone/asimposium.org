@@ -14,7 +14,11 @@ import {
   type RoomRefusal,
 } from "../../src/herald/room-controller.ts";
 import { roomRefusal } from "../../src/herald/room-http.ts";
-import { HERALD_ROOM_SCHEMA_OBJECTS } from "../../src/herald/runtime.ts";
+import {
+  HERALD_ROOM_SCHEMA_OBJECTS,
+  type HeraldRuntimeEnv,
+  heraldRoomFetch,
+} from "../../src/herald/runtime.ts";
 
 // The controller tests inject a recording `refuse`; this builds every real
 // refusal so an envelope that violates the contract cannot hide behind the stub.
@@ -124,6 +128,47 @@ describe("Herald room refusals are valid canonical problem documents", () => {
       );
       for (const answer of [viewer, stream]) {
         expect([answer.status, answer.headers.get("retry-after")]).toEqual([status, wait]);
+        expect(await answer.json()).toMatchObject({ code: "ROOM_UNAVAILABLE" });
+      }
+    }
+  });
+  test("the Worker keeps the reason when it cannot reach a room", async () => {
+    const room = Object.assign(new Error("Too many requests."), { overloaded: true });
+    const lasting = new Error("D1_ERROR: no such column: public_seq: SQLITE_ERROR");
+    for (const [error, status, wait] of [
+      [new Error("Network connection lost."), 503, "5"],
+      [room, 503, "30"],
+      [lasting, 500, null],
+    ] as const) {
+      const env = {
+        DB: {
+          prepare: () => ({
+            // Every table and index that is asked for is there.
+            bind: (...names: string[]) => ({
+              all: async () => ({ success: true, results: [{ n: names.length / 2 }] }),
+            }),
+          }),
+        },
+        AGORA_ORIGIN: "https://asimposium.org",
+        HERALD_ROOMS: {
+          idFromName: (name: string) => name,
+          get: () => ({ fetch: async () => Promise.reject(error) }),
+        },
+      } as unknown as HeraldRuntimeEnv;
+      for (const request of [
+        new Request("https://a.asimposium.org/p/P-DEMO/room?since=0"),
+        new Request("https://a.asimposium.org/v1/workshop-room?fellow=F-DEMO&problem=P-DEMO", {
+          method: "POST",
+          headers: { "content-type": "application/json", origin: "https://asimposium.org" },
+          body: "{}",
+        }),
+      ]) {
+        const answer = await heraldRoomFetch(request, env, () => new Response("not a room"));
+        expect([request.url, answer.status, answer.headers.get("retry-after")]).toEqual([
+          request.url,
+          status,
+          wait,
+        ]);
         expect(await answer.json()).toMatchObject({ code: "ROOM_UNAVAILABLE" });
       }
     }

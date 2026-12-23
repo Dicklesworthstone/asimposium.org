@@ -102,6 +102,24 @@ async function expectUnauthorized(
 }
 
 describe("service-envelope Worker ingress", () => {
+  test("a replay record that fails says whether waiting helps", async () => {
+    for (const [message, status, wait] of [
+      ["D1_ERROR: Network connection lost.", 503, "5"],
+      ["D1_ERROR: D1 DB is overloaded. Requests queued for too long.", 503, "30"],
+      ["D1_ERROR: no such table: auth_envelope_nonces: SQLITE_ERROR", 500, null],
+    ] as const) {
+      const h = await harness();
+      const result = await authenticateServiceEnvelopeRequest(await h.makeRequest("{}"), {
+        ...h.options,
+        nonces: { claim: async () => Promise.reject(new Error(message)) },
+      });
+      if (result.ok) throw new Error("accepted without its replay record");
+      const { response } = result;
+      expect([response.status, response.headers.get("retry-after")]).toEqual([status, wait]);
+      expect(await response.json()).toMatchObject({ code: "AUTH_REPLAY_STORE_UNAVAILABLE" });
+    }
+  });
+
   test("uses the same header name as Agora and accepts a signed Worker request", async () => {
     expect(SERVICE_ENVELOPE_HEADER).toBe(AGORA_SERVICE_ENVELOPE_HEADER);
     const h = await harness();

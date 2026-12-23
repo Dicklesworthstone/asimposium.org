@@ -138,6 +138,7 @@ await runLocalWorkerJourney(
     const session = `/v1/sessions/${session_id}`;
 
     const interrupted = [];
+    const unread = [];
     /** One write, interrupted twice at its commit and then accepted under the same key. A write
      * that is one statement and no batch is interrupted after the last read before it. */
     const write = async (name, marker, path, body, by = author, before = "batch") => {
@@ -156,6 +157,18 @@ await runLocalWorkerJourney(
         own,
       ]);
       assert.deepEqual([name, closed.status, closed.code], [name, 409, "SESSION_CLOSED"]);
+      // Some writes learn only from one more read that the session is over. When that read fails,
+      // the reason is unknown, and the token must not be blamed.
+      await fixtures.armRaceAfterNextRead(NO_SUCH_TABLE, [], "AS committed");
+      const unknownReason = await send(path, body, by, key);
+      if (!(await fixtures.raceStillArmed())) {
+        unread.push(name);
+        assert.ok(
+          unknownReason.status >= 500,
+          `${name}: ${unknownReason.status} ${unknownReason.code}`,
+        );
+      } else assert.equal(unknownReason.code, "SESSION_CLOSED", name);
+      await fixtures.disarmRace();
       await env.DB.prepare("UPDATE sessions SET closed_at = NULL WHERE session_id = ?")
         .bind(own)
         .run();
@@ -352,7 +365,19 @@ await runLocalWorkerJourney(
       );
     }
     assert.equal(interrupted.length, 12);
-    console.log(JSON.stringify({ stage: "credential-lookup-lane", interrupted, status: "pass" }));
+    assert.deepEqual(unread.sort(), [
+      "artifact-publication",
+      "artifact-publication-retry",
+      "evidence-withdrawal",
+      "protocol-conflict",
+      "review-withdrawal",
+      "statement-proposal",
+      "upload",
+      "upload-resume",
+    ]);
+    console.log(
+      JSON.stringify({ stage: "credential-lookup-lane", interrupted, unread, status: "pass" }),
+    );
   },
   {
     // Fixture values. The Worker signs an upload only for an origin and a bucket that belong
