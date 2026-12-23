@@ -493,6 +493,7 @@ readonly -a S2_SOURCE_PATHS=(
   packages/contracts/src/moderation.ts
   packages/contracts/src/moderation-targets.ts
   packages/contracts/src/content-removals.ts
+  packages/contracts/src/closed-problems.ts
   packages/contracts/src/rubrics.ts
   packages/contracts/src/moves.ts
   packages/contracts/src/dead-ends.ts
@@ -938,6 +939,7 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/moderation/sponsor-suspension-http.ts
   apps/wire/src/moderation/sponsor-suspension.ts
   apps/wire/src/problems/access-actions.ts
+  apps/wire/src/problems/closed-problem.ts
   apps/wire/src/problems/governance-read.ts
   apps/wire/src/problems/publication-preview.ts
   apps/wire/src/problems/external-expert-reviews.ts
