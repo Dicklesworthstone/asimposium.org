@@ -40,14 +40,15 @@ function routers(): Routed[] {
   return [createApp(), ...Object.values(stack)];
 }
 
-/** Every mounted operator route that is not a plain read, by method and path. */
+/** Every mounted operator route that is not a plain read, by method and path.
+ * A route for every method counts: it takes a change as well. */
 function changes(apps: readonly Routed[]): string[] {
   return [
     ...new Set(
       apps
         .flatMap((app) => app.routes)
         .filter((route) => route.path.startsWith("/v1/operators/"))
-        .filter((route) => !["GET", "HEAD", "ALL"].includes(route.method))
+        .filter((route) => !["GET", "HEAD"].includes(route.method))
         .filter((route) => !(route.method === "POST" && OPERATOR_POST_READS.includes(route.path)))
         .map((route) => `${route.method} ${route.path}`),
     ),
@@ -69,7 +70,8 @@ function gaps(route: OperatorRoute): string[] {
   const found: string[] = [];
   if (!accepts(body)) found.push("its own example");
   if (accepts({ ...body, [route.signIn]: "today" })) found.push("a sign-in time");
-  if (accepts({ ...body, [route.reason]: "" })) found.push("a reason that says something");
+  if (["", " ".repeat(40)].some((text) => accepts({ ...body, [route.reason]: text })))
+    found.push("a reason that says something");
   for (const [name, field] of [
     ["sign-in", route.signIn],
     ["reason", route.reason],
@@ -85,6 +87,24 @@ const operatorRoute = (path: string): OperatorRoute | undefined =>
   OPERATOR_ROUTES.find((route) => route.path === path);
 /** The heading a link like INDEX.md#hide-or-restore leads to. */
 const anchor = (heading: string): string => heading.toLowerCase().replaceAll(" ", "-");
+
+/** The commands a text names, in order. */
+const posts = (text: string): string[] =>
+  [...text.matchAll(/`POST (\/[^`]+)`/g)].map(([, path]) => path as string);
+/** Each section of INDEX.md with the commands it gives a body for. */
+const bodiesIn = (index: string): Map<string, readonly string[]> =>
+  new Map(
+    index
+      .split("\n### ")
+      .slice(1)
+      .map((section) => {
+        const [before, body] = section.split("```json\n");
+        return [
+          anchor(section.slice(0, section.indexOf("\n"))),
+          body === undefined ? [] : posts(before ?? ""),
+        ];
+      }),
+  );
 
 /** What an operator who follows this text would find wrong. */
 function wrongInstructions(name: string, text: string, index: string): string[] {
@@ -103,29 +123,35 @@ function wrongInstructions(name: string, text: string, index: string): string[] 
     if (![method, "ALL"].some((verb) => mounted.has(`${verb} ${shape(path as string)}`)))
       found.push(`${name}: no route ${method} ${path}`);
 
-  // Each complete body belongs to the last operator command named before it.
+  // A body belongs to the command before it, whatever fields it has. A section
+  // of INDEX.md can name several commands for one body.
   for (const block of text.matchAll(/```json\n([\s\S]*?)```/g)) {
-    if (!block[1]?.includes("step_up_authenticated_at")) continue;
-    const path = [...text.slice(0, block.index).matchAll(/`POST (\/v1\/operators\/[^`]+)`/g)].at(
-      -1,
-    );
-    const route = operatorRoute(path?.[1] ?? "");
-    if (route?.schema.safeParse(JSON.parse(block[1])).success !== true)
-      found.push(`${name}: a body that ${path?.[1]} refuses`);
+    const before = text.slice(0, block.index);
+    const commands =
+      text === index
+        ? posts(before.slice(Math.max(0, before.lastIndexOf("\n### "))))
+        : posts(before).slice(-1);
+    for (const path of commands)
+      if (
+        path.startsWith("/v1/operators/") &&
+        !OPERATOR_POST_READS.includes(path) &&
+        operatorRoute(path)?.schema.safeParse(JSON.parse(block[1] ?? "")).success !== true
+      )
+        found.push(`${name}: a body that ${path} refuses`);
   }
 
-  // INDEX.md holds the bodies. Everywhere else a command links to its own body.
-  if (text === index) return found;
-  const sections = new Map(
-    index
-      .split("\n### ")
-      .slice(1)
-      .map((section) => [anchor(section.slice(0, section.indexOf("\n"))), section]),
-  );
+  // INDEX.md holds a body for every command. Everywhere else a command links to it.
+  const sections = bodiesIn(index);
+  if (text === index) {
+    const covered = new Set([...sections.values()].flat());
+    for (const { path } of OPERATOR_ROUTES)
+      if (!covered.has(path)) found.push(`${name}: no body for ${path}`);
+    return found;
+  }
   for (const [, open, path, target] of text.matchAll(
     /(\[)?`POST (\/v1\/operators\/[^`]+)`(?:\]\(INDEX\.md#([a-z-]+)\))?/g,
   ))
-    if (open === undefined || !sections.get(target ?? "")?.includes(`\`POST ${path}\``))
+    if (open === undefined || !sections.get(target ?? "")?.includes(path as string))
       found.push(`${name}: no way from ${path} to its body`);
   return found;
 }
@@ -161,6 +187,10 @@ describe("operator commands in the runbooks (ejsx.30)", () => {
         ["x: a body that /v1/operators/content-control refuses"],
       ],
       [
+        body(without(complete, "step_up_authenticated_at")),
+        ["x: a body that /v1/operators/content-control refuses"],
+      ],
+      [
         "`POST /v1/fellows/:fellowId/lifecycle`",
         ["x: no route POST /v1/fellows/:fellowId/lifecycle"],
       ],
@@ -172,6 +202,27 @@ describe("operator commands in the runbooks (ejsx.30)", () => {
     ] as const)
       expect(wrongInstructions("x", text, index)).toEqual([...expected]);
   });
+
+  test("PLANTED: a command in INDEX.md without a body, or with a body that lacks the sign-in time, is found", () => {
+    const start = index.indexOf("\n### Hide or restore");
+    const section = index.slice(start, index.indexOf("\n### ", start + 1));
+    const path = "/v1/operators/content-control";
+    const planted = (changed: string) => {
+      expect(changed).not.toBe(section);
+      const text = index.replace(section, () => changed);
+      return [
+        ...wrongInstructions("INDEX.md", text, text),
+        ...wrongInstructions("x", `[\`POST ${path}\`](INDEX.md#hide-or-restore)`, text),
+      ];
+    };
+    expect(planted(section.replace(/```json\n[\s\S]*?```\n/, ""))).toEqual([
+      `INDEX.md: no body for ${path}`,
+      `x: no way from ${path} to its body`,
+    ]);
+    expect(planted(section.replace(/,\s*"step_up_authenticated_at": \d+/, ""))).toEqual([
+      `INDEX.md: a body that ${path} refuses`,
+    ]);
+  });
 });
 
 describe("operator changes (ejsx.9)", () => {
@@ -180,10 +231,12 @@ describe("operator changes (ejsx.9)", () => {
   });
 
   test("PLANTED: a new operator route fails the table until it is listed", () => {
-    const planted = { routes: [{ method: "POST", path: "/v1/operators/new-control" }] };
-    expect(changes([...routers(), planted]).filter((route) => !listed.includes(route))).toEqual([
-      "POST /v1/operators/new-control",
-    ]);
+    for (const method of ["POST", "ALL"]) {
+      const planted = { routes: [{ method, path: "/v1/operators/new-control" }] };
+      expect(changes([...routers(), planted]).filter((route) => !listed.includes(route))).toEqual([
+        `${method} /v1/operators/new-control`,
+      ]);
+    }
   });
 
   for (const route of OPERATOR_ROUTES) {
@@ -191,6 +244,15 @@ describe("operator changes (ejsx.9)", () => {
       expect(gaps(route)).toEqual([]);
     });
   }
+
+  test("PLANTED: a contract that takes a reason made of blanks is found", () => {
+    const [first] = OPERATOR_ROUTES as readonly [OperatorRoute];
+    const schema = z.looseObject({
+      step_up_authenticated_at: z.number(),
+      reason: z.string().min(10),
+    });
+    expect(gaps({ ...first, schema })).toEqual(["a reason that says something"]);
+  });
 
   test("PLANTED: a contract without a sign-in or a reason is found", () => {
     const planted: OperatorRoute = {

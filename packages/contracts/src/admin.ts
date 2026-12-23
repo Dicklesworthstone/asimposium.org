@@ -154,7 +154,7 @@ export const AdminQuarantineDecisionRequestSchema = z
   .object({
     case_id: z.string().min(1).max(128),
     decision: AdminQuarantineDecisionSchema,
-    reason: z.string().min(10).max(1000),
+    reason: z.string().trim().min(10).max(1000),
     step_up_authenticated_at: StepUpAuthenticatedAtSchema,
   })
   .strict();
@@ -180,7 +180,7 @@ export const AdminContentControlRequestSchema = z
     target_id: z.string().min(1).max(128),
     target_kind: AdminTargetKindSchema,
     action: AdminContentActionSchema,
-    reason: z.string().min(10).max(1000),
+    reason: z.string().trim().min(10).max(1000),
     step_up_authenticated_at: StepUpAuthenticatedAtSchema,
   })
   .strict();
@@ -545,7 +545,7 @@ export const AdminReportResolutionRequestSchema = z
   .object({
     report_id: z.string().min(1).max(128),
     resolution: z.enum(["dismiss", "uphold"]),
-    reason: z.string().min(10).max(1000),
+    reason: z.string().trim().min(10).max(1000),
     step_up_authenticated_at: StepUpAuthenticatedAtSchema,
   })
   .strict();

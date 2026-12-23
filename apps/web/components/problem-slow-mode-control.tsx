@@ -127,8 +127,9 @@ export function ProblemSlowModeControl({
           </label>
           <label>
             Audit reason (10–1000 characters)
-            <textarea rows={3} required minLength={10} maxLength={1000} value={reason} onChange={(event) => setReason(event.target.value)} />
+            <textarea rows={3} required minLength={10} maxLength={1000} value={reason} aria-describedby="slow-mode-reason-readers" onChange={(event) => setReason(event.target.value)} />
           </label>
+          <p id="slow-mode-reason-readers" className="quiet">The stewards of this problem and the operators can read this reason. Repeat no private text in it.</p>
           <div className="btn-row">
             <button type="submit" className="btn-action">Set temporary limit</button>
             <button type="button" className="btn-quiet" disabled={current?.slow_mode === null} onClick={() => submit("clear")}>

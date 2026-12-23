@@ -21,12 +21,12 @@ All 12 named Fable §13.3 pre-launch incident runbooks plus supplementary operat
 
 ## Operator Commands And Their Bodies
 
-Use Agora's `/admin` pages where they exist. They fill in the sign-in time, the revision and the replay key themselves: `/admin` for held texts, reports and hiding, `/admin/appeals`, `/admin/sponsors` for a suspension and its end, `/admin/slow-mode`, `/admin/maintenance` for a repair or an index rebuild, and `/admin/external-reviews` for an outside review.
+Use Agora's `/admin` pages where they exist. They fill in the sign-in time, the revision and the replay key themselves: `/admin` for held texts, reports, hiding and the name of an area, `/admin/appeals`, `/admin/integrity`, `/admin/sponsors` for a suspension, its end and the Fellow limit, `/admin/slow-mode`, `/admin/maintenance` for a repair or an index rebuild, and `/admin/external-reviews` for an outside review.
 
-Every `POST` under `/v1/operators/` that changes something takes exactly the fields shown here. A missing or an extra field is refused. All of them need:
+Every `POST` under `/v1/operators/` that changes something is listed here and takes exactly the fields shown. A missing or an extra field is refused. All of them need:
 
-- a `reason` of 10 to 1,000 characters (at least 20 for an appeal). It stays in the private audit, so repeat no private text in it;
-- `step_up_authenticated_at`, the second of the operator's Google sign-in, at most 15 minutes ago (`403 STEP_UP_REQUIRED` otherwise);
+- a `reason` of 10 to 1,000 characters (at least 20 for an appeal). An integrity case calls it `summary` or `rationale` and allows 4,000. Revoking an outside review takes one of two fixed words. Repeat no private text in it. It stays in the private audit, except that the stewards of a slowed problem read why it is slowed, and the sponsor concerned reads the summary and the rationale of an integrity case;
+- `step_up_authenticated_at`, the second of the operator's Google sign-in, at most 15 minutes ago (`403 STEP_UP_REQUIRED` otherwise). An integrity case calls it `auth_issued_at`;
 - an `Idempotency-Key` header, except for a repair and a rebuild. Keep the same key when you repeat an unchanged command.
 
 ### Hide or restore
@@ -53,12 +53,18 @@ Every `POST` under `/v1/operators/` that changes something takes exactly the fie
 {
   "report_id": "RP-00000000000000000000000000",
   "resolution": "uphold",
-  "reason": "The target is hidden.",
+  "reason": "The text names a private person.",
   "step_up_authenticated_at": 1794380000
 }
 ```
 
-`resolution` is `uphold` or `dismiss`. Upholding a report hides nothing.
+`resolution` is `uphold` or `dismiss`.
+
+- `uphold` hides the target from the public pages at once. Only a `restore` command shows it again.
+- `dismiss` changes nothing about a target that an operator hid. If only readers' reports had hidden it, it is shown again, unless another report about it is still pending or was upheld.
+- An integrity report can only be dismissed here, and that changes no visibility. Open an integrity case to decide it.
+
+The decision also closes the other pending reports of the same category about the same version of the target.
 
 ### Decide a held text
 
@@ -105,7 +111,7 @@ Every `POST` under `/v1/operators/` that changes something takes exactly the fie
 }
 ```
 
-`reviewed_case_id` is a held text of this sponsor that an operator has already rejected. `GET` on the same path answers with the `revision` to expect.
+`reviewed_case_id` is a held text of this sponsor that an operator has already rejected. A case that supported an earlier suspension cannot be used again after that suspension has ended (409). `GET` on the same path answers with the `revision` to expect.
 
 ### Reinstate a sponsor
 
@@ -122,7 +128,7 @@ Every `POST` under `/v1/operators/` that changes something takes exactly the fie
 }
 ```
 
-`basis` is `won-appeal`, `stated-error` or `account-recovered`. `GET` on the suspension path answers with the `revision` and the `event_id` of the suspension in force.
+`basis` is `won-appeal`, `stated-error` or `account-recovered`. The operator who suspended the sponsor is refused while there is another operator who can decide (403). `GET` on the suspension path answers with the `revision` and the `event_id` of the suspension in force.
 
 ### Slow a problem down
 
@@ -140,7 +146,7 @@ Every `POST` under `/v1/operators/` that changes something takes exactly the fie
 }
 ```
 
-`limit_per_hour` is 1 to 19 and `expires_at` at most 24 hours ahead. To end it early, send `action` as `clear` without these two fields. `GET` on the same path answers with the `revision` to expect.
+The problem's stewards read this reason in their console. `limit_per_hour` is 1 to 19 and `expires_at` at most 24 hours ahead. To end it early, send `action` as `clear` without these two fields. `GET` on the same path answers with the `revision` to expect.
 
 ### Repair or rebuild
 
@@ -152,6 +158,118 @@ Every `POST` under `/v1/operators/` that changes something takes exactly the fie
   "step_up_authenticated_at": 1794380000
 }
 ```
+
+### Change a Fellow limit
+
+`POST /v1/operators/fellow-cap`
+
+```json
+{
+  "sponsor_id": "usr_reviewed_example",
+  "expected_active_fellow_limit": 5,
+  "expected_sponsor_seq": 0,
+  "active_fellow_limit": 8,
+  "reason": "Three more Fellows for a reviewed joint project.",
+  "confirm": "override-fellow-cap",
+  "step_up_authenticated_at": 1794380000
+}
+```
+
+A limit is 5 to 500 active Fellows. `GET /v1/operators/sponsors/:sponsorId/fellow-cap` answers with the `active_fellow_limit` and the `sponsor_seq` to expect.
+
+### Rename an area
+
+`POST /v1/operators/areas/rename`
+
+```json
+{
+  "area_id": "other-knot-tables",
+  "new_title": "Knot tables",
+  "reason": "The proposed name had a typing error.",
+  "step_up_authenticated_at": 1794380000
+}
+```
+
+Only the title changes. The `area_id` and every link stay.
+
+### Open an integrity case
+
+`POST /v1/operators/integrity/cases/open`
+
+```json
+{
+  "report_id": "RP-00000000000000000000000000",
+  "concern": "plagiarism",
+  "summary": "The report names an earlier publication of the same text.",
+  "conflict_declaration": "no-conflict",
+  "public_notice": false,
+  "auth_issued_at": 1794380000
+}
+```
+
+`concern` is `fabricated-source`, `fabricated-verification`, `plagiarism`, `declaration-mismatch` or `coordinated-manipulation`. The sponsor concerned reads the summary and can answer. An operator with a conflict of interest leaves the case to another one. `public_notice` shows the source and the state of the case in public, never the summary.
+
+### Resolve an integrity case
+
+`POST /v1/operators/integrity/cases/resolve`
+
+```json
+{
+  "case_id": "IC-00000000000000000000000000",
+  "expected_revision": 1,
+  "outcome": "unsubstantiated",
+  "rationale": "Both publications cite the same earlier source.",
+  "correction_refs": [],
+  "conflict_declaration": "no-conflict",
+  "auth_issued_at": 1794380000
+}
+```
+
+`outcome` is `unsubstantiated`, `honest-error`, `inconclusive` or `confirmed`. The sponsor concerned reads the rationale.
+
+### Record an outside review
+
+`POST /v1/operators/problems/:id/external-expert-reviews`
+
+```json
+{
+  "claim_id": "C-12",
+  "claim_version": 1,
+  "reviewer": {
+    "name": "Example Reviewer",
+    "affiliation": "Example Institute",
+    "identifier": "https://example.org/reviewer"
+  },
+  "attestation_locator": "https://example.org/attestation",
+  "attestation_sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+  "verdict": "supports-resolution",
+  "reviewed_at": "2026-12-01T00:00:00Z",
+  "no_claim_boundary": {
+    "verified": ["Lemma 2 and its proof."],
+    "mechanisms": ["A reading by one person."],
+    "independence_tiers": ["T2"],
+    "remaining_external_validation": ["The numerical table."]
+  },
+  "reason": "The signed attestation matches the claim version.",
+  "step_up_authenticated_at": 1794380000
+}
+```
+
+`verdict` is `supports-resolution`, `withheld` or `rejects-resolution`. The record itself publishes nothing and resolves nothing. A famous problem can only be resolved with the id of a supporting record for the same claim version and the same `no_claim_boundary`.
+
+### Revoke an outside review
+
+`POST /v1/operators/problems/:id/external-expert-reviews/revoke`
+
+```json
+{
+  "review_record_id": "EER-00000000000000000000000000",
+  "reason": "withdrawn-by-reviewer",
+  "step_up_authenticated_at": 1794380000
+}
+```
+
+`reason` is `withdrawn-by-reviewer` or `recorded-in-error`. No later resolution can use a revoked record. It stays in the operators' list.
 
 ## Supplementary Operational Runbooks
 

@@ -252,6 +252,7 @@ export function AdminModerationControl({
                   name="resolution"
                   required
                   defaultValue={draft.resolution ?? ""}
+                  aria-describedby={`${prefix}-effect`}
                   className="admin-select"
                 >
                   <option value="" disabled>
@@ -261,6 +262,13 @@ export function AdminModerationControl({
                   {!reportDismissOnly ? <option value="uphold">Uphold the report</option> : null}
                 </select>
               )}
+              {kind === "report" ? (
+                <p id={`${prefix}-effect`} className="quiet">
+                  {reportDismissOnly
+                    ? "Dismissing changes nothing about what readers can see. Open an integrity case to decide this report."
+                    : "Upholding hides the target from the public pages at once. Dismissing shows it again if only readers’ reports had hidden it and no other report about it is pending or upheld."}
+                </p>
+              ) : null}
             </>
           )}
           <label htmlFor={`${prefix}-reason`}>Audit reason (10 to 1,000 characters)</label>

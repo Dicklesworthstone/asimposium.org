@@ -458,6 +458,30 @@ describe("operator moderation commands and honest readback", () => {
     expect(after).toContain("public context had changed by then");
   });
 
+  test("a report's form says before the decision what it changes for readers (ejsx.30)", () => {
+    const report = (dismissOnly: boolean) =>
+      renderToStaticMarkup(
+        <controls.AdminModerationControl
+          operatorId={OPERATOR}
+          kind="report"
+          initialKey={KEY}
+          targets={[{ id: REPORT, label: REPORT }]}
+          reportDismissOnly={dismissOnly}
+        />,
+      );
+    for (const [html, effect] of [
+      [report(false), "Upholding hides the target from the public pages at once."],
+      [report(true), "Dismissing changes nothing about what readers can see."],
+    ] as const) {
+      const described = /<select[^>]*name="resolution"[^>]*>/
+        .exec(html)?.[0]
+        .match(/aria-describedby="([^"]+)"/)?.[1];
+      expect(described).toBeDefined();
+      expect(html).toContain(`<p id="${described}" class="quiet">${effect}`);
+    }
+    expect(report(true)).not.toContain('value="uphold"');
+  });
+
   test("server-rendered controls retain native forms, confirmation, supported choices and a stable retry key", () => {
     const html = renderToStaticMarkup(
       <controls.AdminModerationControl operatorId={OPERATOR} kind="content" initialKey={KEY} />,

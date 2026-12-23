@@ -172,6 +172,16 @@ test("private pages show actual current state, escaped audit reason and an expli
   expect(operatorPage.metadata.robots).toEqual({ index: false, follow: false });
 });
 
+test("whoever sets a limit is told who reads the reason", async () => {
+  for (const audience of ["sponsor", "operator"] as const) {
+    const html = renderToStaticMarkup(await page.ProblemSlowModePage({
+      audience, searchParams: Promise.resolve({ problem: problemId }),
+    }));
+    expect(html).toContain('aria-describedby="slow-mode-reason-readers"');
+    expect(html).toMatch(/<p id="slow-mode-reason-readers"[^>]*>The stewards of this problem and the operators can read this reason\./);
+  }
+});
+
 test("invalid, unauthorized and unavailable reads never fabricate an inactive mode or a usable write form", async () => {
   for (const query of [{ problem: [problemId, "P-OTHER"] }, { problem: "../private" }, { problem: problemId, private: "CANARY" }]) {
     const html = renderToStaticMarkup(await page.ProblemSlowModePage({ audience: "sponsor", searchParams: Promise.resolve(query) }));
