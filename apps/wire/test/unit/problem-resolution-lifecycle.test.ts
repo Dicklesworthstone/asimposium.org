@@ -639,9 +639,15 @@ test("a newer result version qualifies the recorded pin without rewriting its hi
     const closing = await ready(f);
     expect((await f.apply(f.resolve, "resolve-before-revision")).status).toBe(200);
     const resolvedThrough = closing.seq + 1;
-    // Seed an immutable later publication below route admission. This is a
-    // reader regression, not permission to revise a terminal problem.
+    // Only an older log can hold a revision after the end: the write itself refuses one now.
+    // This is a regression test of the reader, so the seed puts the end aside for one event.
+    const setStatus = f.sql.query("UPDATE problems SET status=? WHERE id=?");
+    await expect(f.publishResult(CLAIM, 2)).rejects.toMatchObject({
+      code: "KRATER_PROBLEM_CLOSED",
+    });
+    setStatus.run("active", PROBLEM);
     await f.publishResult(CLAIM, 2);
+    setStatus.run("resolved", PROBLEM);
     const through = snapshot(f).public_seq;
     expect(await readPublishedProblemResolution(f.db, PROBLEM, through)).toMatchObject({
       result_claim: f.resultClaim,
