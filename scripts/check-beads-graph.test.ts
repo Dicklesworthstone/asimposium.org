@@ -162,6 +162,46 @@ describe("Beads dependency-graph health audit (bead jc0h)", () => {
     expect(report.hidden_by_ancestor.some((h) => h.id === "asimposiumorg-3b9")).toBe(true);
   });
 
+  test("should-fail: a finished task beside a loop does not hide it, in any order of the rows (7m2f)", () => {
+    const { issues, deps } = baseHealthyGraph();
+    const item = (name: string, status: string, issue_type = "task"): GraphIssue => ({
+      id: `asimposiumorg-${name}`,
+      title: `W5: ${name}`,
+      status,
+      issue_type,
+      priority: 1,
+    });
+    const own = [
+      item("open-task", "open"),
+      item("done-task", "closed"),
+      item("done-epic", "closed", "epic"),
+    ];
+    const edge = (from: string, to: string, type: string): GraphDependency => ({
+      issue_id: `asimposiumorg-${from}`,
+      depends_on_id: `asimposiumorg-${to}`,
+      type,
+    });
+    // The open task waits for its own epic; the finished task lies on another way round.
+    const loop = [
+      edge("open-task", "done-task", "blocks"),
+      edge("open-task", "done-epic", "parent-child"),
+      edge("done-task", "done-epic", "parent-child"),
+      edge("done-epic", "open-task", "blocks"),
+    ];
+    for (const rows of [loop, [...loop].reverse()])
+      for (const first of [own, [...own].reverse()]) {
+        const report = auditBeadsGraph([...first, ...issues], [...rows, ...deps]);
+        expect(report.ok).toBe(false);
+        expect(report.violations.filter((v) => v.code === "DEPENDENCY_CYCLE")).toHaveLength(1);
+        expect(report.hidden_by_ancestor.map((hidden) => hidden.id)).toEqual([
+          "asimposiumorg-open-task",
+        ]);
+      }
+    // Once the open task is done as well, nothing blocks anything.
+    const finished = own.map((issue) => ({ ...issue, status: "closed" }));
+    expect(auditBeadsGraph([...finished, ...issues], [...loop, ...deps]).violations).toEqual([]);
+  });
+
   test("should-fail: propagates parent-child blocking and detects 0-product-ready starvation (G-02a)", () => {
     const { issues, deps } = baseHealthyGraph();
     issues.push({
@@ -238,12 +278,16 @@ describe("Beads dependency-graph health audit (bead jc0h)", () => {
     // set equality with `br ready --json`.
     expect(report.ready_product_count).toBeGreaterThanOrEqual(1);
     const brProc = spawnSync("br", ["ready", "--json"], { encoding: "utf8" });
-    if (brProc.status === 0) {
-      const brReadyIds = (JSON.parse(brProc.stdout) as Array<{ id: string }>)
-        .map((item) => item.id)
-        .sort();
-      expect(report.ready_ids).toEqual(brReadyIds);
-      expect(report.ready_count).toBe(brReadyIds.length);
+    // Without `br` there is nothing to compare. A `br` that fails is a failure.
+    if ((brProc.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT") {
+      console.warn("br is not installed: ready_ids were not compared with `br ready`");
+      return;
     }
+    expect({ status: brProc.status, stderr: brProc.stderr }).toMatchObject({ status: 0 });
+    const brReadyIds = (JSON.parse(brProc.stdout) as Array<{ id: string }>)
+      .map((item) => item.id)
+      .sort();
+    expect(report.ready_ids).toEqual(brReadyIds);
+    expect(report.ready_count).toBe(brReadyIds.length);
   });
 });

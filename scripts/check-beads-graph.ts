@@ -71,7 +71,6 @@ export interface BeadsGraphAuditReport {
   readonly hidden_by_ancestor_count: number;
   readonly hidden_by_ancestor: readonly HiddenByAncestorEntry[];
   readonly coarse_epic_deferred_edges: readonly CoarseEpicDeferredEdge[];
-  readonly historical_closed_cycles_count: number;
   readonly warnings: readonly GraphWarning[];
   readonly violations: readonly GraphViolation[];
 }
@@ -209,91 +208,70 @@ export function auditBeadsGraph(
   detectSimpleCycles(adj, "Blocking");
   detectSimpleCycles(parentAdj, "Parent-child");
 
-  // Combined `blocks + parent-child` directed cycle check: `br ready` propagates
-  // `blocks` across `parent-child` (including through closed parents), so a cycle
-  // `child -[parent-child]-> parent -[blocks]-> child` (like 3b9 <-> ksq) causes
-  // an active child to self-block. Distinguish open self-blocking cycles
-  // (DEPENDENCY_CYCLE violation), in_progress cycles (warning), and purely closed
-  // historical epic-rollup cycles (counted transparently). One-way rollups
-  // (`epic -[blocks]-> child` with NO `child -[parent-child]-> epic`) are acyclic.
-  const combinedAdj = new Map<string, string[]>();
+  // `br ready` passes a block on from a parent to its children, also through a closed
+  // parent, so `child -> parent -[blocks]-> child` (3b9 <-> ksq) makes an item block
+  // itself. A `blocks` edge counts while its target is not closed. For each such edge,
+  // look for the shortest way back over edges that count: the answer then does not depend
+  // on the order of the rows, and a finished item beside the loop cannot hide it.
+  const counts = (dep: GraphDependency): boolean => {
+    const status = issueMap.get(dep.depends_on_id)?.status;
+    return (
+      dep.type === "parent-child" ||
+      (dep.type === "blocks" && status !== undefined && status !== "closed")
+    );
+  };
+  const activeAdj = new Map<string, string[]>();
   for (const dep of dependencies) {
-    if (dep.type === "blocks" || dep.type === "parent-child") {
-      let list = combinedAdj.get(dep.issue_id);
-      if (!list) {
-        list = [];
-        combinedAdj.set(dep.issue_id, list);
-      }
-      list.push(dep.depends_on_id);
-    }
+    if (!counts(dep)) continue;
+    const list = activeAdj.get(dep.issue_id);
+    if (list) list.push(dep.depends_on_id);
+    else activeAdj.set(dep.issue_id, [dep.depends_on_id]);
   }
-  const combinedSeen = new Set<string>();
-  let historicalClosedCyclesCount = 0;
-  {
-    const color = new Map<string, 0 | 1 | 2>();
-    const stack: string[] = [];
-    const visit = (node: string): void => {
-      color.set(node, 1);
-      stack.push(node);
-      for (const next of combinedAdj.get(node) ?? []) {
-        const state = color.get(next) ?? 0;
-        if (state === 1) {
-          const start = stack.indexOf(next);
-          const cycle = [...stack.slice(start), next];
-          const core = cycle.slice(0, -1);
-          const key = canonicalCycleKey(cycle);
-          if (combinedSeen.has(key)) continue;
-          combinedSeen.add(key);
-          // Skip cycles already reported as pure Blocking or Parent-child cycles.
-          if (seenCycles.has(`Blocking:${key}`) || seenCycles.has(`Parent-child:${key}`)) continue;
-          const hasOpen = core.some((id) => issueMap.get(id)?.status === "open");
-          const hasInProgress = core.some((id) => issueMap.get(id)?.status === "in_progress");
-          // An edge `u -> v` participates in an active `br ready` propagation cycle
-          // iff it is a `parent-child` edge (even into a closed parent) OR a `blocks`
-          // edge targeting a non-closed node. Any cycle traversing a `blocks` edge to
-          // a closed node cannot propagate a block in `br ready`.
-          let allBlocksEdgesActive = true;
-          let blocksTargetOpen = false;
-          for (let idx = 0; idx < core.length; idx += 1) {
-            const id = core[idx];
-            const target = core[(idx + 1) % core.length];
-            if (id === undefined || target === undefined) continue;
-            const isPc = parentChildPairs.has(`${id}->${target}`);
-            const isBlocks = blockersOf.get(id)?.has(target) ?? false;
-            if (!isPc && isBlocks) {
-              const targetStatus = issueMap.get(target)?.status;
-              if (targetStatus === undefined || targetStatus === "closed") {
-                allBlocksEdgesActive = false;
-                break;
-              }
-              if (targetStatus === "open") blocksTargetOpen = true;
-            }
-          }
-          if (!allBlocksEdgesActive || (!hasOpen && !hasInProgress)) {
-            historicalClosedCyclesCount += 1;
-          } else if (blocksTargetOpen) {
-            violations.push({
-              code: "DEPENDENCY_CYCLE",
-              detail: `Combined blocks + parent-child self-blocking cycle detected: ${cycle.join(" -> ")}`,
-              ids: cycle,
-            });
-          } else {
-            warnings.push({
-              code: "IN_PROGRESS_PARENT_CHILD_BLOCK_CYCLE",
-              detail: `In-progress combined blocks + parent-child rollup cycle: ${cycle.join(" -> ")}`,
-              ids: cycle,
-            });
-          }
-        } else if (state === 0) {
-          visit(next);
-        }
+  const wayBack = (from: string, to: string): string[] | null => {
+    const cameFrom = new Map<string, string | null>([[from, null]]);
+    const queue = [from];
+    for (const node of queue) {
+      if (node === to) {
+        const path: string[] = [];
+        for (let at: string | null = node; at !== null; at = cameFrom.get(at) ?? null)
+          path.unshift(at);
+        return path;
       }
-      stack.pop();
-      color.set(node, 2);
-    };
-    for (const issue of issues) {
-      if ((color.get(issue.id) ?? 0) === 0) visit(issue.id);
+      for (const next of activeAdj.get(node) ?? []) {
+        if (cameFrom.has(next)) continue;
+        cameFrom.set(next, node);
+        queue.push(next);
+      }
     }
+    return null;
+  };
+  for (const dep of dependencies) {
+    if (dep.type !== "blocks" || !counts(dep)) continue;
+    const back = wayBack(dep.depends_on_id, dep.issue_id);
+    if (back === null) continue;
+    const cycle = [dep.issue_id, ...back];
+    const key = canonicalCycleKey(cycle);
+    if (["Blocking", "Parent-child", "Combined"].some((label) => seenCycles.has(`${label}:${key}`)))
+      continue;
+    seenCycles.add(`Combined:${key}`);
+    const blockedByOpen = back.some(
+      (id, index) =>
+        issueMap.get(id)?.status === "open" &&
+        blockersOf.get(cycle[index] ?? "")?.has(id) &&
+        !parentChildPairs.has(`${cycle[index]}->${id}`),
+    );
+    if (blockedByOpen)
+      violations.push({
+        code: "DEPENDENCY_CYCLE",
+        detail: `Combined blocks + parent-child self-blocking cycle detected: ${cycle.join(" -> ")}`,
+        ids: cycle,
+      });
+    else
+      warnings.push({
+        code: "IN_PROGRESS_PARENT_CHILD_BLOCK_CYCLE",
+        detail: `In-progress combined blocks + parent-child rollup cycle: ${cycle.join(" -> ")}`,
+        ids: cycle,
+      });
   }
 
   // 2. Epic-blocks-own-child inversions.
@@ -437,7 +415,6 @@ export function auditBeadsGraph(
     hidden_by_ancestor_count: hiddenByAncestor.length,
     hidden_by_ancestor: hiddenByAncestor,
     coarse_epic_deferred_edges: coarseEpicDeferredEdges,
-    historical_closed_cycles_count: historicalClosedCyclesCount,
     warnings,
     violations,
   };
