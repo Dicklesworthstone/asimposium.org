@@ -458,7 +458,7 @@ async function removeOnce(
     stepUpAuthenticatedAt: command.signedInAt,
     createdAt,
   };
-  const removedTexts = await removedTextDigests(plan.texts);
+  const removedTexts = await removedTextDigests(plan.texts, plan.mainTexts);
   const control = await createRetentionControlRecord({
     action: "remove-content",
     targetId: header.removalId,

@@ -322,6 +322,8 @@ export interface AuthoredText {
   readonly values: readonly { readonly whole: string; readonly paragraphs: readonly string[] }[];
   /** Everything that stands there: each value and paragraph, and the falsifier too. */
   readonly all: ReadonlySet<string>;
+  /** The same values exactly as they were written, with their lines. */
+  readonly texts: readonly string[];
 }
 
 /**
@@ -336,6 +338,7 @@ export function authoredText(statement: string, falsifier?: string | null): Auth
   const whole = plain(statement);
   const values: { whole: string; paragraphs: string[] }[] = [];
   const all = new Set([whole]);
+  const texts: string[] = [];
   const add = (text: string, required: boolean): void => {
     const paragraphs = text
       .replace(UNSEEN, "")
@@ -343,6 +346,7 @@ export function authoredText(statement: string, falsifier?: string | null): Auth
       .filter((paragraph) => !MACHINE_TOKEN.test(paragraph.trim()))
       .map(normalizeClaimStatement);
     if (paragraphs.length === 0) return;
+    texts.push(text);
     const value = { whole: plain(text), paragraphs };
     for (const found of [value.whole, ...paragraphs]) all.add(found);
     if (required) values.push(value);
@@ -365,7 +369,7 @@ export function authoredText(statement: string, falsifier?: string | null): Auth
   } else add(statement, true);
   if (values.length === 0) values.push({ whole, paragraphs: [] });
   if (falsifier) add(falsifier, false);
-  return { whole, values, all };
+  return { whole, values, all, texts };
 }
 
 /** Everything that this text says is said there too, whatever else stands there. A

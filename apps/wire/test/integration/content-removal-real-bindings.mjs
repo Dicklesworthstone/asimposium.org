@@ -569,7 +569,11 @@ await runLocalWorkerJourney(
     const stubborn = await promote(`${canary("structure")}.\n\n${structure}`, 201);
     await remove({ kind: "claim", id: `${second.id}/${stubborn.claim_id}` });
     assert.deepEqual(await placesOf(env.DB, canary("structure")), []);
-    assert.deepEqual(await intent(), { json: null });
+    // The planned claim loses the sentence that the removed text repeats, and nothing next to it.
+    assert.deepEqual(JSON.parse((await intent()).json), {
+      ...JSON.parse(stored),
+      statement: `${REMOVED_TEXT_MARKER}.`,
+    });
     assert.ok((await draftText(planned)).includes("My notes."));
 
     // The stored answer to a lease repeats it. After the removal a second try with the

@@ -40,7 +40,9 @@ export const ContentRemovalSnapshotSchema = z
       .array(z.object({ event_id: identifier, retained_json: z.string().min(2) }).strict())
       .min(1)
       .max(100),
-    removed_texts: z.array(z.object({ whole: digest, parts: z.array(digest) }).strict()),
+    removed_texts: z.array(
+      z.object({ whole: digest, parts: z.array(digest), main: z.boolean() }).strict(),
+    ),
     /** Whose texts they were. A backup from before the publication holds only their drafts. */
     authors: z.array(identifier).max(200),
     /** The stored files that went. A restored store can hold them again. */

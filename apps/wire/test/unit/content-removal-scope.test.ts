@@ -75,6 +75,30 @@ async function remove(
   expect(raw).not.toContain("Zyxglorp");
   return AdminContentRemovalResponseSchema.parse(JSON.parse(raw));
 }
+/** Before the transaction of its first, its second … try, the removal meets another write. The
+ * answer counts the tries. */
+function betweenSearchAndTransaction(
+  stack: RemovalStack,
+  writes: readonly (() => Promise<unknown>)[],
+): () => number {
+  let opened = false;
+  let tries = 0;
+  (stack.env as { DB: D1Database }).DB = {
+    prepare(query: string) {
+      if (query.includes("INSERT INTO content_removals ")) opened = true;
+      return stack.db.prepare(query);
+    },
+    async batch(statements: Parameters<D1Database["batch"]>[0]) {
+      if (opened) {
+        opened = false;
+        await writes[tries]?.();
+        tries += 1;
+      }
+      return stack.db.batch(statements);
+    },
+  } as unknown as D1Database;
+  return () => tries;
+}
 const save = (
   stack: RemovalStack,
   at: SmallProblem,
@@ -142,6 +166,12 @@ describe("what a removal takes, and what it leaves (r8l)", () => {
       [passage.replace("nothing", "nothing,"), MARK],
       [passage.replace(" and ", "\n>and "), MARK],
       [`${passage}. ${passage}.`, `${MARK}. ${MARK}.`],
+      [passage.replace("the harbour", "[the harbour](https://example.org/map)"), MARK],
+      [passage.replace(" and ", "&nbsp;and&#32;"), MARK],
+      [passage.replace(" and ", "\u0007 and\u001b "), MARK],
+      [passage.replace("harbour", "harb\u00adour"), MARK],
+      // The row of a long draft holds only its beginning.
+      [`Before. ${passage.slice(0, 44)}`, `Before. ${MARK}`],
       [
         "Nothing of it.\n\n- a list\n- with **marks**",
         "Nothing of it.\n\n- a list\n- with **marks**",
@@ -158,6 +188,17 @@ describe("what a removal takes, and what it leaves (r8l)", () => {
     const read = JSON.parse(jsonWithoutPassages(outer, wanted) ?? "");
     expect(read.kept).toBe("C:\\path");
     expect(JSON.parse(read.inner).body).toBe(`One.\n${MARK}.\nTwo.`);
+    // A character that JSON writes as an escape, also twice, hides nothing.
+    const control = JSON.stringify({ body: `One. ${passage.replace(" and ", "\u000c\tand\n")}.` });
+    for (const written of [control, JSON.stringify({ inner: control })])
+      expect(jsonWithoutPassages(written, wanted)).toContain(`One. ${MARK}.`);
+    // Other forms of a letter or of a digit are the same letter and digit.
+    for (const [removed, copy] of [
+      ["In ℤ, n² leaves the remainder ½ or none.", "In Z, n2 leaves the remainder 1/2 or none."],
+      ["Der Verfasser wohnt in Köln.", "der verfasser wohnt in Ko\u0308ln."],
+      ["ОНА ЖИВЁТ В ГАВАНИ", "она живёт в гавани"],
+    ] as const)
+      expect(withoutPassages(copy, [removed]), copy).not.toContain(copy.slice(0, 6));
     // Two passages that overlap leave one mark, and a short one never makes a row longer.
     expect(withoutPassages("a b c d e f", ["a b c", "c d e"])).toBe("[removed] f");
     expect("[removed]".length).toBeLessThan(24);
@@ -221,8 +262,13 @@ describe("what a removal takes, and what it leaves (r8l)", () => {
     await remove(stack, "claim", `${m.problem}/${claim.claim_id}`);
     expect(placesOf(stack.sqlite, "Zyxglorp")).toEqual([]);
     const after = stored();
-    expect(after?.draft).toBeNull();
-    expect(JSON.parse(after?.proposal ?? "")).toEqual({ removed: true });
+    // Each lost the sentence that the removed text repeats, and nothing next to it.
+    const marked = (json: string | null | undefined, field: string) => ({
+      ...JSON.parse(json ?? ""),
+      [field]: `${MARK}.`,
+    });
+    expect(JSON.parse(after?.draft ?? "")).toEqual(marked(before?.draft, "statement"));
+    expect(JSON.parse(after?.proposal ?? "")).toEqual(marked(before?.proposal, "falsifier"));
     // The author still reads the draft, and the page of proposals still answers.
     const read = await stack.client.call(
       `/v1/sessions/${m.session}/workshop/${draft.workshop_id}`,
@@ -375,6 +421,95 @@ describe("what a removal takes, and what it leaves (r8l)", () => {
     await remove(stack, "event", event?.target_id ?? "");
     expect(placesOf(stack.sqlite, "Zyxglorp")).toEqual([]);
     expect(question.question_id).toBeString();
+  }, 120_000);
+
+  test("a long draft that changes between the search and the transaction is read again", async () => {
+    const stack = await removalStack();
+    const m = await smallProblem(stack.client, "between");
+    const claim = await publishClaim(stack.client, m, SECRET, SHARED);
+    const draft = await save(stack, m, "Long", `${ORDINARY}\n\nThe first version. ${SECRET}`);
+    // The row of a long draft shows its beginning, so only its file holds the words.
+    const tries = betweenSearchAndTransaction(stack, [
+      () =>
+        stack.client.call(
+          `/v1/sessions/${m.session}/workshop`,
+          {
+            workshop_id: draft.workshop_id,
+            base_version: 1,
+            body_md: `${ORDINARY}\n\nThe second version. ${SECRET}`,
+          },
+          m.author,
+          201,
+        ),
+      () => save(stack, m, "Another long one", `${ORDINARY}\n\nA third text. ${SECRET}`),
+    ]);
+    await remove(stack, "claim", `${m.problem}/${claim.claim_id}`);
+    expect(tries()).toBe(3);
+    expect(placesOf(stack.sqlite, "Zyxglorp")).toEqual([]);
+    const named = stack.sqlite
+      .query<{ cas_hash: string }, []>(
+        `SELECT cas_hash FROM workshop_objects WHERE cas_hash IS NOT NULL
+         UNION SELECT cas_hash FROM workshop_revisions WHERE cas_hash IS NOT NULL`,
+      )
+      .all()
+      .map(({ cas_hash }) => {
+        const bytes = stack.bucket.objects.get(casKeyForHash(cas_hash.replace("sha256:", "")));
+        return new TextDecoder().decode(bytes).slice(ORDINARY.length).trim();
+      });
+    expect(named.sort()).toEqual([
+      `A third text. ${MARK}.`,
+      `The first version. ${MARK}.`,
+      `The second version. ${MARK}.`,
+    ]);
+    expect(filesWith(stack.bucket, "Zyxglorp")).toEqual([]);
+  }, 120_000);
+
+  test("a brief edited and a draft of somebody else written in the meantime are read", async () => {
+    const stack = await removalStack();
+    const m = await smallProblem(stack.client, "edited");
+    const claim = await publishClaim(stack.client, m, SECRET, SHARED);
+    const saveBrief = async (statement: string, more: Record<string, unknown> = {}) =>
+      (
+        await stack.client.sponsor(
+          m.sponsor,
+          "POST",
+          "/v1/sponsors/problem-briefs",
+          "save-problem-brief",
+          {
+            title: "A next question",
+            statement,
+            falsifier: "An integer that contradicts the stated parity.",
+            motivation: "It continues the same question.",
+            areas: ["number-theory"],
+            ...more,
+          },
+          201,
+        )
+      ).brief;
+    const brief = await saveBrief(`First. ${SECRET}`);
+    // SQL alone does not see that these are the published words.
+    const respelled = SECRET.replace("Zyxglorp Wimbledorf", "Zyxglorp\u00a0Wimbledorf");
+    const tries = betweenSearchAndTransaction(stack, [
+      // This adds no row.
+      () => saveBrief(`Second. ${respelled}`, { id: brief.id, expected_version: brief.version }),
+      () =>
+        stack.client.call(
+          `/v1/sessions/${m.readerSession}/workshop`,
+          { type: "scratch", title: "Heard elsewhere", body_md: respelled },
+          m.reader,
+          201,
+        ),
+    ]);
+    const answer = await remove(stack, "claim", `${m.problem}/${claim.claim_id}`);
+    expect(tries()).toBe(3);
+    expect(answer.still_quoted.map(({ table }) => table)).toContain("workshop_objects");
+    expect(
+      stack.sqlite
+        .query<{ statement: string }, [string]>(
+          "SELECT statement FROM sponsor_problem_briefs WHERE id = ?",
+        )
+        .all(brief.id),
+    ).toEqual([{ statement: `Second. ${MARK}.` }]);
   }, 120_000);
 
   test("nobody makes a text irremovable by writing a lot", async () => {
@@ -645,21 +780,178 @@ describe("what comes back after a removal (r8l)", () => {
     expect(digests[0]?.parts.length).toBe(2);
   }, 240_000);
 
+  test("a copy is found however it is written: here, in an older backup, and sent again", async () => {
+    const stack = await removalStack();
+    const n = await smallProblem(stack.client, "written");
+    const bare = SECRET.slice(0, -1);
+    const named = (name: string) => SECRET.replace("Zyxglorp Wimbledorf", name);
+    const spellings: [string, string][] = [
+      ["capitals", SECRET.toUpperCase()],
+      ["line under a heading", `# Notes\n${SECRET}`],
+      ["heading", `## ${bare}\n\nText.`],
+      ["item of a list", `- One thing\n- ${bare}\n- Another thing`],
+      ["after a label", `Statement: ${SECRET}`],
+      ["one line of three", `To do\n${SECRET}\nBuy bread`],
+      ["quotation over two lines", `> ${SECRET.replace(" behind ", " behind\n> ")}`],
+      ["cell of a table", `| who | where |\n|---|---|\n| ${bare} | x |`],
+      ["many spaces", named(`Zyxglorp${" ".repeat(10)}Wimbledorf`)],
+      ["no-break space", named("Zyxglorp\u00a0Wimbledorf")],
+      [
+        "spaces without width",
+        named("Zyx\u200bglorp Wimble\u200bdorf").replace("lighthouse", "light\u200bhouse"),
+      ],
+      ["code", named("`Zyxglorp Wimbledorf`")],
+      ["parentheses", named("Zyxglorp (Wimbledorf)")],
+      ["hyphen", named("Zyxglorp-Wimbledorf")],
+      ["link", named("[Zyxglorp Wimbledorf](https://example.org/z)")],
+      ["entity", named("Zyxglorp&nbsp;Wimbledorf")],
+      [
+        "line ends of Windows",
+        `One.\r\n\r\n${SECRET.replace(" lives ", "\r\nlives ")}\r\n\r\nTwo.`,
+      ],
+      ["wide letters", named("\uff3ayxglorp \uff37imbledorf")],
+      ["wide letters in the first word that SQL looks for", SECRET.replace("light", "\uff4cight")],
+    ];
+    const drafts = new Map<string, string>();
+    for (const [name, words] of spellings)
+      drafts.set(name, (await save(stack, n, `Copy, ${name}`, words)).workshop_id);
+    // The backup knows the drafts, and neither the problem below nor its claim.
+    const older = Database.deserialize(stack.sqlite.serialize(), { strict: true });
+    older.run("PRAGMA foreign_keys = ON");
+    const m = await smallProblem(stack.client, "written2", { sponsor: n.sponsor });
+    const claim = await publishClaim(stack.client, m, SECRET, SHARED);
+    const answer = await remove(stack, "claim", `${m.problem}/${claim.claim_id}`);
+    expect(answer.incomplete).toEqual({
+      short_texts: 0,
+      further_texts: 0,
+      long_drafts: 0,
+      unlisted_rows: 0,
+    });
+    await applyDeletionJournal({ ...(await journalOf(stack)), db: localD1(older) });
+    let at = n;
+    for (const [index, [name, words]] of spellings.entries()) {
+      for (const [place, sqlite] of [
+        ["here", stack.sqlite],
+        ["backup", older],
+      ] as const) {
+        const left = row(sqlite, drafts.get(name) ?? "")?.body_md;
+        expect(left, `${name}, ${place}`).toContain(MARK);
+        expect(left, `${name}, ${place}`).not.toMatch(/yx\u200b?glorp|ight\u200b?house/i);
+      }
+      // One session promotes only so often.
+      if (index % 6 === 0) at = await smallProblem(stack.client, `written-again${index}`);
+      const sent = await publishClaim(stack.client, at, words, `Case ${index} differs.`, 202);
+      expect(sent.claim_id, `${name}, sent again`).toBeUndefined();
+    }
+  }, 240_000);
+
+  test("a case that waited for the screen goes too, here and in an older backup", async () => {
+    const stack = await removalStack();
+    const { client } = stack;
+    const n = await smallProblem(client, "waiting");
+    const other = "The square of every odd integer is one more than a multiple of eight.";
+    const known = await publishClaim(client, n, other, "An odd integer with another remainder.");
+    await client.hold(true);
+    // Evidence waits as JSON inside the statement of its case.
+    const evidence: { readonly case_id: string }[] = [];
+    for (const body_md of [`A remark. ${SECRET}`, SECRET.replace(/\.$/, "")])
+      evidence.push(
+        await client.call(
+          `/v1/sessions/${n.session}/evidence`,
+          {
+            bears_on_kind: "claim",
+            bears_on_id: known.claim_id,
+            bears_on_version: 1,
+            direction: "supports",
+            kind: "argument",
+            source: { kind: "model_memory" },
+            mode: "confirmatory",
+            body_md,
+          },
+          n.author,
+          202,
+        ),
+      );
+    const backup = () => {
+      const copy = Database.deserialize(stack.sqlite.serialize(), { strict: true });
+      copy.run("PRAGMA foreign_keys = ON");
+      // No draft repeats the words: the waiting cases are the only place.
+      expect(placesOf(copy, "Zyxglorp")).toEqual(["screening_cases.contextual_input_json"]);
+      return copy;
+    };
+    const withEvidenceAlone = backup();
+    const claim = await publishClaim(client, n, SECRET, SHARED, 202);
+    const falsifierAlone = await publishClaim(
+      client,
+      n,
+      "The cube of every odd integer is odd as well, as its factors are.",
+      SHARED,
+      202,
+    );
+    await client.hold(false);
+    const older = backup();
+    const m = await smallProblem(client, "waiting2", { sponsor: n.sponsor });
+    const published = await publishClaim(client, m, SECRET, SHARED);
+    await remove(stack, "claim", `${m.problem}/${published.claim_id}`);
+    for (const copy of [older, withEvidenceAlone])
+      await applyDeletionJournal({ ...(await journalOf(stack)), db: localD1(copy) });
+    expect(placesOf(withEvidenceAlone, "Zyxglorp")).toEqual([]);
+    for (const [place, sqlite] of [
+      ["here", stack.sqlite],
+      ["backup", older],
+    ] as const) {
+      expect(placesOf(sqlite, "Zyxglorp"), place).toEqual([]);
+      const state = (id: string) =>
+        sqlite
+          .query<{ state: string; read: string | null }, [string]>(
+            "SELECT state, contextual_input_json AS read FROM screening_cases WHERE case_id = ?",
+          )
+          .get(id);
+      expect(state(claim.case_id), place).toEqual({ state: "superseded", read: null });
+      for (const { case_id } of evidence)
+        expect(state(case_id), place).toEqual({ state: "superseded", read: null });
+      // Another text that shares only the falsifier still waits, with all of its words.
+      const kept = state(falsifierAlone.case_id);
+      expect(kept?.state, place).toBe("pending");
+      expect(kept?.read, place).toContain("The cube of every odd integer");
+      expect(kept?.read, place).toContain(SHARED);
+    }
+  }, 120_000);
+
   test("a usual falsifier of a removed claim holds nobody while others use it", async () => {
     const stack = await removalStack();
-    const m = await smallProblem(stack.client, "usual");
-    const claim = await publishClaim(stack.client, m, SECRET, SHARED);
-    const n = await smallProblem(stack.client, "usual2");
-    const first = "The square of every odd integer is one more than a multiple of eight.";
-    await publishClaim(stack.client, n, first, SHARED);
-    await remove(stack, "claim", `${m.problem}/${claim.claim_id}`);
-    const second = "The cube of every odd integer is odd as well, as its factors are.";
-    const answer = await publishClaim(stack.client, n, second, SHARED);
-    expect(answer.claim_id).toBeString();
-    // The words of the removed claim itself are gone from the public, so they still wait.
-    const again = await publishClaim(stack.client, n, SECRET, SHARED, 202);
-    expect(again.claim_id).toBeUndefined();
-  }, 120_000);
+    for (const [index, usual] of [
+      SHARED,
+      "An integer $n$ with $n^2 \\not\\equiv 1 \\pmod{8}$ and $n = 2k + 1$.",
+      "Ein ungerades n ∈ ℤ, für das n² − 1 kein Vielfaches von 8 ist.",
+    ].entries()) {
+      const m = await smallProblem(stack.client, `usual${index}`);
+      const claim = await publishClaim(stack.client, m, SECRET, usual);
+      const n = await smallProblem(stack.client, `usual${index}-2`);
+      const first = `The square of every odd integer is one more than a multiple of eight, ${index}.`;
+      await publishClaim(stack.client, n, first, usual);
+      await remove(stack, "claim", `${m.problem}/${claim.claim_id}`);
+      const second = `The cube of every odd integer is odd as well, as its factors are, ${index}.`;
+      const answer = await publishClaim(stack.client, n, second, usual);
+      expect(answer.claim_id, usual).toBeString();
+      // The words of the removed claim itself are gone from the public, so they still wait.
+      const again = await publishClaim(stack.client, n, SECRET, usual, 202);
+      expect(again.claim_id, usual).toBeUndefined();
+      const release = await stack.signed({
+        principal: "operator",
+        id: OPERATOR,
+        path: "/v1/operators/quarantine/decision",
+        action: "operator.quarantine.decide",
+        body: {
+          case_id: again.case_id,
+          decision: "release",
+          reason: "The next case of this test publishes these words once more.",
+          step_up_authenticated_at: Math.floor(Date.now() / 1000),
+        },
+      });
+      expect(release.status).toBe(200);
+    }
+  }, 180_000);
 
   test("the removed words inside a longer sentence free nobody", async () => {
     const stack = await removalStack();
