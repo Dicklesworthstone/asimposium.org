@@ -787,7 +787,25 @@ await runLocalWorkerJourney(
         action,
         reason: "Check that a merged problem does not name a hidden one.",
       });
+    // What the owner's console is told, next to the address that the human page reads (ejsx.77).
+    const consolePage = async () => {
+      const [governance, list, shown] = await Promise.all([
+        sponsorCall(
+          OWNER,
+          "GET",
+          `/v1/sponsors/problems/${old.id}/governance`,
+          "problem-governance-read",
+        ),
+        sponsorCall(OWNER, "GET", "/v1/sponsors/problems", "list-sponsor-problems"),
+        get(`/p/${old.id}.json?redirect=false`),
+      ]);
+      const listed = list.problems.find(({ id }) => id === old.id);
+      assert.equal(listed.public_page, governance.problem.public_page);
+      return [listed.public_page, shown.status];
+    };
     await control("hide");
+    // The original stays readable. Only its short addresses lead to the hidden problem.
+    assert.deepEqual(await consolePage(), ["readable", 200]);
     const own = await get(`/p/${old.id}.json`);
     assert.deepEqual([own.status, own.location], [403, null]);
     assert.equal(JSON.parse(own.text).code, "CONTENT_HIDDEN");
@@ -855,7 +873,9 @@ await runLocalWorkerJourney(
       assert.equal(nowhere.status, 404);
       assert.deepEqual([here.status, here.text, here.link], [404, nowhere.text, nowhere.link]);
     }
+    assert.deepEqual(await consolePage(), ["hidden", 404]);
     await control("restore", old.id);
+    assert.deepEqual(await consolePage(), ["readable", 200]);
     assert.equal((await get(`/p/${old.id}/export.jsonl.gz`)).status, 200);
 
     // What a merged problem accepts (ejsx.82), on the routes outside the session router. All
