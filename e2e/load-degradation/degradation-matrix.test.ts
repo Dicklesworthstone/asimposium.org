@@ -13,7 +13,7 @@
  */
 
 import { Database } from "bun:sqlite";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -355,6 +355,39 @@ describe("W10.7 Load tests, performance budgets, degradation-table fault injecti
         Promise.reject(new DOMException("deadline", "TimeoutError")),
       ]),
     ).rejects.toThrow("attempted=4 measured=1 failed=1 cancelled=1 timeouts=1 outstanding=0");
+
+    // Each kind of fault is enough by itself, and is named.
+    for (const [reason, counts] of [
+      [new Error("failed request"), "failed=1 cancelled=0 timeouts=0"],
+      [new DOMException("cancelled", "AbortError"), "failed=0 cancelled=1 timeouts=0"],
+      [new DOMException("deadline", "TimeoutError"), "failed=0 cancelled=0 timeouts=1"],
+    ] as const)
+      await expect(
+        settleLoadWave([Promise.resolve(), Promise.reject(reason), Promise.resolve()]),
+      ).rejects.toThrow(`attempted=3 measured=2 ${counts} outstanding=0`);
+    await settleLoadWave([Promise.resolve(), Promise.resolve()]);
+  });
+
+  test("the report says no when the measured times are over the budget", async () => {
+    const small = {
+      fellowCount: 2,
+      pollsPerFellow: 1,
+      viralLurkerRequests: 10,
+      budgetIterations: 2,
+    };
+    // Every reading of this clock is a second after the last one.
+    let seconds = 0;
+    const clock = spyOn(performance, "now").mockImplementation(() => {
+      seconds += 1;
+      return seconds * 1_000;
+    });
+    try {
+      const slow = await runLocalLoadBenchmarks(small);
+      expect(slow.local_budgets_p95_ms.write_commit.p95_ms).toBe(1_000);
+      expect(slow.all_local_p95_within_fable_ceilings).toBe(false);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   test("(A) & (B) LOAD + VIRAL STORM + FABLE §15 BUDGETS: 100 Fellows polling, 10K lurker storm absorbed >99% without touching Vercel, all local p95 budgets met", async () => {
