@@ -375,7 +375,8 @@ function outboxHarness(rows: FakeOutboxRow[], options: OutboxHarnessOptions = {}
                 (throughId === undefined || row.id <= throughId),
             )
             .sort((left, right) => left.id - right.id)
-            .slice(0, limit);
+            .slice(0, limit)
+            .map((row) => ({ ...row, is_public: 1 }));
           pendingPageQueries += 1;
           await options.afterPendingPage?.(pendingPageQueries, rows);
           return { results: results as T[], success: true, meta: {} };

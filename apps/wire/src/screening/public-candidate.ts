@@ -32,6 +32,7 @@ import {
   assertScreeningRefusalEgress,
   IfcViolationError,
   ifcViolationResponse,
+  stampIfcTag,
 } from "../ifc/lattice.ts";
 import { removedTextNeedsPerson } from "../krater/content-removal.ts";
 import { postureOf, postureSince, recordRefusalStatements } from "../moderation/posture";
@@ -92,6 +93,12 @@ function privateNoStore(body: unknown, status: number): Response {
   });
 }
 
+/** An answer that its strict contract has accepted: a coarse category at most.
+ * `privateNoStore` refuses every other body. */
+function coarseAnswer<T extends object>(accepted: T): T {
+  return stampIfcTag(accepted, "Public", "TrustedServer", "translateBand");
+}
+
 /** `held` says why a hold names no category: the author's posture (2i3s), or a
  * decision that is left to a person. Neither tells what the screen said. */
 export function screeningHoldResponse(
@@ -100,16 +107,18 @@ export function screeningHoldResponse(
   held?: "quarantine-first" | "left-to-reviewer",
 ): Response {
   return privateNoStore(
-    ScreeningPromotionHoldResponseSchema.parse({
-      code: "SCREENING_HOLD",
-      ...(held === undefined
-        ? { coarse_category: category }
-        : held === "quarantine-first"
-          ? { posture: held }
-          : { review: "required" }),
-      appeal: SCREENING_APPEAL_CODE,
-      case_id: caseId,
-    }),
+    coarseAnswer(
+      ScreeningPromotionHoldResponseSchema.parse({
+        code: "SCREENING_HOLD",
+        ...(held === undefined
+          ? { coarse_category: category }
+          : held === "quarantine-first"
+            ? { posture: held }
+            : { review: "required" }),
+        appeal: SCREENING_APPEAL_CODE,
+        case_id: caseId,
+      }),
+    ),
     202,
   );
 }
@@ -412,7 +421,7 @@ function screeningDeniedResponse(category: string, caseId: string): Response | u
     appeal: SCREENING_APPEAL_CODE,
     case_id: caseId,
   });
-  return parsed.success ? privateNoStore(parsed.data, 403) : undefined;
+  return parsed.success ? privateNoStore(coarseAnswer(parsed.data), 403) : undefined;
 }
 
 /** The answer for exactly these bytes once their case is rejected. Never a
@@ -422,12 +431,14 @@ export function rejectedCaseResponse(
 ): Response {
   if (rejected.humanConfirmedRejection !== false)
     return privateNoStore(
-      ScreeningPromotionDeniedResponseSchema.parse({
-        code: "POLICY_DENIED",
-        review: "rejected",
-        appeal: SCREENING_APPEAL_CODE,
-        case_id: rejected.case_id,
-      }),
+      coarseAnswer(
+        ScreeningPromotionDeniedResponseSchema.parse({
+          code: "POLICY_DENIED",
+          review: "rejected",
+          appeal: SCREENING_APPEAL_CODE,
+          case_id: rejected.case_id,
+        }),
+      ),
       403,
     );
   return (

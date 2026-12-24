@@ -45,7 +45,8 @@ import {
   rejectAuthoritativeFields,
   sha256Hex,
 } from "../../apps/wire/src/split/policy.ts";
-import { composePack } from "../../packages/render/src/pack-composer.ts";
+import { IfcViolationError, labelCandidates } from "../../packages/render/src/ifc.ts";
+import { composePack, type PackCandidate } from "../../packages/render/src/pack-composer.ts";
 
 export interface ProtocolFixtureResult {
   readonly id: string;
@@ -424,41 +425,56 @@ export async function runProtocolFixtureTable(): Promise<readonly ProtocolFixtur
   // P12: Review-pack isolation (composed by exclusion, zero author workshop bytes)
   {
     const workshopSecret = "WORKSHOP_PRIVATE_CANARY_DO_NOT_LEAK";
-    const composed = composePack({
-      schema: "asimposium.pack.v1",
-      session: "S-REV-1",
-      problem: "P-4DSP",
-      profile: "review",
-      cursor: 5,
-      requested_max_tokens: 4000,
-      viewer: { audience: "session", membership: "contributor", effective_permissions: ["review"] },
-      candidates: [
-        {
-          kind: "claim",
-          id: "C-1",
-          scope: "ledger",
-          tokens: 120,
-          untrusted: true,
-          body: "Public claim statement for independent review.",
-          why_included: "review target",
-          stable_prefix: 1,
+    const reviewPack = (candidates: readonly PackCandidate[]) =>
+      composePack({
+        schema: "asimposium.pack.v1",
+        session: "S-REV-1",
+        problem: "P-4DSP",
+        profile: "review",
+        cursor: 5,
+        requested_max_tokens: 4000,
+        viewer: {
+          audience: "session",
+          membership: "contributor",
+          effective_permissions: ["review", "author:workshop:read"],
         },
-        {
-          kind: "workshop-draft",
-          id: "W-1",
-          scope: "workshop",
-          tokens: 100,
-          untrusted: true,
-          body: workshopSecret,
-          why_included: "author-private workshop excluded from review profile",
-          stable_prefix: 2,
-          requires: ["author:workshop:read"],
-        },
-      ],
-      action_candidates: [],
-    });
-    const renderedJson = JSON.stringify(composed);
-    const isolated = !renderedJson.includes(workshopSecret);
+        candidates: labelCandidates(candidates, "Public"),
+        action_candidates: [],
+      });
+    const target: PackCandidate = {
+      kind: "claim",
+      id: "C-1",
+      scope: "ledger",
+      tokens: 120,
+      untrusted: true,
+      body: "Public claim statement for independent review.",
+      why_included: "review target",
+      stable_prefix: 1,
+    };
+    const draft: PackCandidate = {
+      kind: "workshop-draft",
+      id: "W-1",
+      scope: "workshop",
+      tokens: 100,
+      untrusted: true,
+      body: workshopSecret,
+      why_included: "author-private workshop excluded from review profile",
+      stable_prefix: 2,
+      requires: ["author:workshop:read"],
+    };
+    // The target alone is a pack. With the draft beside it there is none, whoever may read
+    // the draft elsewhere, and the refusal names the draft without its text.
+    let isolated = false;
+    const served = reviewPack([target]).items.map((item) => item.id);
+    try {
+      reviewPack([target, draft]);
+    } catch (error) {
+      isolated =
+        served.includes("C-1") &&
+        error instanceof IfcViolationError &&
+        error.itemId === "W-1" &&
+        !`${error.stack} ${JSON.stringify(error)}`.includes(workshopSecret);
+    }
     let leakCaught = false;
     try {
       assertPublicProjectionSafe({ scope: "workshop", body: workshopSecret });

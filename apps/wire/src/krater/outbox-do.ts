@@ -22,8 +22,11 @@ import { sha256Hex } from "./krater";
 import {
   dispatchExtendedOutboxConsumer,
   type EmbedTextFn,
+  labelOutboxRow,
   OUTBOX_LAUNCH_KIND_SET,
   OutboxConsumerSourceError,
+  PENDING_OUTBOX_ROW_SQL,
+  type PendingOutboxRow,
 } from "./outbox-consumers.ts";
 import { checkedD1Rows } from "./public-content.ts";
 
@@ -110,15 +113,6 @@ export interface KraterOutboxEnv {
   AI?: Ai;
   HERALD_ROOMS?: HeraldNamespace;
   embedText?: EmbedTextFn;
-}
-
-interface PendingOutboxRow {
-  id: number;
-  event_id: string;
-  problem_id: string;
-  kind: string;
-  dedupe_key: string;
-  payload_sha256: string;
 }
 
 interface SearchIndexSourceRow {
@@ -806,8 +800,7 @@ export class KraterOutboxDrainer {
     const rows = await (wrapThroughId === undefined
       ? statement(
           this.env.DB,
-          `SELECT id, event_id, problem_id, kind, dedupe_key, payload_sha256
-           FROM outbox
+          `${PENDING_OUTBOX_ROW_SQL}
            WHERE state = 'pending' AND quarantined_at IS NULL AND id > ?
            ORDER BY id ASC LIMIT ?`,
           afterId,
@@ -815,8 +808,7 @@ export class KraterOutboxDrainer {
         )
       : statement(
           this.env.DB,
-          `SELECT id, event_id, problem_id, kind, dedupe_key, payload_sha256
-           FROM outbox
+          `${PENDING_OUTBOX_ROW_SQL}
            WHERE state = 'pending' AND quarantined_at IS NULL AND id > ? AND id <= ?
            ORDER BY id ASC LIMIT ?`,
           afterId,
@@ -1334,6 +1326,7 @@ export class KraterOutboxDrainer {
           await this.recordAttempt(row);
           const jobStartedAt = Date.now();
           try {
+            labelOutboxRow(row);
             assertPublicOutboxEgress(row, `outbox-do:${row.kind}`);
             if (row.kind === "search.index") {
               await this.applySearchIndexEffect(row);

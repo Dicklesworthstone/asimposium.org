@@ -193,7 +193,14 @@ import {
 import { PassingReadError } from "../http/passing-read";
 import { redactPathname } from "../http/redact";
 import { readFailure, unhandledErrorProblem, writeFailure } from "../http/storage-failure";
-import { IfcViolationError, ifcViolationResponse, stampIfcTag } from "../ifc/lattice.ts";
+import {
+  copyLabeled,
+  type IfcConfidentiality,
+  IfcViolationError,
+  ifcViolationResponse,
+  labelCandidates,
+  stampIfcTag,
+} from "../ifc/lattice.ts";
 import { planBatchCommit } from "../krater/batch";
 import { casKeyForHash, storeWorkshopBody, workshopBodyAddresses } from "../krater/cas";
 import { mintClaimVersion } from "../krater/claim-version";
@@ -4825,17 +4832,16 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           ...selection,
           candidates: selection.candidates.map((candidate) =>
             candidate.id === "SYS-inoculation"
-              ? { ...candidate, why_included: "hierarchy" }
+              ? copyLabeled(candidate, { why_included: "hierarchy" })
               : candidate.id === "SYS-identity" && provenance !== null
-                ? {
-                    ...candidate,
+                ? copyLabeled(candidate, {
                     body: `fellow=${auth.binding.name}${
                       referenceProvenance
                         ? `\n${sessionPackProvenanceReference(session.session_id, provenance)}`
                         : ""
                     }`,
                     why_included: "identity",
-                  }
+                  })
                 : candidate,
           ),
           action_candidates: [
@@ -5085,6 +5091,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       // Safe reads remain usable even if quota storage is unavailable
     }
     const candidates: PackCandidate[] = [];
+    // A review pack refuses an entry without a label, so whoever adds a section says here what
+    // its reader may return. P12: the review of a claim never shows its author's workshop.
+    const add = (c: IfcConfidentiality, ...section: readonly PackCandidate[]) =>
+      candidates.push(...labelCandidates(section, c));
     let claimsTruncated = false;
     let leasesTruncated = false;
     let hasLeaseContext = false;
@@ -5117,7 +5127,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const synthesisOmissions: { reason: string; detail: string }[] = [];
 
     // Stable prefix: identity + assignment first (prompt-cache money, §7.3).
-    candidates.push({
+    add("Public", {
       kind: "identity",
       id: "SYS-identity",
       scope: "ledger",
@@ -5127,7 +5137,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       why_included: "identify the Fellow and its unverified declared runtime",
       stable_prefix: 1,
     });
-    candidates.push({
+    add("Public", {
       kind: "identity",
       id: "SYS-inoculation",
       scope: "system",
@@ -5138,7 +5148,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       stable_prefix: 0,
     });
     if (problemClosed)
-      candidates.push({
+      add("Public", {
         kind: "standing-context",
         id: "SYS-problem-closed",
         scope: "system",
@@ -5148,7 +5158,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         why_included: "say what this problem still accepts",
         stable_prefix: 1,
       });
-    candidates.push(...directiveContext.candidates);
+    // The reader's own instructions, from the reader's own sponsor.
+    add("ReviewBlinded", ...directiveContext.candidates);
 
     if (isPrivateDraft) {
       try {
@@ -5300,9 +5311,9 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       targetParam === null
         ? { candidates: [], omitted: [] }
         : await readTargetClaimPack(db, session.problem_id, cursor, targetParam);
-    candidates.push(...targetSection.candidates);
+    add("Public", ...targetSection.candidates);
     if (targetParam !== null)
-      candidates.push({
+      add("Public", {
         kind: "standing-context",
         id: "SYS-review-target",
         scope: "system",
@@ -5554,7 +5565,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
 
     if (profile === "review") {
       const rubrics = generateReviewRubricsDocument();
-      candidates.push({
+      add("Public", {
         kind: "review-rubric",
         id: "SYS-review-rubric-catalog",
         scope: "system",
@@ -5565,7 +5576,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         stable_prefix: 2,
       });
       for (const [index, domain] of RUBRIC_DOMAINS.entries()) {
-        candidates.push({
+        add("Public", {
           kind: "review-rubric",
           id: `SYS-review-rubric-${domain}`,
           scope: "system",
@@ -5603,10 +5614,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               ReturnType<typeof readReviewQueuePack>
             >),
       ]);
-    candidates.push(...ledgerSection.candidates);
+    add("Public", ...ledgerSection.candidates);
     candidates.push(...claimGraphSection.candidates);
     candidates.push(...formalRecords.candidates);
-    candidates.push(...deadEndSection.candidates);
+    add("Public", ...deadEndSection.candidates);
     if (profile === "review-queue") candidates.push(...reviewQueue.candidates);
 
     // Fable §7.3: orient / working profile surfaces the synthesis-staleness line

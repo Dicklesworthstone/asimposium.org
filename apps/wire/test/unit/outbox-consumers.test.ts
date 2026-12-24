@@ -848,13 +848,7 @@ describe("KraterOutboxDrainer extended consumers, privacy fence, and semantic du
   });
 
   test("no background job works on a draft that is still private", async () => {
-    for (const kind of [
-      "synthesis.staleness",
-      "og.invalidate",
-      "notification.fanout",
-      "screening.enrich",
-      "embedding.compute",
-    ] as const)
+    for (const kind of OUTBOX_LAUNCH_KINDS)
       for (const problemStatus of ["private-draft", "active"]) {
         const sqlite = migratedSqlite({ strict: true });
         const db = localD1(sqlite);
@@ -912,6 +906,7 @@ describe("KraterOutboxDrainer extended consumers, privacy fence, and semantic du
           isPublic && kind === "og.invalidate" ? 1 : 0,
         );
         expect(embedded, kind).toBe(isPublic && kind === "embedding.compute" ? 1 : 0);
+        expect(written("public_claim_fts"), kind).toBe(isPublic && kind === "search.index" ? 1 : 0);
         sqlite.close();
       }
   });

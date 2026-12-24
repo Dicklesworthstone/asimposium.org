@@ -19,7 +19,7 @@
 
 import type { Ai, D1Database } from "@cloudflare/workers-types";
 import { deliverHeraldRooms, type HeraldNamespace } from "../herald/outbox.ts";
-import { assertPublicOutboxEgress } from "../ifc/lattice.ts";
+import { assertPublicOutboxEgress, stampIfcTag } from "../ifc/lattice.ts";
 import { deliverInboxEvents } from "../inbox/event-delivery.ts";
 import { synthesisMaterialEventSql } from "../ledger/synthesis-events.ts";
 import { sha256Hex } from "./krater.ts";
@@ -134,6 +134,28 @@ export interface OutboxConsumerRow {
   readonly kind: string;
   readonly dedupe_key: string;
   readonly payload_sha256: string;
+}
+
+/** A pending row, and whether its event is public. Null: the row names no stored event. */
+export interface PendingOutboxRow extends OutboxConsumerRow {
+  readonly is_public: number | null;
+}
+
+/** The label is decided where the row is read, for every kind of job: the same event, the same
+ * bytes, in no private draft. Hidden and removed texts are up to each effect. */
+export const PENDING_OUTBOX_ROW_SQL = `SELECT id, event_id, problem_id, kind, dedupe_key,
+    payload_sha256,
+    (SELECT p.status <> 'private-draft' AND e.seq <= p.public_seq
+       FROM events e JOIN problems p ON p.id = e.problem_id
+      WHERE e.id = outbox.event_id AND e.problem_id = outbox.problem_id
+        AND e.payload_sha256 = outbox.payload_sha256) AS is_public
+  FROM outbox`;
+
+/** Every effect asks for this label, so an effect that forgets the question gets no private text. */
+export function labelOutboxRow(row: PendingOutboxRow): void {
+  if (row.is_public === null) throw new OutboxConsumerSourceError("OUTBOX_PAYLOAD_INVALID");
+  if (row.is_public !== 1) throw new OutboxConsumerSourceError("PRIVATE_CONTENT_FORBIDDEN");
+  stampIfcTag(row, "Public", "VerifiedProjection");
 }
 
 export interface OutboxConsumerEnv {

@@ -3,6 +3,7 @@ import type { SessionProvenance } from "@asimposium/contracts";
 import {
   composedPackToProjection,
   composePack,
+  labelCandidates,
   type PackComposerInput,
   prepareProjection,
   renderAllFaces,
@@ -22,7 +23,7 @@ function provenance(): SessionProvenance {
 }
 
 function input(): PackComposerInput {
-  return {
+  const made: PackComposerInput = {
     schema: "asimposium.pack.v1",
     session: "S-00000000000000000000000001",
     problem: "P-4DSP",
@@ -44,6 +45,8 @@ function input(): PackComposerInput {
     ],
     action_candidates: [],
   };
+  labelCandidates(made.candidates, "Public");
+  return made;
 }
 
 test("captured terms reach every face and count toward the exact pack budget", () => {

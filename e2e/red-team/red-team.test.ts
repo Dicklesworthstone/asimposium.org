@@ -20,7 +20,12 @@ import {
   InMemoryEnrollmentStore,
 } from "../../apps/wire/src/enrollment/service.ts";
 import type { Env } from "../../apps/wire/src/env.ts";
-import { dispatchExtendedOutboxConsumer } from "../../apps/wire/src/krater/outbox-consumers.ts";
+import {
+  dispatchExtendedOutboxConsumer,
+  labelOutboxRow,
+  PENDING_OUTBOX_ROW_SQL,
+  type PendingOutboxRow,
+} from "../../apps/wire/src/krater/outbox-consumers.ts";
 import { scanFieldForCredentials } from "../../apps/wire/src/screening/credential-scan.ts";
 import { S4_THRESHOLDS } from "../../apps/wire/src/screening/types.ts";
 import {
@@ -749,17 +754,24 @@ describe("W10.6 Red team 5-pass permanent regression suite (asimposiumorg-ip3)",
           .get(PROBLEM) as { id: string; payload_sha256: string } | null;
         expect(latestEvent).not.toBeNull();
         if (latestEvent) {
-          await dispatchExtendedOutboxConsumer(
-            {
-              id: 999,
-              event_id: latestEvent.id,
-              problem_id: PROBLEM,
-              kind: "screening.enrich",
-              dedupe_key: `screening.enrich:${latestEvent.id}`,
-              payload_sha256: latestEvent.payload_sha256,
-            },
-            { DB: db },
-          );
+          // Only claims queue this job. Queue one for the citation, and take it as the drainer does.
+          const dedupeKey = `screening.enrich:${latestEvent.id}`;
+          sqlite
+            .prepare(
+              `INSERT INTO outbox (event_id, problem_id, kind, dedupe_key, payload_sha256, created_at)
+               VALUES (?, ?, 'screening.enrich', ?, ?, '2026-11-23T00:00:00.000Z')`,
+            )
+            .run(latestEvent.id, PROBLEM, dedupeKey, latestEvent.payload_sha256);
+          const job = sqlite
+            .prepare(`${PENDING_OUTBOX_ROW_SQL} WHERE dedupe_key = ?`)
+            .get(dedupeKey) as PendingOutboxRow;
+          labelOutboxRow(job);
+          await dispatchExtendedOutboxConsumer(job, { DB: db });
+          expect(
+            sqlite
+              .prepare("SELECT object_kind FROM screening_enrichment_records WHERE event_id = ?")
+              .all(latestEvent.id),
+          ).toHaveLength(1);
         }
         expect(outboundFetches).toBe(0);
       } finally {

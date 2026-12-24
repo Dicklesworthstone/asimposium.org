@@ -4,6 +4,7 @@ import {
   bucketizePackBudget,
   composedPackToProjection,
   composePack,
+  labelCandidates,
   PACK_BUDGET_BUCKETS,
   type PackCandidate,
   type PackComposerInput,
@@ -21,7 +22,7 @@ function candidate(
   tokens: number,
   overrides: Partial<PackCandidate> = {},
 ): PackCandidate {
-  return {
+  const made: PackCandidate = {
     kind: id.startsWith("S-") ? "statement" : id.startsWith("MV-") ? "move" : "claim",
     id,
     scope: "ledger",
@@ -32,6 +33,8 @@ function candidate(
     stable_prefix: stablePrefix,
     ...overrides,
   };
+  labelCandidates([made], "Public");
+  return made;
 }
 
 function input(overrides: Partial<PackComposerInput> = {}): PackComposerInput {
@@ -541,6 +544,10 @@ describe("visibility and action affordances", () => {
       stable_prefix: -1,
       requires: {},
     };
+    const published = (entry: typeof malformedWorkshop) => {
+      labelCandidates([entry], "Public");
+      return entry as unknown as PackComposerInput["candidates"][number];
+    };
     const withMalformedWorkshop = composePack(
       input({
         ...shared,
@@ -560,10 +567,7 @@ describe("visibility and action affordances", () => {
             ...shared,
             candidates: [
               ...shared.candidates,
-              {
-                ...malformedWorkshop,
-                scope: "ledger",
-              } as unknown as PackComposerInput["candidates"][number],
+              published({ ...malformedWorkshop, scope: "ledger" }),
             ],
           }),
         ),
@@ -576,11 +580,7 @@ describe("visibility and action affordances", () => {
             ...shared,
             candidates: [
               ...shared.candidates,
-              {
-                ...malformedWorkshop,
-                id: "C-malformed",
-                scope: "ledger",
-              } as unknown as PackComposerInput["candidates"][number],
+              published({ ...malformedWorkshop, id: "C-malformed", scope: "ledger" }),
             ],
           }),
         ),

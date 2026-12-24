@@ -43,6 +43,7 @@ import {
 } from "../../apps/wire/src/sessions/quota.ts";
 import { rejectAuthoritativeFields } from "../../apps/wire/src/split/policy.ts";
 import { migratedSqliteD1 } from "../../apps/wire/test/support/migrated-sqlite.ts";
+import { labelCandidates } from "../../packages/render/src/ifc.ts";
 import {
   composedPackToProjection,
   composePack,
@@ -258,6 +259,10 @@ const ULID_26_ARB = fc.string({
 
 const CONJECTURE_CLASS_KINDS: ReadonlySet<string> = new Set(CLAIM_KINDS_REQUIRING_FALSIFIER);
 
+/** All entries of these packs are public, and a review pack takes only entries that say so. */
+const composePublicEntries = (input: PackComposerInput) =>
+  composePack({ ...input, candidates: labelCandidates(input.candidates, "Public") });
+
 describe(`M-02 Shrinking PBT & differential oracle suites (y98i, lane=${PBT_LANE}, seed=${PBT_SEED})`, () => {
   test("(a) pack-composer invariants + M-04 delta-cursor pack equivalence", async () => {
     const candidateSpecArb = fc.record({
@@ -328,7 +333,7 @@ describe(`M-02 Shrinking PBT & differential oracle suites (y98i, lane=${PBT_LANE
           ],
         };
 
-        const composed = composePack(baseInput);
+        const composed = composePublicEntries(baseInput);
         // 1. Budget invariant
         expect(composed.tokens_estimate).toBeLessThanOrEqual(composed.budget_tokens);
         // 2. stable_prefix monotonicity across included items
@@ -363,7 +368,7 @@ describe(`M-02 Shrinking PBT & differential oracle suites (y98i, lane=${PBT_LANE
         expect(renderedFaces["html-fragment"].body).not.toContain("<!-- asimp:system");
 
         // 5. Prefix stability under appending a strictly lower-priority candidate (stable_prefix=999)
-        const appended = composePack({
+        const appended = composePublicEntries({
           ...baseInput,
           candidates: [
             ...baseInput.candidates,
@@ -394,7 +399,7 @@ describe(`M-02 Shrinking PBT & differential oracle suites (y98i, lane=${PBT_LANE
         // earlier cursor, with the delta, is the pack at the later cursor.
         if (profile === "working" || profile === "orient") {
           const digest = await computePackBaseDigest(composed);
-          const later = composePack({
+          const later = composePublicEntries({
             ...baseInput,
             cursor: baseInput.cursor + 1 + laterEvents.length,
             candidates: [

@@ -15,6 +15,7 @@ import {
 } from "@asimposium/render";
 import type { D1Database } from "@cloudflare/workers-types";
 import { PassingReadError } from "../http/passing-read.ts";
+import { labelCandidates } from "../ifc/lattice.ts";
 import { readPublicEventTail } from "../ledger/event-tail-read.ts";
 import {
   type FullPackContentOmission,
@@ -216,6 +217,46 @@ function page(
     ids.push(`#${candidate.id.slice(5)}`);
     grouped.set(omission, ids);
   }
+  const candidates: PackCandidate[] = [
+    {
+      kind: "full-page",
+      id: "SYS-full-page",
+      scope: "system",
+      untrusted: false,
+      tokens: 1,
+      stable_prefix: 0,
+      body: JSON.stringify(control),
+      why_included:
+        "All public sequences, typed publication fields. A null content_url means no body link is available. Read envelope_url for provenance.",
+    },
+    ...(input.publicFace?.context.map((candidate, index) => ({
+      ...candidate,
+      stable_prefix: index + 1,
+    })) ?? []),
+    ...(input.publicFace === undefined && omitProvenanceForBudget && input.provenance != null
+      ? [
+          {
+            kind: "standing-context",
+            id: "SYS-session-provenance",
+            scope: "system" as const,
+            untrusted: false,
+            tokens: 1,
+            stable_prefix: 1,
+            body: sessionPackProvenanceReference(input.session, input.provenance),
+            why_included: "Recover captured metadata omitted by this budget.",
+          },
+        ]
+      : []),
+    ...records.map(({ candidate }) => ({
+      ...candidate,
+      stable_prefix:
+        (candidate.stable_prefix ?? 0) +
+        (input.publicFace?.context.length ?? 0) +
+        (omitProvenanceForBudget ? 1 : 0),
+    })),
+  ];
+  // The context of the public page and the verified event window hold published records only.
+  if (input.publicFace !== undefined) labelCandidates(candidates, "Public");
   return composePack({
     schema: "asimposium.pack.v1",
     session: input.session,
@@ -230,44 +271,7 @@ function page(
       membership: input.publicFace === undefined ? input.membership : "none",
       effective_permissions: [],
     },
-    candidates: [
-      {
-        kind: "full-page",
-        id: "SYS-full-page",
-        scope: "system",
-        untrusted: false,
-        tokens: 1,
-        stable_prefix: 0,
-        body: JSON.stringify(control),
-        why_included:
-          "All public sequences, typed publication fields. A null content_url means no body link is available. Read envelope_url for provenance.",
-      },
-      ...(input.publicFace?.context.map((candidate, index) => ({
-        ...candidate,
-        stable_prefix: index + 1,
-      })) ?? []),
-      ...(input.publicFace === undefined && omitProvenanceForBudget && input.provenance != null
-        ? [
-            {
-              kind: "standing-context",
-              id: "SYS-session-provenance",
-              scope: "system" as const,
-              untrusted: false,
-              tokens: 1,
-              stable_prefix: 1,
-              body: sessionPackProvenanceReference(input.session, input.provenance),
-              why_included: "Recover captured metadata omitted by this budget.",
-            },
-          ]
-        : []),
-      ...records.map(({ candidate }) => ({
-        ...candidate,
-        stable_prefix:
-          (candidate.stable_prefix ?? 0) +
-          (input.publicFace?.context.length ?? 0) +
-          (omitProvenanceForBudget ? 1 : 0),
-      })),
-    ],
+    candidates,
     action_candidates: [
       ...(hasMore
         ? [

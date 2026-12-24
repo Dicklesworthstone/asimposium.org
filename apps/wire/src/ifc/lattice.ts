@@ -12,6 +12,7 @@ export {
   assertPackActionIntegrityIfc,
   assertPackCandidateIfc,
   type ConfidentialityFlowsTo,
+  copyLabeled,
   type DeclassifyJustification,
   declassify,
   type EndorseJustification,
@@ -27,6 +28,7 @@ export {
   type IntegrityFlowsTo,
   isValidIfcTag,
   type Labeled,
+  labelCandidates,
   labelValue,
   readIfcTag,
   runtimeFlowsTo,
@@ -65,8 +67,8 @@ export function ifcViolationResponse(error: IfcViolationError): Response {
 
 /**
  * Seam (b): Workshop -> public/outbox/embeddings guard (O(1) Symbol check).
- * Refuses any outbox job carrying a non-Public IFC tag (e.g. WorkshopPrivate,
- * ReviewBlinded, ScreeningOracle) or malformed tag.
+ * Refuses any outbox job without a label, with a malformed one, or with one
+ * that is not Public. `labelOutboxRow` gives the label.
  */
 export function assertPublicOutboxEgress(
   job: { readonly id?: unknown; readonly event_id?: unknown; readonly kind?: unknown },
@@ -84,15 +86,16 @@ export function assertPublicOutboxEgress(
   } catch {
     throw new IfcViolationError(itemId, sink);
   }
-  if (tag !== undefined && !runtimeFlowsTo(tag, "Public", "UntrustedFloor")) {
+  if (tag === undefined || !runtimeFlowsTo(tag, "Public", "UntrustedFloor")) {
     throw new IfcViolationError(itemId, sink);
   }
 }
 
 /**
  * Seam (c): ADR-18 screening oracle -> HTTP refusal egress guard.
- * Refuses any ScreeningOracle/WorkshopPrivate-tagged value OR forbidden detector
- * score / e-process keys from serializing into an HTTP refusal body.
+ * Refuses a body that nobody labelled, any ScreeningOracle/WorkshopPrivate-tagged
+ * value in it OR forbidden detector score / e-process keys from serializing into
+ * an HTTP refusal body.
  */
 export function assertScreeningRefusalEgress(
   payload: unknown,
@@ -110,6 +113,7 @@ export function assertScreeningRefusalEgress(
     } catch {
       throw new IfcViolationError(itemId, sink);
     }
+    if (tag === undefined && node === payload) throw new IfcViolationError(itemId, sink);
     if (tag !== undefined && !runtimeFlowsTo(tag, "Public", "UntrustedFloor")) {
       throw new IfcViolationError(itemId, sink);
     }

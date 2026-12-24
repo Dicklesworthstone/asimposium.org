@@ -183,6 +183,32 @@ export function stampIfcTag<C extends IfcConfidentiality, I extends IfcIntegrity
   return target;
 }
 
+/**
+ * Label one section of a pack where it is read: its reader returns nothing more
+ * confidential than `c`. An entry that already has a label keeps it, and one that
+ * says itself that it is workshop material is private whatever its section is.
+ */
+export function labelCandidates<T extends { readonly untrusted: boolean; readonly scope: string }>(
+  candidates: readonly T[],
+  c: IfcConfidentiality,
+): readonly T[] {
+  for (const candidate of candidates)
+    if (readIfcTag(candidate) === undefined)
+      stampIfcTag(
+        candidate,
+        candidate.scope === "workshop" ? "WorkshopPrivate" : c,
+        candidate.untrusted ? "UntrustedFloor" : "TrustedServer",
+      );
+  return candidates;
+}
+
+/** A spread drops the label. This copy keeps it, and a source without one stays without. */
+export function copyLabeled<T extends object>(source: T, patch: Partial<T>): T {
+  const copy = { ...source, ...patch };
+  const tag = readIfcTag(source);
+  return tag === undefined ? copy : stampIfcTag(copy, tag.c, tag.i, tag.scope);
+}
+
 /** O(1) runtime tag read; returns undefined if untagged. */
 export function readIfcTag(value: unknown): IfcRuntimeTag | undefined {
   if (value === null || typeof value !== "object") return undefined;
@@ -272,10 +298,9 @@ export function flowToSink<
 
 /**
  * Seam (a): P12 review-pack & public-pack confidentiality guard (O(1) per candidate).
- * Refuses WorkshopPrivate / ScreeningOracle runtime tags fail-closed with
- * IfcViolationError (500 IFC_LABEL_MISSING). Unstamped workshop candidates that
- * survive permission filtering into a review pack are also refused at egress in
- * pack-composer.ts before any item can be emitted.
+ * A review pack and a public page take only entries with a label that may flow
+ * there. Everything else fails closed with IfcViolationError (500
+ * IFC_LABEL_MISSING), also an entry that nobody labelled.
  */
 export function assertPackCandidateIfc(
   candidate: unknown,
@@ -290,12 +315,12 @@ export function assertPackCandidateIfc(
     throw new IfcViolationError(itemId, `pack-composer:${profile}-egress`);
   }
   if (profile === "review") {
-    if (tag !== undefined && !runtimeFlowsTo(tag, "ReviewBlinded", "UntrustedFloor")) {
+    if (tag === undefined || !runtimeFlowsTo(tag, "ReviewBlinded", "UntrustedFloor")) {
       throw new IfcViolationError(itemId, "pack-composer:review-egress");
     }
   }
   if (audience === "public") {
-    if (tag !== undefined && !runtimeFlowsTo(tag, "Public", "UntrustedFloor")) {
+    if (tag === undefined || !runtimeFlowsTo(tag, "Public", "UntrustedFloor")) {
       throw new IfcViolationError(itemId, "pack-composer:public-egress");
     }
   }

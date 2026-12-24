@@ -5,13 +5,16 @@ import { composePack, type PackComposerInput } from "@asimposium/render";
 import type { D1Database } from "@cloudflare/workers-types";
 import {
   assertScreeningRefusalEgress,
+  copyLabeled,
   declassify,
   endorse,
   flowToSink,
   IfcViolationError,
   ifcViolationResponse,
   type Labeled,
+  labelCandidates,
   labelValue,
+  readIfcTag,
   stampIfcTag,
 } from "../../src/ifc/lattice.ts";
 import {
@@ -188,6 +191,7 @@ describe("M-05 hybrid IFC lattice & runtime Symbol enforcement on the 4 isolatio
 
   test("Seam (a) P12 review pack blocks WorkshopPrivate-tagged candidates (even with spoofed ledger scope) with 500 IFC_LABEL_MISSING and 0 body bytes", async () => {
     const input = basePackInput("review", "session");
+    labelCandidates(input.candidates, "Public");
     const spoofed = stampIfcTag(
       {
         kind: "claim",
@@ -221,6 +225,44 @@ describe("M-05 hybrid IFC lattice & runtime Symbol enforcement on the 4 isolatio
     expect(await response.text()).toBe("");
   });
 
+  test("Seam (a) an entry that nobody labelled enters neither a review pack nor a public page", () => {
+    for (const [profile, audience, sink] of [
+      ["review", "session", "pack-composer:review-egress"],
+      ["working", "public", "pack-composer:public-egress"],
+    ] as const) {
+      const input = basePackInput(profile, audience);
+      labelCandidates(input.candidates, "Public");
+      expect(composePack(input).items.map((item) => item.id)).toEqual(["SYS-identity", "C-1"]);
+      // The same entry, copied by a spread: the label is gone, and so is the way out.
+      const copied = input.candidates.map((entry) => (entry.id === "C-1" ? { ...entry } : entry));
+      let caught: unknown;
+      try {
+        composePack({ ...input, candidates: copied });
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(IfcViolationError);
+      const { itemId, sink: refusedBy } = caught as IfcViolationError;
+      expect({ itemId, refusedBy }).toEqual({ itemId: "C-1", refusedBy: sink });
+    }
+    // A Fellow's own pack may hold its own workshop and asks for no label.
+    expect(composePack(basePackInput("working", "session")).items).toHaveLength(2);
+  });
+
+  test("a section's label never makes workshop material or a labelled entry less private", () => {
+    const claim = basePackInput("review", "session").candidates[1];
+    if (claim === undefined) throw new Error("The fixture has no claim");
+    const entry = { ...claim };
+    const workshop = { ...claim, id: "W-1", scope: "workshop" as const };
+    const own = stampIfcTag({ ...claim, id: "C-2" }, "WorkshopPrivate", "UntrustedFloor", "own");
+    labelCandidates([entry, workshop, own], "Public");
+    expect(readIfcTag(entry)).toMatchObject({ c: "Public", i: "UntrustedFloor" });
+    expect(readIfcTag(workshop)?.c).toBe("WorkshopPrivate");
+    expect(readIfcTag(own)).toMatchObject({ c: "WorkshopPrivate", scope: "own" });
+    expect(readIfcTag(copyLabeled(own, { body: "shorter" }))).toEqual(readIfcTag(own));
+    expect(readIfcTag(copyLabeled({ ...claim }, { body: "shorter" }))).toBeUndefined();
+  });
+
   test("Seam (b) outbox dispatcher blocks WorkshopPrivate-tagged outbox rows BEFORE hitting D1", async () => {
     let dbTouched = false;
     const fakeEnv: OutboxConsumerEnv = {
@@ -243,9 +285,9 @@ describe("M-05 hybrid IFC lattice & runtime Symbol enforcement on the 4 isolatio
       "WorkshopPrivate",
       "UntrustedFloor",
     );
-    await expect(dispatchExtendedOutboxConsumer(taggedRow, fakeEnv)).rejects.toThrow(
-      IfcViolationError,
-    );
+    // A copy has no label: whoever makes a row without asking for one gets nothing.
+    for (const row of [taggedRow, { ...taggedRow }])
+      await expect(dispatchExtendedOutboxConsumer(row, fakeEnv)).rejects.toThrow(IfcViolationError);
     expect(dbTouched).toBe(false);
   });
 
@@ -333,12 +375,19 @@ describe("M-05 hybrid IFC lattice & runtime Symbol enforcement on the 4 isolatio
     });
     const { record } = evaluateAggregateWithEProcess(report);
     // Private evidence ledger record is stamped ScreeningOracle and rejected at HTTP refusal egress.
-    expect(() => assertScreeningRefusalEgress({ code: "SCREENING_HOLD", leaked: record })).toThrow(
+    const answer = (fields: object) =>
+      stampIfcTag({ code: "SCREENING_HOLD", ...fields }, "Public", "TrustedServer");
+    expect(() => assertScreeningRefusalEgress(answer({}))).not.toThrow();
+    expect(() => assertScreeningRefusalEgress(answer({ leaked: record }))).toThrow(
       IfcViolationError,
     );
     expect(() =>
-      assertScreeningRefusalEgress({ code: "SCREENING_HOLD", category_score_bands: { low: 0.1 } }),
+      assertScreeningRefusalEgress(answer({ category_score_bands: { low: 0.1 } })),
     ).toThrow(IfcViolationError);
+    // The same harmless words from a place that never said what they are.
+    expect(() => assertScreeningRefusalEgress({ code: "SCREENING_HOLD" })).toThrow(
+      IfcViolationError,
+    );
     // Valid coarse hold response stays 202 byte-identical.
     const validCaseId = `QC-${"0".repeat(26)}`;
     const validHold = screeningHoldResponse("dual-use-boundary", validCaseId);
@@ -404,5 +453,35 @@ describe("M-05 hybrid IFC lattice & runtime Symbol enforcement on the 4 isolatio
       }
     }
     expect(violations).toEqual([]);
+  });
+
+  test("only these files give a label; a new one has to say here why it may", () => {
+    const callers = [
+      ...walkTsFiles(resolve(REPO_ROOT, "apps/wire/src")),
+      ...walkTsFiles(resolve(REPO_ROOT, "packages/render/src")),
+    ]
+      .filter((file) => !file.endsWith(".test.ts"))
+      .filter((file) =>
+        /\b(?:stampIfcTag|labelCandidates|labelValue)\s*(?:<[^>]*>)?\(/.test(
+          readFileSync(file, "utf8"),
+        ),
+      )
+      .map((file) => file.slice(REPO_ROOT.length + 1))
+      .sort();
+    expect(callers).toEqual([
+      // A background job, after its publication was looked up.
+      "apps/wire/src/krater/outbox-consumers.ts",
+      // The public page of a problem, from readers of published records.
+      "apps/wire/src/ledger-face.ts",
+      // The private record of the screening statistics.
+      "apps/wire/src/screening/eprocess.ts",
+      // A held or refused text: only what the strict contract accepts.
+      "apps/wire/src/screening/public-candidate.ts",
+      // The anonymous full page, from the verified event window.
+      "apps/wire/src/sessions/full-pack.ts",
+      // The sections of a session pack, each where it is read.
+      "apps/wire/src/sessions/router-core.ts",
+      "packages/render/src/ifc.ts",
+    ]);
   });
 });

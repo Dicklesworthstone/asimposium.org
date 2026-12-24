@@ -86,6 +86,7 @@ import {
 } from "./http/envelope";
 import { ifNoneMatchMatches, selectMediaFace } from "./http/representation";
 import { readFailure } from "./http/storage-failure";
+import { labelCandidates } from "./ifc/lattice.ts";
 import {
   bibtexForClaim,
   CitationInputError,
@@ -1353,6 +1354,8 @@ async function loadProblemFace(
         index + formulationItems.length + reviews.candidates.length + headerCandidates.length,
     })),
   ];
+  // Each of these readers above returns published records only.
+  labelCandidates(candidates, "Public");
   // It checks every candidate and action. What fits is chosen below, from the
   // size of the page that is served.
   const composed = composePack({
