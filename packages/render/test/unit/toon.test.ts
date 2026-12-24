@@ -8,6 +8,7 @@ import {
   renderEventTailToon,
   renderProblemsIndexToon,
   TOON_MEDIA_TYPE,
+  ToonUnavailableError,
 } from "../../src/toon.ts";
 
 describe("Unified uniform-list TOON renderer (@toon-format/toon, ADR-5)", () => {
@@ -43,6 +44,9 @@ describe("Unified uniform-list TOON renderer (@toon-format/toon, ADR-5)", () => 
     expect(toon.endsWith("\n")).toBe(true);
     expect(decode(toon, { strict: true })).toEqual(JSON.parse(JSON.stringify(data)));
     expect(parseProblemsIndexToon(toon)).toEqual(data);
+    // A list that lost a row on the way still says how many it had. Only strict decoding looks.
+    expect(toon).toContain("problems[2]");
+    expect(() => parseProblemsIndexToon(toon.replace("problems[2]", "problems[3]"))).toThrow();
   });
 
   test("event tail round-trips full EventTailPage losslessly including actor, caused_by, screening_notice, and undisclosed envelopes", () => {
@@ -105,6 +109,8 @@ describe("Unified uniform-list TOON renderer (@toon-format/toon, ADR-5)", () => 
     expect(toon.endsWith("\n")).toBe(true);
     expect(parseEventTailToon(toon)).toEqual(page);
     expect(decode(toon, { strict: true })).toEqual(JSON.parse(JSON.stringify(page)));
+    expect(toon).toContain("events[2]");
+    expect(() => parseEventTailToon(toon.replace("events[2]", "events[3]"))).toThrow();
   });
 
   test("PLANTED: refuses malformed or hand-rolled pipe-delimited TOON payloads", () => {
@@ -112,5 +118,28 @@ describe("Unified uniform-list TOON renderer (@toon-format/toon, ADR-5)", () => 
       "id|public_seq|status|created_at|updated_at|title\nP-1|1|active|2026-10-01T00:00:00.000Z|2026-10-01T00:00:00.000Z|Test\n[control:page_end|next_after:none|omitted:0]\n";
     expect(() => parseProblemsIndexToon(legacyPipe)).toThrow();
     expect(() => parseEventTailToon(legacyPipe)).toThrow();
+  });
+
+  test("text that UTF-8 cannot carry is refused instead of altered", () => {
+    const at = "2026-10-01T00:00:00.000Z";
+    for (const half of ["\ud800", "\udc00"]) {
+      const problems = {
+        problems: [
+          {
+            id: "P-ALPHA",
+            title: `half ${half}`,
+            status: "active" as const,
+            public_seq: 1,
+            created_at: at,
+            updated_at: at,
+          },
+        ],
+        next_after: "P-ALPHA",
+        omitted: ["page_limit" as const],
+      };
+      // The contract accepts the text, so the refusal comes from the encoder.
+      expect(ProblemsIndexResponseSchema.safeParse(problems).success).toBe(true);
+      expect(() => renderProblemsIndexToon(problems)).toThrow(ToonUnavailableError);
+    }
   });
 });

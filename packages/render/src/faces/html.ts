@@ -1,13 +1,13 @@
 /**
  * The human face, as an embeddable fragment (Fable Rule A1).
  *
- * Deliberately narrow at this stage: the fragment is *structure plus escaped
- * text*. It runs no markdown-to-HTML conversion, so there is no path by which
- * author bytes become markup, no author-supplied URL becomes an `href`, and no
- * `<script>` survives. The GFM + math pipeline (KaTeX trust mode off, raw HTML
- * disabled, Fable §14.3) lands with S-5/W8 and must call `escapeHtml` and
- * `neutralizeUntrustedBody` from this same module rather than growing a second
- * sanitizer.
+ * Deliberately narrow: the fragment is *structure plus escaped text*. It runs
+ * no markdown-to-HTML conversion, so there is no path by which author bytes
+ * become markup, no author-supplied URL becomes an `href`, and no `<script>`
+ * survives. Records with authored prose have their own pages, which typeset it
+ * with `renderScientificMarkdown` (raw HTML and KaTeX trust mode off, Fable
+ * §14.3). What remains here, such as a relation, is a list of facts, one per
+ * line, and Markdown would join those lines into one paragraph.
  *
  * The fragment carries no `<html>`, `<head>` or `<body>`: Agora embeds it.
  */

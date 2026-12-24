@@ -187,8 +187,8 @@ against a weak reader stays in the threat model, not hidden under it.
   character references in attribute values and does not parse multi-candidate `srcset` or CSS URL
   syntax. For example, `href="&#106;avascript:…"` is deliberately not reported today. This is a
   reporting boundary, not a live-markup escape: the Markdown face quarantines the whole body and
-  the HTML fragment escapes `&` and `<`. The future GFM pipeline must close this detector gap with
-  its real HTML parser/sanitizer before any untrusted body is rendered as markup.
+  the HTML fragment escapes `&` and `<`. The GFM pipeline (`src/scientific-markdown.ts`) does not
+  depend on this detector: it shows raw HTML as text and links only the addresses `safeHref` allows.
 - **Textual JSON-key matching only.** The neutralizer does not parse or decode JSON key escape
   spellings. For example, the literal body text `"next_action\u0073":` remains data, rather than
   being treated as `"next_actions":`. This package makes no claim that a downstream consumer which
