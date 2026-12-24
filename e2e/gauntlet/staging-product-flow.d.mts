@@ -32,6 +32,19 @@ export function assessClaimOpportunities(
   reasons: Record<string, number>;
   permissions: "unverified_until_approval";
 };
+export function planStagingCohort(observations: ReadonlyMap<string, ClaimOpportunity>): {
+  status: "conditional" | "blocked";
+  potentially_scorable: number;
+  required_completions: number;
+  permissions: "unverified_until_approval";
+  candidates: readonly ({ problem_id: string } & ClaimOpportunity)[];
+  attempts: readonly {
+    attempt: number;
+    harness: string;
+    problem_id: string | null;
+    statement_version: number | null;
+  }[];
+};
 
 export type StagingApproval = (ctx: {
   readonly enrollmentId: string;

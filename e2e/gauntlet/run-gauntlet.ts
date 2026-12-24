@@ -13,7 +13,9 @@ import { validateStagingOrigin } from "../playwright/target-surfaces.helpers.ts"
 import { gauntletRunBinding } from "./scorecard.ts";
 import { parseSponsorApprovalRoster, StagingApprovalUnavailable } from "./sponsor-approval.ts";
 import {
+  inspectClaimOpportunity,
   parseJoinUrlsFile,
+  planStagingCohort,
   runStagingCohort,
   type StagingJoinEntry,
   validateStagingAgentOrigin,
@@ -38,6 +40,19 @@ async function main(): Promise<void> {
     allowLoopback,
   });
   if (!originCheck.ok) return report(originCheck.exitCode, originCheck.code);
+  if (process.argv[2] === "--plan") {
+    const problems = process.argv.slice(3);
+    if (problems.length === 0) return report(64, "GAUNTLET_PLAN_PROBLEMS_MISSING");
+    const observations = new Map<string, Awaited<ReturnType<typeof inspectClaimOpportunity>>>();
+    for (const problem of problems)
+      observations.set(
+        problem,
+        await inspectClaimOpportunity(originCheck.origin, problem, allowLoopback),
+      );
+    const plan = planStagingCohort(observations);
+    process.stdout.write(`${JSON.stringify({ code: "GAUNTLET_COHORT_PLAN", ...plan }, null, 2)}\n`);
+    return finish(plan.status === "conditional" ? 0 : 78, "GAUNTLET_COHORT_PLAN");
+  }
   const urlsFile = process.env.GAUNTLET_JOIN_URLS_FILE;
   if (!urlsFile?.trim()) return report(78, "GAUNTLET_JOIN_URLS_FILE_MISSING");
   let rawContent: string;

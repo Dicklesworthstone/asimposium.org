@@ -104,8 +104,11 @@ describe("G-09: ceremony-trend CLI, Gemini telemetry, waterfall, and bipartite r
     expect(wf.hello?.total_bytes).toBe(Buffer.byteLength(hello));
     expect(wf.pack?.total_bytes).toBe(Buffer.byteLength(pack2));
     expect(wf.gzip_redundancy_delta).toBeLessThan(0);
-    expect(wf.pack_prefix_overlap_bytes).toBeGreaterThan(shared.length);
-    expect(wf.pack_prefix_overlap_ratio).toBeGreaterThan(0.9);
+    // Both packs agree up to the end of the first item. The first one then closes with "]}".
+    const agreed = pack1.length - 2;
+    expect(pack2.slice(0, agreed)).toBe(pack1.slice(0, agreed));
+    expect(wf.pack_prefix_overlap_bytes).toBe(agreed);
+    expect(wf.pack_prefix_overlap_ratio).toBe(Number((agreed / pack2.length).toFixed(4)));
     expect(JSON.stringify(wf)).not.toContain(canary);
     expect(JSON.stringify(wf)).not.toContain("SHARED_PROTOCOL_PREAMBLE_");
   });

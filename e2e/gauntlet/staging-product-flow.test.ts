@@ -22,6 +22,7 @@ import {
   inspectClaimOpportunity,
   parseJoinUrlsFile,
   planCohortRoster,
+  planStagingCohort,
   runStagingCohort,
   startStagingRecordingProxy,
   validateStagingAgentOrigin,
@@ -2162,6 +2163,103 @@ describe("state-derived staging Cold-Agent Gauntlet runner (bead fd5e)", () => {
       potentially_scorable: 8,
       reasons: { first: 9, stale_statement: 1 },
     });
+  });
+
+  test("u2oz: the plan gives scarce open problems to the attempts that can count", () => {
+    const observed = (count: number) =>
+      new Map<string, Awaited<ReturnType<typeof inspectClaimOpportunity>>>([
+        ["P-TAKEN", { state: "open_claim" }],
+        ["P-UNREAD", { state: "unknown" }],
+        ...Array.from(
+          { length: count },
+          (_, i) => [`P-OPEN-${i}`, { state: "first" as const, version: i + 1 }] as const,
+        ),
+      ]);
+    const placed = (count: number) =>
+      planStagingCohort(observed(count)).attempts.filter((row) => row.problem_id !== null);
+
+    // Eight open problems are enough, because no Gemini attempt takes one of them.
+    const eight = planStagingCohort(observed(8));
+    expect(eight).toMatchObject({ status: "conditional", potentially_scorable: 8 });
+    expect(placed(8).map((row) => row.harness)).not.toContain("gemini");
+    expect(eight.attempts.filter((row) => row.problem_id === null)).toHaveLength(2);
+    expect(planStagingCohort(observed(7))).toMatchObject({
+      status: "blocked",
+      potentially_scorable: 7,
+    });
+    for (const count of [0, 7, 8, 10, 12]) {
+      const rows = placed(count);
+      expect(rows).toHaveLength(Math.min(count, 10));
+      expect(new Set(rows.map((row) => row.problem_id)).size).toBe(rows.length);
+      for (const { problem_id, statement_version } of rows)
+        expect(problem_id).toBe(`P-OPEN-${Number(statement_version) - 1}`);
+    }
+
+    // The rows are what the join file needs: the cohort's own check agrees with the plan.
+    const entries = parseJoinUrlsFile(
+      planStagingCohort(observed(10))
+        .attempts.map(({ harness, problem_id, statement_version }, index) =>
+          JSON.stringify({
+            join_url: `https://gauntlet-staging.invalid/join/ASIMP-EN-plan${index}#v1.private-fixture`,
+            sponsor_id: SPONSOR_ID,
+            harness,
+            problem_id,
+            statement_version,
+          }),
+        )
+        .join("\n"),
+    );
+    expect(assessClaimOpportunities(entries, observed(10))).toMatchObject({
+      status: "conditional",
+      potentially_scorable: 8,
+      reasons: { first: 10 },
+    });
+  });
+
+  test("u2oz: the plan command reads every candidate and needs no invitation", async () => {
+    const asked: string[] = [];
+    const server = createServer((req, res) => {
+      asked.push(req.url ?? "");
+      res.writeHead(404);
+      res.end();
+    });
+    const listening = once(server, "listening");
+    server.listen(0, "127.0.0.1");
+    await listening;
+    const run = async (...problems: string[]) => {
+      const child = Bun.spawn(
+        [process.execPath, resolve(import.meta.dir, "run-gauntlet.ts"), "--plan", ...problems],
+        {
+          env: {
+            PATH: process.env.PATH ?? "",
+            GAUNTLET_ALLOW_LOOPBACK: "1",
+            ASIMPOSIUM_STAGING_AGENT_BASE_URL: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
+          },
+          stdout: "pipe",
+          stderr: "inherit",
+        },
+      );
+      return { row: JSON.parse(await new Response(child.stdout).text()), exit: await child.exited };
+    };
+    try {
+      const { row, exit } = await run("P-ONE", "P-TWO");
+      expect(exit).toBe(78);
+      expect(asked).toEqual(["/p/P-ONE.json", "/p/P-TWO.json"]);
+      expect(row).toMatchObject({
+        code: "GAUNTLET_COHORT_PLAN",
+        status: "blocked",
+        candidates: [
+          { problem_id: "P-ONE", state: "unknown" },
+          { problem_id: "P-TWO", state: "unknown" },
+        ],
+      });
+      expect(await run()).toEqual({
+        row: { status: "fail", code: "GAUNTLET_PLAN_PROBLEMS_MISSING" },
+        exit: 64,
+      });
+    } finally {
+      server.close();
+    }
   });
 
   test("xxah: a live cohort without a claim opportunity stops before any approval or agent", async () => {

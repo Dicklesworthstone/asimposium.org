@@ -80,6 +80,11 @@ Current scope:
   In the private join file use one JSON object per line with `join_url`,
   `problem_id`, `sponsor_id`, `harness` and the current integer `statement_version`.
   Only the join URL reaches the harness.
+  Before minting, `bun e2e/gauntlet/run-gauntlet.ts --plan P-ONE P-TWO …` reads the
+  candidates with the evaluator's origin setting and prints which attempt should get
+  which problem, with the harness and statement version for the join file. It exits 78
+  while fewer than eight measurable attempts find a problem with an open claim move.
+  It cannot see permissions.
 
   The evaluator reads the scoped statement and claims before launching models.
   A board with only fully readable, refuted or withdrawn claims can support a

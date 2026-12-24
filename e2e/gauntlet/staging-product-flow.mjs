@@ -1262,6 +1262,59 @@ export function assessClaimOpportunities(entries, observations) {
 }
 
 /**
+ * Before any invitation exists: which attempt should get which problem? A problem with an open
+ * claim move serves one attempt. Attempts whose tokens can be measured are placed first, because
+ * only they can count towards the score.
+ */
+export function planStagingCohort(observations) {
+  const versions = new Map(
+    [...observations].flatMap(([problemId, { version }]) =>
+      version === undefined ? [] : [[problemId, version]],
+    ),
+  );
+  const cohort = Array.from({ length: GAUNTLET_REQUIRED_ATTEMPTS }, (_, attemptIndex) => ({
+    attemptIndex,
+    harness: DEFAULT_STAGING_HARNESSES[attemptIndex % DEFAULT_STAGING_HARNESSES.length],
+  }));
+  const problemOf = new Map();
+  for (const metered of [true, false]) {
+    const taken = new Set(problemOf.values());
+    const free = [...versions.keys()].filter((problemId) => !taken.has(problemId));
+    const { assignments } = planCohortRoster(
+      cohort
+        .filter(({ harness }) => supportsFirstPromotionAccounting(harness) === metered)
+        .map(({ attemptIndex }) => ({ attemptIndex, eligibleProblems: free })),
+      Object.fromEntries(free.map((problemId) => [problemId, 1])),
+    );
+    for (const { attemptIndex, problemId } of assignments) problemOf.set(attemptIndex, problemId);
+  }
+  const scorable = cohort.filter(
+    ({ attemptIndex, harness }) =>
+      problemOf.has(attemptIndex) && supportsFirstPromotionAccounting(harness),
+  ).length;
+  const required = Math.ceil(GAUNTLET_REQUIRED_ATTEMPTS * GAUNTLET_PASS_FRACTION);
+  return {
+    status: scorable >= required ? "conditional" : "blocked",
+    potentially_scorable: scorable,
+    required_completions: required,
+    permissions: "unverified_until_approval",
+    candidates: [...observations].map(([problemId, observed]) => ({
+      problem_id: problemId,
+      ...observed,
+    })),
+    attempts: cohort.map(({ attemptIndex, harness }) => {
+      const problemId = problemOf.get(attemptIndex) ?? null;
+      return {
+        attempt: attemptIndex + 1,
+        harness,
+        problem_id: problemId,
+        statement_version: versions.get(problemId) ?? null,
+      };
+    }),
+  };
+}
+
+/**
  * Execute a full staging Cold-Agent Gauntlet cohort (default 10 attempts across >= 3 harnesses).
  * Every attempt verdict comes strictly from `gauntletVerdict` over proxy + anonymous public facts.
  *
