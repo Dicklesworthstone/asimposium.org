@@ -40,6 +40,17 @@ export async function sessionPresenceJourney({
   const fellowAToken = await enroll("fellow-presence-runner-a", sponsorA);
   const fellowBToken = await enroll("fellow-presence-runner-b", sponsorB);
 
+  /** What the lease writes on one problem took from the hour's shared allowance. */
+  const leaseAttempts = async (problem) => {
+    const { results } = await env.DB.prepare(
+      `SELECT route, sponsor_id, status, COUNT(*) AS n FROM public_write_attempt_reservations
+       WHERE problem_id = ? AND route LIKE '%lease%' GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`,
+    )
+      .bind(problem)
+      .all();
+    return results.map((row) => `${row.route} by ${row.sponsor_id}: ${row.n} ${row.status}`);
+  };
+
   // 3. Missing session heartbeat rejection (404 SESSION_NOT_FOUND)
   const missingSession = await call(
     "/v1/sessions/S-01ARZ3NDEKTSV4RRFFQ69G5FAV/heartbeat",
@@ -1263,6 +1274,32 @@ export async function sessionPresenceJourney({
     assert.equal(await fixtures.screeningCalls(), beforeApprovalScreens);
   }
   await fixtures.setScreenMode("pass");
+
+  // Every lease write takes one attempt of the hour that its Fellow and sponsor share with all
+  // other publications, also when a person has to look at it first. A sponsor's release without
+  // a reason publishes no text and takes none, and neither does a request that has a receipt (0qrf).
+  assert.deepEqual(await leaseAttempts(problemId), [
+    `leases/acquire by ${sponsorA}: 1 settled_failed`, // The raced one left no lease.
+    `leases/acquire by ${sponsorB}: 1 settled_published`,
+    `leases/challenge by ${sponsorA}: 1 settled_published`,
+    `leases/challenge by ${sponsorB}: 1 settled_held`,
+    `leases/challenge by ${sponsorB}: 2 settled_published`,
+    `questions/lease by ${sponsorA}: 3 settled_published`,
+    `sponsor-lease-release by ${sponsorB}: 1 settled_published`,
+  ]);
+  assert.deepEqual(await leaseAttempts(recoveryProblem), [
+    `leases/acquire by ${sponsorB}: 1 settled_published`,
+    `leases/acquire by ${recoverySponsor}: 2 settled_published`,
+    `sponsor-lease-release by ${recoverySponsor}: 1 settled_published`,
+  ]);
+  assert.deepEqual(await leaseAttempts(reviewProblem), [
+    `leases/acquire by ${reviewSponsor}: 2 settled_held`,
+    `leases/acquire by ${reviewSponsor}: 1 settled_published`,
+    `leases/release by ${reviewSponsor}: 4 settled_held`,
+    `leases/release by ${reviewSponsor}: 2 settled_published`,
+    `questions/lease by ${reviewSponsor}: 2 settled_held`,
+    `questions/lease by ${reviewSponsor}: 1 settled_published`,
+  ]);
 
   return {
     kind: "session-presence-journey",

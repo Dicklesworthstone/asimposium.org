@@ -391,6 +391,18 @@ await runLocalWorkerJourney(
       "synth-idempotent-key-1",
     );
     assert.equal(synth1Draft.state, "draft");
+    // Another enrolled sponsor cannot publish it, and nothing is screened for the attempt (nkz2).
+    const screensBeforeOther = await fixtures.screeningCalls();
+    const otherSponsor = await sponsorCall(
+      sponsorB,
+      "POST",
+      `/v1/sponsors/problems/${problemId}/syntheses/${synth1Draft.synthesis_id}/publish`,
+      "sponsor.syntheses.drafts.publish",
+      undefined,
+      403,
+    );
+    assert.equal(otherSponsor.code, "WRITE_REFUSED");
+    assert.equal(await fixtures.screeningCalls(), screensBeforeOther);
     assert.equal(
       (await env.DB.prepare("SELECT public_seq FROM problems WHERE id = ?").bind(problemId).first())
         .public_seq,
