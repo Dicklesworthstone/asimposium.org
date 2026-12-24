@@ -10,6 +10,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { artifactSha256 } from "./artifact-inspection.ts";
 import {
   type ArtifactActor,
+  ArtifactBusyError,
   type ArtifactManifest,
   ArtifactUploadError,
   readArtifactManifest,
@@ -93,7 +94,8 @@ export async function resumeArtifactUpload(
     if (row.state === "expired" || now >= row.expires_at) return fail("EXPIRED");
     if (input.expected_generation !== row.authorization_generation) return fail("CONFLICT");
     if (row.authorization_generation >= ARTIFACT_MAX_RESUMPTIONS) return fail("RECOVERY_LIMIT");
-    if (row.lease_until !== null && row.lease_until > now) return fail("BUSY");
+    if (row.lease_until !== null && row.lease_until > now)
+      throw new ArtifactBusyError(row.lease_until, now);
     await authorizeNew?.(row);
     const authorizedAt = clock();
     await db

@@ -3133,7 +3133,7 @@ async function uploadAtWork(f: Awaited<ReturnType<typeof fixture>>) {
     write: (typeof UPLOAD_WRITES)[number],
     h = http(f),
     path = pathOf(write),
-  ): Promise<{ status: number; body: Record<string, unknown> }> => {
+  ): Promise<{ status: number; body: Record<string, unknown>; wait: string | null }> => {
     const part = write === "part";
     const response = await h.raw(
       new Request(`https://a.asimposium.org${path}/${part ? "parts/1" : write}`, {
@@ -3146,7 +3146,11 @@ async function uploadAtWork(f: Awaited<ReturnType<typeof fixture>>) {
         body: part ? bytes.slice() : "{}",
       }),
     );
-    return { status: response.status, body: (await response.json()) as Record<string, unknown> };
+    return {
+      status: response.status,
+      body: (await response.json()) as Record<string, unknown>,
+      wait: response.headers.get("retry-after"),
+    };
   };
   const close = () =>
     f.sql
@@ -3280,6 +3284,58 @@ test("a session is over and the storage fails: no answer says that the token is 
     }
   });
 });
+
+for (const write of ["part", "complete", "resumable"] as const)
+  test(`the storage goes away during ${write}: the answer says when the upload is free again`, async () => {
+    await withArtifactFixture(async (f) => {
+      const { pathOf, created, send, close } = await uploadAtWork(f);
+      if (write === "complete")
+        await putArtifactPart(f.db, f.bucket, actor, created.upload_id, 1, bytes, f.clock);
+      // Everything after the lock fails, so nobody gives the lock back.
+      let gone = false;
+      f.before((sql) => {
+        if (gone) throw new Error("D1_ERROR: Network connection lost.");
+        gone = sql.includes("SET lease_token = ?, lease_until = ?");
+      });
+      assert.equal((await send(write)).status, 503);
+      assert.ok(gone, "the write never took the lock");
+      f.before(undefined);
+
+      const busy = async (answer: Promise<Awaited<ReturnType<typeof send>>>) => {
+        const { status, body, wait } = await answer;
+        assert.equal(status, 409, JSON.stringify(body));
+        const latest = /free again in (\d+) seconds at the latest/.exec(String(body.detail))?.[1];
+        return { wait: Number(wait), latest: Number(latest) };
+      };
+      const resume = async () => {
+        const response = await http(f).call(
+          `${pathOf(write)}/resume`,
+          "POST",
+          { session_id: f.declaration.sessionId, expected_generation: 0 },
+          { "idempotency-key": "resume-behind-a-lock" },
+        );
+        return {
+          status: response.status,
+          body: (await response.json()) as Record<string, unknown>,
+          wait: response.headers.get("retry-after"),
+        };
+      };
+      // A living attempt ends within seconds, so the first advice is to ask again soon.
+      assert.deepEqual(await busy(send(write)), { wait: 5, latest: 60 });
+      f.now(NOW + 20_000);
+      assert.deepEqual(await busy(send(write)), { wait: 40, latest: 40 });
+      assert.deepEqual(await busy(resume()), { wait: 40, latest: 40 });
+
+      // The lock does not hide that the session is over.
+      close();
+      assert.equal((await send(write)).body.code, "SESSION_CLOSED");
+      f.sql.exec("UPDATE sessions SET closed_at = NULL");
+
+      f.now(NOW + 60_000);
+      const done = await send(write);
+      assert.equal(done.status, 200, JSON.stringify(done.body));
+    });
+  });
 
 test("an upload that was taken up again ends with its new session, not with the first", async () => {
   await withArtifactFixture(async (f) => {

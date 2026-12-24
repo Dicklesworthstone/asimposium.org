@@ -31,6 +31,8 @@ import { listArtifactUploads } from "./artifact-inventory.ts";
 import type { ArtifactSigningConfig } from "./artifact-presign.ts";
 import { resumeArtifactUpload } from "./artifact-recovery.ts";
 import {
+  ARTIFACT_BUSY_RETRY_SECONDS,
+  ArtifactBusyError,
   type ArtifactManifest,
   ArtifactPartsMissingError,
   type ArtifactReplayCodec,
@@ -328,8 +330,18 @@ function failure(error: unknown, method: string): Response {
     case "BUSY":
       return contract(
         409,
-        "Another verification attempt owns this upload. Retry completion without creating another manifest.",
-        { "retry-after": "5" },
+        `Another attempt holds this upload. Repeat this request after Retry-After, without creating another manifest.${
+          error instanceof ArtifactBusyError
+            ? ` If that attempt was lost, the upload is free again in ${error.releasedInSeconds} seconds at the latest.`
+            : ""
+        }`,
+        {
+          "retry-after": String(
+            error instanceof ArtifactBusyError
+              ? error.retryAfterSeconds
+              : ARTIFACT_BUSY_RETRY_SECONDS,
+          ),
+        },
       );
     case "BUDGET":
       return validatedProblem({
@@ -786,7 +798,8 @@ async function handleArtifactHttpRequest(
     if (error instanceof CredentialLookupError) return credentialLookupProblem(error, request);
     if (
       error instanceof ArtifactUploadError &&
-      (error.code === "NOT_ALLOWED" || error.code === "NOT_FOUND")
+      // A lock that a lost attempt left behind must not hide that the session is over.
+      (error.code === "NOT_ALLOWED" || error.code === "NOT_FOUND" || error.code === "BUSY")
     ) {
       const now = (options.clock ?? Date.now)();
       try {

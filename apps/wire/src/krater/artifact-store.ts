@@ -44,6 +44,21 @@ export class ArtifactUploadError extends Error {
     this.code = code;
   }
 }
+/** Another attempt holds the upload. A living one gives it back within seconds. One that was
+ * lost keeps it until its lease ends, and then "wait five seconds" would be untrue. */
+export class ArtifactBusyError extends ArtifactUploadError {
+  readonly retryAfterSeconds: number;
+  readonly releasedInSeconds: number;
+  constructor(leaseUntil: number | null, now: number) {
+    super("BUSY");
+    const left = leaseUntil === null ? 0 : leaseUntil - now;
+    this.releasedInSeconds = Math.max(1, Math.ceil(left / 1000));
+    this.retryAfterSeconds =
+      left > ARTIFACT_VERIFY_LEASE_MS - ARTIFACT_STORAGE_TIMEOUT_MS
+        ? ARTIFACT_BUSY_RETRY_SECONDS
+        : this.releasedInSeconds;
+  }
+}
 export class ArtifactPartsMissingError extends ArtifactUploadError {
   constructor(readonly repair: ArtifactPartRepair) {
     super("PARTS_MISSING");
@@ -127,6 +142,7 @@ interface ArtifactPutRenewal {
 export const ARTIFACT_REPLAY_MS = 24 * 60 * 60 * 1000;
 export const ARTIFACT_VERIFY_LEASE_MS = 60_000;
 export const ARTIFACT_STORAGE_TIMEOUT_MS = 15_000;
+export const ARTIFACT_BUSY_RETRY_SECONDS = 5;
 export const ARTIFACT_STAGING_RETRY_MS = 5 * 60 * 1000;
 const encode = (value: string) => new TextEncoder().encode(value);
 const id = () => `AU-${crypto.randomUUID().replaceAll("-", "")}`;
@@ -710,7 +726,13 @@ async function withArtifactPartLease<T>(
         row.authorization_session_id,
       )
       .first();
-    if (!leased) return fail("BUSY");
+    if (!leased) {
+      const holder = await db
+        .prepare("SELECT lease_until FROM artifact_uploads WHERE upload_id = ?")
+        .bind(row.upload_id)
+        .first<Pick<ArtifactManifest, "lease_until">>();
+      throw new ArtifactBusyError(holder?.lease_until ?? null, clock());
+    }
     return await work(token);
   } catch (error) {
     return translate(error);
@@ -955,7 +977,7 @@ export async function completeArtifact(
     if (!leased) {
       const winner = await readArtifactManifest(db, actor, uploadId, clock());
       if (winner.state === "verified") return winner;
-      return fail("BUSY");
+      throw new ArtifactBusyError(winner.lease_until, clock());
     }
     const bytes = await readStagedArtifactBytes(db, bucket, row);
     const inspected = await inspectArtifact(bytes, row.encoding, row.sha256);
