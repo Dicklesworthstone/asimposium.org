@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseUnambiguousJson } from "@asimposium/contracts";
+import { failedAt } from "./enrollment-capsule-e2e.ts";
 
 // Observed defect (2026-09-24, asimposiumorg-1c09): five e2e gates wrapped their
 // real-bindings run in `if [[ -f <test> ]]`, so deleting or renaming the real
@@ -246,6 +247,16 @@ describe("e2e suites declare an honest proof level", () => {
       expect(runSuite(join(suiteDir, name), 60_000)).toBe("pass");
     }, 70_000);
   }
+
+  test("the enrollment suite says where it failed and never what it was told", () => {
+    const secret = `v1.${"s".repeat(43)}`;
+    const told = `Stage 4: https://a.asimposium.org/join/ASIMP-EN-1#${secret}\n    at x (${import.meta.path}-${secret}.ts:1:1)`;
+    const failed = failedAt(new Error(told));
+    expect(failed.stage).toBe("Stage 4");
+    expect(failed.at[0]).toMatch(/^scripts\/suite\/e2e-gate-fail-closed\.test\.ts:\d+$/);
+    expect(JSON.stringify(failed)).not.toContain(secret);
+    expect(failedAt("no error object").stage).toBe("after the last stage printed above");
+  });
 
   test("a suite that fails, cannot load, stops midway or prints nothing does not pass", () => {
     const scratch = mkdtempSync(join(tmpdir(), "asimposium-suite-controls-"));

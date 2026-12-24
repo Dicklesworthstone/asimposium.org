@@ -919,6 +919,24 @@ export async function runEnrollmentCapsuleE2e(): Promise<{
   return { passed: true, records: opsRecords };
 }
 
+/** Where it failed, without the message: that could repeat a join secret. */
+export function failedAt(err: unknown): {
+  readonly stage: string;
+  readonly at: readonly string[];
+} {
+  const { message, stack = "" } = err instanceof Error ? err : new Error("not an error");
+  const calls = stack.slice(stack.indexOf(message) + message.length);
+  const frames = calls.matchAll(/^\s+at .*?\(?(\/[\w@./-]+\.[a-z]+:\d+):\d+\)?$/gm);
+  return {
+    stage: /^Stage \d+/.exec(message)?.[0] ?? "after the last stage printed above",
+    at: [...frames]
+      .map(([, place]) => place!)
+      .filter((place) => place.startsWith(`${REPO_ROOT}/`))
+      .map((place) => place.slice(REPO_ROOT.length + 1))
+      .slice(0, 4),
+  };
+}
+
 if (import.meta.main) {
   runEnrollmentCapsuleE2e()
     .then(() => process.exit(0))
@@ -928,6 +946,7 @@ if (import.meta.main) {
           suite: "enrollment-capsule",
           proof: "sqlite-service-fixture",
           status: "fail",
+          ...failedAt(err),
           error_sha256: sha256Hex(err instanceof Error ? err.message : typeof err),
         }),
       );
