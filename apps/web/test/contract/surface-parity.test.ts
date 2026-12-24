@@ -118,6 +118,65 @@ function appRouteExists(humanRouteKey: string, appRoutes: readonly string[]): bo
   });
 }
 
+/** Every registered face that Agora redirects: a bare page without `.html` is Agora's own. */
+function redirectedFaces(): { readonly kind: string; readonly path: string }[] {
+  return PUBLIC_RESOURCE_REGISTRY.flatMap((entry) => {
+    const basePath = entry.agent_markdown_url.split("?")[0]!.replace(/\.md$/, "");
+    return entry.allowed_suffixes
+      .filter((suffix) => suffix !== ".html" || !entry.html_url || entry.html_url.endsWith(".html"))
+      .map((suffix) => ({ kind: entry.kind, path: `${basePath}${suffix}` }));
+  });
+}
+
+/** For a set of redirects: the public paths Stoa discloses that answer nowhere on the apex. */
+function silentPathFinder(): (redirected: ReadonlySet<string>) => string[] {
+  const openapi = JSON.parse(readFileSync(STOA_OPENAPI_GOLDEN, "utf8")) as {
+    readonly paths: Record<string, Record<string, unknown>>;
+  };
+  const publicPaths = Object.entries(openapi.paths)
+    .filter(([, operations]) => "get" in operations)
+    .map(([path]) => path.replace(/\{([A-Za-z0-9_]+)\}/g, ":$1"))
+    .filter((path) => !/^\/(?:v1|internal|schemas)\//.test(path));
+  expect(publicPaths.length).toBeGreaterThan(100);
+  const pages = collectAppRoutes(APP_DIR);
+  const known = new Map<string, boolean>();
+  const answersItself = (path: string) => {
+    if (!known.has(path))
+      known.set(path, existsSync(join(PACKAGE_DIR, "public", path)) || appRouteExists(path, pages));
+    return known.get(path) === true;
+  };
+  return (redirected) => {
+    const answers = (path: string) =>
+      redirected.has(normalizeRouteShape(path)) || answersItself(path);
+    // One parameter can carry its own suffix: `/p/:id/claims/:target` serves `C-1@1.json`.
+    // A bare collection, `/p/:id/statements`, is the Worker's double of its `.json` face.
+    const silent = publicPaths.filter((path) => {
+      const hasSuffix = /\.[a-z]+$/.test(path);
+      if (/\/:[A-Za-z0-9_]+$/.test(path)) return !answers(`${path}.md`) || !answers(`${path}.json`);
+      return !answers(path) && (hasSuffix || !answers(`${path}.json`));
+    });
+    return silent.sort();
+  };
+}
+
+/** The live cursor and the two capsules that belong to a secret stay on the Worker's host. */
+const WORKER_ONLY = ["/cursor", "/join/:enrollmentId", "/rebind/:rebindId"];
+
+/**
+ * Redirects that neither list would miss: another face or an equal copy in `public/` answers in
+ * their place, or neither the registry nor the API document names them.
+ */
+const KEPT_BY_NAME: readonly string[] = [
+  "/about.md",
+  "/errors/:code.html",
+  "/inoculation.md",
+  "/moderation.md",
+  "/p/:slug/export.jsonl.gz",
+  "/policy.md",
+  "/rubrics",
+  "/schemas/:path*",
+];
+
 describe("Diptych Surface-Parity Matrix (PUBLIC_RESOURCE_REGISTRY x Agora x 308 redirects)", () => {
   test("every registered agent suffix face has a permanent 308 redirect to Stoa", async () => {
     const originalOrigin = process.env.STOA_ORIGIN;
@@ -129,23 +188,11 @@ describe("Diptych Surface-Parity Matrix (PUBLIC_RESOURCE_REGISTRY x Agora x 308 
         redirects.map((rule) => [normalizeRouteShape(rule.source), rule]),
       );
 
-      for (const entry of PUBLIC_RESOURCE_REGISTRY) {
-        const basePath = entry.agent_markdown_url.split("?")[0]!.replace(/\.md$/, "");
-        for (const suffix of entry.allowed_suffixes) {
-          // Bare human HTML routes without `.html` are served by Agora, not redirected.
-          if (suffix === ".html" && entry.html_url && !entry.html_url.endsWith(".html")) {
-            continue;
-          }
-          const candidatePath = `${basePath}${suffix}`;
-          const normalized = normalizeRouteShape(candidatePath);
-          const matched = redirectMap.get(normalized);
-          expect(
-            matched,
-            `Missing apex 308 redirect for ${entry.kind} (${candidatePath})`,
-          ).toBeDefined();
-          expect(matched?.permanent).toBe(true);
-          expect(matched?.destination.startsWith("https://a-staging.asimposium.org/")).toBe(true);
-        }
+      for (const { kind, path } of redirectedFaces()) {
+        const matched = redirectMap.get(normalizeRouteShape(path));
+        expect(matched, `Missing apex 308 redirect for ${kind} (${path})`).toBeDefined();
+        expect(matched?.permanent).toBe(true);
+        expect(matched?.destination.startsWith("https://a-staging.asimposium.org/")).toBe(true);
       }
     } finally {
       if (originalOrigin === undefined) delete process.env.STOA_ORIGIN;
@@ -156,31 +203,25 @@ describe("Diptych Surface-Parity Matrix (PUBLIC_RESOURCE_REGISTRY x Agora x 308 
   // The registry names resources; this list comes from the Worker's own routes. A page the
   // Worker serves to everyone must be reachable under the same path on the main domain.
   test("every public path Stoa discloses answers on the apex under the same path", async () => {
-    const openapi = JSON.parse(readFileSync(STOA_OPENAPI_GOLDEN, "utf8")) as {
-      readonly paths: Record<string, Record<string, unknown>>;
-    };
     const redirects = await nextConfig.redirects!();
     const redirected = new Set(redirects.map((rule) => normalizeRouteShape(rule.source)));
-    const pages = collectAppRoutes(APP_DIR);
-    // The live cursor and the two capsules that belong to a secret stay on the Worker's host.
-    const workerOnly = ["/cursor", "/join/:enrollmentId", "/rebind/:rebindId"];
-    const answers = (path: string) =>
-      redirected.has(normalizeRouteShape(path)) ||
-      existsSync(join(PACKAGE_DIR, "public", path)) ||
-      appRouteExists(path, pages);
-    const publicPaths = Object.entries(openapi.paths)
-      .filter(([, operations]) => "get" in operations)
-      .map(([path]) => path.replace(/\{([A-Za-z0-9_]+)\}/g, ":$1"))
-      .filter((path) => !/^\/(?:v1|internal|schemas)\//.test(path));
-    expect(publicPaths.length).toBeGreaterThan(100);
-    // One parameter can carry its own suffix: `/p/:id/claims/:target` serves `C-1@1.json`.
-    // A bare collection, `/p/:id/statements`, is the Worker's double of its `.json` face.
-    const silent = publicPaths.filter((path) => {
-      const hasSuffix = /\.[a-z]+$/.test(path);
-      if (/\/:[A-Za-z0-9_]+$/.test(path)) return !answers(`${path}.md`) || !answers(`${path}.json`);
-      return !answers(path) && (hasSuffix || !answers(`${path}.json`));
+    expect(silentPathFinder()(redirected)).toEqual(WORKER_ONLY);
+  });
+
+  test("no redirect can be taken away unnoticed, and each one is permanent", async () => {
+    const redirects = await nextConfig.redirects!();
+    expect(redirects.filter((rule) => rule.permanent !== true)).toEqual([]);
+    const sources = redirects.map((rule) => rule.source);
+    expect(new Set(sources).size).toBe(sources.length);
+    const faces = redirectedFaces().map(({ path }) => normalizeRouteShape(path));
+    const silent = silentPathFinder();
+    const unnoticed = sources.filter((source) => {
+      const rest = new Set(
+        sources.filter((other) => other !== source).map((other) => normalizeRouteShape(other)),
+      );
+      return faces.every((face) => rest.has(face)) && silent(rest).length === WORKER_ONLY.length;
     });
-    expect(silent.sort()).toEqual(workerOnly);
+    expect(unnoticed.sort()).toEqual([...KEPT_BY_NAME]);
   });
 
   test("a redirect to Stoa never changes the path", async () => {
