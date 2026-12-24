@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Public Search v1 E2E Gate (W6.8, bead asimposiumorg-r8w).
-# Proves semantic parity (.md, .json), exact-ID precedence, useful zero-result
-# recovery, SQL/FTS5 injection resistance, ETag/304 caching, and the airtight
-# privacy split (absence of private workshop objects and unlisted drafts).
-# Two parts of this item need more than this script starts: the browser lane
-# (e2e/playwright/agora-local-lane.mjs) compares the HTML page with both agent
-# faces, and `discovery-real-bindings.mjs positive` reads exact references while
-# the text index is away.
+# Proves semantic parity (page, .md, .json), exact-ID precedence, useful zero-result
+# recovery, SQL/FTS5 injection resistance, ETag/304 caching, exact and direct reads
+# while the text index is away, and the airtight privacy split (private workshop
+# objects and unlisted drafts are absent from an answer and from its timing).
+# The page is rendered here with the native Worker behind it. The browser lane
+# (e2e/playwright/agora-local-lane.mjs) opens it in a browser, with and without
+# JavaScript.
 set -euo pipefail
 
 repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

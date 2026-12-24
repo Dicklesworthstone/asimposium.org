@@ -2,6 +2,7 @@ import { afterEach, describe, test } from "bun:test";
 import assert from "node:assert/strict";
 import { executeSearch, LEXICAL_SEARCH_UNAVAILABLE } from "../../src/search/service.ts";
 import { SEARCH_CLAIM_KEYS_SQL, SEARCH_PROBLEM_KEYS_SQL } from "../../src/search/window.ts";
+import { fixture as sessionFixture } from "../support/session-routes.ts";
 import { searchPaginationFixture } from "./search-pagination-fixture.ts";
 
 /** Service-level regressions execute real query, cursor and fallback paths
@@ -97,6 +98,58 @@ describe("exact search visibility and outage recovery", () => {
       for (const q of [id, `https://asimposium.org/p/${id}`]) {
         const result = await executeSearch(f.db, request(q));
         assert.deepEqual({ ...result, q: "normalized" }, { ...absent, q: "normalized" });
+      }
+    }
+  });
+
+  test("a reference to a withheld object costs the same reads as a reference to nothing", async () => {
+    // What an answer reads decides how long it takes. The native lane measures the time.
+    // The claim is published through the routes, so every table of a claim version has its row.
+    const reads: string[] = [];
+    const f = await sessionFixture({
+      afterRead: async ({ sql }) => {
+        reads.push(sql);
+      },
+    });
+    const publish = async (path: string, key: string, body: unknown) => {
+      const response = await f.call(path, {
+        method: "POST",
+        headers: { "content-type": "application/json", "idempotency-key": key },
+        body: JSON.stringify(body),
+      });
+      assert.equal(response.status, 201, await response.clone().text());
+      return response.json();
+    };
+    await publish("/v1/sessions", "search-cost-open", { problem_id: "P-4DSP", intent: "explore" });
+    const { claim_id } = (await publish("/v1/p/P-4DSP/claims", "search-cost-claim", {
+      kind: "conjecture",
+      statement: "For every integer n, the product n(n+1) is even.",
+      falsifier: "A single integer for which the stated parity is wrong.",
+    })) as { claim_id: string };
+    const search = async (q: string) => {
+      reads.length = 0;
+      const { total_matches } = await executeSearch(f.db, request(q));
+      return { total_matches, reads: [...reads] };
+    };
+    const set = (status: string, unlisted: number) =>
+      f.db
+        .prepare("UPDATE problems SET status = ?, unlisted = ? WHERE id = 'P-4DSP'")
+        .bind(status, unlisted)
+        .run();
+    // While the problem is listed, both forms of the claim are found.
+    for (const part of [`#${claim_id}`, `#${claim_id}@1`]) {
+      assert.equal((await search(`P-4DSP${part}`)).total_matches, 1, part);
+    }
+    for (const part of ["", `#${claim_id}`, `#${claim_id}@1`, "#S@1", "#1", "#H-1"]) {
+      const absent = await search(`P-ABSENT${part}`);
+      assert.equal(absent.total_matches, 0, part);
+      assert.ok(absent.reads.length > 0, part);
+      for (const [status, unlisted] of [
+        ["active", 1],
+        ["private-draft", 0],
+      ] as const) {
+        await set(status, unlisted);
+        assert.deepEqual(await search(`P-4DSP${part}`), absent, `${status} ${unlisted} ${part}`);
       }
     }
   });

@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import {
   ClaimFaceResponseSchema,
   HypothesisEvidenceItemResponseSchema,
@@ -933,10 +936,12 @@ async function searchFiltersJourney({
   };
 }
 
-/** What search keeps back, and what it answers while claims arrive (r8w). */
+/** What search keeps back, and what it answers while claims arrive or its index is away (r8w). */
 async function searchSecrecyJourney({
   call,
   enroll,
+  env,
+  localWorkerOrigin,
   sponsorCall,
   operatorCall,
   worker,
@@ -1150,6 +1155,123 @@ async function searchSecrecyJourney({
       compared += 2;
     }
   console.log(JSON.stringify({ stage: "search-negative-answers-alike", compared }));
+
+  // The time is alike as well. The three are asked in turn, so the load of the machine meets
+  // each of them, and the middle time of a withheld one lies among those of an absent one.
+  for (const reference of [(id) => id, (id) => `${id}#${secretClaim}`]) {
+    const times = new Map([absent, unlisted, draft].map((id) => [id, []]));
+    for (let round = 0; round < 40; round++) {
+      const turn = [...times.keys()];
+      for (const id of [...turn.slice(round % 3), ...turn.slice(0, round % 3)]) {
+        const started = performance.now();
+        await (await read({ q: reference(id) })).text();
+        times.get(id).push(performance.now() - started);
+      }
+    }
+    const at = (id, share) =>
+      times.get(id).toSorted((a, b) => a - b)[Math.floor(share * times.get(id).length)];
+    console.log(
+      JSON.stringify({
+        stage: "search-negative-answers-time",
+        reference: reference("P-ID"),
+        median_ms: [absent, unlisted, draft].map((id) => Math.round(at(id, 0.5) * 10) / 10),
+        absent_ms: [0.1, 0.9].map((share) => Math.round(at(absent, share) * 10) / 10),
+      }),
+    );
+    for (const [name, id] of Object.entries({ unlisted, private: draft }))
+      assert.ok(
+        at(id, 0.5) >= at(absent, 0.1) && at(id, 0.5) <= at(absent, 0.9),
+        `${name}: ${reference("P-ID")} takes as long as a reference to nothing`,
+      );
+  }
+
+  // The page, JSON and Markdown name the same results in the same order. This renders the real
+  // page component with this Worker behind it; the browser lane opens the page in a browser.
+  const asked = [
+    [term, statements.length + 1],
+    [published[0], 1],
+    [canaries.workshop, 0],
+  ];
+  const { stdout } = await promisify(execFile)(
+    "bun",
+    [
+      fileURLToPath(new URL("../../../../scripts/suite/search-e2e.ts", import.meta.url)),
+      "--page",
+      `http://127.0.0.1:${new URL(localWorkerOrigin).port}`,
+      ...asked.map(([q]) => q),
+    ],
+    { timeout: 120_000 },
+  );
+  const pages = stdout
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  assert.equal(pages.length, asked.length);
+  for (const [index, [q, results]] of asked.entries()) {
+    const machine = await search({ q });
+    assert.equal(machine.items.length, results);
+    assert.deepEqual(pages[index], {
+      total: String(machine.total_matches),
+      items: machine.items.map((item) => [item.kind, item.title || item.id, item.snippet]),
+    });
+    const markdown = await (await read({ q }, "md")).text();
+    let place = -1;
+    for (const item of machine.items) {
+      place = markdown.indexOf(item.read_url, place + 1);
+      assert.ok(place >= 0, "Markdown names every result, in the order of the JSON face");
+    }
+  }
+  console.log(JSON.stringify({ stage: "search-three-faces-alike", searches: asked.length }));
+
+  // Without the text index, words get an error and never an empty result. An exact reference and
+  // every known address still answer, and a withheld object still looks like an absent one.
+  const [, publishedClaim] = published[0].split("#");
+  const addresses = [
+    `/p/${open}.md`,
+    `/p/${open}.json`,
+    `/p/${open}/claims/${publishedClaim}@1.md`,
+    `/p/${open}/claims/${publishedClaim}@1.json`,
+    `/p/${unlisted}/claims/${secretClaim}@1.md`,
+  ];
+  const readAddresses = async () => {
+    const answers = [];
+    for (const address of addresses) {
+      const response = await worker.fetch(`${origin}${address}`, {
+        headers: { "User-Agent": userAgent },
+      });
+      assert.equal(response.status, 200, "a known address answers");
+      answers.push(await response.text());
+    }
+    return answers;
+  };
+  const before = { words: await search({ q: term }), addresses: await readAddresses() };
+  await env.DB.prepare("ALTER TABLE public_claim_fts RENAME TO retained_text_index").run();
+  try {
+    for (const face of ["json", "md"]) {
+      const words = await read({ q: term }, face);
+      assert.equal(words.status, 500, "a missing index is not an empty result");
+      assert.equal(words.headers.get("cache-control"), "private, no-store");
+      assert.equal((await words.json()).code, "INTERNAL_ERROR");
+      const exact = await read({ q: published[0] }, face);
+      assert.equal(exact.status, 200);
+      assert.equal(exact.headers.get("cache-control"), "no-store");
+      const body = await exact.text();
+      assert.ok(body.includes("lexical_search_unavailable"), "the answer says what is missing");
+      assert.ok(statements.some(([, statement]) => body.includes(statement)));
+      const withheld = [];
+      for (const id of [absent, unlisted, draft]) {
+        const response = await read({ q: `${id}#${secretClaim}` }, face);
+        withheld.push([response.status, (await response.text()).replaceAll(id.slice(2), "ID")]);
+      }
+      assert.deepEqual(withheld[1], withheld[0], "unlisted, without the index");
+      assert.deepEqual(withheld[2], withheld[0], "private, without the index");
+    }
+    assert.deepEqual(await readAddresses(), before.addresses);
+  } finally {
+    await env.DB.prepare("ALTER TABLE retained_text_index RENAME TO public_claim_fts").run();
+  }
+  assert.deepEqual(await search({ q: term }), before.words, "with the index, words answer again");
+  console.log(JSON.stringify({ stage: "search-without-its-index", addresses: addresses.length }));
 
   // Words of a workshop note, a directive, a report and an operator's reason.
   await sponsorCall(

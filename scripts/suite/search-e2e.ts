@@ -573,7 +573,54 @@ export async function runAllSearchE2EAssertions(): Promise<{
   };
 }
 
-if (import.meta.main) {
+/**
+ * What the Agora search page shows for each query, read from the Worker at `origin`. The native
+ * lane (search-filters-real-bindings.mjs) asks for this with its own Worker and compares the faces.
+ */
+async function printSearchPages(origin: string, queries: readonly string[]): Promise<void> {
+  const { mock } = await import("bun:test");
+  mock.module("server-only", () => ({}));
+  process.env.STOA_ORIGIN = origin;
+  const web = new URL("../../apps/web/", import.meta.url);
+  const { renderToStaticMarkup } = (await import(
+    import.meta.resolve("react-dom/server", new URL("package.json", web).href)
+  )) as { renderToStaticMarkup: (element: unknown) => string };
+  // The path is a variable because the root type check does not read .tsx files.
+  const pagePath = new URL("app/search/page.tsx", web).pathname;
+  const { default: SearchPage } = (await import(pagePath)) as {
+    default: (props: { searchParams: Promise<{ q: string }> }) => Promise<unknown>;
+  };
+  const characters: Record<string, string> = {
+    amp: "&",
+    lt: "<",
+    gt: ">",
+    quot: '"',
+    "#x27": "'",
+  };
+  for (const q of queries) {
+    const html = renderToStaticMarkup(await SearchPage({ searchParams: Promise.resolve({ q }) }));
+    const text = (part: string, opening: string) =>
+      new RegExp(`${opening}[^>]*>([^<]*)<`)
+        .exec(part)?.[1]
+        ?.replace(/&(amp|lt|gt|quot|#x27);/g, (_, name: string) => characters[name] ?? "");
+    const [head = "", ...cards] = html.split('<li class="result-card">');
+    console.log(
+      JSON.stringify({
+        total: text(head, "Found <strong"),
+        items: cards.map((card) =>
+          ["kind-badge", "result-link", "result-snippet"].map((name) =>
+            text(card, `class="${name}"`),
+          ),
+        ),
+      }),
+    );
+  }
+}
+
+if (import.meta.main && process.argv[2] === "--page") {
+  const [origin = "", ...queries] = process.argv.slice(3);
+  await printSearchPages(origin, queries);
+} else if (import.meta.main) {
   const summary = await runAllSearchE2EAssertions();
   for (const r of summary.results) {
     if (r.passed) {
