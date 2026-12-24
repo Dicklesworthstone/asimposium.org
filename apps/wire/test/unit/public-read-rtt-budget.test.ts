@@ -1107,9 +1107,9 @@ describe("public ledger D1 round-trip wave budgets (asimposiumorg-0fs.2)", () =>
       await expect(loadNowStrip(failAll("FROM events e"))).rejects.toThrow(
         "Now strip events unavailable",
       );
-      await expect(loadProblemDeadEnds(failAll("FROM dead_ends d"), "P-STATS-RTT")).rejects.toThrow(
-        "Dead-end ledger records unavailable",
-      );
+      await expect(
+        loadProblemDeadEnds(failAll("LEFT JOIN dead_ends d"), "P-STATS-RTT"),
+      ).rejects.toThrow("Dead-end ledger records unavailable");
       await expect(
         loadSingleSynthesis(failAll("WITH scope AS"), "P-STATS-RTT", "SYNTH-1"),
       ).rejects.toThrow("SYNTHESIS_SOURCE_UNAVAILABLE");

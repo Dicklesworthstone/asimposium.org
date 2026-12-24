@@ -844,7 +844,13 @@ describe("full public ledger packs", () => {
       f.sql
         .prepare("UPDATE screening_publications SET provenance_json = ? WHERE event_id = 'EVENT-1'")
         .run(JSON.stringify({ private_detail: "PRIVATE_SCREENING_CANARY" }));
-      await expect(f.read()).rejects.toThrow("PUBLIC_SCREENING_RECEIPT_UNAVAILABLE");
+      const damaged = await f.read();
+      expect(damaged.records[0].content).toBeNull();
+      expect(damaged.records[0].content_omitted).toBe("content_unavailable");
+      expect(damaged.records[0].publication.screening_notice).toBeUndefined();
+      expect(damaged.records[1]).toEqual(result.records[1]);
+      expect(damaged.body).not.toContain(citation.title);
+      expect(damaged.body).not.toContain("PRIVATE_SCREENING_CANARY");
     } finally {
       f.sql.close();
     }
@@ -924,7 +930,8 @@ describe("full public ledger packs", () => {
         .run(JSON.stringify({ private_detail: "PRIVATE-RELATION-RECEIPT" }));
       expect((await f.read({ through: 3 })).body).toBe(hidden.body);
       f.control("#2", "visible");
-      await expect(f.read()).rejects.toThrow("PUBLIC_SCREENING_RECEIPT_UNAVAILABLE");
+      // Without a readable receipt the text is withheld exactly as if it were hidden.
+      expect((await f.read({ through: 3 })).body).toBe(hidden.body);
       f.sql
         .prepare("UPDATE screening_publications SET provenance_json=? WHERE event_id='EVENT-2'")
         .run(JSON.stringify(receipt));

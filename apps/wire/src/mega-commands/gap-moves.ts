@@ -326,7 +326,7 @@ export async function loadGapMove(
     if (
       !Number.isSafeInteger(face.next_after) ||
       face.next_after <= after ||
-      face.next_after !== previous ||
+      face.next_after !== Math.max(previous, ...(result.leftOut ?? [])) ||
       face.next_after > cursor
     )
       throw new Error("GAP_MOVE_CURSOR_INVALID");

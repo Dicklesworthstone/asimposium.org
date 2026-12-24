@@ -245,6 +245,24 @@ test("negative memory is bounded and offers continuation through the same full p
   }
 });
 
+test("an elimination that cannot be shown at the end of the page keeps the others", async () => {
+  const f = fixture();
+  try {
+    for (let seq = 1; seq <= 10; seq++) f.event(seq);
+    for (let seq = 1; seq <= 10; seq++) f.event(seq + 10, `H-${seq}`, "hypothesis.killed");
+    f.sql.exec("UPDATE events SET created_at='long ago' WHERE problem_id='P-DEMO' AND seq=8");
+    const page = await f.read({ through: 20 }, { killedOnly: true });
+    assert.deepEqual(page?.leftOut, [8]);
+    const section = await f.pack(20);
+    const shown = section.candidates.filter((c) => c.kind === "killed-hypothesis");
+    assert.equal(shown.length, 7);
+    const more = section.omitted.find((o) => o.reason === "candidate_limit")!;
+    assert.ok(more.detail.includes("/p/P-DEMO/hypotheses.md?through=20&after=8"));
+  } finally {
+    f.sql.close();
+  }
+});
+
 test("unlisted negative history stays on the named problem and output is deterministic", async () => {
   const f = fixture();
   try {

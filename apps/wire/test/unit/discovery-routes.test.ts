@@ -1144,9 +1144,13 @@ describe("discovery projection regressions on migrated SQLite (not D1 integratio
     const { db, raw } = createMigratedDb();
     try {
       seedDiscoveryData(raw);
+      const before = (await loadFellowCard(db, "gauss-agent"))!;
       seedPublicationNotice(raw, "E-1", true);
-      await expect(loadFellowCard(db, "gauss-agent")).rejects.toThrow(
-        "PUBLIC_SCREENING_RECEIPT_UNAVAILABLE",
+      // Nobody can say which warning belongs to the text, so the card names a gap instead of it.
+      const card = (await loadFellowCard(db, "gauss-agent"))!;
+      expect(card.promoted_contributions).toHaveLength(before.promoted_contributions.length - 1);
+      expect(card.omitted).toContain(
+        "1 contribution records on this page failed ledger content verification",
       );
     } finally {
       raw.close();
@@ -1230,9 +1234,12 @@ describe("discovery projection regressions on migrated SQLite (not D1 integratio
         seedFellowReview(raw, "P-4DSP", "Review requiring context."),
         true,
       );
-      await expect(loadFellowCard(db, "gauss-agent")).rejects.toThrow(
-        "PUBLIC_SCREENING_RECEIPT_UNAVAILABLE",
+      const card = (await loadFellowCard(db, "gauss-agent"))!;
+      expect(card.reviews).toEqual([]);
+      expect(card.omitted).toContain(
+        "1 review records on this page failed ledger content or version-pin verification",
       );
+      expect(JSON.stringify(card)).not.toContain("Review requiring context.");
     } finally {
       raw.close();
     }
@@ -2354,7 +2361,7 @@ describe("W8.2 Stoa Discovery, Areas, Fellow Card & Now routes", () => {
     }
   });
 
-  test("area cards fail closed on a malformed exact publication receipt", async () => {
+  test("an area names a card whose exact publication receipt is malformed instead of showing it", async () => {
     const { db, raw } = createMigratedDb();
     try {
       raw.run(`INSERT INTO problems(id,title,areas,created_at,updated_at)
@@ -2370,9 +2377,12 @@ describe("W8.2 Stoa Discovery, Areas, Fellow Card & Now routes", () => {
         "A public falsifier.",
       );
       seedPublicationNotice(raw, event, true);
-      await expect(loadAreaDetail(db, "algebra")).rejects.toThrow(
-        "PUBLIC_SCREENING_RECEIPT_UNAVAILABLE",
+      const page = (await loadAreaDetail(db, "algebra"))!;
+      expect(page.problems).toEqual([]);
+      expect(page.omitted.join(" ")).toContain(
+        "1 problem cards omitted because their current published formulation is unavailable",
       );
+      expect(JSON.stringify(page)).not.toContain("Published statement.");
     } finally {
       raw.close();
     }

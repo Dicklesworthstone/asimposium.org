@@ -1,4 +1,5 @@
 import type { ProofGapEvent, ProofGapsResponse } from "@asimposium/contracts/proof-gaps";
+import { unavailableCountLines } from "@asimposium/contracts/unavailable-count";
 import { neutralizeUntrustedBody } from "@asimposium/render";
 import Link from "next/link";
 import { proofGapClosingPath, proofGapPagePath, proofGapQueryString } from "../lib/proof-gap-view";
@@ -264,6 +265,7 @@ export function ProofGapsView({
               {face.omitted.map((reason) => (
                 <li key={reason}>{OMISSIONS[reason]}</li>
               ))}
+              {unavailableCountLines(face).map((line) => <li key={line}>{line}</li>)}
             </ul>
           </section>
         )}

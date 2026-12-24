@@ -1251,8 +1251,7 @@ async function loadProblemFace(
     throw new Error("the problem digest snapshot returned invalid problem metadata");
   }
 
-  const claims: Array<{ readonly id: string; readonly statement: string; readonly seq: number }> =
-    [];
+  let claims: Array<{ readonly id: string; readonly statement: string; readonly seq: number }> = [];
   let contentUnavailable = false;
   for (const [index, row] of rows.entries()) {
     if (
@@ -1291,12 +1290,14 @@ async function loadProblemFace(
   // readPublicProblemRoster still reads current members and the bounded
   // sponsorship proof together in one SQL snapshot.
   const guarded = first.has_famous_guardrail === 1;
+  const withoutReceipt = new Set<number>();
   const [screeningNotices, formulation, published, resultReview, resolution, rosterSnapshot] =
     await Promise.all([
       readPublicationNotices(
         db,
         first.problem_id,
         claims.map((claim) => claim.seq),
+        withoutReceipt,
       ),
       currentPublishedFormulation(db, first),
       guarded ? readPublishedProblemGovernance(db, first.problem_id, first.public_seq) : undefined,
@@ -1305,6 +1306,10 @@ async function loadProblemFace(
       readPublicProblemRoster(db, first.problem_id, first.public_seq),
     ]);
   if (rosterSnapshot === null) return null;
+  if (withoutReceipt.size > 0) {
+    contentUnavailable = true;
+    claims = claims.filter((claim) => !withoutReceipt.has(claim.seq));
+  }
   const reviews = await statementReviewCandidates(
     first,
     formulation?.current_statement_version ?? null,
@@ -1612,14 +1617,16 @@ async function handleDeadEndsList(
     includeSuperseded,
     target,
   });
-  const { items, nextBefore, contentUnavailable, replacementUnavailable } = result;
+  const { items, nextBefore, unavailableCount, replacementUnavailable } = result;
   if (target !== undefined && items.length !== 1) return refuse(true);
   const omitted = [
     ...(target === undefined ? [] : ["Other dead ends are omitted from this exact-target view."]),
     ...(replacementUnavailable ? [DEAD_END_REPLACEMENT_OMISSION] : []),
-    ...(contentUnavailable
-      ? ["Recorded dead-end content is unavailable or could not be verified."]
-      : []),
+    ...(unavailableCount === undefined
+      ? []
+      : [
+          `Recorded dead-end content is unavailable or could not be verified. Records of this page: ${unavailableCount}.`,
+        ]),
     ...(includeSuperseded
       ? []
       : ["superseded dead ends are excluded (use ?include_superseded=true to include history)"]),

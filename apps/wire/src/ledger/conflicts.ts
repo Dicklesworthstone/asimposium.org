@@ -447,9 +447,7 @@ export async function loadProblemConflicts(
   }
 
   const conflicts: ConflictItem[] = [];
-  const unavailable = () => {
-    if (!omitted.includes(CONFLICT_UNAVAILABLE)) omitted.push(CONFLICT_UNAVAILABLE);
-  };
+  let unavailable = 0;
 
   for (const row of sliced) {
     if (
@@ -475,7 +473,6 @@ export async function loadProblemConflicts(
     // byte-limited row would make legal large conflicts permanently disappear
     // from collection traversal even though an exact read could retrieve them.
     if (row.content_limited) {
-      unavailable();
       if (position.scanned_through === after) throw new ConflictReadError("unavailable");
       position.next_after = position.scanned_through;
       break;
@@ -496,7 +493,7 @@ export async function loadProblemConflicts(
       latest?.conflict_id !== row.conflict_id ||
       latest.problem_id !== row.problem_id
     ) {
-      unavailable();
+      unavailable++;
       continue;
     }
     const source = NormalizeConflictRequestSchema.safeParse({
@@ -510,7 +507,7 @@ export async function loadProblemConflicts(
       discriminating_tests: publication.discriminating_tests,
     });
     if (!source.success) {
-      unavailable();
+      unavailable++;
       continue;
     }
     let status: ConflictItem["status"] = "open";
@@ -527,7 +524,7 @@ export async function loadProblemConflicts(
         resolution: latest.resolution,
       });
       if (!settlement.success || latest.resolved_at !== row.last_created_at) {
-        unavailable();
+        unavailable++;
         continue;
       }
       status = settlement.data.status;
@@ -538,7 +535,7 @@ export async function loadProblemConflicts(
       row.last_event_id !== row.event_id ||
       row.lifecycle_events !== 1
     ) {
-      unavailable();
+      unavailable++;
       continue;
     }
     // Each account retains the notice from its own immutable publication.
@@ -553,7 +550,7 @@ export async function loadProblemConflicts(
           ? undefined
           : publicationScreeningNotice(row.last_screening_provenance_json);
     } catch {
-      unavailable();
+      unavailable++;
       continue;
     }
     const item = {
@@ -595,9 +592,11 @@ export async function loadProblemConflicts(
         conflicts.push(parsed.data);
         if (options.target !== undefined) position.target_status = "found";
       }
-    } else unavailable();
+    } else unavailable++;
   }
 
+  if (unavailable > 0)
+    omitted.push(`${CONFLICT_UNAVAILABLE} Records of this page: ${unavailable}.`);
   if (hasMore && position.next_after === null) position.next_after = position.scanned_through;
   if (position.next_after !== null) omitted.push("page_limit");
   return { conflicts, omitted, problem, ...position };

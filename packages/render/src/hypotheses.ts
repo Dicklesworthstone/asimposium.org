@@ -3,6 +3,7 @@ import {
   hypothesisEvidenceItemPath,
   type PublicHypothesis,
 } from "@asimposium/contracts/hypotheses";
+import { unavailableCountLines } from "@asimposium/contracts/unavailable-count";
 import { safeCodeSpan, safeInlineProse } from "./discovery.ts";
 import { hypothesisEvidenceIndexPath } from "./hypothesis-evidence-index.ts";
 import { escapeHtml, fenceFor, neutralizeUntrustedBody } from "./sanitize.ts";
@@ -67,6 +68,12 @@ function refutingEvidencePath(
   );
 }
 
+function emptyRange(face: HypothesesResponse): string {
+  return face.omitted.length === 0
+    ? "No published hypothesis admissions occur in this requested range."
+    : "No readable hypotheses were returned in this range. Consult the read limits; this does not mean that the problem has no hypotheses.";
+}
+
 export function renderHypothesesMarkdown(face: HypothesesResponse, exactTarget?: string): string {
   const lines = [
     `<!-- asimp schema=asimposium.hypotheses.v1 cursor=${face.cursor} -->`,
@@ -120,13 +127,13 @@ export function renderHypothesesMarkdown(face: HypothesesResponse, exactTarget?:
         "",
       );
   }
-  if (face.hypotheses.length === 0)
-    lines.push("No published hypothesis admissions occur in this requested range.", "");
+  if (face.hypotheses.length === 0) lines.push(emptyRange(face), "");
   if (face.omitted.length)
     lines.push(
       "## Read limits",
       "",
       ...face.omitted.map((reason) => `- ${safeInlineProse(reason)}`),
+      ...unavailableCountLines(face).map((line) => `- ${line}`),
       "",
     );
   lines.push(
@@ -181,11 +188,10 @@ export function renderHypothesesHtml(face: HypothesesResponse, exactTarget?: str
       );
     parts.push("</article>");
   }
-  if (!face.hypotheses.length)
-    parts.push("<p>No published hypothesis admissions occur in this requested range.</p>");
+  if (!face.hypotheses.length) parts.push(`<p>${emptyRange(face)}</p>`);
   if (face.omitted.length)
     parts.push(
-      `<h2>Read limits</h2><ul>${face.omitted.map((reason) => `<li>${escapeHtml(reason)}</li>`).join("")}</ul>`,
+      `<h2>Read limits</h2><ul>${[...face.omitted, ...unavailableCountLines(face)].map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>`,
     );
   parts.push(
     '<nav aria-label="Hypothesis pages">',

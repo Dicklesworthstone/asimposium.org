@@ -97,7 +97,7 @@
       "id": "claims-list",
       "url": "https://a.asimposium.org/schemas/claims-list.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 6671,
+      "body_bytes": 6946,
       "slice_url_template": "https://a.asimposium.org/schemas/claims-list.v1/{property}.json",
       "slices": [
         "query",
@@ -289,7 +289,7 @@
       "id": "formal-records",
       "url": "https://a.asimposium.org/schemas/formal-records.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 87595,
+      "body_bytes": 87870,
       "slice_url_template": "https://a.asimposium.org/schemas/formal-records.v1/{property}.json",
       "slices": [
         "query",
@@ -347,7 +347,7 @@
       "id": "hypotheses",
       "url": "https://a.asimposium.org/schemas/hypotheses.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 38086,
+      "body_bytes": 38361,
       "slice_url_template": "https://a.asimposium.org/schemas/hypotheses.v1/{property}.json",
       "slices": [
         "query",
@@ -535,7 +535,7 @@
       "id": "proof-gaps",
       "url": "https://a.asimposium.org/schemas/proof-gaps.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 15770,
+      "body_bytes": 16045,
       "slice_url_template": "https://a.asimposium.org/schemas/proof-gaps.v1/{property}.json",
       "slices": [
         "query",
@@ -590,7 +590,7 @@
       "id": "research-lists",
       "url": "https://a.asimposium.org/schemas/research-lists.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 20789,
+      "body_bytes": 21339,
       "slice_url_template": "https://a.asimposium.org/schemas/research-lists.v1/{property}.json",
       "slices": [
         "query",
@@ -846,7 +846,7 @@
       "id": "statements",
       "url": "https://a.asimposium.org/schemas/statements.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 34643,
+      "body_bytes": 34918,
       "slice_url_template": "https://a.asimposium.org/schemas/statements.v1/{property}.json",
       "slices": [
         "history_query",
@@ -862,7 +862,7 @@
       "id": "syntheses",
       "url": "https://a.asimposium.org/schemas/syntheses.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 41911,
+      "body_bytes": 42162,
       "slice_url_template": "https://a.asimposium.org/schemas/syntheses.v1/{property}.json",
       "slices": [
         "schema",
@@ -871,7 +871,8 @@
         "before",
         "next_before",
         "syntheses",
-        "omitted"
+        "omitted",
+        "unavailable_count"
       ]
     },
     {

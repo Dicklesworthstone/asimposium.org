@@ -80,10 +80,12 @@ test("public syntheses discovery renders immutable links and continues at the ca
 test("a wholly withheld page still advances and never claims the synthesis history is empty", async () => {
   globalThis.fetch = mock(async () => Response.json(list({
     before: 12, next_before: 6, syntheses: [], omitted: ["content_unavailable", "page_limit"],
+    unavailable_count: 2,
   }))) as unknown as typeof fetch;
   const html = renderToStaticMarkup(await SynthesesPage(listProps({ through: "40", before: "12", limit: "2" })));
   expect(html).toContain("No readable syntheses were returned on this page");
   expect(html).toContain("An omitted record is not evidence that no synthesis was published");
+  expect(html).toContain("Records of this page that cannot be shown, or only in part: 2.");
   expect(html).toContain('href="/p/P-RESEARCH/syntheses?through=40&amp;before=6&amp;limit=2"');
   expect(html).toContain('href="/p/P-RESEARCH/syntheses?through=40&amp;limit=2"');
   expect(html).toContain("Check for newer publications");

@@ -496,6 +496,7 @@ readonly -a S2_SOURCE_PATHS=(
   packages/contracts/src/moderation-targets.ts
   packages/contracts/src/content-removals.ts
   packages/contracts/src/closed-problems.ts
+  packages/contracts/src/unavailable-count.ts
   packages/contracts/src/rubrics.ts
   packages/contracts/src/moves.ts
   packages/contracts/src/dead-ends.ts

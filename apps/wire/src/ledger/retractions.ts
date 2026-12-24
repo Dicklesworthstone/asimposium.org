@@ -17,7 +17,7 @@ import {
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { sha256Hex } from "../krater/krater.ts";
 import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
-import { publicationScreeningNotice } from "../screening/publication-notice.ts";
+import { listedScreeningNotice } from "../screening/publication-notice.ts";
 
 /**
  * W5.8d / Fable §5.4, §6.1, Rule P6, P9:
@@ -276,9 +276,7 @@ export async function loadProblemRetractions(
   const sliced = hasMore ? results.slice(0, limit) : results;
 
   const retractions: RetractionItem[] = [];
-  const unavailable = () => {
-    if (!omitted.includes(RETRACTION_UNAVAILABLE)) omitted.push(RETRACTION_UNAVAILABLE);
-  };
+  let unavailable = 0;
 
   for (const row of sliced) {
     if (
@@ -307,14 +305,14 @@ export async function loadProblemRetractions(
       !/^[a-f0-9]{64}$/.test(row.payload_sha256) ||
       (await sha256Hex(row.payload_json)) !== row.payload_sha256
     ) {
-      unavailable();
+      unavailable++;
       continue;
     }
     let payload: Record<string, unknown>;
     try {
       payload = JSON.parse(row.payload_json);
     } catch {
-      unavailable();
+      unavailable++;
       continue;
     }
     if (
@@ -323,13 +321,18 @@ export async function loadProblemRetractions(
       Array.isArray(payload) ||
       payload.retraction_id !== row.retraction_id
     ) {
-      unavailable();
+      unavailable++;
       continue;
     }
     // The exact immutable correction supplies its own notice. A claim's or
     // another correction's receipt cannot authorize unqualified retraction
     // prose. Current content controls are applied before reading the notice.
-    const screeningNotice = publicationScreeningNotice(row.screening_provenance_json);
+    const screening = listedScreeningNotice(row.screening_provenance_json);
+    if (screening === null) {
+      unavailable++;
+      continue;
+    }
+    const screeningNotice = screening.notice;
     const item = {
       retraction_id: row.retraction_id,
       problem_id: row.problem_id,
@@ -351,9 +354,11 @@ export async function loadProblemRetractions(
     if (parsed.success) {
       retractions.push(parsed.data);
       if (options.target !== undefined) position.target_status = "found";
-    } else unavailable();
+    } else unavailable++;
   }
 
+  if (unavailable > 0)
+    omitted.push(`${RETRACTION_UNAVAILABLE} Records of this page: ${unavailable}.`);
   if (hasMore && position.next_after === null) position.next_after = position.scanned_through;
   if (position.next_after !== null) omitted.push("page_limit");
   else position.scanned_through = position.cursor;

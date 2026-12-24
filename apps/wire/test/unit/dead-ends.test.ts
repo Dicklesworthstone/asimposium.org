@@ -346,7 +346,7 @@ describe("W5.8a dead-ends unit tests", () => {
       prepare: (query: string) => ({
         bind: () => ({
           all: async () => ({
-            results: query.includes("FROM dead_ends d")
+            results: query.includes("LEFT JOIN dead_ends d")
               ? [{ ...source, payload_json: unavailable ? null : body }]
               : [
                   {

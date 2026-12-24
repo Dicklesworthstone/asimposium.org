@@ -38,6 +38,7 @@
     "./stats": "./src/stats.ts",
     "./step-up": "./src/step-up.ts",
     "./syntheses": "./src/syntheses.ts",
+    "./unavailable-count": "./src/unavailable-count.ts",
     "./search-pagination": "./src/search-pagination.ts",
     "./public-watch": "./src/public-watch.ts",
     "./public-schemas": "./src/public-schemas.ts",

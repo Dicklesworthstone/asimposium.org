@@ -122,7 +122,7 @@ describe("current published problem statement discovery", () => {
     assert.equal((await f.page({ q: "Graph coloring", kind: "problem" })).windowMatches, 1);
   });
 
-  test("hash-mismatched scientific bytes fail closed during page hydration", async () => {
+  test("hash-mismatched scientific bytes are counted and never shown", async () => {
     const f = fixture();
     const source = f.formulation("P-A17", "The graph coloring question.");
     f.sqlite
@@ -131,7 +131,8 @@ describe("current published problem statement discovery", () => {
         source.payload.replace("The graph coloring question.", "Forged graph coloring canary."),
         source.eventId,
       );
-    await assert.rejects(f.page({ q: "graph coloring", kind: "problem" }), { reason: "changed" });
+    const page = await f.page({ q: "graph coloring", kind: "problem" });
+    assert.deepEqual([page.items, page.unavailable], [[], 1]);
   });
 
   test("a correctly hashed but invalid governance payload cannot supply an excerpt", async () => {
@@ -145,7 +146,8 @@ describe("current published problem statement discovery", () => {
     f.sqlite
       .query("UPDATE event_content SET payload_sha256=?, payload_json=? WHERE event_id=?")
       .run(digest, payload, source.eventId);
-    await assert.rejects(f.page({ q: "graph coloring", kind: "problem" }), { reason: "changed" });
+    const page = await f.page({ q: "graph coloring", kind: "problem" });
+    assert.deepEqual([page.items, page.unavailable], [[], 1]);
   });
 
   for (const query of ["100%", "x_y", "x\\y", "' OR 1=1 --", "λ-calculus"]) {

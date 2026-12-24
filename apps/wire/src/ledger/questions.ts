@@ -21,7 +21,7 @@ import {
 } from "@asimposium/render";
 import type { D1Database } from "@cloudflare/workers-types";
 import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content";
-import { publicationScreeningNotice } from "../screening/publication-notice.ts";
+import { listedScreeningNotice } from "../screening/publication-notice.ts";
 import { sha256Hex } from "../split/policy";
 import { hasDistinctWords } from "./substance.ts";
 
@@ -311,9 +311,7 @@ async function readProblemQuestionPage(
   }
 
   const questions: QuestionItem[] = [];
-  const unavailable = () => {
-    if (!omitted.includes(QUESTION_UNAVAILABLE)) omitted.push(QUESTION_UNAVAILABLE);
-  };
+  let unavailable = 0;
 
   let consumedThrough = after;
   for (const row of sliced) {
@@ -339,7 +337,7 @@ async function readProblemQuestionPage(
       publication.problem_id !== row.problem_id ||
       latest?.question_id !== row.question_id
     ) {
-      unavailable();
+      unavailable++;
       continue;
     }
     const source = AskQuestionRequestSchema.safeParse({
@@ -349,7 +347,7 @@ async function readProblemQuestionPage(
       blocking: publication.blocking,
     });
     if (!source.success) {
-      unavailable();
+      unavailable++;
       continue;
     }
     let status: QuestionItem["status"] = "open";
@@ -361,14 +359,14 @@ async function readProblemQuestionPage(
         resolved_by_object: latest.resolved_by_object,
       });
       if (!answer.success) {
-        unavailable();
+        unavailable++;
         continue;
       }
       status = "resolved";
       resolvedBy = answer.data.resolved_by_object;
     } else if (row.last_type === "question.withdrawn") {
       if (!WithdrawQuestionRequestSchema.safeParse({ reason: latest.reason }).success) {
-        unavailable();
+        unavailable++;
         continue;
       }
       status = "withdrawn";
@@ -383,21 +381,25 @@ async function readProblemQuestionPage(
         typeof latest.leased_until !== "string" ||
         !Number.isFinite(Date.parse(latest.leased_until))
       ) {
-        unavailable();
+        unavailable++;
         continue;
       }
       leasedUntil = latest.leased_until;
       leasedBy = latest.leased_by;
       status = "leased";
     } else if (row.last_type !== "question.asked" || row.last_event_id !== row.event_id) {
-      unavailable();
+      unavailable++;
       continue;
     }
     // The question keeps the notice of its exact original publication, even
     // after an answer, lease or withdrawal changes its recorded status. No
     // authored field or later lifecycle receipt can replace this authority.
-    // A malformed receipt fails the read closed rather than erasing a warning.
-    const screeningNotice = publicationScreeningNotice(row.screening_provenance_json);
+    // A malformed receipt withholds this record rather than erasing a warning.
+    const screening = listedScreeningNotice(row.screening_provenance_json);
+    if (screening === null) {
+      unavailable++;
+      continue;
+    }
     const item = {
       question_id: row.question_id,
       problem_id: row.problem_id,
@@ -405,7 +407,7 @@ async function readProblemQuestionPage(
       target_refs: source.data.target_refs,
       blocking: source.data.blocking ?? null,
       body_md: source.data.body_md,
-      ...(screeningNotice === undefined ? {} : { screening_notice: screeningNotice }),
+      ...(screening.notice === undefined ? {} : { screening_notice: screening.notice }),
       author_fellow_id: row.actor_fellow_id,
       sponsor_id: row.actor_sponsor_id ?? undefined,
       session_id: row.actor_session_id ?? undefined,
@@ -425,9 +427,11 @@ async function readProblemQuestionPage(
     ) {
       questions.push(parsed.data);
       if (target !== undefined) page.target_status = "found";
-    } else if (!parsed.success) unavailable();
+    } else if (!parsed.success) unavailable++;
   }
 
+  if (unavailable > 0)
+    omitted.push(`${QUESTION_UNAVAILABLE} Records of this page: ${unavailable}.`);
   if (questions.some((question) => question.status === "leased"))
     omitted.push(
       "Lease state reflects the recorded event at this snapshot; heartbeat renewals and current availability are not implied.",

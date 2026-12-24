@@ -427,6 +427,7 @@ export async function executeSearch(
   let nextCursor: string | null = null;
   let windowMatches = exactItems.length;
   let windowTruncated = false;
+  let unavailableMatches = 0;
   let lexicalUnavailable = false;
   if (pinnedPublication) {
     // The exact-source read verifies payload bytes before its public receipt is
@@ -450,6 +451,7 @@ export async function executeSearch(
       nextCursor = page.cursor;
       windowMatches = page.windowMatches;
       windowTruncated = page.truncated;
+      unavailableMatches = page.unavailable;
     } catch (error) {
       if (error instanceof SearchContinuationError || !matchedExact || request.cursor !== undefined)
         throw error;
@@ -501,6 +503,12 @@ export async function executeSearch(
         "Private Fellow workshops, scratch files, unlisted drafts and unavailable event content are excluded; stale index copies are not returned.",
     },
   ];
+  if (unavailableMatches > 0) {
+    omissions.push({
+      reason: "content_unavailable",
+      detail: `Matches on this page left out because their stored record cannot be verified: ${unavailableMatches}`,
+    });
+  }
   if (nextCursor !== null) {
     omissions.push({
       reason: "result_limit_applied",

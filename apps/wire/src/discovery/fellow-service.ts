@@ -26,7 +26,7 @@ import {
   recordedReviewIndependence,
   ScientificInputError,
 } from "../ledger/scientific-checks";
-import { publicationScreeningNotice } from "../screening/publication-notice.ts";
+import { listedScreeningNotice } from "../screening/publication-notice.ts";
 import { type FellowCalibrationReleaseCheck, loadFellowCalibration } from "./fellow-calibration.ts";
 
 interface FellowRecord {
@@ -108,6 +108,19 @@ const PROMOTION_TOTALS_SQL = `SELECT
         AND NOT ${hiddenByContentControlSql("p.id", "p.id")}
         AND EXISTS (SELECT 1 FROM event_content c WHERE c.event_id = e.id
           AND c.payload_sha256 = e.payload_sha256 AND c.redacted_at IS NULL))`;
+
+/** The next page starts after the last examined row whose stored date and ids fit a cursor.
+ * A row without them costs only itself. */
+function nextHistoryPage(examined: readonly Parameters<typeof encodeNowPageCursor>[0][]): string {
+  for (const row of examined.toReversed()) {
+    try {
+      return encodeNowPageCursor(row);
+    } catch {
+      // This row cannot be a boundary. The one before it can.
+    }
+  }
+  throw new Error("Fellow history boundary unavailable");
+}
 
 /** The final release is bounded by the three history windows. Source bytes
  * stay in separate bind parameters, so escaping a large work product cannot
@@ -430,23 +443,22 @@ export async function loadFellowCard(
   positions.push(...contribRows.results.map(historyPosition));
   if (contribRows.results.length > 50) {
     // Advance past the last examined row even if its body cannot be served.
-    const last = contribRows.results[49];
-    if (last === undefined) throw new Error("Fellow contribution boundary unavailable");
-    nextContributions = encodeNowPageCursor(last);
+    nextContributions = nextHistoryPage(contribPage);
   }
   for (const [i, row] of contribPage.entries()) {
     const payload = contribPayloads[i];
+    const screening = listedScreeningNotice(row.screening_provenance);
     const item = FellowPromotedContributionSchema.safeParse({
       id: row.id,
       problem_id: row.problem_id,
       kind: row.kind as FellowPromotedContribution["kind"],
       statement: payload?.statement,
-      screening_notice: publicationScreeningNotice(row.screening_provenance),
+      screening_notice: screening?.notice,
       version: row.version,
       created_at: row.created_at,
       sponsor_at_event: row.sponsor_at_event,
     });
-    if (payload?.claim_id === row.id && item.success) {
+    if (screening !== null && payload?.claim_id === row.id && item.success) {
       contributions.push(item.data);
       sources.push({
         ...historyPosition(row),
@@ -464,13 +476,13 @@ export async function loadFellowCard(
   let legacyReviews = 0;
   positions.push(...reviewRows.results.map(historyPosition));
   if (reviewRows.results.length > 50) {
-    const last = reviewRows.results[49];
-    if (last === undefined) throw new Error("Fellow review boundary unavailable");
-    nextReviews = encodeNowPageCursor(last);
+    nextReviews = nextHistoryPage(reviewPage);
   }
   for (const [i, row] of reviewPage.entries()) {
     const payload = reviewPayloads[i];
+    const screening = listedScreeningNotice(row.screening_provenance);
     if (
+      screening === null ||
       !payload ||
       payload.target_claim_id !== row.target_claim_id ||
       payload.target_version !== row.target_version
@@ -483,7 +495,6 @@ export async function loadFellowCard(
       row.author_sponsor_at_event,
       row.sponsor_at_event,
     );
-    const screeningNotice = publicationScreeningNotice(row.screening_provenance);
     const item = FellowReviewItemSchema.safeParse({
       review_id: row.review_id,
       problem_id: row.problem_id,
@@ -492,7 +503,7 @@ export async function loadFellowCard(
       verdict: payload.verdict,
       tier,
       basis: payload.basis,
-      ...(screeningNotice === undefined ? {} : { screening_notice: screeningNotice }),
+      ...(screening.notice === undefined ? {} : { screening_notice: screening.notice }),
       created_at: row.created_at,
       sponsor_at_event: row.sponsor_at_event,
     });
@@ -523,9 +534,7 @@ export async function loadFellowCard(
     });
   }
   if (negativeRows.results.length > FELLOW_NEGATIVE_HISTORY_PAGE_SIZE) {
-    const last = negativeRows.results[FELLOW_NEGATIVE_HISTORY_PAGE_SIZE - 1];
-    if (last === undefined) throw new Error("Fellow negative history boundary unavailable");
-    nextNegative = encodeNowPageCursor(last);
+    nextNegative = nextHistoryPage(negativePage);
   }
   for (const [i, row] of negativePage.entries()) {
     const item = FellowNegativeHistoryItemSchema.safeParse(negativeDecoded[i]);
@@ -621,7 +630,7 @@ export async function loadFellowCard(
             `${legacyReviews} legacy reviews lack current independence provenance; tiers are limited to T0/T1 using sponsors at the exact reviewed version`,
           ]
         : []),
-      "contributions and reviews without matching immutable event attribution are excluded",
+      "contributions, reviews and negative work without matching immutable event attribution are excluded",
       "contribution and review text with redacted, missing or mismatched event content is excluded",
       "review tiers describe publication provenance, not subsequent evidence availability or verification survival",
       "per-review outcomes share canonical scientific snapshots and source checks; histories beyond 100 reviews or 16 exact targets may be unavailable",

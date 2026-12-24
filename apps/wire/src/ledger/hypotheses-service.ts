@@ -46,7 +46,7 @@ export async function loadPublicHypotheses(db: D1Database, problemId: string, qu
   return result === null
     ? null
     : {
-        face: boundHypothesesFace(HypothesesResponseSchema.parse(result.face)),
+        face: boundHypothesesFace(HypothesesResponseSchema.parse(result.face), result.leftOut),
         unlisted: result.unlisted,
       };
 }
@@ -71,7 +71,7 @@ export async function loadPublicHypothesisItem(
   return result === null
     ? null
     : {
-        face: boundHypothesesFace(HypothesesResponseSchema.parse(result.face)),
+        face: boundHypothesesFace(HypothesesResponseSchema.parse(result.face), result.leftOut),
         unlisted: result.unlisted,
       };
 }
@@ -100,6 +100,7 @@ export async function loadKilledHypotheses(db: D1Database, problemId: string, cu
     : {
         face: HypothesesResponseSchema.parse(result.face),
         unlisted: result.unlisted,
+        leftOut: result.leftOut,
       };
 }
 

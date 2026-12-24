@@ -16,8 +16,11 @@ import {
   type PublishedProblemFormulation,
   readPublishedProblemFormulations,
 } from "../ledger/problem-formulation-read.ts";
-import { checkedScientificPayload } from "../ledger/scientific-checks.ts";
-import { publicationScreeningNotice } from "../screening/publication-notice.ts";
+import { checkedScientificPayload, ScientificInputError } from "../ledger/scientific-checks.ts";
+import {
+  listedScreeningNotice,
+  publicationScreeningNotice,
+} from "../screening/publication-notice.ts";
 import { SearchContinuationError } from "./continuation.ts";
 
 interface ClaimKey {
@@ -122,7 +125,7 @@ export interface SearchClaimPublication {
 
 export async function verifiedSearchClaimVersion(row: SearchClaimPublication): Promise<number> {
   if (row.payload_json === null || !Number.isSafeInteger(row.version) || row.version < 1)
-    throw new Error("The search result has no verifiable publication.");
+    throw new ScientificInputError("The search result has no verifiable publication.");
   const payload = await checkedScientificPayload({
     payload_sha256: row.payload_sha256,
     payload_json: row.payload_json,
@@ -134,7 +137,7 @@ export async function verifiedSearchClaimVersion(row: SearchClaimPublication): P
       ? row.event_type !== "claim.created"
       : row.event_type !== "claim.revised" || payload.base_version !== row.version - 1)
   )
-    throw new Error("The search result differs from its claim publication.");
+    throw new ScientificInputError("The search result differs from its claim publication.");
   return row.version;
 }
 
@@ -473,13 +476,16 @@ export async function readSearchWindow(
   };
 }
 
+/** One match whose record cannot be verified is counted and left out; the others stay. The caller
+ * reads the window again afterwards, so a record hidden in the meantime still restarts the page. */
 export async function hydrateSearchPage(
   db: D1Database,
   entries: readonly SearchWindowEntry[],
   ftsQuery: string,
   literalQuery: string,
-): Promise<SearchResultItem[]> {
+): Promise<{ readonly items: SearchResultItem[]; readonly unavailable: number }> {
   if (entries.length > 50) throw new Error("Public search page exceeds the contract.");
+  const unreadable = new Set<string>();
   const claims = entries.filter((entry): entry is ClaimKey => entry.kind === "claim");
   const statements = entries.filter(
     (entry): entry is ProblemStatementKey | ProblemKey =>
@@ -531,8 +537,16 @@ export async function hydrateSearchPage(
         typeof row.statement !== "string"
       )
         throw new SearchContinuationError("changed");
-      const version = await verifiedSearchClaimVersion(row);
-      const screeningNotice = publicationScreeningNotice(row.screening_provenance);
+      const version = await verifiedSearchClaimVersion(row).catch((error: unknown) => {
+        if (error instanceof ScientificInputError) return undefined;
+        throw error;
+      });
+      const screening = listedScreeningNotice(row.screening_provenance);
+      if (version === undefined || screening === null) {
+        unreadable.add(identity(pin));
+        continue;
+      }
+      const screeningNotice = screening.notice;
       hydrated.set(identity(pin), {
         kind: "claim",
         id: row.id,
@@ -550,7 +564,12 @@ export async function hydrateSearchPage(
   }
   if (statements.length > 0 && formulations !== null) {
     for (const pin of statements) {
-      const formulation = verifiedSearchProblem(pin, formulations.get(pin.id));
+      const published = formulations.get(pin.id);
+      if (published === undefined) {
+        unreadable.add(identity(pin));
+        continue;
+      }
+      const formulation = verifiedSearchProblem(pin, published);
       if (pin.kind === "problem") {
         if (
           formulation.problem.title !== pin.title ||
@@ -589,7 +608,8 @@ export async function hydrateSearchPage(
       });
     }
   }
-  return entries.map((entry): SearchResultItem => {
+  const readable = entries.filter((entry) => !unreadable.has(identity(entry)));
+  const items = readable.map((entry): SearchResultItem => {
     switch (entry.kind) {
       case "exact":
         return entry.item;
@@ -616,6 +636,7 @@ export async function hydrateSearchPage(
       }
     }
   });
+  return { items, unavailable: entries.length - readable.length };
 }
 
 /** Keep a late matching passage visible without inventing highlighted markup

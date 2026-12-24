@@ -14,6 +14,7 @@ import {
   readFormalRecordResource,
   readFormalRecords,
 } from "../../src/ledger/formal-records.ts";
+import { loadFormalRecordResource } from "../../src/ledger/formal-records-service.ts";
 import { loadFormalizationFrictionMove } from "../../src/mega-commands/friction-moves-service.ts";
 
 // Actual SQLite and digest checks. Reader tests use deliberately small decoder
@@ -185,11 +186,46 @@ test("formal evidence and verification history preserve source warnings without 
     f.sqlite
       .query("UPDATE screening_publications SET provenance_json=? WHERE event_id=?")
       .run(JSON.stringify({ ...receipt, private_detail: "PRIVATE_DETECTOR_CANARY" }), reviewEvent);
-    await assert.rejects(f.read(), /PUBLIC_SCREENING_RECEIPT_UNAVAILABLE/);
+    // Without a readable receipt the record is withheld exactly as if it were hidden.
+    const damaged = await f.read();
     f.sqlite.query("INSERT INTO content_controls VALUES('P-DEMO','R-3',1,'hidden')").run();
     const hidden = await f.read();
+    assert.deepEqual(damaged, hidden);
     assert.ok(!hidden.records.some((record) => record.publication.object_id === "R-3"));
     assert.ok(hidden.omitted.includes("content_unavailable"));
+  } finally {
+    f.sqlite.close();
+  }
+});
+
+test("one record that the public face cannot show is named, and the others stay", async () => {
+  const f = fixture();
+  try {
+    f.publish(1, artifact());
+    const damaged = f.publish(2, artifact());
+    f.publish(3, artifact());
+    const read = async () => (await loadFormalRecordResource(f.db, "P-DEMO", {})).face;
+    const objects = (face: Awaited<ReturnType<typeof read>>) =>
+      face.records.map((record) => record.publication.object_id);
+    const whole = await read();
+    assert.deepEqual([objects(whole), whole.omitted], [["E-1", "E-2", "E-3"], []]);
+    for (const [column, value] of [
+      ["actor_fellow_id", "two words"],
+      ["actor_sponsor_id", "two words"],
+      ["actor_session_id", "two words"],
+      ["harness", "h".repeat(513)],
+      ["created_at", "yesterday"],
+    ]) {
+      const before = f.sqlite
+        .query(`SELECT ${column} AS value FROM events WHERE id=?`)
+        .get(damaged);
+      const set = f.sqlite.query(`UPDATE events SET ${column}=? WHERE id=?`);
+      set.run(value!, damaged);
+      const face = await read();
+      assert.deepEqual([objects(face), face.omitted], [["E-1", "E-3"], ["content_unavailable"]]);
+      set.run((before as { value: string }).value, damaged);
+    }
+    assert.deepEqual(await read(), whole);
   } finally {
     f.sqlite.close();
   }

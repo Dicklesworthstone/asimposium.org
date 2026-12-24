@@ -8,7 +8,7 @@ import {
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import { checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
-import { publicationScreeningNotice } from "../screening/publication-notice.ts";
+import { listedScreeningNotice } from "../screening/publication-notice.ts";
 import {
   type CitationContentRow,
   PUBLIC_EVENT_CONTENT_MAX_BYTES,
@@ -293,7 +293,10 @@ export async function verifyPublishedProblemFormulation(
     return undefined;
   }
   const event = parsed.data;
-  const screeningNotice = publicationScreeningNotice(row.screening_provenance);
+  // Without a readable receipt a warning could get lost, so the formulation is unavailable.
+  const screening = listedScreeningNotice(row.screening_provenance);
+  if (screening === null) return undefined;
+  const screeningNotice = screening.notice;
   // The admitting steward and current owner are governance actors. Neither
   // proves the scientific sponsor, and an earlier version's author may have
   // transferred before a later formulation. Legacy missing attribution stays

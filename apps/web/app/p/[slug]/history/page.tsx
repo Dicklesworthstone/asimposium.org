@@ -3,6 +3,7 @@ import {
   statementHistoryPath,
   statementHistoryQueryString,
 } from "@asimposium/contracts/statements";
+import { unavailableCountLines } from "@asimposium/contracts/unavailable-count";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -174,6 +175,7 @@ export default async function StatementHistoryPage(props: StatementHistoryPagePr
                     : "Some published formulation content is unavailable under current visibility or source-integrity checks. No substitute version is shown."}
                 </li>
               ))}
+              {unavailableCountLines(face).map((line) => <li key={line}>{line}</li>)}
             </ul>
           </section>
         )}

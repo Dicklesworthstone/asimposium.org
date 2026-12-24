@@ -1,6 +1,7 @@
 import type { ScientificVerification } from "@asimposium/contracts";
 import type { FormalRecordsResponse } from "@asimposium/contracts/formal-records";
 import { readFrictionWork } from "@asimposium/contracts/formalization-friction";
+import { unavailableCountLines } from "@asimposium/contracts/unavailable-count";
 import { safeCodeSpan, safeInlineProse } from "./discovery.ts";
 import { escapeHtml, fenceFor, neutralizeUntrustedBody } from "./sanitize.ts";
 import { screeningNoticeText } from "./screening-notice.ts";
@@ -168,6 +169,7 @@ export function renderFormalRecordsMarkdown(face: FormalRecordsResponse): string
       "## Read limits",
       "",
       ...face.omitted.map((reason) => `- ${safeInlineProse(reason)}`),
+      ...unavailableCountLines(face).map((line) => `- ${line}`),
       "",
     );
   lines.push(
@@ -212,7 +214,7 @@ export function renderFormalRecordsHtml(face: FormalRecordsResponse): string {
     );
   if (face.omitted.length > 0)
     parts.push(
-      `<h2>Read limits</h2><ul>${face.omitted.map((reason) => `<li>${escapeHtml(reason)}</li>`).join("")}</ul>`,
+      `<h2>Read limits</h2><ul>${[...face.omitted, ...unavailableCountLines(face)].map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>`,
     );
   parts.push(
     '<nav aria-label="Formal work pages">',

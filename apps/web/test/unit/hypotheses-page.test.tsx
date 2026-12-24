@@ -301,12 +301,14 @@ test("withdrawn bodies remain unavailable and author markup cannot become active
     <HypothesesView
       result={{ state: "ok", origin: PRODUCTION_STOA_ORIGIN, data: face({
         hypotheses: [hidden, hostile], omitted: ["content_unavailable", "lifecycle_unavailable"],
+        unavailable_count: 1,
       }) }}
       historical={false}
     />,
   );
   expect(html).toContain("Status unavailable");
   expect(html).toContain("content is currently unavailable or withdrawn");
+  expect(html).toContain("Records of this page that cannot be shown, or only in part: 1.");
   expect(html).not.toContain("<script>");
   expect(html).not.toContain("<img ");
   expect(html).not.toContain("<!-- asimp");

@@ -3,6 +3,11 @@ import { PublicHypothesisIdSchema } from "./hypotheses.ts";
 import { HypothesisEvidenceItemResponseSchema, PublicLedgerProblemIdSchema } from "./ledger.ts";
 import { ScreeningPublicationNoticeSchema } from "./screening.ts";
 import { ClaimIdSchema, EvidenceRequestSchema, ReviewRequestSchema } from "./sessions.ts";
+import {
+  UNAVAILABLE_COUNT_RULE,
+  UnavailableCountSchema,
+  unavailableCountIsExplained,
+} from "./unavailable-count.ts";
 
 export const RESEARCH_LISTS_SCHEMA_ID = "https://a.asimposium.org/schemas/research-lists.v1.json";
 export const RESEARCH_LIST_PAGE_SIZE = 8;
@@ -87,6 +92,7 @@ const pageFields = {
   next_after: sequence.nullable(),
   count: z.number().int().nonnegative().max(RESEARCH_LIST_PAGE_SIZE),
   omitted: z.array(z.enum(["page_limit", "content_unavailable"])).max(2),
+  unavailable_count: UnavailableCountSchema,
 } as const;
 
 type PageBoundary = {
@@ -98,6 +104,7 @@ type PageBoundary = {
   next_after: number | null;
   count: number;
   omitted: readonly string[];
+  unavailable_count?: number | undefined;
 };
 type SourceEntry = {
   id: string;
@@ -128,6 +135,8 @@ function validatePage(
     reject("omitted", "page_limit and the continuation must agree.");
   if (new Set(face.omitted).size !== face.omitted.length)
     reject("omitted", "Omission reasons must be unique.");
+  if (!unavailableCountIsExplained(face))
+    reject("unavailable_count", UNAVAILABLE_COUNT_RULE.message);
 
   const ids = new Set<string>();
   const events = new Set<string>();

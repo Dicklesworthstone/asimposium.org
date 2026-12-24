@@ -196,6 +196,18 @@ test("a page with no matching records cannot claim empty history when later fili
   assert.ok(section.omitted.some((o) => o.reason === "candidate_limit"));
 });
 
+test("a filing that cannot be shown at the end of the page keeps the pack and its continuation", () => {
+  const f = fixture(Array.from({ length: 7 }, (_, i) => gap(i + 4)));
+  f.page.face.next_after = 11;
+  f.page.face.omitted = ["content_unavailable", "page_limit"];
+  assert.throws(() => f.read(), /continuation is inconsistent/);
+  f.page.leftOut = [11];
+  const section = f.read();
+  assert.equal(section.summary.complete, false);
+  assert.equal(section.summary.unresolved_records, 7);
+  assert.equal(section.summary.next_read_url, "/p/P-TEST/gaps.md?through=100&after=11");
+});
+
 test("unavailable ancestry suppresses descendant obligations without presenting mathematical completeness", () => {
   const f = fixture();
   f.closure.nodes = [];

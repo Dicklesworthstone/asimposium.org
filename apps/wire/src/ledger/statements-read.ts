@@ -35,8 +35,9 @@ interface Head {
 const HEAD_SQL = `SELECT id, public_seq, unlisted FROM problems WHERE id=?
   AND status <> 'private-draft' AND NOT ${hiddenByContentControlSql("problems.id", "'problem'")}
   AND NOT ${hiddenByContentControlSql("problems.id", "problems.id")}`;
-const SOURCE_WHERE_SQL = `e.problem_id=? AND e.object_id=e.problem_id AND e.object_kind='problem'
+const PUBLICATION_WHERE_SQL = `e.problem_id=? AND e.object_kind='problem'
   AND e.type IN ('problem.admitted','problem.statement-revised')`;
+const SOURCE_WHERE_SQL = `${PUBLICATION_WHERE_SQL} AND e.object_id=e.problem_id`;
 
 /** Body loading is bounded in SQL, including for corrupted/oversize records.
  * Selection precedes controls so withholding a version cannot substitute a
@@ -56,7 +57,7 @@ const SOURCE_JOINS_SQL = `JOIN problems p ON p.id=e.problem_id
   LEFT JOIN screening_publications screening ON screening.event_id=e.id`;
 const HISTORY_SQL = `WITH selected AS (
   SELECT e.id,e.problem_id,e.seq,e.type,e.object_id,e.object_version,e.payload_sha256
-  FROM events e WHERE ${SOURCE_WHERE_SQL} AND e.seq<=? AND e.seq>?
+  FROM events e WHERE ${PUBLICATION_WHERE_SQL} AND e.seq<=? AND e.seq>?
   ORDER BY e.seq ASC LIMIT ${STATEMENT_HISTORY_PAGE_SIZE + 1}
 )
 SELECT ${sourceFieldsSql(`e.seq IN (SELECT seq FROM selected ORDER BY seq ASC LIMIT ${STATEMENT_HISTORY_PAGE_SIZE})`)}
@@ -131,27 +132,24 @@ export async function loadStatementHistory(
   if (!rows || rows.length > STATEMENT_HISTORY_PAGE_SIZE + 1)
     throw new StatementReadError("unavailable");
   let previous = after;
-  let previousVersion = 0;
   for (const row of rows) {
     if (
       !Number.isSafeInteger(row.seq) ||
       row.seq <= previous ||
       row.seq > cursor ||
-      row.problem_id !== problem ||
-      row.object_id !== problem ||
-      !Number.isSafeInteger(row.object_version) ||
-      row.object_version <= previousVersion
+      row.problem_id !== problem
     )
       throw new StatementReadError("unavailable");
     previous = row.seq;
-    previousVersion = row.object_version;
   }
   const admitted = rows.slice(0, STATEMENT_HISTORY_PAGE_SIZE);
   const statements: PublicStatementVersion[] = [];
   const omitted = new Set<StatementHistoryResponse["omitted"][number]>();
   for (const row of admitted) {
-    const version = await publicVersion(problem, cursor, row);
-    if (version) statements.push(version);
+    // One old row with another id or out of the order of versions costs only itself.
+    const version =
+      row.object_id === problem ? await publicVersion(problem, cursor, row) : undefined;
+    if (version && version.version > (statements.at(-1)?.version ?? 0)) statements.push(version);
     else omitted.add("content_unavailable");
   }
   const scanned = admitted.at(-1)?.seq ?? after;
@@ -168,6 +166,9 @@ export async function loadStatementHistory(
       count: statements.length,
       statements,
       omitted: [...omitted],
+      ...(statements.length === admitted.length
+        ? {}
+        : { unavailable_count: admitted.length - statements.length }),
     }),
     unlisted: head.unlisted === 1,
   };

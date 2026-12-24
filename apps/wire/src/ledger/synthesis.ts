@@ -127,6 +127,7 @@ export async function loadProblemSynthesisListPage(
     next_before: page.nextBefore,
     syntheses: page.items.map((item) => item.synthesis),
     omitted: page.omitted,
+    ...(page.unavailableCount === undefined ? {} : { unavailable_count: page.unavailableCount }),
   });
   return { face, unlisted: page.unlisted };
 }

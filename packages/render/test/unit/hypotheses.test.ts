@@ -57,6 +57,15 @@ test("full reads use shared neutralization and escape all executable HTML", () =
   expect(html).toContain("&lt;script&gt;");
   expect(html).toContain("Neutralized:");
 });
+test("a range whose hypotheses cannot be shown is not called empty", () => {
+  const nothing = { ...face(""), hypotheses: [] };
+  const unreadable: HypothesesResponse = { ...nothing, omitted: ["content_unavailable"] };
+  for (const render of [renderHypothesesMarkdown, renderHypothesesHtml]) {
+    expect(render(nothing)).toContain("No published hypothesis admissions occur");
+    expect(render(unreadable)).not.toContain("No published hypothesis admissions occur");
+    expect(render(unreadable)).toContain("No readable hypotheses were returned in this range.");
+  }
+});
 test("continuation links preserve the selected snapshot in both reading faces", () => {
   const f = { ...face("Data"), next_after: 1, omitted: ["page_limit"] } as HypothesesResponse;
   expect(renderHypothesesMarkdown(f)).toContain("hypotheses.md?through=10&after=1");

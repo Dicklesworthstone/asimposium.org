@@ -646,6 +646,36 @@ test("public faces and replay cannot serve a hidden or redacted retained project
     await refusal(await f.post(data, "redaction-key"), 404, "COMMENTARY_NOT_FOUND");
   }));
 
+test("a stored comment that cannot be shown costs only itself, and the list counts it (ejsx.48)", () =>
+  using(async (f) => {
+    const [broken, kept] = [
+      await f.post(f.input({ body: "The first remark on the discussion." })),
+      await f.post(f.input({ body: "The second remark on the discussion." })),
+    ];
+    assert.ok(broken.ok && kept.ok);
+    if (!broken.ok || !kept.ok) return;
+    const list = async (cursor = 0, limit = 50) =>
+      (await f.service.listCommentaries(PROBLEM, { cursor, limit }))!;
+    const ids = (page: Awaited<ReturnType<typeof list>>) =>
+      page.commentaries.map(({ commentary_id }) => commentary_id);
+    const whole = await list();
+    assert.deepEqual(ids(whole), [broken.item.commentary_id, kept.item.commentary_id]);
+
+    f.sql
+      .query("UPDATE problem_commentaries SET created_at = 'long ago' WHERE id = ?")
+      .run(broken.item.commentary_id);
+    const page = await list();
+    assert.deepEqual(ids(page), [kept.item.commentary_id]);
+    assert.deepEqual(page.omitted, [
+      ...whole.omitted,
+      "Comments on this page left out because their stored record is unreadable: 1",
+    ]);
+    // A page with nothing to show still leads on to the next one.
+    const first = await list(0, 1);
+    assert.deepEqual([ids(first), first.has_more], [[], true]);
+    assert.deepEqual(ids(await list(first.cursor, 1)), [kept.item.commentary_id]);
+  }));
+
 test("commentary reports preserve sponsor authorship, exact entries, and independent holds", () =>
   using(async (f) => {
     const note = "PRIVATE-COMMENTARY-REPORT-NOTE: inspect this exact entry.";

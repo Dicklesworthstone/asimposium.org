@@ -52,9 +52,10 @@ test("claims are server-rendered with exact versions, safe mathematics and snaps
 
 test("hidden pages advance without inventing absence and preserve the original cut", async () => {
   globalThis.fetch = mock(async () => Response.json(face({ after: 12, scanned_through: 20,
-    next_after: 20, count: 0, claims: [], omitted: ["content_unavailable", "page_limit"] }))) as unknown as typeof fetch;
+    next_after: 20, count: 0, claims: [], omitted: ["content_unavailable", "page_limit"], unavailable_count: 4 }))) as unknown as typeof fetch;
   const html = renderToStaticMarkup(await ClaimsPage(props({ through: "40", after: "12" })));
   expect(html).toContain("No readable statements were returned on this page");
+  expect(html).toContain("Records of this page that cannot be shown, or only in part: 4.");
   expect(html).toContain('href="/p/P-DEMO/claims?through=40&amp;after=20"');
   expect(html).toContain('href="/p/P-DEMO/claims?through=40&amp;after=0"');
   expect(html).toContain("Read the latest public claims");

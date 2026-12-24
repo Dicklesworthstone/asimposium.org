@@ -250,7 +250,7 @@ test("corrupt normalization or resolution notices cannot become unqualified scie
     const collection = await loadProblemConflicts(f.db, problemId);
     expect(collection.conflicts).toEqual([]);
     expect(collection.omitted).toContain(
-      "Some conflict content or lifecycle history is unavailable.",
+      "Some conflict content or lifecycle history is unavailable. Records of this page: 1.",
     );
     for (const format of formats) {
       const response = await face(
@@ -496,7 +496,9 @@ test("verified resolutions remain truthful and withheld lifecycle never reopens 
     control(f, ref, "hidden", 1);
     const hidden = await loadProblemConflicts(f.db, problemId);
     expect(hidden.conflicts).toHaveLength(0);
-    expect(hidden.omitted).toContain("Some conflict content or lifecycle history is unavailable.");
+    expect(hidden.omitted).toContain(
+      "Some conflict content or lifecycle history is unavailable. Records of this page: 1.",
+    );
     for (const [i, format] of formats.entries()) {
       const response = await face(f, format, { headers: { "if-none-match": etags[i] ?? "" } });
       expect(response.status).toBe(200);
@@ -561,7 +563,9 @@ test("unavailable or invalid resolution bytes never turn a settled conflict back
         .run(new Date().toISOString(), settled.eventId);
     const result = await loadProblemConflicts(f.db, problemId);
     expect(result.conflicts).toHaveLength(0);
-    expect(result.omitted).toContain("Some conflict content or lifecycle history is unavailable.");
+    expect(result.omitted).toContain(
+      "Some conflict content or lifecycle history is unavailable. Records of this page: 1.",
+    );
   }
 });
 
@@ -575,8 +579,8 @@ test("large legal normalizations remain readable within a bounded source-byte wi
   expect(result.conflicts[0]?.agreed_facts).toEqual(facts);
   expect(result.conflicts.length).toBeGreaterThan(0);
   expect(result.conflicts.length).toBeLessThan(24);
-  expect(result.omitted).toContain("content_limit: conflict source bytes truncated");
-  expect(result.omitted).toContain("Some conflict content or lifecycle history is unavailable.");
+  // The large record comes on the next page, so it does not count as unavailable.
+  expect(result.omitted).toEqual(["content_limit: conflict source bytes truncated", "page_limit"]);
   expect(result.next_after).not.toBeNull();
   const remaining = await loadProblemConflicts(f.db, problemId, {
     limit: 30,
@@ -661,7 +665,7 @@ test("filtered and withheld empty conflict pages retain progress and stable next
   expect(secondPage.conflicts).toEqual([]);
   expect(secondPage.next_after).toBe(hidden.seq);
   expect(secondPage.omitted).toContain(
-    "Some conflict content or lifecycle history is unavailable.",
+    "Some conflict content or lifecycle history is unavailable. Records of this page: 1.",
   );
   if (secondPage.next_after === null) throw new Error("Expected a conflict continuation.");
   await publish(f, "CF-3", "persistent-uncertainty");
@@ -792,6 +796,8 @@ test("missing, corrupt and mismatched conflict sources remain omitted within the
     const result = await loadProblemConflicts(f.db, problemId, { limit: 1 });
     expect(result.conflicts).toHaveLength(0);
     expect(result.omitted).toContain("candidate_limit: results truncated to limit=1");
-    expect(result.omitted).toContain("Some conflict content or lifecycle history is unavailable.");
+    expect(result.omitted).toContain(
+      "Some conflict content or lifecycle history is unavailable. Records of this page: 1.",
+    );
   }
 });

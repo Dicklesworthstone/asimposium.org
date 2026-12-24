@@ -140,8 +140,14 @@ test("malformed and oversized filing receipts cannot expose apparently unqualifi
       f.sqlite.query("UPDATE screening_publications SET provenance_json=?").run(receipt);
       for (const suffix of ["json", "md", "html"]) {
         const response = await f.read(`/p/P-DEMO/gaps.${suffix}?through=2&target=G-2`);
-        expect(response.status).toBe(500);
+        expect(response.status).toBe(200);
         const text = await response.text();
+        if (suffix === "json") {
+          const face = ProofGapsResponseSchema.parse(JSON.parse(text));
+          expect(face.omitted).toContain("content_unavailable");
+          expect(face.gaps[0]).toMatchObject({ gap_id: "G-2", content: null });
+          expect(face.gaps[0]?.screening_notice).toBeUndefined();
+        }
         expect(text).not.toContain("Check the bound");
         expect(text).not.toContain("PRIVATE_DETECTOR_CANARY");
       }

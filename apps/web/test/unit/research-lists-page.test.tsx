@@ -97,12 +97,13 @@ test("published reviews preserve verdict, review-time independence and withdrawa
 
 test("a completely withheld historical page keeps the continuation for both inventories", async () => {
   globalThis.fetch = mock(async (url: string | URL | Request) => Response.json(String(url).includes("/evidence")
-    ? evidenceFace({ after: 12, scanned_through: 20, next_after: 20, count: 0, evidence: [], omitted: ["content_unavailable", "page_limit"] })
-    : reviewFace({ after: 12, scanned_through: 20, next_after: 20, count: 0, reviews: [], omitted: ["content_unavailable", "page_limit"] }))) as unknown as typeof fetch;
+    ? evidenceFace({ after: 12, scanned_through: 20, next_after: 20, count: 0, evidence: [], omitted: ["content_unavailable", "page_limit"], unavailable_count: 5 })
+    : reviewFace({ after: 12, scanned_through: 20, next_after: 20, count: 0, reviews: [], omitted: ["content_unavailable", "page_limit"], unavailable_count: 5 }))) as unknown as typeof fetch;
   for (const [kind, Page] of [["evidence", EvidencePage], ["reviews", ReviewsPage]] as const) {
     const html = renderToStaticMarkup(await Page(props({ through: "40", after: "12" })));
     expect(html).toContain("No readable publications were returned on this page");
     expect(html).toContain("do not establish that no work was published");
+    expect(html).toContain("Records of this page that cannot be shown, or only in part: 5.");
     expect(html).toContain(`href="/p/P-DEMO/${kind}?through=40&amp;after=20"`);
     expect(html).toContain(`href="/p/P-DEMO/${kind}?through=40&amp;after=0"`);
     expect(html).toContain(`Read the latest ${kind}`);

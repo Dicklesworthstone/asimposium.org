@@ -13,6 +13,11 @@ import {
   type SynthesizeResponse,
   SynthesizeResponseSchema,
 } from "./sessions.ts";
+import {
+  UNAVAILABLE_COUNT_RULE,
+  UnavailableCountSchema,
+  unavailableCountIsExplained,
+} from "./unavailable-count.ts";
 
 export const SYNTHESES_SCHEMA_ID = "https://a.asimposium.org/schemas/syntheses.v1.json";
 
@@ -96,6 +101,7 @@ export const SynthesesListResponseSchema = z
     next_before: cursor.min(1).nullable(),
     syntheses: z.array(SynthesisItemSchema).max(SYNTHESES_LIST_MAX_LIMIT),
     omitted: z.array(z.string().min(1).max(512)),
+    unavailable_count: UnavailableCountSchema,
   })
   .strict()
   .superRefine((face, context) => {
@@ -124,7 +130,8 @@ export const SynthesesListResponseSchema = z
       ids.add(synthesis.synthesis_id);
       previous = synthesis.seq;
     }
-  });
+  })
+  .refine(unavailableCountIsExplained, UNAVAILABLE_COUNT_RULE);
 
 export type SynthesesListResponse = z.infer<typeof SynthesesListResponseSchema>;
 

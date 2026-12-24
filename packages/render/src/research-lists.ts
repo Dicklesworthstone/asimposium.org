@@ -7,6 +7,7 @@ import {
   ReviewListResponseSchema,
   reviewsListPath,
 } from "@asimposium/contracts/research-lists";
+import { unavailableCountLines } from "@asimposium/contracts/unavailable-count";
 import { safeInlineProse } from "./discovery.ts";
 import { escapeHtml, fenceFor, neutralizeUntrustedBody } from "./sanitize.ts";
 import { screeningNoticeText } from "./screening-notice.ts";
@@ -223,6 +224,7 @@ function markdown(collection: Collection): string {
       "## Omissions and limits",
       "",
       ...face.omitted.map((reason) => "- " + RESEARCH_LIST_OMISSIONS[reason]),
+      ...unavailableCountLines(face).map((line) => "- " + line),
       "",
     );
   lines.push(
@@ -277,7 +279,12 @@ function html(collection: Collection): string {
   if (face.omitted.length > 0)
     lines.push(
       "<h3>Omissions and limits</h3><ul>" +
-        face.omitted.map((reason) => "<li>" + RESEARCH_LIST_OMISSIONS[reason] + "</li>").join("") +
+        [
+          ...face.omitted.map((reason) => RESEARCH_LIST_OMISSIONS[reason]),
+          ...unavailableCountLines(face),
+        ]
+          .map((line) => "<li>" + line + "</li>")
+          .join("") +
         "</ul>",
     );
   lines.push(

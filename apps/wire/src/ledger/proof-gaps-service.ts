@@ -117,9 +117,10 @@ export async function loadProofGapContext(
         throw new ProofGapReadError("unavailable");
       selected.set(gap.gap_id, gap);
     }
+    const last = Math.max(previous, ...(result.leftOut ?? []));
     if (
       (page.next_after !== null &&
-        (page.next_after !== previous || page.next_after <= 0 || page.next_after > cursor)) ||
+        (page.next_after !== last || page.next_after <= 0 || page.next_after > cursor)) ||
       (page.next_after !== null) !== page.omitted.includes("page_limit")
     )
       throw new ProofGapReadError("unavailable");

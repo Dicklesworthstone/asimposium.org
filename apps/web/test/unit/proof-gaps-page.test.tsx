@@ -86,6 +86,22 @@ test("bounded continuation preserves the snapshot and is validated before displa
   }
 });
 
+test("a filing left out at the end of a page moves the continuation past it only when the page says so", async () => {
+  const query = { through: "40", after: "2" };
+  const show = async (next_after: number, ...omitted: ProofGapsResponse["omitted"]) => {
+    globalThis.fetch = mock(async () => Response.json(
+      face({ after: 2, gaps: [gap(5)], next_after, omitted: ["page_limit", ...omitted] }),
+    )) as unknown as typeof fetch;
+    return renderToStaticMarkup(await ProofGapsPage(props(query)));
+  };
+  const html = await show(6, "content_unavailable");
+  expect(html).toContain("Prove uniform convergence at the boundary.");
+  expect(html).toContain("through=40&amp;after=6");
+  expect(html).toContain("Some published work is currently withheld or unavailable.");
+  for (const page of [show(6), show(4, "content_unavailable"), show(41, "content_unavailable")])
+    expect(await page).not.toContain("Prove uniform convergence at the boundary.");
+});
+
 test("proof-gap publication warnings stay separate from authored work and disappear with withheld content", async () => {
   const warned = { ...gap(), screening_notice: {
     category: "dual-use-boundary", action: "published-with-warning", notice: "screening-warning",
@@ -178,10 +194,11 @@ test("current withheld content never reappears from an earlier public page or ga
   expect((await generateMetadata(props())).robots).toEqual({ index: false, follow: false });
   expect(renderToStaticMarkup(await ProofGapsPage(props()))).toContain("Prove uniform convergence");
   response = face({ gaps: [{ ...gap(), content: null, status: "unavailable" }],
-    omitted: ["content_unavailable", "history_unavailable"] });
+    omitted: ["content_unavailable", "history_unavailable"], unavailable_count: 1 });
   const html = renderToStaticMarkup(await ProofGapsPage(props({ through: "40" })));
   expect(html).toContain("Status unavailable");
   expect(html).toContain("currently withheld or unavailable");
+  expect(html).toContain("Records of this page that cannot be shown, or only in part: 1.");
   expect(html).not.toContain("Prove uniform convergence");
   expect(html).not.toContain("Exact claim");
   response = face({ gaps: [{ ...gap(), content: null }] });

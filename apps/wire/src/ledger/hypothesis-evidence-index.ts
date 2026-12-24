@@ -6,7 +6,7 @@ import {
 } from "@asimposium/contracts/hypotheses";
 import type { D1Database } from "@cloudflare/workers-types";
 import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content";
-import { publicationScreeningNotice } from "../screening/publication-notice.ts";
+import { listedScreeningNotice } from "../screening/publication-notice.ts";
 import { HypothesisReadError } from "./hypotheses-read";
 
 export const HYPOTHESIS_EVIDENCE_PAGE_SIZE = 8;
@@ -177,11 +177,15 @@ export async function readHypothesisEvidenceIndex(
   if (head.cursor > head.public_seq || after > head.cursor)
     throw new HypothesisReadError("CURSOR_INVALID");
   if (head.hypothesis_event === null) return null;
-  if (head.admissions !== 1 || head.object_version !== 1) fail();
+  if (head.admissions !== 1) fail();
   const publication = decode.envelope(envelopeInput(head, true));
-  if (!publication || publication.seq > head.cursor) fail();
+  if (publication && publication.seq > head.cursor) fail();
   // Without a verified visible parent, do not expose even a reference index.
-  if (decode.hypothesis(await source(head.hypothesis_json, head.hypothesis_sha256)) === null)
+  if (
+    !publication ||
+    head.object_version !== 1 ||
+    decode.hypothesis(await source(head.hypothesis_json, head.hypothesis_sha256)) === null
+  )
     return null;
   const rows = result[1].results as Row[];
   if (rows.length > HYPOTHESIS_EVIDENCE_PAGE_SIZE + 1) fail();
@@ -217,9 +221,14 @@ export async function readHypothesisEvidenceIndex(
     if (ids.has(evidenceId) || events.has(pin.event_id) || pin.seq !== row.seq) fail();
     ids.add(evidenceId);
     events.add(pin.event_id);
-    const screeningNotice = publicationScreeningNotice(
+    const screening = listedScreeningNotice(
       row.screening_provenance_json as string | null | undefined,
     );
+    if (screening === null) {
+      omitted.add("content_unavailable");
+      continue;
+    }
+    const screeningNotice = screening.notice;
     evidence.push({
       evidence_id: evidenceId,
       publication: pin,

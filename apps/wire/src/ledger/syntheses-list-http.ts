@@ -4,6 +4,7 @@ import {
   SYNTHESES_SCHEMA_ID,
   SynthesesListQuerySchema,
   synthesesListPath,
+  unavailableCountLines,
 } from "@asimposium/contracts";
 import { escapeHtml } from "@asimposium/render";
 import type { Context } from "hono";
@@ -98,13 +99,14 @@ export async function handleSynthesesList(
         limit: query.data.limit ?? SYNTHESES_LIST_DEFAULT_LIMIT,
       });
     const next = face.next_before === null ? null : path(face.next_before);
+    const omitted = [...face.omitted, ...unavailableCountLines(face)];
     const position = `Publication snapshot cursor ${face.cursor}. Newest publications first${face.before === null ? "." : `, before event #${face.before}.`}`;
     const body =
       format === "json"
         ? JSON.stringify(face)
         : format === "md"
-          ? `${renderSynthesesMarkdown(problem, face.syntheses, face.omitted)}\n\n${position}\n${next === null ? "" : `\n[Older syntheses](${next})\n`}`
-          : `${renderSynthesesHtmlFragment(problem, face.syntheses, face.omitted)}\n<nav aria-label="Synthesis pages"><p>${position}</p>${next === null ? "" : `<a rel="next" href="${escapeHtml(next)}">Older syntheses</a>`}</nav>`;
+          ? `${renderSynthesesMarkdown(problem, face.syntheses, omitted)}\n\n${position}\n${next === null ? "" : `\n[Older syntheses](${next})\n`}`
+          : `${renderSynthesesHtmlFragment(problem, face.syntheses, omitted)}\n<nav aria-label="Synthesis pages"><p>${position}</p>${next === null ? "" : `<a rel="next" href="${escapeHtml(next)}">Older syntheses</a>`}</nav>`;
     const bytes = new TextEncoder().encode(body);
     // JSON retains the six-MiB source budget plus envelope overhead. Escaped
     // reading faces may expand source bytes, but still have a fixed ceiling.

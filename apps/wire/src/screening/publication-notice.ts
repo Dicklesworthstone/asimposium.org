@@ -27,12 +27,27 @@ export function publicationScreeningNotice(
     : undefined;
 }
 
+/** For a list: `null` says that this one record is left out and named as unavailable. Without
+ * a readable receipt nobody can tell whether a warning belongs to it. */
+export function listedScreeningNotice(
+  raw: string | null | undefined,
+): { readonly notice: ScreeningPublicationNotice | undefined } | null {
+  try {
+    return { notice: publicationScreeningNotice(raw) };
+  } catch {
+    return null;
+  }
+}
+
 /** Bound a page's already-selected scientific sources to their exact event
- * sequence. No receipt, actor data, digest or detector configuration escapes. */
+ * sequence. No receipt, actor data, digest or detector configuration escapes.
+ * A list passes `unreadable` and leaves out the records it finds there; without it
+ * one unreadable receipt fails the read. */
 export async function readPublicationNotices(
   db: D1Database,
   problem: string,
   sequences: readonly number[],
+  unreadable?: Set<number>,
 ): Promise<ReadonlyMap<number, ScreeningPublicationNotice>> {
   const selected = [...new Set(sequences)];
   if (selected.length > 200 || selected.some((seq) => !Number.isSafeInteger(seq) || seq < 1))
@@ -51,8 +66,12 @@ export async function readPublicationNotices(
     if (!selected.includes(row.seq) || seen.has(row.seq))
       throw new Error("PUBLIC_SCREENING_PAGE_INVALID");
     seen.add(row.seq);
-    const notice = publicationScreeningNotice(row.provenance_json);
-    if (notice !== undefined) notices.set(row.seq, notice);
+    const read =
+      unreadable === undefined
+        ? { notice: publicationScreeningNotice(row.provenance_json) }
+        : listedScreeningNotice(row.provenance_json);
+    if (read === null) unreadable?.add(row.seq);
+    else if (read.notice !== undefined) notices.set(row.seq, read.notice);
   }
   return notices;
 }

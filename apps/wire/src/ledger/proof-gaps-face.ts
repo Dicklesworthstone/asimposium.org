@@ -1,4 +1,5 @@
 import type { ProofGapsResponse } from "@asimposium/contracts/proof-gaps";
+import { unavailableCountLines } from "@asimposium/contracts/unavailable-count";
 import { type Projection, screeningNoticeText } from "@asimposium/render";
 import { STRICT_HTML_CSP } from "../http/envelope.ts";
 import { ifNoneMatchMatches } from "../http/representation.ts";
@@ -73,7 +74,10 @@ export function proofGapsProjection(face: ProofGapsResponse): Projection {
           reason === "page_limit"
             ? "Continue after the last examined filing at the same snapshot."
             : reason === "content_unavailable"
-              ? "Some work products are withheld; null is not an empty obligation or closure."
+              ? [
+                  "Some work products are withheld; null is not an empty obligation or closure.",
+                  ...unavailableCountLines(face),
+                ].join(" ")
               : "An unsupported or inconsistent event history is not treated as open or closed.",
       })),
       ...(face.gaps.length === 0 && face.omitted.length === 0

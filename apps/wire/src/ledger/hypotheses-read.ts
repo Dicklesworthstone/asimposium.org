@@ -5,7 +5,8 @@ import {
 } from "@asimposium/contracts/hypotheses";
 import type { D1Database } from "@cloudflare/workers-types";
 import { hiddenByContentControlSql } from "../krater/public-content";
-import { publicationScreeningNotice } from "../screening/publication-notice.ts";
+import { listedScreeningNotice } from "../screening/publication-notice.ts";
+import { hypothesisIsIncomplete } from "./hypotheses-face.ts";
 
 export const HYPOTHESIS_PAGE_SIZE = 8;
 // The strict request admits 83,536 scientific UTF-16 code units. JSON escaping
@@ -150,44 +151,44 @@ function unavailable(): never {
 function sequence(value: unknown, minimum = 0): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= minimum;
 }
-function envelope(row: Row, prefix = ""): PublicHypothesis["publication"] {
+/** The sequence belongs to the snapshot, so a wrong one fails the read. `undefined` says
+ * that this one event cannot be shown. */
+function envelope(row: Row, prefix = ""): PublicHypothesis["publication"] | undefined {
   const get = (key: string) => row[prefix + key];
   const id = get("event_id"),
     seq = get("seq"),
     at = get("created_at"),
     hash = get("payload_sha256");
+  if (!sequence(seq, 1)) unavailable();
   if (
     typeof id !== "string" ||
     !ID.test(id) ||
-    !sequence(seq, 1) ||
     typeof at !== "string" ||
     !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(at) ||
     !Number.isFinite(Date.parse(at)) ||
     new Date(at).toISOString() !== at ||
     typeof hash !== "string" ||
-    !HASH.test(hash)
+    !HASH.test(hash) ||
+    ["fellow_id", "sponsor_id", "session_id"].some((key) => {
+      const value = get(key);
+      return value !== null && (typeof value !== "string" || !ID.test(value));
+    }) ||
+    ["model_self_declared", "harness_self_declared"].some((key) => {
+      const value = get(key);
+      return value !== null && (typeof value !== "string" || value.length > 256);
+    })
   )
-    unavailable();
-  const identity = (key: string) => {
-    const value = get(key);
-    if (value !== null && (typeof value !== "string" || !ID.test(value))) unavailable();
-    return value as string | null;
-  };
-  const declaration = (key: string) => {
-    const value = get(key);
-    if (value !== null && (typeof value !== "string" || value.length > 256)) unavailable();
-    return value as string | null;
-  };
+    return undefined;
   return {
     event_id: id,
     seq,
     created_at: at,
     payload_sha256: hash,
-    fellow_id: identity("fellow_id"),
-    sponsor_id: identity("sponsor_id"),
-    session_id: identity("session_id"),
-    model_self_declared: declaration("model_self_declared"),
-    harness_self_declared: declaration("harness_self_declared"),
+    fellow_id: get("fellow_id") as string | null,
+    sponsor_id: get("sponsor_id") as string | null,
+    session_id: get("session_id") as string | null,
+    model_self_declared: get("model_self_declared") as string | null,
+    harness_self_declared: get("harness_self_declared") as string | null,
   };
 }
 async function verifiedContent(raw: unknown, expected: string): Promise<unknown> {
@@ -211,7 +212,7 @@ export async function readHypotheses(
   query: HypothesisReadQuery,
   decoders: HypothesisDecoders,
   selection: { liveOnly?: boolean; killedOnly?: boolean; limit?: number; target?: string } = {},
-): Promise<{ face: HypothesesResponse; unlisted: boolean } | null> {
+): Promise<{ face: HypothesesResponse; unlisted: boolean; leftOut: readonly number[] } | null> {
   const after = query.after ?? 0;
   const exact = selection.target !== undefined;
   const limit = exact ? 1 : (selection.limit ?? HYPOTHESIS_PAGE_SIZE);
@@ -281,23 +282,32 @@ export async function readHypotheses(
   const items: PublicHypothesis[] = [];
   const omissions = new Set<HypothesesResponse["omitted"][number]>();
   const ids = new Set<string>();
+  const leftOut: number[] = [];
   let previous = after;
   for (const row of rows.slice(0, limit)) {
     const id = row.hypothesis_id;
     if (
       row.problem_id !== problemId ||
       typeof id !== "string" ||
-      !PublicHypothesisIdSchema.safeParse(id).success ||
       ids.has(id) ||
-      (exact && id !== selection.target)
+      (exact && id !== selection.target) ||
+      !sequence(row.seq, 1) ||
+      !sequence(row.last_seq, 1) ||
+      row.seq <= previous ||
+      row.seq > row.last_seq ||
+      row.last_seq > cursor
     )
       unavailable();
     ids.add(id);
+    previous = row.seq;
     const publication = envelope(row),
       last = envelope(row, "last_");
-    if (publication.seq <= previous || publication.seq > last.seq || last.seq > cursor)
-      unavailable();
-    previous = publication.seq;
+    if (!PublicHypothesisIdSchema.safeParse(id).success || !publication || !last) {
+      if (exact) unavailable();
+      leftOut.push(row.seq);
+      omissions.add("content_unavailable");
+      continue;
+    }
     const lifecycleStatus = {
       "hypothesis.deferred": "deferred",
       "hypothesis.resumed": "active",
@@ -327,18 +337,22 @@ export async function readHypotheses(
             : lifecycleType === null
               ? "unavailable"
               : lifecycleStatus[lifecycleType];
-    const content = decoders.publication(
-      await verifiedContent(row.payload_json, publication.payload_sha256),
-    );
     // Creation and lifecycle have distinct immutable screening receipts. Bind
     // this context only to the visible, verified original work product. A
-    // malformed receipt fails the read instead of laundering a warning away.
-    const screeningNotice =
-      content === null
-        ? undefined
-        : publicationScreeningNotice(row.screening_provenance_json as string | null | undefined);
+    // malformed receipt withholds its own text instead of laundering a warning away.
+    const screening = listedScreeningNotice(
+      row.screening_provenance_json as string | null | undefined,
+    );
+    const lastScreening = listedScreeningNotice(
+      row.last_screening_provenance_json as string | null | undefined,
+    );
+    const content =
+      screening === null
+        ? null
+        : decoders.publication(await verifiedContent(row.payload_json, publication.payload_sha256));
+    const screeningNotice = content === null ? undefined : screening?.notice;
     let kill =
-      status === "killed"
+      status === "killed" && lastScreening !== null
         ? decoders.kill(await verifiedContent(row.last_payload_json, last.payload_sha256))
         : null;
     if (kill !== null && kill.hypothesis_id !== id) {
@@ -346,7 +360,7 @@ export async function readHypotheses(
       status = "unavailable";
     }
     let lifecycle =
-      lifecycleType !== null && status !== "unavailable"
+      lifecycleType !== null && status !== "unavailable" && lastScreening !== null
         ? (decoders.lifecycle?.(
             await verifiedContent(row.last_payload_json, last.payload_sha256),
           ) ?? null)
@@ -366,11 +380,7 @@ export async function readHypotheses(
     // to the live frontier; redacted or damaged bytes never reactivate work.
     if (lifecycleType === "hypothesis.resumed" && lifecycle === null) status = "unavailable";
     const lastScreeningNotice =
-      kill === null && lifecycle === null
-        ? undefined
-        : publicationScreeningNotice(
-            row.last_screening_provenance_json as string | null | undefined,
-          );
+      kill === null && lifecycle === null ? undefined : lastScreening?.notice;
     if (
       content === null ||
       (status === "killed" && kill === null) ||
@@ -392,6 +402,7 @@ export async function readHypotheses(
       ...(lifecycleType === null ? {} : { lifecycle }),
     });
   }
+  const notShown = leftOut.length + items.filter(hypothesisIsIncomplete).length;
   const next = !exact && rows.length > limit ? previous : null;
   if (next !== null) omissions.add("page_limit");
   return {
@@ -403,7 +414,9 @@ export async function readHypotheses(
       hypotheses: items,
       next_after: next,
       omitted: [...omissions],
+      ...(notShown === 0 ? {} : { unavailable_count: notShown }),
     },
     unlisted: head.unlisted === 1,
+    leftOut,
   };
 }

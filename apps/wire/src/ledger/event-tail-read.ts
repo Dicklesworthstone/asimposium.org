@@ -29,7 +29,7 @@ export function eventTailRows<T>(
   return result.results;
 }
 
-import { publicationScreeningNotice } from "../screening/publication-notice.ts";
+import { listedScreeningNotice } from "../screening/publication-notice.ts";
 
 /** Structural read-only subset implemented by the real D1 binding. */
 export interface EventTailDatabase {
@@ -303,8 +303,12 @@ function publicEnvelope(row: TailRow, through: number): PublicEventEnvelope {
   if (!hasDisclosedPublicEventIdentity(row)) {
     return { ...base, event: null, body_omitted: "undisclosed_event" };
   }
-  const screeningNotice =
-    row.content_available === 1 ? publicationScreeningNotice(row.screening_provenance) : undefined;
+  const screening = listedScreeningNotice(row.screening_provenance);
+  // The event stays in its place. Without a readable receipt nobody can say whether a
+  // warning belongs to its text, so the entry offers none.
+  if (screening === null && row.content_available === 1)
+    return publicEnvelope({ ...row, content_available: 0, causal_state: "unavailable" }, through);
+  const screeningNotice = row.content_available === 1 ? screening?.notice : undefined;
   const category = CONTENT_REMOVAL_CATEGORIES.find((known) => known === row.removed_category);
   const envelope: PublicEventEnvelope = {
     ...base,

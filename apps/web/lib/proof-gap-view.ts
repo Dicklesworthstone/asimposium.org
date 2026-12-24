@@ -31,12 +31,15 @@ export function proofGapsMatchQuery(
   query: ProofGapsQuery,
   face: ProofGapsResponse,
 ): boolean {
+  const last = face.gaps.at(-1)?.filing.seq ?? face.after;
   if (face.problem_id !== problem || face.target !== (query.target ?? null) ||
     face.after !== (query.after ?? 0) || face.after > face.cursor ||
     (query.through !== undefined && face.cursor !== query.through) ||
     (face.target !== null && (face.gaps.length > 1 || face.next_after !== null)) ||
-    (face.next_after !== null && (face.next_after <= face.after ||
-      face.next_after > face.cursor || face.next_after !== face.gaps.at(-1)?.filing.seq)) ||
+    (face.next_after !== null && (face.next_after <= face.after || face.next_after > face.cursor ||
+      // A filing that is left out at the end of the page still moves the continuation past it.
+      (face.omitted.includes("content_unavailable")
+        ? face.next_after < last : face.next_after !== last))) ||
     face.omitted.includes("page_limit") !== (face.next_after !== null)) return false;
   let previous = face.after;
   for (const gap of face.gaps) {

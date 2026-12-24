@@ -140,6 +140,7 @@ test("a withheld history page keeps its continuation without inventing absent ve
         count: 0,
         statements: [],
         omitted: ["page_limit", "content_unavailable"],
+        unavailable_count: 3,
       }),
     ),
   ) as unknown as typeof fetch;
@@ -150,6 +151,7 @@ test("a withheld history page keeps its continuation without inventing absent ve
   expect(html).toContain("Next published versions at this snapshot");
   expect(html).toContain('href="/p/P-DEMO/history?through=40&amp;after=20"');
   expect(html).toContain("No substitute version is shown");
+  expect(html).toContain("Records of this page that cannot be shown, or only in part: 3.");
   expect(html).not.toContain("data-statement-version=");
   expect(html).not.toContain("Prime factors");
 });

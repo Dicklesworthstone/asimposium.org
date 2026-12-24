@@ -211,10 +211,18 @@ test("hypothesis evidence and its index retain only the exact publication's coar
     f.sql
       .query("UPDATE screening_publications SET provenance_json=? WHERE event_id=?")
       .run(JSON.stringify({ ...receipt, private_detail: "PRIVATE_DETECTOR_CANARY" }), SOURCE);
-    for (const response of [await f.request(), await f.requestIndex("json")]) {
-      expect(response.status).toBeGreaterThanOrEqual(500);
-      expect(await response.text()).not.toContain("PRIVATE_DETECTOR_CANARY");
-    }
+    // The item cannot be shown without its receipt. The list goes on without it and says so.
+    const unreadable = await f.request();
+    expect(unreadable.status).toBeGreaterThanOrEqual(500);
+    expect(await unreadable.text()).not.toContain("PRIVATE_DETECTOR_CANARY");
+    const rest = await f.requestIndex("json");
+    expect(rest.status).toBe(200);
+    const restBody = await rest.text();
+    expect(restBody).not.toContain("PRIVATE_DETECTOR_CANARY");
+    expect(JSON.parse(restBody)).toMatchObject({
+      evidence: [],
+      omitted: ["index_scope", "content_unavailable"],
+    });
     f.sql.query("INSERT INTO content_controls VALUES(?,?,1,'hidden')").run(PROBLEM, EVIDENCE);
     expect((await f.request()).status).toBe(404);
     const hiddenIndex = await f.requestIndex("json");

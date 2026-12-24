@@ -67,6 +67,25 @@ test("empty ranges require consistent cursor and continuation accounting", () =>
     false,
   );
 });
+test("a continuation passes a record that is not shown only when the page names it", async () => {
+  const face = await fixture("valid/hypotheses-screening-warning.json");
+  const last = 3;
+  const [item] = face.hypotheses;
+  item.publication.seq = last;
+  item.last_event.seq = last;
+  const page = (next_after: number, ...omitted: string[]) =>
+    HypothesesResponseSchema.safeParse({
+      ...face,
+      cursor: last + 9,
+      next_after,
+      omitted: ["page_limit", ...omitted],
+    }).success;
+  assert.equal(page(last), true);
+  assert.equal(page(last + 1), false, "a gap that nobody names");
+  assert.equal(page(last + 1, "content_unavailable"), true);
+  assert.equal(page(last - 1, "content_unavailable"), false, "the last record would come twice");
+  assert.equal(page(last + 10, "content_unavailable"), false, "beyond the captured cursor");
+});
 test("public schema is generated deterministically from Zod, with no clock or caller data", () => {
   const first = generateHypothesesSchema();
   assert.equal(first, generateHypothesesSchema());

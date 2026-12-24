@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { ScreeningPublicationNoticeSchema } from "./screening.ts";
 import { EvidenceRequestSchema, ProblemIdSchema, ReviewRequestSchema } from "./sessions.ts";
+import {
+  UNAVAILABLE_COUNT_RULE,
+  UnavailableCountSchema,
+  unavailableCountIsExplained,
+} from "./unavailable-count.ts";
 
 export const FORMAL_RECORDS_SCHEMA_ID = "https://a.asimposium.org/schemas/formal-records.v1.json";
 const sequence = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
@@ -115,8 +120,10 @@ export const FormalRecordsResponseSchema = z
     next_after: sequence.nullable(),
     records: z.array(FormalRecordSchema).max(8),
     omitted: z.array(z.enum(["page_limit", "content_unavailable", "unsupported_record"])).max(3),
+    unavailable_count: UnavailableCountSchema,
   })
-  .strict();
+  .strict()
+  .refine(unavailableCountIsExplained, UNAVAILABLE_COUNT_RULE);
 export type FormalRecordsResponse = z.infer<typeof FormalRecordsResponseSchema>;
 
 export function generateFormalRecordsSchema(): string {

@@ -17,7 +17,7 @@ import {
 import type { D1Database } from "@cloudflare/workers-types";
 import { PassingReadError } from "../http/passing-read.ts";
 import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
-import { publicationScreeningNotice } from "../screening/publication-notice.ts";
+import { listedScreeningNotice } from "../screening/publication-notice.ts";
 import { checkedScientificPayload, ScientificInputError } from "./scientific-checks.ts";
 
 export class EvidenceListReadError extends Error {
@@ -42,7 +42,7 @@ const HEAD_SQL = `${CUT} SELECT id, public_seq, unlisted, cursor FROM cut`;
 const PAGE_SQL = `${CUT}, admissions AS (
   SELECT e.* FROM cut p JOIN events e ON e.problem_id = p.id
   WHERE e.type = 'evidence.created' AND e.object_kind = 'evidence'
-    AND e.object_version = 1 AND e.seq > ?3 AND e.seq <= p.cursor
+    AND e.seq > ?3 AND e.seq <= p.cursor
     AND p.cursor <= p.public_seq
   ORDER BY e.seq, e.id LIMIT ${RESEARCH_LIST_PAGE_SIZE + 1}
 ), numbered AS (
@@ -55,7 +55,7 @@ const PAGE_SQL = `${CUT}, admissions AS (
     CASE WHEN e.ordinal <= ${RESEARCH_LIST_PAGE_SIZE}
       AND length(CAST(screening.provenance_json AS BLOB)) <= 16384
       THEN screening.provenance_json END AS screening_provenance,
-    CASE WHEN e.ordinal <= ${RESEARCH_LIST_PAGE_SIZE}
+    CASE WHEN e.ordinal <= ${RESEARCH_LIST_PAGE_SIZE} AND e.object_version = 1
       AND c.payload_sha256 = e.payload_sha256 AND c.redacted_at IS NULL
       AND length(CAST(c.payload_json AS BLOB)) BETWEEN 1 AND ${SOURCE_BYTES}
       AND NOT ${eventContentHiddenSql("e")}
@@ -269,6 +269,7 @@ export async function loadEvidenceList(
   const { head, rows } = await snapshot(db, problem, query.through ?? null, after);
   const evidence: EvidenceListResponse["evidence"] = [];
   const omitted = new Set<EvidenceListResponse["omitted"][number]>();
+  let unavailable = 0;
   const admitted = rows.slice(0, RESEARCH_LIST_PAGE_SIZE);
   let scanned = after;
   let budgetDeferred = false;
@@ -296,7 +297,9 @@ export async function loadEvidenceList(
       )
         throw new ScientificInputError("The evidence identity could not be verified.");
       const data = decoded.data;
-      const notice = publicationScreeningNotice(row.screening_provenance);
+      const screening = listedScreeningNotice(row.screening_provenance);
+      if (screening === null)
+        throw new ScientificInputError("The publication's screening receipt is unreadable.");
       const entry = EvidenceListEntrySchema.safeParse({
         evidence_id: row.evidence_id,
         publication: {
@@ -319,7 +322,7 @@ export async function loadEvidenceList(
         mode: data.mode,
         withdrawn: row.withdrawn === 1,
         read_url: `/p/${encodeURIComponent(problem)}/evidence/${encodeURIComponent(row.evidence_id)}.json`,
-        ...(notice === undefined ? {} : { screening_notice: notice }),
+        ...(screening.notice === undefined ? {} : { screening_notice: screening.notice }),
       });
       if (!entry.success) throw new ScientificInputError("Invalid publication metadata.");
       // Filter only verified public identities. The immutable admission scan
@@ -335,6 +338,7 @@ export async function loadEvidenceList(
     } catch (error) {
       if (!(error instanceof ScientificInputError)) throw error;
       omitted.add("content_unavailable");
+      unavailable++;
     }
   }
   const next = budgetDeferred || rows.length > RESEARCH_LIST_PAGE_SIZE ? scanned : null;
@@ -350,6 +354,7 @@ export async function loadEvidenceList(
     count: evidence.length,
     evidence,
     omitted: [...omitted],
+    ...(unavailable === 0 ? {} : { unavailable_count: unavailable }),
   });
   const original = JSON.stringify(rows);
   return {

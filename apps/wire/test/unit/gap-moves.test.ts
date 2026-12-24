@@ -364,6 +364,24 @@ test("a revised claim does not silently inherit a gap about its predecessor", as
     f.close();
   }
 });
+test("a filing that cannot be shown at the end of a page does not end the search for work", async () => {
+  const f = fixture();
+  try {
+    await f.claim();
+    for (let seq = 2; seq <= 9; seq++) await f.gap(seq);
+    // The content of seven filings is withdrawn, and the eighth cannot be shown at all.
+    for (let seq = 2; seq <= 8; seq++)
+      f.sql.exec(`UPDATE event_content SET redacted_at = 'withdrawn' WHERE event_id = 'EV-${seq}'`);
+    f.sql.exec("UPDATE events SET created_at = 'long ago' WHERE id = 'EV-9'");
+    await f.gap(10);
+    const { move, degraded } = await f.read();
+    assert.deepEqual(move?.refs, ["P-DEMO", "G-10", "C-1@1"]);
+    assert.equal(degraded, true);
+    assert.deepEqual(f.pages, [0, 9]);
+  } finally {
+    f.close();
+  }
+});
 test("superseded targets cannot exhaust both move pages ahead of a current obligation", async () => {
   const f = fixture();
   try {

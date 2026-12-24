@@ -240,6 +240,16 @@ export async function prepareReviewQueuePage(
   };
 }
 
+/** Where a row stands in this queue, or nothing when its stored date or id has no
+ * readable form. Such a row costs only itself; the next page starts after a readable one. */
+function admissionPosition(row: ReviewAdmission): string | undefined {
+  try {
+    return reviewQueueAfter(row.created_at, row.admission_id);
+  } catch {
+    return undefined;
+  }
+}
+
 async function evaluateReviewQueue(
   db: D1Database,
   query: ReviewQueueQuery,
@@ -254,7 +264,6 @@ async function evaluateReviewQueue(
   const omit = (reason: ReviewQueueResponse["omitted"][number]["reason"]) =>
     counts.set(reason, (counts.get(reason) ?? 0) + 1);
   for (const row of scanned) {
-    reviewQueueAfter(row.created_at, row.admission_id);
     if (
       !Number.isSafeInteger(row.cursor) ||
       row.cursor < 1 ||
@@ -271,7 +280,8 @@ async function evaluateReviewQueue(
   // A retained claim id outside the public grammar cannot be named by any claim
   // face, so it reads nothing and is disclosed below as unavailable content.
   const offsets = scanned.map((row): number | undefined => {
-    if (!isClaimStatementTargetId(row.claim_id)) return undefined;
+    if (!isClaimStatementTargetId(row.claim_id) || admissionPosition(row) === undefined)
+      return undefined;
     const offset = statements.length;
     statements.push(
       db
@@ -500,9 +510,11 @@ async function evaluateReviewQueue(
       throw new PassingReadError("REVIEW_QUEUE_SCOPE_CHANGED");
     }
   }
-  const last = scanned.at(-1);
-  const hasMore = rows.length > REVIEW_QUEUE_PAGE_SIZE;
-  if (hasMore) omit("page_limit");
+  const next =
+    rows.length > REVIEW_QUEUE_PAGE_SIZE
+      ? (scanned.map(admissionPosition).findLast((position) => position !== undefined) ?? null)
+      : null;
+  if (next !== null) omit("page_limit");
   return {
     schema: REVIEW_QUEUE_SCHEMA_ID,
     policy: "review-discovery-v1",
@@ -510,7 +522,7 @@ async function evaluateReviewQueue(
     ...(query.area === undefined ? {} : { area: query.area }),
     candidates: rankReviewQueue(candidates),
     scanned: scanned.length,
-    next_after: hasMore && last ? reviewQueueAfter(last.created_at, last.admission_id) : null,
+    next_after: next,
     selection_boundary: REVIEW_QUEUE_BOUNDARY,
     omitted: [...counts].map(([reason, count]) => ({ reason, count })),
   };

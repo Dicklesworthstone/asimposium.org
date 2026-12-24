@@ -1129,9 +1129,14 @@ describe("W5.8c / citations & source-provenance unit tests", () => {
         fixture.sqlite
           .query("UPDATE screening_publications SET provenance_json = ? WHERE event_id = ?")
           .run(JSON.stringify({ private_detail: "PRIVATE_SCREENING_CANARY" }), "P-CITATIONS-2");
-        await expect(
-          readLedgerPackSection(fixture.db, "P-CITATIONS", 10, "literature"),
-        ).rejects.toThrow("PUBLIC_SCREENING_RECEIPT_UNAVAILABLE");
+        const damaged = await readLedgerPackSection(fixture.db, "P-CITATIONS", 10, "literature");
+        expect(literatureCitations(damaged)).toEqual([]);
+        expect(damaged.omitted).toContainEqual({
+          reason: "source_omission",
+          detail:
+            "Some citation content is unavailable; retained projections are not used as a fallback. Records of this page: 1.",
+        });
+        expect(JSON.stringify(damaged)).not.toContain("PRIVATE_SCREENING_CANARY");
         expect(
           literatureCitations(
             await readLedgerPackSection(fixture.db, "P-CITATIONS", 11, "literature"),

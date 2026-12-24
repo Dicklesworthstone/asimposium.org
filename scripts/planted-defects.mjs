@@ -1803,9 +1803,9 @@ export const PLANTS = [
     bead: "f3v1",
     file: "apps/wire/src/sessions/ledger-pack.ts",
     // A target-pinned pack serves the hidden claim's body.
-    find: '        AND c.redacted_at IS NULL AND NOT ${eventContentHiddenSql("e")}\n      LEFT JOIN screening_publications sp ON sp.event_id = e.id\n      WHERE v.problem_id = ? AND v.claim_id = ? AND v.version = ? AND e.seq <= ?',
+    find: '        AND c.redacted_at IS NULL AND json_valid(c.payload_json)\n        AND NOT ${eventContentHiddenSql("e")}\n      LEFT JOIN screening_publications sp ON sp.event_id = e.id\n      WHERE v.problem_id = ? AND v.claim_id = ? AND v.version = ? AND e.seq <= ?',
     replace:
-      "        AND c.redacted_at IS NULL\n      LEFT JOIN screening_publications sp ON sp.event_id = e.id\n      WHERE v.problem_id = ? AND v.claim_id = ? AND v.version = ? AND e.seq <= ?",
+      "        AND c.redacted_at IS NULL AND json_valid(c.payload_json)\n      LEFT JOIN screening_publications sp ON sp.event_id = e.id\n      WHERE v.problem_id = ? AND v.claim_id = ? AND v.version = ? AND e.seq <= ?",
     command: LANE("content-hide-sweep"),
   },
   {

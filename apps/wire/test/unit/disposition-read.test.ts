@@ -352,12 +352,12 @@ describe("the claim-disposition fold (W5.4 read side)", () => {
         { kind: "claim-created", sequence: 1, version: 1 },
         review(1, 1, "refute"),
       ]),
-    ).toThrow(/strict safe-integer sequence/);
+    ).toThrow(/history is not a strict sequence/);
     expect(() =>
       computeCurrentClaimDisposition([
         { kind: "claim-created", sequence: Number.MAX_SAFE_INTEGER + 1, version: 1 },
       ]),
-    ).toThrow(/strict safe-integer sequence/);
+    ).toThrow(/history is not a strict sequence/);
   });
 
   test("recorded falsification attempt allows open claim to reach corroborated upon independent review", () => {

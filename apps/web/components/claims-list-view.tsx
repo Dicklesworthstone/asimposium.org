@@ -1,4 +1,5 @@
 import { type ClaimsListResponse, claimsListPath } from "@asimposium/contracts/claims-list";
+import { unavailableCountLines } from "@asimposium/contracts/unavailable-count";
 import { CLAIMS_LIST_NOTICE, CLAIMS_LIST_OMISSIONS, claimListEntryPath } from "@asimposium/render/claims-list";
 import Link from "next/link";
 import type { PublicRead } from "@/lib/public-ledger";
@@ -55,7 +56,8 @@ export function ClaimsListView({ result, historical }: {
         prefetch={false}>Next claims at this snapshot</Link></p>}
       {face.omitted.length > 0 && <section aria-labelledby="omissions-heading">
         <h2 id="omissions-heading">Omissions and limits</h2>
-        <ul>{face.omitted.map((reason) => <li key={reason}>{CLAIMS_LIST_OMISSIONS[reason]}</li>)}</ul>
+        <ul>{face.omitted.map((reason) => <li key={reason}>{CLAIMS_LIST_OMISSIONS[reason]}</li>)}
+          {unavailableCountLines(face).map((line) => <li key={line}>{line}</li>)}</ul>
       </section>}
       <p><a href={`${result.origin}${claimsListPath(face.problem_id, "md", query)}`}>Canonical Markdown</a>{" · "}
         <a href={`${result.origin}${claimsListPath(face.problem_id, "json", query)}`}>Canonical JSON</a></p>

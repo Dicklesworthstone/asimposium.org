@@ -82,8 +82,10 @@ const COMMENTARY_SOURCE_SQL = `FROM problem_commentaries pc
 // Public bytes come from their available, digest-bound source event. A retained
 // projection cannot restore a redacted body or evade a current content control.
 const COMMENTARY_COLUMNS = `pc.id, pc.problem_id, pc.seq, pc.sponsor_id,
-  CASE WHEN pc.tombstoned = 1 THEN NULL ELSE json_extract(ec.payload_json, '$.body') END AS body,
-  json_extract(ec.payload_json, '$.relates_to') AS relates_to_json,
+  CASE WHEN pc.tombstoned = 0 AND json_valid(ec.payload_json)
+    THEN json_extract(ec.payload_json, '$.body') END AS body,
+  CASE WHEN json_valid(ec.payload_json)
+    THEN json_extract(ec.payload_json, '$.relates_to') END AS relates_to_json,
   pc.supersedes_commentary_id, pc.superseded_by_commentary_id, pc.tombstoned,
   pc.tombstone_reason, pc.created_at, pc.updated_at, pc.event_id,
   CASE WHEN pc.tombstoned = 1 THEN NULL ELSE sp.provenance_json END AS screening_provenance_json`;
@@ -288,6 +290,16 @@ export function rowToCommentaryItem(row: CommentaryRow): CommentaryItem {
     created_at: row.created_at,
     updated_at: row.updated_at,
   });
+}
+
+/** For the list: a stored comment without a readable form is left out and counted. */
+function listedCommentaryItem(row: CommentaryRow): CommentaryItem | undefined {
+  if (row.tombstoned === 0 && row.body === null) return undefined;
+  try {
+    return rowToCommentaryItem(row);
+  } catch {
+    return undefined;
+  }
 }
 
 export interface ScreeningCheckResult {
@@ -911,15 +923,24 @@ export class CommentaryService {
     const paged = hasMore ? items.slice(0, limit) : items;
     const lastItem = paged.at(-1);
     const maxSeq = lastItem?.seq ?? cursor;
+    const readable = paged
+      .map(listedCommentaryItem)
+      .filter((item): item is CommentaryItem => item !== undefined);
+    const leftOut = paged.length - readable.length;
 
     const list = CommentaryListResponseSchema.parse({
       schema: COMMENTARY_SCHEMA_ID,
       problem_id: problemId,
       cursor: maxSeq,
       has_more: hasMore,
-      commentaries: paged.map(rowToCommentaryItem),
+      commentaries: readable,
       omitted: [
         "Sponsor commentary is human discussion; it is excluded from scientific claims, proof trees, and disposition calculation (Rule A2)",
+        ...(leftOut === 0
+          ? []
+          : [
+              `Comments on this page left out because their stored record is unreadable: ${leftOut}`,
+            ]),
       ],
     });
     return { list, unlisted };

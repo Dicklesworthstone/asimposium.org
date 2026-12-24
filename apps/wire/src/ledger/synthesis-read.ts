@@ -32,6 +32,7 @@ export interface SynthesisReadPage {
     source: SynthesisAnchorSource;
   }[];
   readonly omitted: string[];
+  readonly unavailableCount?: number;
   readonly sourceDiagnostics?: {
     readonly examined: number;
     readonly intentionallyWithheld: number;
@@ -212,6 +213,7 @@ export async function readSynthesisPage(
     };
   }
   const omitted = new Set<string>();
+  let unavailable = 0;
   const items: SynthesisReadPage["items"][number][] = [];
   let previous = options.before;
   let scanned: number | null = null;
@@ -268,6 +270,7 @@ export async function readSynthesisPage(
       !/^[0-9a-f]{64}$/.test(row.payload_sha256)
     ) {
       omitted.add("content_unavailable");
+      unavailable++;
       continue;
     }
     const bytes = new TextEncoder().encode(row.payload_json);
@@ -279,6 +282,7 @@ export async function readSynthesisPage(
     const hex = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
     if (hex !== row.payload_sha256) {
       omitted.add("content_unavailable");
+      unavailable++;
       continue;
     }
     let payload: unknown;
@@ -286,10 +290,12 @@ export async function readSynthesisPage(
       payload = JSON.parse(row.payload_json);
     } catch {
       omitted.add("content_unavailable");
+      unavailable++;
       continue;
     }
     if (payload === null || typeof payload !== "object" || Array.isArray(payload)) {
       omitted.add("content_unavailable");
+      unavailable++;
       continue;
     }
     const p = payload as Record<string, unknown>;
@@ -302,6 +308,7 @@ export async function readSynthesisPage(
       !sequence(row.material_events_since)
     ) {
       omitted.add("content_unavailable");
+      unavailable++;
       continue;
     }
     let screeningNotice: ReturnType<typeof publicationScreeningNotice>;
@@ -314,6 +321,7 @@ export async function readSynthesisPage(
       // A malformed recorded notice must not turn into apparently unqualified
       // science. Hidden/redacted publications never reach receipt decoding.
       omitted.add("content_unavailable");
+      unavailable++;
       continue;
     }
     const synthesis = decode({
@@ -342,6 +350,7 @@ export async function readSynthesisPage(
     });
     if (synthesis === null) {
       omitted.add("content_unavailable");
+      unavailable++;
       continue;
     }
     items.push({
@@ -366,6 +375,7 @@ export async function readSynthesisPage(
     nextBefore,
     items,
     omitted: [...omitted],
+    ...(unavailable === 0 ? {} : { unavailableCount: unavailable }),
     ...(options.sourceDiagnostics
       ? { sourceDiagnostics: { examined, intentionallyWithheld } }
       : {}),

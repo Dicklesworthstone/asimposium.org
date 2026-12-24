@@ -214,6 +214,16 @@ async function firstStrongCut(
   return null;
 }
 
+/** An unreadable receipt costs only the candidate that needs it. A failed read still throws
+ * its own error, because then nobody knows which candidates were affected. */
+async function candidateNotices(db: D1Database, problem: string, sequences: readonly number[]) {
+  const unreadable = new Set<number>();
+  const notices = await readPublicationNotices(db, problem, sequences, unreadable);
+  if (unreadable.size > 0)
+    throw new ScientificInputError("The screening receipt of a source cannot be read.");
+  return notices;
+}
+
 /** Recognition and its displayed sources are derived from one bounded
  * publication/dependency/scientific snapshot, rather than separate mutable
  * claim/review projections. The fold supplies the qualifying review IDs. */
@@ -416,7 +426,7 @@ export async function readHonorsClaim(
   if (!author?.fellow || !author.sponsor) return null;
   const evidence = new Set<string>();
   const carryingReviewers: HonorsItem["carrying_reviewers"] = [];
-  const reviewNotices = await readPublicationNotices(
+  const reviewNotices = await candidateNotices(
     db,
     problem,
     carrying.map((row) => row.seq),
@@ -501,9 +511,7 @@ export async function readHonorsClaim(
   }
   // Recognition is a later event. Carry the notice belonging to the exact
   // statement publication, never a review or the settlement cut.
-  const notice = (await readPublicationNotices(db, problem, [publication.seq])).get(
-    publication.seq,
-  );
+  const notice = (await candidateNotices(db, problem, [publication.seq])).get(publication.seq);
   checkDeadline?.();
   return {
     version,

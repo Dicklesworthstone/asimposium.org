@@ -638,10 +638,16 @@ test("citation backlinks preserve exact-version screening notices and refuse mal
       }),
       "P-TEST-2",
     );
-    await assert.rejects(
-      () => loadCommittedCitation(db, "P-TEST", "L-1@1", { through: 2 }, decodeFixture),
-      /PUBLIC_SCREENING_RECEIPT_UNAVAILABLE/,
+    const damaged = await loadCommittedCitation(
+      db,
+      "P-TEST",
+      "L-1@1",
+      { through: 2 },
+      decodeFixture,
     );
+    assert.deepEqual(damaged?.associated_claims, []);
+    assert.deepEqual(damaged?.omitted, ["Some associated citation mentions are unavailable."]);
+    assert.ok(!JSON.stringify(damaged).includes("PRIVATE_DETECTOR_CANARY"));
   } finally {
     sqlite.close();
   }
@@ -720,16 +726,26 @@ test("malformed citation receipts fail closed unless their source content is una
     sqlite
       .query("INSERT INTO screening_publications VALUES('P-TEST-1',?)")
       .run(JSON.stringify({ private_detail: "PRIVATE-DETECTOR-CANARY" }));
+    const list = await loadCommittedCitations(db, "P-TEST", { through: 1 }, decodeFixture);
+    assert.deepEqual(list?.citations, []);
+    assert.deepEqual(list?.omitted, [
+      "Some citation content is unavailable; retained projections are not used as a fallback. Records of this page: 1.",
+    ]);
+    // The version itself cannot be shown, and nobody hears that there is none.
     await assert.rejects(
-      loadCommittedCitations(db, "P-TEST", { through: 1 }, decodeFixture),
-      /PUBLIC_SCREENING_RECEIPT_UNAVAILABLE/,
+      loadCommittedCitation(db, "P-TEST", "L-1@1", {}, decodeFixture),
+      (error) => error instanceof CitationReadError && error.code === "CONTENT_UNAVAILABLE",
     );
-    // The clean head still presents its readable history, so it cannot silently
-    // omit the warning on an earlier version whose provenance is unavailable.
-    await assert.rejects(
-      loadCommittedCitation(db, "P-TEST", "L-1", {}, decodeFixture),
-      /PUBLIC_SCREENING_RECEIPT_UNAVAILABLE/,
+    // The clean head still presents its readable history and says that a version is missing.
+    const head = await loadCommittedCitation(db, "P-TEST", "L-1", {}, decodeFixture);
+    assert.deepEqual(
+      head?.versions.map((version) => version.version),
+      [2],
     );
+    assert.deepEqual(head?.omitted, [
+      "Some citation versions are unavailable in this public history.",
+    ]);
+    assert.equal(JSON.stringify([list, head]).includes("PRIVATE-DETECTOR-CANARY"), false);
     sqlite.query("INSERT INTO content_controls VALUES('P-TEST','L-1@1','hidden',1)").run();
     const hidden = await loadCommittedCitation(db, "P-TEST", "L-1", {}, decodeFixture);
     assert.deepEqual(
@@ -801,7 +817,10 @@ test("evidence backlinks carry notices and respect object, version and event con
       }),
       "P-TEST-2",
     );
-    await assert.rejects(read(), /PUBLIC_SCREENING_RECEIPT_UNAVAILABLE/);
+    const damaged = await read();
+    assert.deepEqual(damaged?.associated_evidence, []);
+    assert.deepEqual(damaged?.omitted, ["Some associated citation mentions are unavailable."]);
+    assert.ok(!JSON.stringify(damaged).includes("PRIVATE_DETECTOR_CANARY"));
   } finally {
     sqlite.close();
   }

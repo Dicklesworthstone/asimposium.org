@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { ScreeningPublicationNoticeSchema } from "./screening.ts";
 import { GapFileRequestSchema, ProblemIdSchema } from "./sessions.ts";
+import {
+  UNAVAILABLE_COUNT_RULE,
+  UnavailableCountSchema,
+  unavailableCountIsExplained,
+} from "./unavailable-count.ts";
 
 export const PROOF_GAPS_SCHEMA_ID = "https://a.asimposium.org/schemas/proof-gaps.v1.json";
 export const PROOF_GAPS_PAGE_SIZE = 8;
@@ -74,6 +79,8 @@ export const ProofGapsResponseSchema = z
     next_after: sequence.nullable(),
     gaps: z.array(ProofGapRecordSchema).max(PROOF_GAPS_PAGE_SIZE),
     omitted: z.array(z.enum(["page_limit", "content_unavailable", "history_unavailable"])).max(3),
+    unavailable_count: UnavailableCountSchema,
   })
-  .strict();
+  .strict()
+  .refine(unavailableCountIsExplained, UNAVAILABLE_COUNT_RULE);
 export type ProofGapsResponse = z.infer<typeof ProofGapsResponseSchema>;

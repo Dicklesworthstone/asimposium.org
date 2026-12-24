@@ -496,10 +496,11 @@ describe("cursor-aware orientation context", () => {
         .prepare("UPDATE screening_publications SET provenance_json = ? WHERE event_id = 'E-2'")
         .run(JSON.stringify({ private_detail: "PRIVATE_SCREENING_CANARY" }));
       const unavailable = await readOrientationPack(f.db, "P-DEMO", 3, 1);
-      expect(sequences(unavailable)).toEqual([]);
-      expect(
-        unavailable.omitted.some((entry) => entry.reason === "orientation_events_unavailable"),
-      ).toBe(true);
+      // The event keeps its place, and says that its text and warning cannot be read.
+      expect(sequences(unavailable)).toEqual([2]);
+      const damaged = unavailable.candidates.find((item) => item.id === "DELTA-2");
+      expect(damaged?.screening_notice).toBeUndefined();
+      expect(JSON.parse(damaged?.body ?? "{}").body_omitted).toBe("content_unavailable");
       expect(JSON.stringify(unavailable)).not.toContain("PRIVATE_SCREENING_CANARY");
     } finally {
       f.sql.close();

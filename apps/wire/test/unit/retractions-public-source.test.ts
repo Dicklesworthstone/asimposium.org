@@ -258,14 +258,17 @@ test("corrupt retraction screening provenance cannot return an unqualified expla
   f.sql
     .query("UPDATE screening_publications SET provenance_json='{}' WHERE event_id=?")
     .run(admitted.eventId);
-  await expect(loadProblemRetractions(f.db, problemId)).rejects.toThrow(
-    "PUBLIC_SCREENING_RECEIPT_UNAVAILABLE",
-  );
+  const list = await loadProblemRetractions(f.db, problemId);
+  expect(list.retractions).toEqual([]);
+  expect(list.omitted).toEqual([
+    "A retraction explanation is unavailable. Records of this page: 1.",
+  ]);
   for (const format of formats) {
     const response = await face(f, format, { headers: { "if-none-match": etag } });
-    expect(response.status).toBe(500);
-    expect(response.headers.get("retry-after")).toBeNull();
-    expect(await response.text()).not.toContain(reason);
+    expect(response.status).toBe(200);
+    const text = await response.text();
+    expect(text).toContain("A retraction explanation is unavailable. Records of this page: 1.");
+    expect(text).not.toContain(reason);
   }
 });
 
@@ -322,7 +325,9 @@ test("hidden retractions preserve bounded admission order and controls cannot re
   expect(page.retractions).toHaveLength(0);
   expect(page.omitted).toContain("page_limit");
   expect(page.next_after).toBe(page.scanned_through);
-  expect(page.omitted).toContain("A retraction explanation is unavailable.");
+  expect(page.omitted).toContain(
+    "A retraction explanation is unavailable. Records of this page: 1.",
+  );
   const other = await fixture();
   await publish(other, "R-3", { retraction_id: "R-FORGED" });
   expect((await loadProblemRetractions(other.db, problemId)).retractions).toHaveLength(0);

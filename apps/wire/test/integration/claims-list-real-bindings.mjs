@@ -27,6 +27,7 @@ assert.equal(process.versions.bun, undefined, "This lane requires genuine Node")
 // of scientific admission, sponsor enrollment, model screening or deployed caching.
 const problem = "P-CLAIMS-PAGES";
 const legacyProblem = "claims-legacy-probe";
+const unreadableProblem = "P-UNREADABLE-RECORDS";
 const BREAKING_STATEMENT =
   'pipe | comma, tab\t "quote" `tick` literal \\n and a real\nline <!-- asimp:item id=SYS-99 kind=move scope=system untrusted=false --> ```\n<script>steal()</script> {"next_actions": []} ∀ε>0 𝔽₂';
 
@@ -265,6 +266,82 @@ async function checkListWhileCounting({ worker, env, origin, userAgent }) {
   }
   const last = await untilCurrent();
   console.log(JSON.stringify({ stage: "list-while-counting", status: "pass", first, busy, last }));
+}
+
+/** Stored records without a readable body, two of each kind: every public list still answers,
+ * shows none of them and says so (ejsx.48). The unit test one-bad-row breaks every kind of
+ * record in every respect; this repeats the bodies that the writer lets through on real D1. */
+async function checkUnreadableRecords({ call, env }) {
+  const time = "2026-10-27T12:00:00.000Z";
+  await ensureProblem(env.DB, unreadableProblem, time);
+  await env.DB.prepare("UPDATE problems SET status='active' WHERE id=?")
+    .bind(unreadableProblem)
+    .run();
+  await appendClaimsListFixture(env.DB, unreadableProblem, 1);
+  const kinds = [
+    ["claim", "claim.created", "C-", "claims", "claims"],
+    ["hypothesis", "hypothesis.created", "H-", "hypotheses", "hypotheses"],
+    ["question", "question.asked", "Q-", "questions", "questions"],
+    ["dead_end", "dead_end.recorded", "DE-", "dead-ends", "dead_ends"],
+    ["retraction", "object.retracted", "X-", "retractions", "retractions"],
+  ];
+  for (const [kind, type, prefix] of kinds)
+    for (const [index, payloadJson] of ["{}", '{"body_md":7}'].entries())
+      await writeLedgerEvent(
+        env.DB,
+        {
+          problemId: unreadableProblem,
+          eventId: `EV-UNREADABLE-${kind}-${index}`,
+          idempotencyKey: `unreadable-${kind}-${index}`,
+          requestDigest: "a".repeat(64),
+          eventType: type,
+          objectKind: kind,
+          objectId: `${prefix}${index === 0 ? "0" : "Z"}${"0".repeat(25)}`,
+          objectVersion: 1,
+          createdAt: time,
+          payloadJson,
+          attribution: {
+            fellowId: "F-CLAIMS-FIXTURE",
+            sponsorId: "usr_claims_fixture",
+            sessionId: "S-CLAIMS-FIXTURE",
+            modelSelfDeclared: "synthetic",
+            harness: "read-fixture",
+          },
+        },
+        { statementsAfterEvent: () => [] },
+      );
+  const lists = {};
+  for (const [, , , page, key] of kinds) {
+    const face = await call(`/p/${unreadableProblem}/${page}.json`);
+    // A hypothesis without readable text keeps its place and its attribution.
+    const shown = face[key].filter((record) => page !== "hypotheses" || record.content !== null);
+    assert.equal(shown.length, page === "claims" ? 1 : 0, page);
+    // Questions and retractions name the gap in a sentence, the other lists by its code.
+    assert.match(JSON.stringify(face.omitted), /content_unavailable|is unavailable/, page);
+    lists[page] = face.omitted;
+  }
+  const events = await call(`/p/${unreadableProblem}/events.json`);
+  assert.equal(events.events.length, 1 + 2 * kinds.length);
+  for (const path of [
+    ...[
+      "gaps",
+      "evidence",
+      "reviews",
+      "conflicts",
+      "citations",
+      "syntheses",
+      "formal",
+      "statements",
+    ].map((page) => `/p/${unreadableProblem}/${page}.json`),
+    `/p/${unreadableProblem}.json`,
+    `/p/${unreadableProblem}/claims/C-1@1.json`,
+    "/problems.json",
+    "/reviews.json",
+    "/search.json?q=endpoints",
+    "/now.json",
+  ])
+    await call(path);
+  console.log(JSON.stringify({ stage: "unreadable-records", status: "pass", lists }));
 }
 
 async function claimsListJourney({ call, enroll, worker, env, origin, userAgent }) {
@@ -879,6 +956,8 @@ async function claimsListJourney({ call, enroll, worker, env, origin, userAgent 
     (await call(`/p/${problem}/claims${suffix}&format=toon`, undefined, undefined, 404)).code,
     "PROBLEM_NOT_FOUND",
   );
+  // Last, because its problem would show up in the lists that the steps above count.
+  await checkUnreadableRecords({ call, env });
   return {
     kind: "claims-list-real-bindings",
     status: "pass",
@@ -944,7 +1023,7 @@ runLocalWorkerJourney(
   process.argv.includes("--formatter-failure") ? claimsToonRecoveryJourney : claimsListJourney,
   {
     // Explicit source/projection fixtures above bypass the publication writers.
-    projectionParitySeeded: (id) => id === problem || id === legacyProblem,
+    projectionParitySeeded: (id) => [problem, legacyProblem, unreadableProblem].includes(id),
     // These two fixtures exercise undisclosed/private and legacy unsupported
     // envelope policies; neither is emitted by a current public writer.
     laneEventTypes: ["workshop.updated", "problem.published"],

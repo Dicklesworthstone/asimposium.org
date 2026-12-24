@@ -343,6 +343,12 @@
         "minLength": 1,
         "maxLength": 512
       }
+    },
+    "unavailable_count": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 200,
+      "description": "How many records of this page are left out, or shown without their content. Only sent together with an omission that says why."
     }
   },
   "required": [

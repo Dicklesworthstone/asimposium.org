@@ -1,4 +1,5 @@
-import type { HypothesesResponse } from "@asimposium/contracts/hypotheses";
+import type { HypothesesResponse, PublicHypothesis } from "@asimposium/contracts/hypotheses";
+import { unavailableCountLines } from "@asimposium/contracts/unavailable-count";
 import {
   type Projection,
   renderHypothesesHtml,
@@ -62,7 +63,10 @@ export function hypothesesProjection(face: HypothesesResponse): Projection {
           reason === "page_limit"
             ? "At most eight complete original admissions per page, within the response byte limit; continue at the same captured cursor."
             : reason === "content_unavailable"
-              ? "Some committed work products cannot be served."
+              ? [
+                  "Some committed work products cannot be served.",
+                  ...unavailableCountLines(face),
+                ].join(" ")
               : "An unsupported or inconsistent lifecycle is not treated as active.",
       })),
       ...(face.hypotheses.length === 0 && face.omitted.length === 0
@@ -101,12 +105,27 @@ export function hypothesesProjection(face: HypothesesResponse): Projection {
 
 export const HYPOTHESIS_FACE_MAX_BYTES = 1024 * 1024;
 
+/** The record is listed, but its content or its last recorded decision cannot be read. */
+export function hypothesisIsIncomplete(item: PublicHypothesis): boolean {
+  return (
+    item.content === null ||
+    item.status === "unavailable" ||
+    (item.status === "killed" && item.kill === null) ||
+    item.lifecycle === null
+  );
+}
+
 /** One complete prefix for every public representation. Size is measured after
  * the shared neutralizer/HTML escaping, so a valid large record never vanishes
  * or makes a multi-record page fail. Omitted admissions remain behind the exact
- * continuation cursor; the next read retains this page's captured snapshot. */
-export function boundHypothesesFace(face: HypothesesResponse): HypothesesResponse {
+ * continuation cursor; the next read retains this page's captured snapshot.
+ * `leftOut` holds the sequences of records that cannot be shown at all. */
+export function boundHypothesesFace(
+  face: HypothesesResponse,
+  leftOut: readonly number[] = [],
+): HypothesesResponse {
   if (face.hypotheses.length === 0) return face;
+  const { unavailable_count: _whole, ...page } = face;
   const encoder = new TextEncoder();
   let included: HypothesesResponse | undefined;
   for (let count = 1; count <= face.hypotheses.length; count++) {
@@ -114,20 +133,25 @@ export function boundHypothesesFace(face: HypothesesResponse): HypothesesRespons
     const truncated = count < face.hypotheses.length;
     const next = truncated ? hypotheses.at(-1)?.publication.seq : face.next_after;
     if (next === undefined) throw new Error("HYPOTHESIS_FACE_EMPTY_PREFIX");
+    const unavailable =
+      leftOut.filter((seq) => !truncated || seq < next!).length +
+      hypotheses.filter(hypothesisIsIncomplete).length;
     const candidate: HypothesesResponse = {
-      ...face,
+      ...page,
+      ...(unavailable === 0 ? {} : { unavailable_count: unavailable }),
       hypotheses,
       next_after: next,
       omitted: [
         ...face.omitted.filter(
           (reason) =>
             (reason === "content_unavailable" &&
-              hypotheses.some(
-                (item) =>
-                  item.content === null ||
-                  (item.status === "killed" && item.kill === null) ||
-                  item.lifecycle === null,
-              )) ||
+              (leftOut.some((seq) => !truncated || seq < next!) ||
+                hypotheses.some(
+                  (item) =>
+                    item.content === null ||
+                    (item.status === "killed" && item.kill === null) ||
+                    item.lifecycle === null,
+                ))) ||
             (reason === "lifecycle_unavailable" &&
               hypotheses.some((item) => item.status === "unavailable")),
         ),

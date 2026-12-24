@@ -9,6 +9,7 @@ import {
   statementHistoryPath,
   statementVersionPath,
 } from "@asimposium/contracts/statements";
+import { unavailableCountLines } from "@asimposium/contracts/unavailable-count";
 import type { Projection, ProjectionItem } from "@asimposium/render";
 
 import { STRICT_HTML_CSP } from "../http/envelope.ts";
@@ -147,7 +148,10 @@ export function statementsProjection(
         detail:
           reason === "page_limit"
             ? "Continue from the last scanned publication at the same captured cursor."
-            : "Some immutable publications are currently unavailable; their text and identities are withheld.",
+            : [
+                "Some immutable publications are currently unavailable; their text and identities are withheld.",
+                ...(history ? unavailableCountLines(face) : []),
+              ].join(" "),
       })),
       ...(history && versions.length === 0 && omitted.length === 0
         ? [

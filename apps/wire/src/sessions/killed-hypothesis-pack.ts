@@ -22,6 +22,8 @@ export interface KilledHypothesisPackDependencies {
   ): Promise<{
     face: HypothesesResponse;
     unlisted: boolean;
+    /** Positions of admissions on this page that cannot be shown at all. */
+    leftOut?: readonly number[];
   } | null>;
   /** The shared renderer owns neutralization. Here it is only a size check. */
   neutralize(body: string): string;
@@ -188,9 +190,11 @@ export async function readKilledHypothesisPack(
       });
     }
     const next = face.next_after;
+    // The page may end with a record that cannot be shown at all.
+    const last = Math.max(previous, ...(result.leftOut ?? []));
     if (
       (next !== null &&
-        (!Number.isSafeInteger(next) || next !== previous || next > cursor || next <= 0)) ||
+        (!Number.isSafeInteger(next) || next !== last || next > cursor || next <= 0)) ||
       (next !== null) !== face.omitted.includes("page_limit") ||
       face.omitted.some(
         (reason) =>

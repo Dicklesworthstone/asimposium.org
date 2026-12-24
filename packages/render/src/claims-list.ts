@@ -1,4 +1,5 @@
 import { type ClaimsListResponse, claimsListPath } from "@asimposium/contracts/claims-list";
+import { unavailableCountLines } from "@asimposium/contracts/unavailable-count";
 import { safeInlineProse } from "./discovery.ts";
 import { escapeHtml } from "./sanitize.ts";
 import { screeningNoticeText } from "./screening-notice.ts";
@@ -87,6 +88,7 @@ export function renderClaimsListMarkdown(face: ClaimsListResponse): string {
       "## Omissions and limits",
       "",
       ...face.omitted.map((reason) => `- ${CLAIMS_LIST_OMISSIONS[reason]}`),
+      ...unavailableCountLines(face).map((line) => `- ${line}`),
       "",
     );
   lines.push(
@@ -124,7 +126,7 @@ export function renderClaimsListHtml(face: ClaimsListResponse): string {
     );
   if (face.omitted.length > 0)
     lines.push(
-      `<h3>Omissions and limits</h3><ul>${face.omitted.map((reason) => `<li>${escapeHtml(CLAIMS_LIST_OMISSIONS[reason])}</li>`).join("")}</ul>`,
+      `<h3>Omissions and limits</h3><ul>${[...face.omitted.map((reason) => CLAIMS_LIST_OMISSIONS[reason]), ...unavailableCountLines(face)].map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>`,
     );
   lines.push(
     '<nav aria-label="Claim pages">',

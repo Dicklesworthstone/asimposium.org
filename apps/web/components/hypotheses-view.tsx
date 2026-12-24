@@ -3,6 +3,7 @@ import {
   hypothesisEvidenceItemPath,
   type PublicHypothesis,
 } from "@asimposium/contracts/hypotheses";
+import { unavailableCountLines } from "@asimposium/contracts/unavailable-count";
 import { neutralizeUntrustedBody } from "@asimposium/render";
 import Link from "next/link";
 import { eventHistoryPath, publicEventPath } from "../lib/event-history";
@@ -358,6 +359,7 @@ export function HypothesesView({
               {face.omitted.map((reason) => (
                 <li key={reason}>{OMISSION_TEXT[reason]}</li>
               ))}
+              {unavailableCountLines(face).map((line) => <li key={line}>{line}</li>)}
             </ul>
           </section>
         )}

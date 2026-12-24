@@ -5,7 +5,7 @@ import type {
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import { hiddenByContentControlSql } from "../krater/public-content.ts";
-import { publicationScreeningNotice } from "../screening/publication-notice.ts";
+import { listedScreeningNotice } from "../screening/publication-notice.ts";
 
 export const FORMAL_RECORD_PAGE_SIZE = 8;
 export const FORMAL_RECORD_MAX_BYTES = 262144;
@@ -37,6 +37,7 @@ export interface FormalRecordPage {
   next_after: number | null;
   records: FormalRecord[];
   omitted: ("page_limit" | "content_unavailable" | "unsupported_record")[];
+  unavailable_count?: number;
 }
 export interface FormalRecordDecoders {
   evidence(value: Record<string, unknown>): EvidenceRequest | null;
@@ -247,6 +248,11 @@ async function readFormalRecordPage(
     throw new FormalRecordReadError("unavailable");
   const records: FormalRecord[] = [];
   const omitted = new Set<FormalRecordPage["omitted"][number]>();
+  let unavailable = 0;
+  const leaveOut = (reason: "content_unavailable" | "unsupported_record") => {
+    omitted.add(reason);
+    unavailable++;
+  };
   let previous = after;
   const seen = new Set<string>();
   for (const row of rows.slice(0, FORMAL_RECORD_PAGE_SIZE)) {
@@ -255,20 +261,25 @@ async function readFormalRecordPage(
       row.seq <= previous ||
       row.seq > cursor ||
       !exact(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/, row.event_id) ||
-      seen.has(row.event_id) ||
-      !exact(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/, row.fellow_id) ||
-      !exact(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/, row.sponsor_id)
+      seen.has(row.event_id)
     )
       throw new Error("FORMAL_RECORD_ENVELOPE_INVALID");
     previous = row.seq;
     seen.add(row.event_id);
+    if (
+      !exact(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/, row.fellow_id) ||
+      !exact(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/, row.sponsor_id)
+    ) {
+      leaveOut("content_unavailable");
+      continue;
+    }
     const payload = await formalRecordPayload(row.payload_json, row.payload_sha256);
     if (!payload) {
-      omitted.add("content_unavailable");
+      leaveOut("content_unavailable");
       continue;
     }
     if (row.object_version !== 1) {
-      omitted.add("unsupported_record");
+      leaveOut("unsupported_record");
       continue;
     }
     let kind: FormalRecord["kind"],
@@ -279,7 +290,7 @@ async function readFormalRecordPage(
         !exact(/^E-[A-Za-z0-9]+$/, row.object_id) ||
         (payload.evidence_id !== undefined && payload.evidence_id !== row.object_id)
       ) {
-        omitted.add("unsupported_record");
+        leaveOut("unsupported_record");
         continue;
       }
       if (payload.kind !== "formalization-friction" && payload.formal_artifact == null) continue;
@@ -289,7 +300,7 @@ async function readFormalRecordPage(
         evidence.bears_on_kind !== "claim" ||
         (evidence.kind !== "formalization-friction" && evidence.formal_artifact === undefined)
       ) {
-        omitted.add("unsupported_record");
+        leaveOut("unsupported_record");
         continue;
       }
       content = evidence;
@@ -300,20 +311,20 @@ async function readFormalRecordPage(
         !exact(/^R-[A-Za-z0-9][A-Za-z0-9._:-]{0,125}$/, row.object_id) ||
         (payload.review_id !== undefined && payload.review_id !== row.object_id)
       ) {
-        omitted.add("unsupported_record");
+        leaveOut("unsupported_record");
         continue;
       }
       if (payload.verification === null || payload.verification === undefined) continue;
       const review = decoders.review(payload);
       if (!review?.verification) {
-        omitted.add("unsupported_record");
+        leaveOut("unsupported_record");
         continue;
       }
       content = review;
       kind = "verification-report";
       target = { claim_id: review.target_claim_id, version: review.target_version };
     } else {
-      omitted.add("unsupported_record");
+      leaveOut("unsupported_record");
       continue;
     }
     if (
@@ -321,7 +332,7 @@ async function readFormalRecordPage(
       !Number.isSafeInteger(target.version) ||
       target.version < 1
     ) {
-      omitted.add("unsupported_record");
+      leaveOut("unsupported_record");
       continue;
     }
     if (selection === "friction" && kind !== "formalization-friction") continue;
@@ -332,13 +343,17 @@ async function readFormalRecordPage(
       screening_provenance_json: screeningProvenance,
       ...publication
     } = row;
-    const screeningNotice = publicationScreeningNotice(screeningProvenance);
+    const screening = listedScreeningNotice(screeningProvenance);
+    if (screening === null) {
+      leaveOut("content_unavailable");
+      continue;
+    }
     records.push({
       kind,
       publication,
       target,
       content,
-      ...(screeningNotice === undefined ? {} : { screening_notice: screeningNotice }),
+      ...(screening.notice === undefined ? {} : { screening_notice: screening.notice }),
     });
   }
   const next = rows.length > FORMAL_RECORD_PAGE_SIZE ? previous : null;
@@ -350,6 +365,7 @@ async function readFormalRecordPage(
     next_after: next,
     records,
     omitted: [...omitted],
+    ...(unavailable === 0 ? {} : { unavailable_count: unavailable }),
     target: target ?? null,
     unlisted: (result[0].results[0] as unknown as Head).unlisted === 1,
   };

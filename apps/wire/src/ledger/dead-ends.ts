@@ -350,6 +350,8 @@ export interface ProblemDeadEndsResult {
   readonly nextBefore?: number;
   readonly truncated: boolean;
   readonly contentUnavailable: boolean;
+  /** How many dead ends of this page that is. */
+  readonly unavailableCount?: number;
   readonly replacementUnavailable?: boolean;
   /** True only when an unredacted, non-hidden event_content row failed digest/schema checks. */
   readonly corruptSource?: boolean;
@@ -472,8 +474,8 @@ export async function loadProblemDeadEnds(
   const rows = await db
     .prepare(
       `SELECT
-         d.dead_end_id,
-         d.problem_id,
+         e.object_id AS dead_end_id,
+         e.problem_id,
          e.seq,
          e.actor_fellow_id AS author_fellow_id,
          e.created_at AS event_created_at,
@@ -485,33 +487,30 @@ export async function loadProblemDeadEnds(
          e.model_string_self_declared,
          e.harness,
          e.payload_sha256,
-         CASE WHEN NOT ${eventContentHiddenSql("e")}
+         CASE WHEN d.dead_end_id IS NOT NULL AND NOT ${eventContentHiddenSql("e")}
                    AND NOT ${hiddenByContentControlSql("e.problem_id", "e.problem_id")}
               THEN ec.payload_json END AS payload_json,
          ec.redacted_at,
          screening.provenance_json AS screening_provenance
-       FROM dead_ends d
-       JOIN events e ON e.problem_id = d.problem_id
-                    AND e.object_id = d.dead_end_id
-                    AND e.object_kind = 'dead_end'
-                    AND e.type = 'dead_end.recorded'
+       FROM events e
+       LEFT JOIN dead_ends d ON d.problem_id = e.problem_id AND d.dead_end_id = e.object_id
        LEFT JOIN event_content ec ON ec.event_id = e.id
                             AND ec.payload_sha256 = e.payload_sha256
        LEFT JOIN screening_publications screening ON screening.event_id = e.id
-       JOIN problems p ON p.id = d.problem_id
-       LEFT JOIN events replacement ON replacement.problem_id = d.problem_id
+       JOIN problems p ON p.id = e.problem_id
+       LEFT JOIN events replacement ON replacement.problem_id = e.problem_id
                     AND replacement.object_id = d.superseded_by
                     AND replacement.object_kind = 'dead_end'
                     AND replacement.type = 'dead_end.recorded'
                     AND replacement.seq > e.seq
                     AND replacement.seq <= MIN(p.public_seq, COALESCE(?, p.public_seq))
-       WHERE d.problem_id = ?
+       WHERE e.problem_id = ? AND e.object_kind = 'dead_end' AND e.type = 'dead_end.recorded'
          AND p.status != 'private-draft'
-         AND (? IS NULL OR d.dead_end_id = ?)
+         AND (? IS NULL OR e.object_id = ?)
          AND (? = 1 OR replacement.id IS NULL)
          AND e.seq <= MIN(p.public_seq, COALESCE(?, p.public_seq))
          AND (? IS NULL OR e.seq < ?)
-       ORDER BY e.seq DESC, d.dead_end_id DESC
+       ORDER BY e.seq DESC, e.object_id DESC
        LIMIT ?`,
     )
     .bind(
@@ -554,6 +553,7 @@ export async function loadProblemDeadEnds(
     items,
     truncated,
     contentUnavailable,
+    ...(contentUnavailable ? { unavailableCount: slicedResults.length - items.length } : {}),
     ...(replacementUnavailable ? { replacementUnavailable: true } : {}),
     // A fully withdrawn page can still precede older readable work. Advance
     // over the examined ledger positions, even when none could be decoded.

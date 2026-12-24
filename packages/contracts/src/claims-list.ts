@@ -2,6 +2,11 @@ import { z } from "zod";
 import { ProblemIndexTimestampSchema, PublicLedgerProblemIdSchema } from "./ledger.ts";
 import { ScreeningPublicationNoticeSchema } from "./screening.ts";
 import { ClaimIdSchema, ClaimKindSchema } from "./sessions.ts";
+import {
+  UNAVAILABLE_COUNT_RULE,
+  UnavailableCountSchema,
+  unavailableCountIsExplained,
+} from "./unavailable-count.ts";
 
 export const CLAIMS_LIST_SCHEMA_ID = "https://a.asimposium.org/schemas/claims-list.v1.json";
 export const CLAIMS_LIST_PAGE_SIZE = 8;
@@ -58,6 +63,7 @@ export const ClaimsListResponseSchema = z
     count: z.number().int().nonnegative().max(CLAIMS_LIST_PAGE_SIZE),
     claims: z.array(ClaimListEntrySchema).max(CLAIMS_LIST_PAGE_SIZE),
     omitted: z.array(z.enum(["page_limit", "content_unavailable", "standing_unavailable"])).max(3),
+    unavailable_count: UnavailableCountSchema,
   })
   .strict()
   .superRefine((face, context) => {
@@ -96,7 +102,8 @@ export const ClaimsListResponseSchema = z
       ids.add(claim.id);
       previous = claim.source_seq;
     }
-  });
+  })
+  .refine(unavailableCountIsExplained, UNAVAILABLE_COUNT_RULE);
 export type ClaimsListResponse = z.infer<typeof ClaimsListResponseSchema>;
 
 /** Used by both HTTP transports and page links, after ingress validation. */

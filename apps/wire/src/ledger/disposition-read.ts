@@ -15,6 +15,7 @@ import {
   hasStatementDefect,
   type VerifiedReview,
 } from "./dispositions.ts";
+import { ScientificInputError } from "./scientific-checks.ts";
 
 /**
  * Fold a claim's events (in ledger order) into its current disposition. A claim
@@ -217,14 +218,14 @@ export function computeCurrentClaimDisposition(
       ("targetVersion" in event &&
         (!Number.isSafeInteger(event.targetVersion) || event.targetVersion < 1))
     ) {
-      throw new TypeError("claim disposition timeline is not a strict safe-integer sequence");
+      throw new ScientificInputError("The claim's history is not a strict sequence.");
     }
     priorSequence = event.sequence;
     activeSource = event;
 
     if (event.kind === "claim-created") {
       if (currentVersion !== null || event.version !== 1) {
-        throw new TypeError("claim disposition timeline has an invalid creation version");
+        throw new ScientificInputError("The claim's first version is missing or not version 1.");
       }
       currentVersion = 1;
       recordedRefutationAttempts = 0;
@@ -245,7 +246,7 @@ export function computeCurrentClaimDisposition(
     }
     if (event.kind === "claim-revised") {
       if (currentVersion === null || event.version !== currentVersion + 1) {
-        throw new TypeError("claim disposition timeline has a non-contiguous revision");
+        throw new ScientificInputError("The claim's history skips a version.");
       }
       // Refutation settles an exact statement, not every future version of
       // the identity. P9 gives a genuinely new statement fresh standing.

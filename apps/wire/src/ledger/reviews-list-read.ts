@@ -16,7 +16,7 @@ import {
 import type { D1Database } from "@cloudflare/workers-types";
 import { PassingReadError } from "../http/passing-read.ts";
 import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
-import { publicationScreeningNotice } from "../screening/publication-notice.ts";
+import { listedScreeningNotice } from "../screening/publication-notice.ts";
 import {
   checkedScientificPayload,
   recordedReviewIndependence,
@@ -221,6 +221,7 @@ export async function loadReviewsList(
   let scanned = after;
   const reviews: ReviewListEntry[] = [];
   const omitted = new Set<ReviewListResponse["omitted"][number]>();
+  let unavailable = 0;
   let budgetDeferred = false;
   for (const row of rows.slice(0, RESEARCH_LIST_PAGE_SIZE)) {
     if (
@@ -266,9 +267,11 @@ export async function loadReviewsList(
               .map((key) => [key, payload[key]]),
           ),
     );
+    const screening = listedScreeningNotice(row.screening_provenance_json);
     if (
       !publication.success ||
       !authored.success ||
+      screening === null ||
       payload === null ||
       target === null ||
       row.object_version !== 1 ||
@@ -288,6 +291,7 @@ export async function loadReviewsList(
       (row.target_version > 1 && target.base_version !== row.target_version - 1)
     ) {
       omitted.add("content_unavailable");
+      unavailable++;
       continue;
     }
     // Selection follows canonical byte/schema verification. Keep the scan
@@ -301,7 +305,6 @@ export async function loadReviewsList(
       row.target_sponsor_id === null || row.actor_sponsor_id === null
         ? null
         : recordedReviewIndependence(payload, row.target_sponsor_id, row.actor_sponsor_id);
-    const screeningNotice = publicationScreeningNotice(row.screening_provenance_json);
     reviews.push({
       review_id: row.review_id,
       publication: publication.data,
@@ -312,7 +315,7 @@ export async function loadReviewsList(
         independence === null || independence.legacy ? null : TIER_NUMBER[independence.tier],
       withdrawn: row.withdrawn === 1,
       read_url: `/p/${encodeURIComponent(problem)}/reviews/${row.review_id}.json`,
-      ...(screeningNotice === undefined ? {} : { screening_notice: screeningNotice }),
+      ...(screening.notice === undefined ? {} : { screening_notice: screening.notice }),
     });
   }
   const next = budgetDeferred || rows.length > RESEARCH_LIST_PAGE_SIZE ? scanned : null;
@@ -328,6 +331,7 @@ export async function loadReviewsList(
     count: reviews.length,
     reviews,
     omitted: [...omitted],
+    ...(unavailable === 0 ? {} : { unavailable_count: unavailable }),
   });
   const captured = JSON.stringify(rows);
   return {

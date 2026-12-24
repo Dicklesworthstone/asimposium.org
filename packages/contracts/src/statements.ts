@@ -7,6 +7,11 @@ import {
 } from "./problem-boundaries.ts";
 import { ProblemStatementAuthorSchema, ProblemTextOriginSchema } from "./problems.ts";
 import { ScreeningPublicationNoticeSchema } from "./screening.ts";
+import {
+  UNAVAILABLE_COUNT_RULE,
+  UnavailableCountSchema,
+  unavailableCountIsExplained,
+} from "./unavailable-count.ts";
 
 export const STATEMENTS_SCHEMA_ID = "https://a.asimposium.org/schemas/statements.v1.json";
 export const STATEMENT_HISTORY_PAGE_SIZE = 4;
@@ -193,6 +198,7 @@ export const StatementHistoryResponseSchema = z
     count: z.number().int().nonnegative().max(STATEMENT_HISTORY_PAGE_SIZE),
     statements: z.array(PublicStatementVersionSchema).max(STATEMENT_HISTORY_PAGE_SIZE),
     omitted: z.array(z.enum(["page_limit", "content_unavailable"])).max(2),
+    unavailable_count: UnavailableCountSchema,
   })
   .strict()
   .superRefine((face, context) => {
@@ -227,7 +233,8 @@ export const StatementHistoryResponseSchema = z
       previous = statement.publication.seq;
       previousVersion = statement.version;
     }
-  });
+  })
+  .refine(unavailableCountIsExplained, UNAVAILABLE_COUNT_RULE);
 export type StatementHistoryResponse = z.infer<typeof StatementHistoryResponseSchema>;
 
 export function statementHistoryQueryString(query: StatementHistoryQuery): string {

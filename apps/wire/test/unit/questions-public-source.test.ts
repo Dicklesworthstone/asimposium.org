@@ -225,9 +225,12 @@ test("corrupt question screening receipts refuse every face before a cached succ
     f.sql
       .query("UPDATE screening_publications SET provenance_json=? WHERE event_id=?")
       .run(malformed, admitted.eventId);
-    await expect(loadProblemQuestions(f.db, problemId)).rejects.toThrow(
-      "PUBLIC_SCREENING_RECEIPT_UNAVAILABLE",
-    );
+    const list = await loadProblemQuestions(f.db, problemId);
+    expect(list.questions).toEqual([]);
+    expect(list.omitted).toEqual([
+      "Some question content or lifecycle history is unavailable. Records of this page: 1.",
+    ]);
+    // Whoever asks for exactly this question must not hear that there is none.
     for (const [index, format] of formats.entries()) {
       const response = await face(f, `${format}?target=Q-1`, {
         headers: { "if-none-match": originals[index]?.headers.get("etag") ?? "" },
@@ -443,7 +446,9 @@ test("answer and withdrawal states are verified from events, never stale project
   control(f, `#${answer.seq}`, "hidden", 1);
   const hidden = await loadProblemQuestions(f.db, problemId);
   expect(hidden.questions).toHaveLength(0);
-  expect(hidden.omitted).toContain("Some question content or lifecycle history is unavailable.");
+  expect(hidden.omitted).toContain(
+    "Some question content or lifecycle history is unavailable. Records of this page: 1.",
+  );
   control(f, `#${answer.seq}`, "visible", 2);
   await publish(f, "Q-2");
   await publish(f, "Q-2", "question.withdrawn", {
@@ -510,7 +515,9 @@ test("unanswered nomination verifies sources without declaring unavailable answe
     }
     const history = await loadProblemQuestions(f.db, problemId);
     expect(history.questions.map((item) => item.question_id)).toEqual(["Q-OPEN"]);
-    expect(history.omitted).toContain("Some question content or lifecycle history is unavailable.");
+    expect(history.omitted).toContain(
+      "Some question content or lifecycle history is unavailable. Records of this page: 1.",
+    );
     const nominated = await loadUnansweredProblemQuestions(f.db, problemId);
     expect(nominated.questions.map((item) => item.question_id)).toEqual(["Q-OPEN"]);
     expect(nominated.omitted.some((item) => item.includes("does not assess answered"))).toBe(true);
@@ -531,7 +538,9 @@ test("unanswered nomination keeps bounded continuation over withheld candidate s
   control(f, "Q-1", "hidden", 1);
   const first = await loadUnansweredProblemQuestions(f.db, problemId, { limit: 1 });
   expect(first.questions).toEqual([]);
-  expect(first.omitted).toContain("Some question content or lifecycle history is unavailable.");
+  expect(first.omitted).toContain(
+    "Some question content or lifecycle history is unavailable. Records of this page: 1.",
+  );
   expect(first.next_after).not.toBeNull();
   if (first.next_after === null) throw new Error("Expected the withheld candidate continuation.");
   const next = await loadUnansweredProblemQuestions(f.db, problemId, {
@@ -632,7 +641,9 @@ test("only known generic lease events are excluded from the scientific question 
   const unknown = await loadProblemQuestions(f.db, problemId, { target: "Q-1" });
   expect(unknown.target_status).toBe("unavailable");
   expect(unknown.questions).toEqual([]);
-  expect(unknown.omitted).toContain("Some question content or lifecycle history is unavailable.");
+  expect(unknown.omitted).toContain(
+    "Some question content or lifecycle history is unavailable. Records of this page: 1.",
+  );
   const unknownNomination = await loadUnansweredProblemQuestions(f.db, problemId);
   expect(unknownNomination.questions).toEqual([]);
   expect(unknownNomination.omitted.some((item) => item.includes("unknown lifecycle heads"))).toBe(
@@ -649,7 +660,9 @@ test("hidden admissions retain the bounded page boundary instead of manufacturin
   const result = await loadProblemQuestions(f.db, problemId, { limit: 1 });
   expect(result.questions).toHaveLength(0);
   expect(result.omitted).toContain("truncated at limit of 1 questions");
-  expect(result.omitted).toContain("Some question content or lifecycle history is unavailable.");
+  expect(result.omitted).toContain(
+    "Some question content or lifecycle history is unavailable. Records of this page: 1.",
+  );
   expect(result.next_after).toBeGreaterThan(0);
   if (result.next_after === null)
     throw new Error("Expected a continuation over the withheld page.");

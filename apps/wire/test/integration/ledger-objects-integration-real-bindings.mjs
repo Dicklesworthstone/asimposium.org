@@ -11,6 +11,7 @@ import {
   SynthesisDraftPublishResponseSchema,
   SynthesizeResponseSchema,
 } from "@asimposium/contracts";
+import { LEDGER_SHAPES_SQL, ledgerShapeReceipt } from "../../../../scripts/ledger-shapes.ts";
 import { faceCensus } from "./face-census.mjs";
 import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 import { assertProjectionsRebuild } from "./projection-rebuild-check.mjs";
@@ -700,6 +701,17 @@ await runLocalWorkerJourney(async (context) => {
   // W2.6: every projection row this journey built is reproducible from the log.
   const rebuilt = await assertProjectionsRebuild(context.env.DB, problemId);
   console.log(JSON.stringify({ stage: "projection-rebuild", ...rebuilt }));
+
+  // The operator's count of stored shapes is one SELECT that D1 has to accept.
+  const { results: shapeRows } = await context.env.DB.prepare(LEDGER_SHAPES_SQL).all();
+  const shapes = ledgerShapeReceipt(shapeRows);
+  const stored = await context.env.DB.prepare("SELECT COUNT(*) AS n FROM events").first();
+  assert.equal(shapes.events, stored.n);
+  assert.ok(shapes.shapes.length > 5);
+  for (const { type, fields } of shapes.shapes) {
+    assert.ok(fields?.includes("(whole) object"), type);
+    assert.ok(!fields.some((field) => field.startsWith("(odd")), type);
+  }
 
   console.log(
     JSON.stringify({

@@ -14,7 +14,10 @@ import {
   type DependencyScientificRow,
   prepareDependencyAssessment,
 } from "../../src/ledger/claim-dependency-assessment.ts";
-import { SCIENTIFIC_INDEPENDENCE_POLICY } from "../../src/ledger/scientific-checks.ts";
+import {
+  SCIENTIFIC_INDEPENDENCE_POLICY,
+  ScientificInputError,
+} from "../../src/ledger/scientific-checks.ts";
 import {
   foldScientificRows,
   type ScientificDisposition,
@@ -263,6 +266,7 @@ const formalArtifact = {
 
 interface ClaimHistoryFixture {
   readonly contentDigest: string;
+  readonly db: Database;
   readonly queries: readonly string[];
   add(
     kind: string,
@@ -473,7 +477,7 @@ async function claimFixture(
       }),
     );
   };
-  await options.afterEarned?.({ contentDigest, queries, add, read, standing });
+  await options.afterEarned?.({ contentDigest, db, queries, add, read, standing });
   return read();
 }
 
@@ -558,6 +562,31 @@ test("a cooperative deadline stops chronological folding before any later source
       ).rejects.toBe(expired);
       expect(checks).toBe(16);
       expect(queries.slice(start)).toHaveLength(2);
+    },
+  });
+});
+
+test("an unreadable screening receipt costs only this recognition, a failed read costs the page", async () => {
+  await claimFixture({
+    afterEarned: async ({ db, read }) => {
+      expect((await read())?.item.status).toBe("strongly-supported");
+      const review = db.query("SELECT id FROM events WHERE object_id='R-claude'").get() as {
+        id: string;
+      };
+      for (const event of ["EVENT-1", review.id]) {
+        db.query("INSERT INTO screening_publications VALUES(?,?)").run(
+          event,
+          JSON.stringify({ private_detail: "PRIVATE_SCREENING_CANARY" }),
+        );
+        // The Honors Record counts this error as one unavailable assessment and goes on.
+        await expect(read()).rejects.toBeInstanceOf(ScientificInputError);
+        db.query("DELETE FROM screening_publications WHERE event_id=?").run(event);
+      }
+      db.exec("ALTER TABLE screening_publications RENAME TO unreachable_receipts");
+      const failure = await read().catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(Error);
+      expect(failure).not.toBeInstanceOf(ScientificInputError);
+      db.exec("ALTER TABLE unreachable_receipts RENAME TO screening_publications");
     },
   });
 });

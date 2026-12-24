@@ -222,12 +222,11 @@ test("hypothesis warnings follow the exact visible creation across lists, items 
     f.sql
       .query("UPDATE screening_publications SET provenance_json=? WHERE event_id=?")
       .run(JSON.stringify({ ...receipt, private_detail: "PRIVATE-DETECTOR-CANARY" }), creation);
-    await assert.rejects(
-      loadPublicHypotheses(f.db, "P-DEMO"),
-      /PUBLIC_SCREENING_RECEIPT_UNAVAILABLE/,
-    );
+    // Without a readable receipt the text is withheld exactly as if it were hidden.
+    const damaged = (await loadPublicHypotheses(f.db, "P-DEMO"))!.face;
     f.sql.exec("INSERT INTO content_controls VALUES('P-DEMO','#1','hidden',1)");
     const hidden = (await loadPublicHypotheses(f.db, "P-DEMO"))!.face;
+    assert.deepEqual(damaged, hidden);
     assert.equal(hidden.hypotheses[0]?.content, null);
     assert.equal(hidden.hypotheses[0]?.screening_notice, undefined);
     assert.ok(!JSON.stringify(hidden).includes("PRIVATE-DETECTOR-CANARY"));
@@ -312,9 +311,10 @@ test("latest-decision notices follow historical lifecycle heads and fail closed 
     f.sql
       .query("UPDATE screening_publications SET provenance_json=? WHERE event_id=?")
       .run(JSON.stringify({ ...receipt, private_detail: "PRIVATE-DECISION-CANARY" }), deferred);
-    await assert.rejects(read("2"), /PUBLIC_SCREENING_RECEIPT_UNAVAILABLE/);
+    const damaged = await read("2");
     f.sql.exec("INSERT INTO content_controls VALUES('P-DEMO','#2','hidden',1)");
     const hidden = await read("2");
+    assert.deepEqual(damaged, hidden);
     assert.equal(hidden.lifecycle, null);
     assert.equal(hidden.last_event_screening_notice, undefined);
     assert.ok(!JSON.stringify(hidden).includes("PRIVATE-DECISION-CANARY"));

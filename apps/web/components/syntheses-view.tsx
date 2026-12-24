@@ -5,6 +5,7 @@ import {
   type SynthesesListResponse,
   synthesesListPath,
 } from "@asimposium/contracts/syntheses";
+import { unavailableCountLines } from "@asimposium/contracts/unavailable-count";
 import Link from "next/link";
 import { eventHistoryPath, publicEventPath } from "@/lib/event-history";
 import type { PublicRead } from "@/lib/public-ledger";
@@ -74,7 +75,8 @@ export function SynthesesListView({ result, query }: {
       {face.next_before !== null && <p><Link href={synthesesListPath(face.problem_id, "human", { ...snapshot, before: face.next_before })} prefetch={false}>Older syntheses at this snapshot</Link></p>}
       {face.omitted.length > 0 && <section aria-labelledby="synthesis-list-omissions">
         <h2 id="synthesis-list-omissions">Omissions and limits</h2>
-        <ul>{face.omitted.map((reason, index) => <li key={index}>{synthesisOmissionText(reason)}</li>)}</ul>
+        <ul>{face.omitted.map((reason, index) => <li key={index}>{synthesisOmissionText(reason)}</li>)}
+          {unavailableCountLines(face).map((line) => <li key={line}>{line}</li>)}</ul>
       </section>}
       <p><a href={`${result.origin}${synthesesListPath(face.problem_id, "md", pageQuery)}`}>Canonical Markdown</a>{" · "}
         <a href={`${result.origin}${synthesesListPath(face.problem_id, "json", pageQuery)}`}>Canonical JSON</a></p>

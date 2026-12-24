@@ -4,6 +4,7 @@ import {
   type ReviewListResponse,
   reviewsListPath,
 } from "@asimposium/contracts/research-lists";
+import { unavailableCountLines } from "@asimposium/contracts/unavailable-count";
 import Link from "next/link";
 import type { PublicRead } from "@/lib/public-ledger";
 import { ScreeningNotice } from "./screening-notice";
@@ -146,7 +147,8 @@ export function ResearchListView(props: ResearchListViewProps) {
         <h2 id="research-omissions-heading">Omissions and limits</h2>
         <ul>{face.omitted.map((reason) => <li key={reason}>{reason === "page_limit"
           ? "Additional publication positions remain. Follow the continuation at the same ledger snapshot."
-          : "Some publication content is withheld or unavailable. Earlier or private copies are not substituted."}</li>)}</ul>
+          : "Some publication content is withheld or unavailable. Earlier or private copies are not substituted."}</li>)}
+          {unavailableCountLines(face).map((line) => <li key={line}>{line}</li>)}</ul>
       </section>}
       <p><a href={`${result.origin}${path(face.problem_id, "md", query)}`}>Canonical Markdown</a>{" · "}
         <a href={`${result.origin}${path(face.problem_id, "json", query)}`}>Canonical JSON</a></p>

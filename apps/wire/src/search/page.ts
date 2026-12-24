@@ -9,6 +9,8 @@ export interface SearchPage {
   cursor: string | null;
   windowMatches: number;
   truncated: boolean;
+  /** Matches of this page whose stored record cannot be verified. They are left out. */
+  unavailable: number;
 }
 
 /** Both the window and the selected bodies are read from current public
@@ -26,7 +28,7 @@ export async function executeSearchPage(
   const digest = await bindSearchWindow(continuation, window.entries, window.truncated);
   const limit = request.limit ?? 20;
   const end = Math.min(continuation.offset + limit, window.entries.length);
-  const items = await hydrateSearchPage(
+  const { items, unavailable } = await hydrateSearchPage(
     db,
     window.entries.slice(continuation.offset, end),
     ftsQuery,
@@ -47,5 +49,6 @@ export async function executeSearchPage(
       end < window.entries.length ? nextSearchCursor(continuation.queryDigest, digest, end) : null,
     windowMatches: window.entries.length,
     truncated: window.truncated,
+    unavailable,
   };
 }

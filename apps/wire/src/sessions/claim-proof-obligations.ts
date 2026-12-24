@@ -202,9 +202,10 @@ export function composeClaimProofObligations(
           : `. Recorded settlement (#${gap.last_event.seq}): ${screeningNoticeText(decisionNotice)}`),
     });
   }
+  const last = Math.max(previous, ...(page.leftOut ?? []));
   if (
     face.next_after !== null &&
-    (face.next_after !== previous || previous <= 0 || !face.omitted.includes("page_limit"))
+    (face.next_after !== last || last <= 0 || !face.omitted.includes("page_limit"))
   )
     throw new Error("Proof obligation continuation is inconsistent.");
   if (face.next_after === null && face.omitted.includes("page_limit"))

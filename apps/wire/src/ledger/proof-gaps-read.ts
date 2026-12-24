@@ -7,7 +7,7 @@ import type {
 } from "@asimposium/contracts/proof-gaps";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
-import { publicationScreeningNotice } from "../screening/publication-notice.ts";
+import { listedScreeningNotice } from "../screening/publication-notice.ts";
 import { DEPENDENCY_CLOSURE_SQL } from "./claim-dependency-closure.ts";
 
 const PAGE_SIZE = 8;
@@ -33,6 +33,8 @@ export interface ProofGapPage {
   face: ProofGapsResponse;
   unlisted: boolean;
   problemStatus: string;
+  /** Filings of this page that cannot be shown at all. The continuation still passes them. */
+  leftOut?: readonly number[];
 }
 interface Head {
   id: string;
@@ -213,21 +215,22 @@ export async function gapPayload(
 function exact(pattern: RegExp, value: unknown): value is string {
   return typeof value === "string" && pattern.exec(value)?.[0] === value;
 }
+/** The sequence belongs to the snapshot, so a wrong one fails the read. Whether the rest
+ * of the event can be shown is this one record's matter (`readableEvent`). */
 function event(value: string, cursor: number): ProofGapEvent {
   const row = JSON.parse(value) as ProofGapEvent;
-  if (
-    !row ||
-    !exact(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/, row.event_id) ||
-    !Number.isSafeInteger(row.seq) ||
-    row.seq < 1 ||
-    row.seq > cursor ||
-    !exact(/^[0-9a-f]{64}$/, row.payload_sha256) ||
-    typeof row.created_at !== "string" ||
-    !Number.isFinite(Date.parse(row.created_at)) ||
-    new Date(row.created_at).toISOString() !== row.created_at
-  )
+  if (!row || !Number.isSafeInteger(row.seq) || row.seq < 1 || row.seq > cursor)
     throw new ProofGapReadError("unavailable");
   return row;
+}
+function readableEvent(row: ProofGapEvent): boolean {
+  return (
+    exact(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/, row.event_id) &&
+    exact(/^[0-9a-f]{64}$/, row.payload_sha256) &&
+    typeof row.created_at === "string" &&
+    Number.isFinite(Date.parse(row.created_at)) &&
+    new Date(row.created_at).toISOString() === row.created_at
+  );
 }
 function checkedHead(head: Head | null, problem: string): Head {
   if (!head) throw new ProofGapReadError("not-found");
@@ -365,13 +368,13 @@ export async function composeProofGapSnapshot(
   const rows = batch[1].results as unknown as Row[];
   const omitted = new Set<ProofGapsResponse["omitted"][number]>();
   const gaps: ProofGapRecord[] = [];
+  const leftOut: number[] = [];
   let previous = after;
   const seen = new Set<string>();
   for (const row of rows.slice(0, PAGE_SIZE)) {
     const filing = event(row.filing_json, cursor),
       last = event(row.last_json, cursor);
     if (
-      row.gap_id !== `G-${filing.seq}` ||
       filing.seq <= previous ||
       seen.has(row.gap_id) ||
       (query.target !== undefined && row.gap_id !== query.target)
@@ -379,11 +382,24 @@ export async function composeProofGapSnapshot(
       throw new ProofGapReadError("unavailable");
     previous = filing.seq;
     seen.add(row.gap_id);
+    if (row.gap_id !== `G-${filing.seq}` || !readableEvent(filing) || !readableEvent(last)) {
+      leftOut.push(filing.seq);
+      omitted.add("content_unavailable");
+      continue;
+    }
     const raw = await gapPayload(row.filed_body, filing.payload_sha256);
-    const content = raw === undefined ? null : decoders.filed(raw);
+    // The notice belongs to the filing, never a later settlement or mutable
+    // gap projection. Withheld work carries neither its prose nor its notice,
+    // and a filing whose receipt is unreadable is withheld itself.
+    const screening = listedScreeningNotice(row.screening_provenance_json);
+    const content = raw === undefined || screening === null ? null : decoders.filed(raw);
     if (content === null) omitted.add("content_unavailable");
     let status: ProofGapRecord["status"] = "unavailable",
       closedBy: string | null = null;
+    // Only the verified settlement may qualify its own decision. A missing,
+    // hidden, redacted, corrupt or mismatched decision cannot lend a notice
+    // to the filing, and historical open reads never borrow a future notice.
+    const settlement = listedScreeningNotice(row.last_screening_provenance_json);
     if (
       row.filed_version === 1 &&
       row.last_version === 1 &&
@@ -401,7 +417,7 @@ export async function composeProofGapSnapshot(
     ) {
       status = row.last_type === "gap.closed-by" ? "closed-by" : "withdrawn";
       const settled = await gapPayload(row.last_body, last.payload_sha256);
-      if (settled === undefined) {
+      if (settled === undefined || settlement === null) {
         omitted.add("content_unavailable");
         status = "unavailable";
       } else {
@@ -418,22 +434,9 @@ export async function composeProofGapSnapshot(
       closedBy = null;
     }
     if (status === "unavailable") omitted.add("history_unavailable");
-    // The notice belongs to the filing, never a later settlement or mutable
-    // gap projection. Withheld work carries neither its prose nor its notice.
-    let screeningNotice: ProofGapRecord["screening_notice"];
-    let lastScreeningNotice: ProofGapRecord["last_event_screening_notice"];
-    try {
-      screeningNotice =
-        content === null ? undefined : publicationScreeningNotice(row.screening_provenance_json);
-      // Only the verified settlement may qualify its own decision. A missing,
-      // hidden, redacted, corrupt or mismatched decision cannot lend a notice
-      // to the filing, and historical open reads never borrow a future notice.
-      if (status === "closed-by" || status === "withdrawn") {
-        lastScreeningNotice = publicationScreeningNotice(row.last_screening_provenance_json);
-      }
-    } catch {
-      throw new ProofGapReadError("unavailable");
-    }
+    const screeningNotice = content === null ? undefined : screening?.notice;
+    const lastScreeningNotice =
+      status === "closed-by" || status === "withdrawn" ? settlement?.notice : undefined;
     gaps.push({
       gap_id: row.gap_id,
       status,
@@ -447,11 +450,15 @@ export async function composeProofGapSnapshot(
         : { last_event_screening_notice: lastScreeningNotice }),
     });
   }
+  const unavailable =
+    leftOut.length +
+    gaps.filter(({ content, status }) => content === null || status === "unavailable").length;
   const more = rows.length > PAGE_SIZE;
   if (more) omitted.add("page_limit");
   return {
     unlisted: head.unlisted === 1,
     problemStatus: head.status,
+    leftOut,
     face: {
       schema: "https://a.asimposium.org/schemas/proof-gaps.v1.json",
       problem_id: problem,
@@ -461,6 +468,7 @@ export async function composeProofGapSnapshot(
       next_after: more ? previous : null,
       gaps,
       omitted: [...omitted],
+      ...(unavailable === 0 ? {} : { unavailable_count: unavailable }),
     },
   };
 }

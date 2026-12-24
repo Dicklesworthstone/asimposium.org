@@ -9,7 +9,7 @@ import {
 } from "@asimposium/contracts/claims-list";
 import type { D1Database } from "@cloudflare/workers-types";
 import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
-import { publicationScreeningNotice } from "../screening/publication-notice.ts";
+import { listedScreeningNotice } from "../screening/publication-notice.ts";
 import { checkedScientificPayload, ScientificInputError } from "./scientific-checks.ts";
 import { readPremiseAwareDisposition } from "./scientific-dependencies.ts";
 import {
@@ -257,12 +257,20 @@ export async function loadClaimsList(
         )
           return { omission: "standing_unavailable" };
         const science = history.filter((entry) => entry.target_version <= row.version);
-        let fold = await foldScientificRows(science);
-        if (fold.currentVersion !== row.version) return { omission: "standing_unavailable" };
-        fold = await readPremiseAwareDisposition(db, problem, cursor, row.id, science, fold);
-        const notice = publicationScreeningNotice(row.screening_provenance);
         const created = new Date(row.created_at);
-        if (!Number.isFinite(created.getTime())) throw new ClaimsListReadError("unavailable");
+        const screening = listedScreeningNotice(row.screening_provenance);
+        if (screening === null || !Number.isFinite(created.getTime()))
+          return { omission: "content_unavailable" };
+        let fold: Awaited<ReturnType<typeof foldScientificRows>>;
+        try {
+          fold = await foldScientificRows(science);
+          if (fold.currentVersion !== row.version) return { omission: "standing_unavailable" };
+          fold = await readPremiseAwareDisposition(db, problem, cursor, row.id, science, fold);
+        } catch (error) {
+          // One unreadable old row costs its own claim, never the other claims.
+          if (!(error instanceof ScientificInputError)) throw error;
+          return { omission: "standing_unavailable" };
+        }
         return {
           claim: {
             id: row.id,
@@ -272,7 +280,7 @@ export async function loadClaimsList(
             source_seq: row.source_seq,
             created_at: created.toISOString(),
             stale: fold.stale,
-            ...(notice === undefined ? {} : { screening_notice: notice }),
+            ...(screening.notice === undefined ? {} : { screening_notice: screening.notice }),
           },
         };
       },
@@ -299,6 +307,7 @@ export async function loadClaimsList(
       count: claims.length,
       claims,
       omitted: [...omitted],
+      ...(claims.length === page.length ? {} : { unavailable_count: page.length - claims.length }),
     }),
     unlisted: current.unlisted === 1,
   };

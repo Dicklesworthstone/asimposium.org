@@ -1612,5 +1612,6 @@ export {
   synthesesListMatchesQuery,
   synthesesListPath,
 } from "./syntheses.ts";
+export * from "./unavailable-count.ts";
 export * from "./workshop-directory.ts";
 export * from "./workshop-search.ts";

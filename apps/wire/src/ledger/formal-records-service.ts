@@ -1,6 +1,7 @@
 import { EvidenceRequestSchema, ReviewRequestSchema } from "@asimposium/contracts";
 import {
   FORMAL_RECORDS_SCHEMA_ID,
+  FormalRecordSchema,
   type FormalRecordsQuery,
   FormalRecordsResponseSchema,
 } from "@asimposium/contracts/formal-records";
@@ -81,6 +82,11 @@ export async function loadFormalRecordResource(
   query: FormalRecordsQuery,
 ) {
   const result = await readFormalRecordResource(db, problem, query, decoders);
+  // One old record that this face cannot show costs only itself.
+  const records = result.records.filter((record) => FormalRecordSchema.safeParse(record).success);
+  const omitted = new Set(result.omitted);
+  if (records.length < result.records.length) omitted.add("content_unavailable");
+  const unavailable = (result.unavailable_count ?? 0) + result.records.length - records.length;
   return {
     unlisted: result.unlisted,
     face: FormalRecordsResponseSchema.parse({
@@ -90,8 +96,9 @@ export async function loadFormalRecordResource(
       after: result.after,
       target: result.target,
       next_after: result.next_after,
-      records: result.records,
-      omitted: result.omitted,
+      records,
+      omitted: [...omitted],
+      ...(unavailable === 0 ? {} : { unavailable_count: unavailable }),
     }),
   };
 }

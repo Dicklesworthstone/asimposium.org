@@ -235,10 +235,14 @@ test("settlement notices belong to their exact event and remain separate from fi
     f.sql
       .query("UPDATE screening_publications SET provenance_json=? WHERE event_id=?")
       .run(JSON.stringify({ ...receipt, private_detail: "PRIVATE_CANARY" }), settlement);
-    await assert.rejects(f.read(), /PROOF_GAPS_unavailable/);
-    // The same malformed receipt is unreachable once its decision is withheld.
+    // Without a readable receipt the decision is withheld exactly as if it were hidden.
+    const damaged = (await f.read()).face;
+    assert.ok(damaged.omitted.includes("content_unavailable"));
+    assert.ok(!JSON.stringify(damaged).includes("PRIVATE_CANARY"));
     f.sql.exec("INSERT INTO content_controls VALUES('P-DEMO','#4',1,'hidden')");
-    const hidden = (await f.read()).face.gaps[0]!;
+    const withheld = (await f.read()).face;
+    assert.deepEqual(damaged, withheld);
+    const hidden = withheld.gaps[0]!;
     assert.equal(hidden.status, "unavailable");
     assert.equal(hidden.closed_by, null);
     assert.equal(hidden.last_event_screening_notice, undefined);
@@ -405,6 +409,35 @@ test("pagination advances over withheld records and keeps the original cursor du
       ["G-9", "G-10"],
     );
     assert.equal(next.face.next_after, null);
+  } finally {
+    f.close();
+  }
+});
+test("a filing that cannot be shown at the end of a full page hides no later filing from the packs", async () => {
+  const f = fixture();
+  try {
+    for (let n = 1; n <= 9; n++) await f.add(n);
+    f.sql.exec("UPDATE events SET created_at = 'long ago' WHERE id = 'P-DEMO-8'");
+    const first = await f.read();
+    assert.deepEqual(
+      first.face.gaps.map((g) => g.filing.seq),
+      [1, 2, 3, 4, 5, 6, 7],
+    );
+    assert.equal(first.face.next_after, 8);
+    assert.deepEqual(first.face.omitted, ["content_unavailable", "page_limit"]);
+    assert.deepEqual(first.leftOut, [8]);
+    const context = await loadProofGapContext(f.db, "P-DEMO", 9);
+    assert.equal(context.gaps.length, 7);
+    assert.equal(context.history_next_after, 8);
+    assert.deepEqual(context.omitted, ["content_unavailable"]);
+    // A reader that does not say what it left out may not skip a filing.
+    await assert.rejects(
+      loadProofGapContext(f.db, "P-DEMO", 9, async (...args) => {
+        const { leftOut: _unsaid, ...page } = await loadProofGaps(...args);
+        return page;
+      }),
+      ProofGapReadError,
+    );
   } finally {
     f.close();
   }

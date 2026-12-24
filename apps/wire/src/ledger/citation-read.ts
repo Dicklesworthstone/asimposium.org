@@ -12,7 +12,7 @@ import {
 } from "@asimposium/contracts";
 import type { D1Database, D1PreparedStatement, D1Result } from "@cloudflare/workers-types";
 import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
-import { publicationScreeningNotice } from "../screening/publication-notice.ts";
+import { listedScreeningNotice } from "../screening/publication-notice.ts";
 import {
   CITATION_EVENT_MAX_BYTES,
   type CitationContentRow,
@@ -308,8 +308,9 @@ async function citationFromEvent(
     created_at: row.created_at,
   });
   if (item === undefined) return undefined;
-  const screeningNotice = publicationScreeningNotice(row.screening_provenance_json);
-  return screeningNotice === undefined ? item : { ...item, screening_notice: screeningNotice };
+  const screening = listedScreeningNotice(row.screening_provenance_json);
+  if (screening === null) return undefined;
+  return screening.notice === undefined ? item : { ...item, screening_notice: screening.notice };
 }
 
 export async function loadCommittedCitations(
@@ -377,11 +378,11 @@ export async function loadCommittedCitations(
   const decoded = await Promise.all(
     eligible.map((row) => citationFromEvent(problemId, row, decode)),
   );
+  const unavailable = decoded.filter((item) => item === undefined).length;
+  if (unavailable > 0)
+    omitted.push(`${CITATIONS_UNAVAILABLE} Records of this page: ${unavailable}.`);
   for (const item of decoded) {
-    if (item === undefined) {
-      omit(omitted, CITATIONS_UNAVAILABLE);
-      continue;
-    }
+    if (item === undefined) continue;
     if (unanchored !== undefined && item.unanchored !== unanchored) {
       omit(omitted, "Citations outside the requested unanchored filter are omitted.");
       continue;
@@ -512,8 +513,10 @@ export async function loadCommittedCitation(
       continue;
     }
     const payload = await verifiedCitationContent(problemId, row);
+    const screening = listedScreeningNotice(row.screening_provenance_json);
     if (
       payload === undefined ||
+      screening === null ||
       row.version_events !== 1 ||
       row.withheld === 1 ||
       !Number.isSafeInteger(row.object_version) ||
@@ -540,12 +543,11 @@ export async function loadCommittedCitation(
         );
         continue;
       }
-      const screeningNotice = publicationScreeningNotice(row.screening_provenance_json);
       associated_claims.push({
         claim_id: row.object_id,
         version: row.object_version,
         statement: payload.statement as string,
-        ...(screeningNotice === undefined ? {} : { screening_notice: screeningNotice }),
+        ...(screening.notice === undefined ? {} : { screening_notice: screening.notice }),
       });
     } else if (
       row.object_kind === "evidence" &&
@@ -562,13 +564,12 @@ export async function loadCommittedCitation(
         );
         continue;
       }
-      const screeningNotice = publicationScreeningNotice(row.screening_provenance_json);
       associated_evidence.push({
         evidence_id: row.object_id,
         direction: payload.direction,
         bears_on_id: payload.bears_on_id,
         computed_class: payload.computed_class,
-        ...(screeningNotice === undefined ? {} : { screening_notice: screeningNotice }),
+        ...(screening.notice === undefined ? {} : { screening_notice: screening.notice }),
       });
     }
   }

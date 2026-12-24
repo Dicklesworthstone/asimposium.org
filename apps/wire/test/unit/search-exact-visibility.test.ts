@@ -166,9 +166,11 @@ describe("exact search visibility and outage recovery", () => {
       const f = fixture();
       f.claim("C-1", "original words", "P-A17");
       f.sqlite.exec(change);
-      for (const q of ["P-A17#C-1", "words"]) {
-        await assert.rejects(executeSearch(f.db, request(q)));
-      }
+      // Whoever asks for exactly this claim must not hear that there is none.
+      await assert.rejects(executeSearch(f.db, request("P-A17#C-1")));
+      const page = await executeSearch(f.db, request("words"));
+      assert.deepEqual(page.items, []);
+      assert.ok(page.omitted.some(({ reason }) => reason === "content_unavailable"));
     });
   }
 

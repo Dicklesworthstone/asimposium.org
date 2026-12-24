@@ -13,6 +13,11 @@ import {
   HypothesisRequestSchema,
   SponsorPromotionProvenanceSchema,
 } from "./sessions.ts";
+import {
+  UNAVAILABLE_COUNT_RULE,
+  UnavailableCountSchema,
+  unavailableCountIsExplained,
+} from "./unavailable-count.ts";
 
 export const HYPOTHESES_SCHEMA_ID = "https://a.asimposium.org/schemas/hypotheses.v1.json";
 const Sequence = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
@@ -126,6 +131,7 @@ export const HypothesesResponseSchema = z
     hypotheses: z.array(PublicHypothesisSchema).max(8),
     next_after: Sequence.min(1).nullable(),
     omitted: z.array(z.enum(["page_limit", "content_unavailable", "lifecycle_unavailable"])).max(3),
+    unavailable_count: UnavailableCountSchema,
   })
   .strict()
   .superRefine((face, context) => {
@@ -160,7 +166,10 @@ export const HypothesesResponseSchema = z
     if (
       face.after > face.cursor ||
       (face.next_after !== null &&
-        (face.next_after !== previous ||
+        // A record left out at the end of the page still moves the continuation past it.
+        ((face.omitted.includes("content_unavailable")
+          ? face.next_after < previous
+          : face.next_after !== previous) ||
           face.next_after <= face.after ||
           face.next_after > face.cursor)) ||
       (face.next_after !== null) !== face.omitted.includes("page_limit") ||
@@ -175,7 +184,8 @@ export const HypothesesResponseSchema = z
         !face.omitted.includes("lifecycle_unavailable"))
     )
       context.addIssue({ code: "custom", message: "inconsistent hypothesis read accounting" });
-  });
+  })
+  .refine(unavailableCountIsExplained, UNAVAILABLE_COUNT_RULE);
 export type HypothesesResponse = z.infer<typeof HypothesesResponseSchema>;
 
 const IndexedEvidenceId = z.string().regex(/^E-[0-9A-HJKMNP-TV-Z]{1,78}(?![\s\S])/);

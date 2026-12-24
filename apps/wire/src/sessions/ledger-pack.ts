@@ -529,7 +529,8 @@ function targetClaimStatements(
        AND e.object_version = v.version AND e.object_kind = 'claim'
        AND e.type IN ('claim.created', 'claim.revised')
       LEFT JOIN event_content c ON c.event_id = e.id AND c.payload_sha256 = e.payload_sha256
-        AND c.redacted_at IS NULL AND NOT ${eventContentHiddenSql("e")}
+        AND c.redacted_at IS NULL AND json_valid(c.payload_json)
+        AND NOT ${eventContentHiddenSql("e")}
       LEFT JOIN screening_publications sp ON sp.event_id = e.id
       WHERE v.problem_id = ? AND v.claim_id = ? AND v.version = ? AND e.seq <= ?
       ORDER BY e.seq ASC LIMIT 1
@@ -558,7 +559,8 @@ function targetClaimStatements(
         AND e.problem_id = x.problem_id AND e.object_id = x.evidence_id
         AND e.object_kind = 'evidence' AND e.type = 'evidence.created' AND e.seq = x.source_seq
       LEFT JOIN event_content c ON c.event_id = e.id AND c.payload_sha256 = e.payload_sha256
-        AND c.redacted_at IS NULL AND NOT ${eventContentHiddenSql("e")}
+        AND c.redacted_at IS NULL AND json_valid(c.payload_json)
+        AND NOT ${eventContentHiddenSql("e")}
       LEFT JOIN screening_publications sp ON sp.event_id = e.id
       WHERE x.problem_id = ? AND x.bears_on_kind = 'claim' AND x.bears_on_id = ?
         AND x.bears_on_version = ? AND e.seq <= ?
@@ -595,7 +597,8 @@ function targetClaimStatements(
         AND e.problem_id = x.problem_id AND e.object_id = x.review_id
         AND e.object_kind = 'review' AND e.type = 'review.created' AND e.seq = x.source_seq
       LEFT JOIN event_content c ON c.event_id = e.id AND c.payload_sha256 = e.payload_sha256
-        AND c.redacted_at IS NULL AND NOT ${eventContentHiddenSql("e")}
+        AND c.redacted_at IS NULL AND json_valid(c.payload_json)
+        AND NOT ${eventContentHiddenSql("e")}
       LEFT JOIN screening_publications sp ON sp.event_id = e.id
       WHERE x.problem_id = ? AND x.target_claim_id = ? AND x.target_version = ? AND e.seq <= ?
         AND (? IS NULL OR x.review_id = ?)
