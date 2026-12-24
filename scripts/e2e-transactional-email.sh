@@ -20,7 +20,7 @@ if [[ "${1:-}" == --staging ]]; then
     exit 78
   fi
   run_id="$(e2e_generated_run_id "transactional-email")"
-  e2e_require_staging_origin AGENT 0 "$run_id" transactional-email "$started" "$reproduce --staging" || exit $?
+  e2e_require_staging_lane_origin AGENT 0 "$run_id" transactional-email "$started" "$reproduce --staging" || exit $?
   e2e_run_staging_lane "$REPO_ROOT" transactional-email transactional-email 0 "$run_id" "$started" "$reproduce --staging" \
     "STAGING_EMAIL_SINK_NOT_PROVISIONED"
   exit $?

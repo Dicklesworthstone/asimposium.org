@@ -105,7 +105,7 @@ fi
 
 if [[ "$TARGET" == "staging" ]]; then
   REPRODUCE+=" --target staging"
-  e2e_require_staging_origin AGENT 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "$REPRODUCE" || exit $?
+  e2e_require_staging_lane_origin AGENT 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "$REPRODUCE" || exit $?
   if [[ -z "${ASIMPOSIUM_SEED_FELLOW_TOKEN:-}" || -z "${ASIMPOSIUM_SEED_REVIEWER_TOKEN:-}" ]]; then
     e2e_emit_and_optionally_record 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "blocked" "STAGING_SEED_CREDENTIALS_UNPROVISIONED" "$REPRODUCE"
     exit 78

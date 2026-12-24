@@ -279,6 +279,28 @@ describe("shared staging-runner kernel & shell hygiene (G-11 / v8oa)", () => {
       expect((await lane(name)).slice(0, 2), name).toEqual([1, "fail"]);
   }, 60_000);
 
+  test("the scripts that start Wrangler use the selected Node, not the first one on the path (v8oa)", () => {
+    const bare = /(^|[;&|({!]|\b(?:if|then|do|else|exec|env)\s)\s*node\s/;
+    for (const line of ["node x.mjs", 'if ! X="$(node --eval 1)"', "a | node -", "exec node x"])
+      expect(line, line).toMatch(bare);
+    for (const line of ['"$NODE_BIN" x.mjs', "# a node of the graph", "e2e_select_node_runtime"])
+      expect(line, line).not.toMatch(bare);
+    for (const name of [
+      "auth-races",
+      "cache-discipline",
+      "migrations",
+      "projections",
+      "s6-auth-ingress",
+    ]) {
+      const source = readFileSync(join(REPO_ROOT, `scripts/e2e-${name}.sh`), "utf8");
+      expect(source, name).toContain("e2e_select_node_runtime");
+      expect(
+        source.split("\n").filter((line) => bare.test(line)),
+        name,
+      ).toEqual([]);
+    }
+  });
+
   test("every wrapper keeps the exit law and the token to itself (v8oa)", async () => {
     // Stands in for bun: it writes down what a wrapper would start and starts nothing.
     const bin = mkdtempSync(join(tmpdir(), "asimposium-staging-wrappers-"));
@@ -295,16 +317,23 @@ describe("shared staging-runner kernel & shell hygiene (G-11 / v8oa)", () => {
     const wrong = [
       { ASIMPOSIUM_STAGING_AGENT_BASE_URL: "https://a.asimposium.org" },
       { ASIMPOSIUM_STAGING_AGENT_BASE_URL: "https://a-staging.example.org/x" },
+      // Well-formed, but not the staging deployment.
+      { ASIMPOSIUM_STAGING_AGENT_BASE_URL: "https://a-staging.example.org" },
     ];
     for (const name of LANES) {
       expect(await runWrapper(name, {}), name).toMatchObject({ exit: 78, status: "blocked" });
       expect(await runWrapper(name, staging), name).toMatchObject({ exit: 78, status: "blocked" });
-      for (const origin of wrong) {
-        const refused = await runWrapper(name, { ...origin, ...tokens });
-        expect(refused, name).toMatchObject({ exit: 1, status: "fail" });
-        expect(refused.output, name).not.toContain(origin.ASIMPOSIUM_STAGING_AGENT_BASE_URL);
-        expect(refused.output, name).not.toContain(VALID_TOKEN);
-      }
+      // It is a wrong address without a token, too, and never "missing credentials".
+      for (const origin of wrong)
+        for (const given of [{}, tokens]) {
+          const refused = await runWrapper(name, { ...origin, ...given });
+          expect(refused, `${name} ${JSON.stringify(origin)}`).toMatchObject({
+            exit: 1,
+            status: "fail",
+          });
+          expect(refused.output, name).not.toContain(origin.ASIMPOSIUM_STAGING_AGENT_BASE_URL);
+          expect(refused.output, name).not.toContain(VALID_TOKEN);
+        }
       const record = join(bin, `${name}.txt`);
       const started = await runWrapper(
         name,

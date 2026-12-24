@@ -82,7 +82,7 @@ case "$TARGET" in
     # deploy authority (asimposiumorg-rs5n). Presence is tested, nothing is read
     # or simulated. A wrong origin is an error, not a missing setting, and comes first.
     if [ -n "${ASIMPOSIUM_STAGING_AGENT_BASE_URL:-}" ]; then
-      e2e_require_staging_origin AGENT 0 "$RUN_ID" migration-e2e "$PHASE_STARTED_AT" \
+      e2e_require_staging_lane_origin AGENT 0 "$RUN_ID" migration-e2e "$PHASE_STARTED_AT" \
         "scripts/e2e-migrations.sh staging" || exit $?
     fi
     missing=()

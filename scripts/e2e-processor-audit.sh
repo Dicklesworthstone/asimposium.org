@@ -49,7 +49,10 @@ cd "$REPO_ROOT"
 
 if [[ "$MODE" == "staging" ]]; then
   e2e_require_staging_origin AGENT 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "$REPRODUCE --staging" || exit $?
-  e2e_require_staging_origin AGORA 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "$REPRODUCE --staging" || exit $?
+  # A foreign agent address is an error, also while the Agora address is still missing.
+  if [[ "$ASIMPOSIUM_STAGING_AGENT_BASE_URL" == "https://a-staging.asimposium.org" ]]; then
+    e2e_require_staging_origin AGORA 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "$REPRODUCE --staging" || exit $?
+  fi
   if [[ "${ASIMPOSIUM_STAGING_AGENT_BASE_URL:-}" != "https://a-staging.asimposium.org" ||
         "${ASIMPOSIUM_STAGING_AGORA_BASE_URL:-}" != "https://staging.asimposium.org" ]]; then
     e2e_emit_diagnostic "$SUITE" "$STARTED_MS" fail PROCESSOR_AUDIT_STAGING_ORIGIN_UNRECOGNIZED "$REPRODUCE --staging"

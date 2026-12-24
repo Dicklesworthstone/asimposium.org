@@ -203,7 +203,11 @@ for lane in seed-ladder seed-frontier dual-use-review reports-appeals integrity-
     done
   done
   case "$lane" in
-    seed-ladder) blocked_code="STAGING_SEED_CREDENTIALS_UNPROVISIONED" ;;
+    seed-ladder)
+      check_staging_diagnostic "$lane" AGENT "https://preview.example" fail STAGING_AGENT_BASE_URL_INVALID
+      check_staging_diagnostic "$lane" AGENT "https://a-staging.asimposium.org" blocked STAGING_SEED_CREDENTIALS_UNPROVISIONED
+      continue
+      ;;
     dual-use-review|reports-appeals|integrity-cases|observability)
       label="${lane//-/_}"
       prefix="${label%_review}"

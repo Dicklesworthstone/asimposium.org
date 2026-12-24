@@ -269,6 +269,19 @@ e2e_require_staging_origin() {
   esac
 }
 
+# The same for a lane, which runs against the one staging deployment only. Another
+# well-formed address is a wrong setting (1), also without a token, and never
+# "missing credentials" (78).
+e2e_require_staging_lane_origin() {
+  e2e_require_staging_origin "$@" || return $?
+  local plane="$1" write="$2" run="$3" suite="$4" started="$5" reproduce="$6"
+  local setting="ASIMPOSIUM_STAGING_${plane}_BASE_URL" canonical="https://a-staging.asimposium.org"
+  [[ "$plane" == AGENT ]] || canonical="https://staging.asimposium.org"
+  [[ "${!setting}" != "$canonical" ]] || return 0
+  e2e_emit_and_optionally_record "$write" "$run" "$suite" "$started" fail "STAGING_${plane}_BASE_URL_INVALID" "$reproduce"
+  return 1
+}
+
 # Shared staging-lane wrapper (G-11). Runs e2e/lib/staging-runner.mjs when a
 # bearer token is supplied via ASIMPOSIUM_STAGING_TOKEN_FD or an explicit caller
 # token (fed strictly over stdin/fd and scrubbed from the child environment),

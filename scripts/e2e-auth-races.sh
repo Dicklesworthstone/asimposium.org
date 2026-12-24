@@ -47,7 +47,7 @@ if [[ "$MODE" == "staging" ]]; then
     e2e_emit_diagnostic e2e-auth-races "$started_ms" blocked AUTH_RACES_STAGING_UNCONFIGURED "bash scripts/e2e-auth-races.sh --staging"
     exit 78
   fi
-  e2e_require_staging_origin AGENT 0 "$run_id" e2e-auth-races "$started_ms" "bash scripts/e2e-auth-races.sh --staging" || exit $?
+  e2e_require_staging_lane_origin AGENT 0 "$run_id" e2e-auth-races "$started_ms" "bash scripts/e2e-auth-races.sh --staging" || exit $?
   e2e_run_staging_lane "$ROOT" auth-races e2e-auth-races 0 "$run_id" "$started_ms" "bash scripts/e2e-auth-races.sh --staging" \
     "AUTH_RACES_STAGING_UNCONFIGURED"
   exit $?
