@@ -403,7 +403,11 @@ describe("exact-version claim retraction", () => {
       },
     });
     expect(response.status).toBe(422);
-    expect(await response.json()).toMatchObject({ code: "RETRACTION_TARGET_INVALID" });
+    // A later refusal on this route has the same code, so the title tells them apart.
+    expect(await response.json()).toMatchObject({
+      code: "RETRACTION_TARGET_INVALID",
+      title: "Conflicting retraction versions",
+    });
     expect(f.screens()).toBe(0);
   });
 });
