@@ -25,12 +25,24 @@ const ACTION_TIMEOUT_MS = 20_000;
 class GalleryFailure extends Error {
   readonly code: string;
   readonly exitCode: number;
+  declare readonly stoppedAt?: string;
 
-  constructor(code: string, exitCode = 1) {
+  constructor(code: string, exitCode = 1, stoppedAt?: string) {
     super(code);
     this.code = code;
     this.exitCode = exitCode;
+    if (stoppedAt !== undefined) this.stoppedAt = stoppedAt;
   }
+}
+
+/** Says where an unexpected error stopped the journey. Its message stays out: Playwright quotes
+ * what it typed and saw, and that can be a join URL. */
+export function galleryStoppedAt(error: unknown, steps: readonly string[]): string {
+  const known = error instanceof Error ? error : undefined;
+  const name = /^[A-Za-z]{1,40}$/.test(known?.name ?? "") ? known?.name : "Unknown error";
+  // Only a frame counts, so that a number in the message is not taken for a line.
+  const line = /^\s+at .*gallery-runner\.ts:(\d{1,5}):\d+\)?$/m.exec(known?.stack ?? "")?.[1];
+  return `${name} after ${steps.at(-1) ?? "the start"}${line ? `, gallery-runner.ts:${line}` : ""}`;
 }
 
 function requireStep(condition: unknown, code: string): asserts condition {
@@ -55,18 +67,18 @@ interface ResponseContract<T> {
 
 /** Shared by the hosted Google entrypoint and the real local browser lane. */
 export async function runGalleryJourney(input: GalleryJourney): Promise<readonly string[]> {
+  const steps: string[] = [];
   try {
-    return await galleryJourney(input);
+    return await galleryJourney(input, steps);
   } catch (error) {
     if (error instanceof GalleryFailure || error instanceof ReadinessFailure) throw error;
-    throw new GalleryFailure("GALLERY_PRODUCT_STEP_FAILED");
+    throw new GalleryFailure("GALLERY_PRODUCT_STEP_FAILED", 1, galleryStoppedAt(error, steps));
   }
 }
 
-async function galleryJourney(input: GalleryJourney): Promise<readonly string[]> {
+async function galleryJourney(input: GalleryJourney, steps: string[]): Promise<readonly string[]> {
   const { sponsorPage, otherSponsorPage, anonymousPage, agoraOrigin, workerOrigin, problemId } =
     input;
-  const steps: string[] = [];
   const runId = input.runId;
   const proof = input.readiness;
   proof?.assertTarget(input);
@@ -215,6 +227,7 @@ async function galleryJourney(input: GalleryJourney): Promise<readonly string[]>
   const sessionPath = `/v1/sessions/${session.session_id}`;
   const work = { ...actor, problem_id: session.problem_id, session_id: session.session_id };
   let visibilityVerified = false;
+  let stopped = false;
   try {
     proof?.record("session_opened", { ...work, intent: session.intent });
     const pack = await request(
@@ -360,8 +373,11 @@ async function galleryJourney(input: GalleryJourney): Promise<readonly string[]>
       });
       steps.push("claim-promoted", "public-delta-visible", "cursor-and-budgets-checked");
     }
+  } catch (error) {
+    stopped = true;
+    throw error;
   } finally {
-    await request(
+    const closing = request(
       `${sessionPath}/close`,
       SessionCloseResponseSchema,
       201,
@@ -374,7 +390,12 @@ async function galleryJourney(input: GalleryJourney): Promise<readonly string[]>
       token,
       true,
     );
-    steps.push("session-closed");
+    // A session that does not close must not replace the error that stopped the journey.
+    if (stopped) await closing.catch(() => undefined);
+    else {
+      await closing;
+      steps.push("session-closed");
+    }
   }
   return steps;
 }
@@ -523,6 +544,7 @@ async function main() {
   let proof: GalleryJourney["readiness"];
   let runId: string | undefined;
   let digest: string | null = null;
+  let stoppedAt: string | undefined;
   try {
     const chunks: Buffer[] = [];
     let inputBytes = 0;
@@ -598,6 +620,7 @@ async function main() {
     if (error instanceof GalleryFailure) {
       code = error.code;
       exitCode = error.exitCode;
+      stoppedAt = error.stoppedAt;
     } else if (error instanceof ReadinessFailure) {
       code = error.message;
       exitCode = error.blocked ? 78 : 1;
@@ -619,6 +642,7 @@ async function main() {
       suite: "smoke-gallery-product",
       status: exitCode === 0 ? "pass" : exitCode === 78 ? "blocked" : "fail",
       code,
+      ...(stoppedAt === undefined ? {} : { stopped_at: stoppedAt }),
       steps,
       duration_ms: Date.now() - started,
       ...(proof

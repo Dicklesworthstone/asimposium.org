@@ -2,7 +2,11 @@ import { expect, test } from "bun:test";
 import { canonicalReadinessReceipt } from "@asimposium/contracts";
 import { readinessFixture } from "../../packages/contracts/test/fixtures/readiness.ts";
 import { evidenceDigest } from "../../scripts/build-readiness-receipt.ts";
-import { galleryBrowserLifecycle } from "../playwright/gallery-runner";
+import {
+  galleryBrowserLifecycle,
+  galleryStoppedAt,
+  runGalleryJourney,
+} from "../playwright/gallery-runner";
 import {
   checkPlanes,
   hostedOptions,
@@ -153,6 +157,37 @@ test("Gallery deadline owns a browser whose launch finishes after expiration", a
   await launched;
   await Promise.all([lifecycle.close(), lifecycle.close()]);
   expect(closeCalls).toBe(1);
+});
+
+test("a journey that stops says after which step and at which line, and repeats no message", async () => {
+  const secret = "https://a.asimposium.org/join/ASIMP-EN-TEST#v1.synthetic-secret";
+  const timeout = Object.assign(new Error(`waiting for ${secret}`), { name: "TimeoutError" });
+  const page = {
+    context: () => ({ cookies: async () => [] }),
+    goto: async () => {
+      throw timeout;
+    },
+  };
+  type Journey = Parameters<typeof runGalleryJourney>[0];
+  const stopped = await runGalleryJourney({
+    ...target,
+    sponsorPage: page,
+    otherSponsorPage: page,
+    anonymousPage: page,
+  } as unknown as Journey).catch((error: unknown) => error);
+  expect(stopped).toMatchObject({ code: "GALLERY_PRODUCT_STEP_FAILED", exitCode: 1 });
+  const { stoppedAt } = stopped as { stoppedAt: string };
+  expect(stoppedAt).toMatch(/^TimeoutError after the start(, gallery-runner\.ts:\d+)?$/);
+  expect(Bun.inspect(stopped)).not.toContain("synthetic-secret");
+
+  const framed = Object.assign(new Error("gallery-runner.ts:99:1"), {
+    name: `Type ${secret}`,
+    stack: "Error: gallery-runner.ts:99:1\n    at async step (file:///x/gallery-runner.ts:12:7)",
+  });
+  expect(galleryStoppedAt(framed, ["fellow-proposed", "sponsor-approved"])).toBe(
+    "Unknown error after sponsor-approved, gallery-runner.ts:12",
+  );
+  expect(galleryStoppedAt("text", [])).toBe("Unknown error after the start");
 });
 
 test("Gallery normal cleanup waits for browser closure and retains close failures", async () => {
