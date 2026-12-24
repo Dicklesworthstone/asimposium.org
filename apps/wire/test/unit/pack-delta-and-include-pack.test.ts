@@ -186,6 +186,26 @@ describe("M-04 Lever 3: session include_pack='working' and signed delta-cursor p
     const postMutText = await postMutRes.text();
     expect(postMutText).toContain(mutationCanary);
 
+    // The newest draft keeps its id and its place, so only its text tells the kept copy from
+    // the current one.
+    const { workshop_id: editedId } = (await pushed.json()) as { workshop_id: string };
+    const beforeEdit = await call(`/v1/sessions/${sessionId}/pack?profile=working`);
+    const edited = await post(
+      `/v1/sessions/${sessionId}/workshop`,
+      { workshop_id: editedId, base_version: 1, title: "EDITED-DRAFT-INVALIDATES-DELTA" },
+      "m04-delta-edit-1",
+    );
+    expect(edited.ok, await edited.clone().text()).toBe(true);
+    const afterEdit = await call(
+      `/v1/sessions/${sessionId}/pack?profile=working&since=${fullPack.cursor}&base_digest=${beforeEdit.headers.get("x-asimp-base-digest")}`,
+    );
+    expect(afterEdit.headers.get("x-asimp-delta-mode")).toBe("full-fallback");
+    const itemIds = (text: string) =>
+      PackResponseSchema.parse(JSON.parse(text)).items.map((item) => item.id);
+    const editedText = await afterEdit.text();
+    expect(editedText).toContain("EDITED-DRAFT-INVALIDATES-DELTA");
+    expect(itemIds(editedText)).toEqual(itemIds(await beforeEdit.text()));
+
     // 5. PLANTED NEGATIVE: malformed or unpaired base_digest fails with 400 CURSOR_INVALID
     for (const badQuery of [
       `profile=working&base_digest=${baseDigest}`,
