@@ -12,6 +12,8 @@
  * 3. Deterministic anomaly alerting against unit-cost and budget-share thresholds.
  */
 
+import { grossUsd } from "../../scripts/lib/cloudflare-prices.ts";
+
 export type BackpressureTier =
   | "critical-safety"
   | "bounded-ledger-writes"
@@ -118,24 +120,8 @@ export function evaluateBackpressure(
   };
 }
 
-/**
- * Unit pricing assumptions pinned to Cloudflare Workers Paid / D1 / R2 pricing
- * (aligned with scripts/verify-cost-model.ts and Fable §15).
- */
-export const CLOUDFLARE_UNIT_RATES_USD = {
-  /** $0.30 per million Worker requests above 10M included. */
-  worker_request_per_million: 0.3,
-  /** $0.001 per million D1 row reads above 25B included. */
-  d1_row_read_per_million: 0.001,
-  /** $1.00 per million D1 row writes above 50M included. */
-  d1_row_write_per_million: 1.0,
-  /** $4.50 per million R2 Class A ops (put/list). */
-  r2_class_a_per_million: 4.5,
-  /** $0.36 per million R2 Class B ops (get/head). */
-  r2_class_b_per_million: 0.36,
-  /** Conservative Workers AI screening call estimate ($0.00015 / screening call). */
-  ai_screening_per_call: 0.00015,
-} as const;
+/** An estimate for one screening call, not a price that Cloudflare states. */
+export const AI_SCREENING_USD_PER_CALL = 0.00015;
 
 export interface UsageRecord {
   readonly route: string;
@@ -207,12 +193,14 @@ export const DEFAULT_COST_ANOMALY_THRESHOLDS: CostAnomalyThresholds = {
 
 export function computeRecordGrossCostUsd(record: UsageRecord): number {
   return (
-    (record.worker_requests / 1_000_000) * CLOUDFLARE_UNIT_RATES_USD.worker_request_per_million +
-    (record.d1_rows_read / 1_000_000) * CLOUDFLARE_UNIT_RATES_USD.d1_row_read_per_million +
-    (record.d1_rows_written / 1_000_000) * CLOUDFLARE_UNIT_RATES_USD.d1_row_write_per_million +
-    (record.r2_class_a_ops / 1_000_000) * CLOUDFLARE_UNIT_RATES_USD.r2_class_a_per_million +
-    (record.r2_class_b_ops / 1_000_000) * CLOUDFLARE_UNIT_RATES_USD.r2_class_b_per_million +
-    record.ai_screening_calls * CLOUDFLARE_UNIT_RATES_USD.ai_screening_per_call
+    grossUsd({
+      worker_requests: record.worker_requests,
+      d1_rows_read: record.d1_rows_read,
+      d1_rows_written: record.d1_rows_written,
+      r2_class_a: record.r2_class_a_ops,
+      r2_class_b: record.r2_class_b_ops,
+    }) +
+    record.ai_screening_calls * AI_SCREENING_USD_PER_CALL
   );
 }
 

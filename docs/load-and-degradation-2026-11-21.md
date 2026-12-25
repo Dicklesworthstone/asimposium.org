@@ -18,8 +18,10 @@ TTFB or multi-PoP D1/Workers AI billing receipts.
   `attributeCostsAndDetectAnomalies`.
 - **Hosted staging proof (blocked on `asimposiumorg-rs5n`):** run
   `bun e2e/load-degradation/load-budget-runner.ts --live --base-url https://a-staging.asimposium.org`
-  post-deploy and validate the resulting `StagingS2CostReceipt` through
-  `scripts/verify-cost-model.ts`. Invoking `--live` without `--base-url` fails closed
+  post-deploy. `bun scripts/verify-cost-model.ts --s2-receipt <receipt.json> --revision <sha>`
+  judges cost and p95. It computes both from the raw answers that lie beside a
+  `HostedCostReceipt`. Nothing in this repository writes such a receipt yet
+  (`asimposiumorg-43bo`). Invoking `--live` without `--base-url` fails closed
   (`exit 78`, `LOAD_STAGING_UNCONFIGURED`).
 
 ## Performance Budgets (Fable §15)

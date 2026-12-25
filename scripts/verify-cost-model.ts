@@ -1,10 +1,15 @@
 /**
  * S-7's deliberately narrow cost-model verifier.
  *
- * It reproduces Fable §15's worked arithmetic and decodes one future, retained
- * S-2 measurement receipt. It intentionally cannot turn a local S-2 result
- * into a deployed-cost or performance claim: all unavailable dimensions remain
- * named unknowns and the verifier's terminal status stays blocked.
+ * Without --s2-receipt it reproduces Fable §15's worked arithmetic and decodes
+ * one retained local S-2 measurement receipt. It intentionally cannot turn a
+ * local S-2 result into a deployed-cost or performance claim: all unavailable
+ * dimensions remain named unknowns and the terminal status stays blocked.
+ *
+ *   bun scripts/verify-cost-model.ts --s2-receipt <receipt.json> --revision <sha> [--now <time>]
+ *
+ * judges a hosted run from its raw answers, which lie beside the receipt as
+ * <answer>.json. See lib/hosted-cost.ts for the exits 0, 1 and 78.
  */
 
 import { createHash } from "node:crypto";
@@ -33,10 +38,24 @@ import {
   S2CostReceiptContractError,
 } from "@asimposium/contracts";
 import {
+  MAX_HOSTED_COST_ANSWER_BYTES,
+  MAX_HOSTED_COST_RECEIPT_BYTES,
+} from "@asimposium/contracts/hosted-cost-receipt";
+import {
   HARNESS_SCHEMA_VERSION,
   type HarnessEvent,
   validateHarnessEvent,
 } from "./harness/runner.ts";
+import {
+  CLOUDFLARE_PLAN_USD_PER_MONTH,
+  CLOUDFLARE_PRICES,
+  type CloudflarePrice,
+} from "./lib/cloudflare-prices.ts";
+import {
+  type HostedCostVerdict,
+  type HostedCostWorkload,
+  judgeHostedCost,
+} from "./lib/hosted-cost.ts";
 
 export {
   MAX_S2_COST_RECEIPT_BYTES,
@@ -175,7 +194,13 @@ export async function checkPinnedSources(
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return response.text();
   },
-  sources: readonly PinnedSourceRecord[] = COST_MODEL_PINNED_SOURCES,
+  sources: readonly Pick<PinnedSourceRecord, "url" | "quote">[] = [
+    ...COST_MODEL_PINNED_SOURCES,
+    ...Object.values<CloudflarePrice>(CLOUDFLARE_PRICES).map(({ source, quote }) => ({
+      url: source,
+      quote,
+    })),
+  ],
 ) {
   const results = await Promise.all(
     sources.map(async ({ url, quote }) => {
@@ -245,246 +270,6 @@ export const FABLE_SECTION_15_BUDGETS = {
   monthly_cost_usd_max: 1_000,
   edge_cache_hit_ratio_min: 0.8,
 } as const;
-
-export interface StagingS2CostReceipt {
-  readonly schema_version: "s2-staging-cost-receipt-v1";
-  readonly run_id: string;
-  readonly environment: "staging";
-  readonly measured_at: string;
-  readonly measured_p95_ms: {
-    readonly cursor: number;
-    readonly cached_face_ttfb: number;
-    readonly uncached_digest: number;
-    readonly pack_composition: number;
-    readonly delta_200: number;
-    readonly write_commit: number;
-  };
-  readonly edge_cache_hit_ratio: number;
-  readonly projected_monthly_cost_usd: number;
-  readonly d1_rows_read_per_write: number;
-  readonly d1_rows_written_per_write: number;
-  /** Optional SHA-256 hex digest over canonical payload fields excluding checksum_sha256. */
-  readonly checksum_sha256?: string;
-}
-
-export interface StagingS2EvaluationResult {
-  readonly status: "pass" | "fail" | "blocked";
-  readonly code:
-    | "COST_MODEL_PASS"
-    | "COST_MODEL_EXCEEDED"
-    | "RECEIPT_INVALID"
-    | "S2_COST_MEASUREMENT_UNAVAILABLE";
-  readonly exit_code: 0 | 1 | 78;
-  readonly budget_breaches: readonly string[];
-  readonly pinned_sources: readonly PinnedSourceRecord[];
-  readonly pinned_sources_fully_verified: boolean;
-  readonly reconciliation: typeof FABLE_SECTION_15_RECONCILIATION_NOTES;
-  readonly measured?: {
-    readonly run_id: string;
-    readonly environment: "staging";
-    readonly measured_at: string;
-    readonly measured_p95_ms: StagingS2CostReceipt["measured_p95_ms"];
-    readonly edge_cache_hit_ratio: number;
-    readonly projected_monthly_cost_usd: number;
-    readonly receipt_digest: string;
-  };
-}
-
-export function computeStagingS2ReceiptChecksum(
-  receipt: Omit<StagingS2CostReceipt, "checksum_sha256">,
-): string {
-  const canonical = JSON.stringify({
-    schema_version: receipt.schema_version,
-    run_id: receipt.run_id,
-    environment: receipt.environment,
-    measured_at: receipt.measured_at,
-    measured_p95_ms: {
-      cursor: receipt.measured_p95_ms.cursor,
-      cached_face_ttfb: receipt.measured_p95_ms.cached_face_ttfb,
-      uncached_digest: receipt.measured_p95_ms.uncached_digest,
-      pack_composition: receipt.measured_p95_ms.pack_composition,
-      delta_200: receipt.measured_p95_ms.delta_200,
-      write_commit: receipt.measured_p95_ms.write_commit,
-    },
-    edge_cache_hit_ratio: receipt.edge_cache_hit_ratio,
-    projected_monthly_cost_usd: receipt.projected_monthly_cost_usd,
-    d1_rows_read_per_write: receipt.d1_rows_read_per_write,
-    d1_rows_written_per_write: receipt.d1_rows_written_per_write,
-  });
-  return createHash("sha256").update(canonical).digest("hex");
-}
-
-function isNonNegativeFinite(value: unknown): value is number {
-  return typeof value === "number" && Number.isFinite(value) && value >= 0;
-}
-
-/**
- * Evaluates a staging-measured S-2 cost/latency receipt against Fable §15 budgets:
- * - Absent receipt -> blocked (exit 78, `S2_COST_MEASUREMENT_UNAVAILABLE`)
- * - Malformed JSON, wrong schema, or mismatched checksum -> fail (exit 1, `RECEIPT_INVALID`)
- * - Within all Fable §15 p95 + monthly-cost bounds -> pass (exit 0, `COST_MODEL_PASS`)
- * - Any p95, hit-ratio, or monthly-cost breach -> fail (exit 1, `COST_MODEL_EXCEEDED`)
- */
-export function evaluateStagingS2CostReceipt(receiptBytes?: Uint8Array): StagingS2EvaluationResult {
-  const base = {
-    pinned_sources: COST_MODEL_PINNED_SOURCES,
-    pinned_sources_fully_verified: pinnedSourcesFullyVerified(),
-    reconciliation: FABLE_SECTION_15_RECONCILIATION_NOTES,
-  };
-  if (receiptBytes === undefined) {
-    return {
-      status: "blocked",
-      code: "S2_COST_MEASUREMENT_UNAVAILABLE",
-      exit_code: 78,
-      budget_breaches: [],
-      ...base,
-    };
-  }
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(new TextDecoder().decode(receiptBytes));
-  } catch {
-    return {
-      status: "fail",
-      code: "RECEIPT_INVALID",
-      exit_code: 1,
-      budget_breaches: ["INVALID_JSON"],
-      ...base,
-    };
-  }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-    return {
-      status: "fail",
-      code: "RECEIPT_INVALID",
-      exit_code: 1,
-      budget_breaches: ["NOT_OBJECT"],
-      ...base,
-    };
-  }
-  const r = parsed as Record<string, unknown>;
-  const p95 = r.measured_p95_ms as Record<string, unknown> | undefined;
-  if (
-    r.schema_version !== "s2-staging-cost-receipt-v1" ||
-    typeof r.run_id !== "string" ||
-    !SAFE_COMPONENT.test(r.run_id) ||
-    r.environment !== "staging" ||
-    typeof r.measured_at !== "string" ||
-    !Number.isFinite(Date.parse(r.measured_at)) ||
-    typeof p95 !== "object" ||
-    p95 === null ||
-    !isNonNegativeFinite(p95.cursor) ||
-    !isNonNegativeFinite(p95.cached_face_ttfb) ||
-    !isNonNegativeFinite(p95.uncached_digest) ||
-    !isNonNegativeFinite(p95.pack_composition) ||
-    !isNonNegativeFinite(p95.delta_200) ||
-    !isNonNegativeFinite(p95.write_commit) ||
-    !isNonNegativeFinite(r.edge_cache_hit_ratio) ||
-    (r.edge_cache_hit_ratio as number) > 1 ||
-    !isNonNegativeFinite(r.projected_monthly_cost_usd) ||
-    !isNonNegativeFinite(r.d1_rows_read_per_write) ||
-    !isNonNegativeFinite(r.d1_rows_written_per_write)
-  ) {
-    return {
-      status: "fail",
-      code: "RECEIPT_INVALID",
-      exit_code: 1,
-      budget_breaches: ["SCHEMA_INVALID"],
-      ...base,
-    };
-  }
-  const receipt: StagingS2CostReceipt = {
-    schema_version: "s2-staging-cost-receipt-v1",
-    run_id: r.run_id,
-    environment: "staging",
-    measured_at: r.measured_at,
-    measured_p95_ms: {
-      cursor: p95.cursor as number,
-      cached_face_ttfb: p95.cached_face_ttfb as number,
-      uncached_digest: p95.uncached_digest as number,
-      pack_composition: p95.pack_composition as number,
-      delta_200: p95.delta_200 as number,
-      write_commit: p95.write_commit as number,
-    },
-    edge_cache_hit_ratio: r.edge_cache_hit_ratio as number,
-    projected_monthly_cost_usd: r.projected_monthly_cost_usd as number,
-    d1_rows_read_per_write: r.d1_rows_read_per_write as number,
-    d1_rows_written_per_write: r.d1_rows_written_per_write as number,
-    ...(typeof r.checksum_sha256 === "string" ? { checksum_sha256: r.checksum_sha256 } : {}),
-  };
-  if (receipt.checksum_sha256 !== undefined) {
-    const expected = computeStagingS2ReceiptChecksum(receipt);
-    if (receipt.checksum_sha256 !== expected) {
-      return {
-        status: "fail",
-        code: "RECEIPT_INVALID",
-        exit_code: 1,
-        budget_breaches: ["CHECKSUM_MISMATCH"],
-        ...base,
-      };
-    }
-  }
-
-  const breaches: string[] = [];
-  if (receipt.measured_p95_ms.cursor >= FABLE_SECTION_15_BUDGETS.cursor_p95_ms_max) {
-    breaches.push("CURSOR_P95_EXCEEDED");
-  }
-  if (
-    receipt.measured_p95_ms.cached_face_ttfb >= FABLE_SECTION_15_BUDGETS.cached_face_ttfb_p95_ms_max
-  ) {
-    breaches.push("CACHED_FACE_TTFB_P95_EXCEEDED");
-  }
-  if (
-    receipt.measured_p95_ms.uncached_digest >= FABLE_SECTION_15_BUDGETS.uncached_digest_p95_ms_max
-  ) {
-    breaches.push("UNCACHED_DIGEST_P95_EXCEEDED");
-  }
-  if (
-    receipt.measured_p95_ms.pack_composition >= FABLE_SECTION_15_BUDGETS.pack_composition_p95_ms_max
-  ) {
-    breaches.push("PACK_COMPOSITION_P95_EXCEEDED");
-  }
-  if (receipt.measured_p95_ms.delta_200 >= FABLE_SECTION_15_BUDGETS.delta_200_p95_ms_max) {
-    breaches.push("DELTA_200_P95_EXCEEDED");
-  }
-  if (receipt.measured_p95_ms.write_commit >= FABLE_SECTION_15_BUDGETS.write_commit_p95_ms_max) {
-    breaches.push("WRITE_COMMIT_P95_EXCEEDED");
-  }
-  if (receipt.projected_monthly_cost_usd > FABLE_SECTION_15_BUDGETS.monthly_cost_usd_max) {
-    breaches.push("MONTHLY_COST_CEILING_EXCEEDED");
-  }
-  if (receipt.edge_cache_hit_ratio < FABLE_SECTION_15_BUDGETS.edge_cache_hit_ratio_min) {
-    breaches.push("EDGE_CACHE_HIT_RATIO_BELOW_MIN");
-  }
-
-  const measured = {
-    run_id: receipt.run_id,
-    environment: receipt.environment,
-    measured_at: receipt.measured_at,
-    measured_p95_ms: receipt.measured_p95_ms,
-    edge_cache_hit_ratio: receipt.edge_cache_hit_ratio,
-    projected_monthly_cost_usd: receipt.projected_monthly_cost_usd,
-    receipt_digest: receiptDigest(receiptBytes),
-  };
-
-  if (breaches.length > 0) {
-    return {
-      status: "fail",
-      code: "COST_MODEL_EXCEEDED",
-      exit_code: 1,
-      budget_breaches: breaches,
-      measured,
-      ...base,
-    };
-  }
-  return {
-    status: "pass",
-    code: "COST_MODEL_PASS",
-    exit_code: 0,
-    budget_breaches: [],
-    measured,
-    ...base,
-  };
-}
 
 /**
  * Peak rate is derived from the lurker count and cadence, so it is not an
@@ -640,12 +425,12 @@ export const FABLE_WORKED_EXAMPLE: FableWorkedExampleInput = {
     usd_per_month: 1_000,
     accepted_on: "2026-08-17",
     pricing: {
-      retrieved_on: "2026-08-17",
-      monthly_base_usd: 5,
-      included_requests_per_month: 10_000_000,
-      request_usd_per_million: 0.3,
-      included_cpu_ms_per_month: 30_000_000,
-      cpu_usd_per_million_ms: 0.02,
+      retrieved_on: CLOUDFLARE_PRICES.worker_requests.read_on,
+      monthly_base_usd: CLOUDFLARE_PLAN_USD_PER_MONTH,
+      included_requests_per_month: CLOUDFLARE_PRICES.worker_requests.included_per_month,
+      request_usd_per_million: CLOUDFLARE_PRICES.worker_requests.usd_per_unit,
+      included_cpu_ms_per_month: CLOUDFLARE_PRICES.worker_cpu_ms.included_per_month,
+      cpu_usd_per_million_ms: CLOUDFLARE_PRICES.worker_cpu_ms.usd_per_unit,
       assumed_cursor_cpu_ms_per_request: 1,
     },
   },
@@ -2078,30 +1863,88 @@ export async function writeDiagnosticLine(
   return bytes;
 }
 
-export function runStagingS2ReceiptCli(
+/** The worked example of Fable §15, with its lurkers at full peak for the whole month. */
+export function hostedCostWorkload(
+  input: FableWorkedExampleInput = FABLE_WORKED_EXAMPLE,
+): HostedCostWorkload {
+  const day = calculateFableWorkload(input);
+  return {
+    fellow_hours_per_month:
+      (input.working_fellows * input.active_seconds_per_fellow_day * DAYS_PER_MONTH) / 3_600,
+    accepted_writes_per_month:
+      (day.workshop_pushes_per_day + day.promotions_per_day) * DAYS_PER_MONTH,
+    cursor_requests_per_month: day.cursor_requests_per_30_days_at_computed_peak,
+    cursor_cpu_ms_per_request:
+      input.operator_ceiling?.pricing.assumed_cursor_cpu_ms_per_request ?? 1,
+  };
+}
+
+/** Null when the arguments ask for something else. */
+export function runHostedCostCli(
   argv: readonly string[] = process.argv.slice(2),
-  readReceipt: ReceiptReader = defaultReceiptReader,
-): StagingS2EvaluationResult | null {
-  if (argv.length === 2 && argv[0] === "--s2-receipt" && argv[1] && argv[1].length > 0) {
-    try {
-      const bytes = readReceipt(argv[1]);
-      return evaluateStagingS2CostReceipt(bytes);
-    } catch {
-      return evaluateStagingS2CostReceipt(undefined);
-    }
+): HostedCostVerdict | null {
+  const [option, path = "", second, revision = "", third, time = "", ...more] = argv;
+  if (option !== "--s2-receipt") return null;
+  const now = third === undefined ? new Date() : new Date(third === "--now" ? time : "");
+  if (
+    path === "" ||
+    second !== "--revision" ||
+    !/^[0-9a-f]{40}$/.test(revision) ||
+    Number.isNaN(now.getTime()) ||
+    more.length > 0
+  ) {
+    throw new Error("--s2-receipt <receipt.json> --revision <40 hex digits> [--now <ISO time>]");
   }
-  return null;
+  const read = (file: string, maximumBytes: number) => {
+    try {
+      return readReceiptBytes(file, NODE_RECEIPT_FILE_SYSTEM, maximumBytes);
+    } catch {
+      return undefined;
+    }
+  };
+  const limits = FABLE_SECTION_15_BUDGETS;
+  const verdict = judgeHostedCost({
+    receipt: read(path, MAX_HOSTED_COST_RECEIPT_BYTES),
+    readAnswer: (answer) =>
+      read(resolve(dirname(path), `${answer}.json`), MAX_HOSTED_COST_ANSWER_BYTES),
+    revision,
+    now,
+    workload: hostedCostWorkload(),
+    limits: {
+      p95_ms: {
+        cursor: limits.cursor_p95_ms_max,
+        cached_face_ttfb: limits.cached_face_ttfb_p95_ms_max,
+        uncached_digest: limits.uncached_digest_p95_ms_max,
+        pack_composition: limits.pack_composition_p95_ms_max,
+        delta_200: limits.delta_200_p95_ms_max,
+        write_commit: limits.write_commit_p95_ms_max,
+      },
+      usd_per_month: limits.monthly_cost_usd_max,
+      cache_hit_ratio: limits.edge_cache_hit_ratio_min,
+    },
+  });
+  const quoted = `'${path.replaceAll("'", "'\\''")}'`;
+  return {
+    ...verdict,
+    repeat: `bun scripts/verify-cost-model.ts --s2-receipt ${quoted} --revision ${revision} --now ${verdict.judged_at}`,
+  };
 }
 
 if (import.meta.main) {
-  const stagingResult = runStagingS2ReceiptCli();
+  let hosted: HostedCostVerdict | null = null;
+  try {
+    hosted = runHostedCostCli();
+  } catch (error) {
+    console.error(error instanceof Error ? `Usage: ${error.message}` : "Usage error");
+    process.exit(2);
+  }
   if (process.argv.length === 3 && process.argv[2] === "--check-sources") {
     const checked = await checkPinnedSources();
     await writeDiagnosticLine(`${JSON.stringify(checked)}\n`);
     process.exitCode = checked.exit_code;
-  } else if (stagingResult !== null) {
-    await writeDiagnosticLine(`${JSON.stringify(stagingResult)}\n`);
-    process.exitCode = stagingResult.exit_code;
+  } else if (hosted !== null) {
+    await writeDiagnosticLine(`${JSON.stringify(hosted)}\n`);
+    process.exitCode = hosted.exit_code;
   } else {
     const diagnostic = runCostVerifierCli();
     await writeDiagnosticLine(`${JSON.stringify(diagnostic)}\n`);

@@ -12,36 +12,37 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { canonicalJson } from "@asimposium/contracts";
 
 import {
   buildS2CostMeasurementReceipt,
   type S2CostReceiptProvenance,
   type S2SettledWriteResult,
 } from "../apps/wire/src/krater/s2-client.ts";
+import { CLOUDFLARE_PRICES, monthlyBillUsd, outdatedPrices } from "./lib/cloudflare-prices.ts";
+import { judgeHostedCost } from "./lib/hosted-cost.ts";
 import {
   billedRequestsForInbound,
   buildCostVerifierDiagnostic,
   COST_MODEL_PINNED_SOURCES,
   calculateFableWorkload,
   checkPinnedSources,
-  computeStagingS2ReceiptChecksum,
   costModelSourceDiscrepancies,
   costModelSourceResolutions,
   createReceiptReader,
   DISCREPANCY_NO_CLAIM,
-  evaluateStagingS2CostReceipt,
   FABLE_SECTION_15_BUDGETS,
   FABLE_SECTION_15_RECONCILIATION_NOTES,
   FABLE_WORKED_EXAMPLE,
   FABLE_WORKED_EXAMPLE_ASSUMPTIONS,
   type FableWorkedExampleInput,
+  hostedCostWorkload,
   MAX_S2_COST_RECEIPT_BYTES,
   pinnedSourcesFullyVerified,
   REQUIRED_ROW_TOTAL_EXCLUSIONS,
   type ReceiptFileSystem,
   receiptDigest,
   runCostVerifierCli,
-  runStagingS2ReceiptCli,
   S2_COST_DURABLE_PUBLICATION_RESERVED_BYTES,
   S2_COST_DURABLE_PUBLICATION_RESERVED_NAMES,
   S2_COST_EVIDENCE_MANIFEST_VERSION,
@@ -699,7 +700,7 @@ describe("S7 cost verifier", () => {
       sustained_peak_monthly_cost_usd: 830.84,
       operator_ceiling_usd_per_month: 1_000,
       operator_ceiling_accepted_on: "2026-08-17",
-      operator_ceiling_pricing_retrieved_on: "2026-08-17",
+      operator_ceiling_pricing_retrieved_on: CLOUDFLARE_PRICES.worker_requests.read_on,
       // No storm_room_per_day and no storm_seconds_per_day_at_computed_peak:
       // neither is established, so neither is reported as a number.
       // No declared_burst_requests_per_day: the operator resolved
@@ -767,7 +768,7 @@ describe("S7 cost verifier", () => {
         ceiling_usd_per_month: 1_000,
         sustained_peak_monthly_cost_usd: 830.84,
         accepted_on: "2026-08-17",
-        pricing_retrieved_on: "2026-08-17",
+        pricing_retrieved_on: CLOUDFLARE_PRICES.worker_requests.read_on,
         unit: "usd / month",
       },
     ]);
@@ -1060,7 +1061,7 @@ describe("S7 cost verifier", () => {
         ceiling_usd_per_month: 1_000,
         sustained_peak_monthly_cost_usd: 830.84,
         accepted_on: "2026-08-17",
-        pricing_retrieved_on: "2026-08-17",
+        pricing_retrieved_on: CLOUDFLARE_PRICES.worker_requests.read_on,
         unit: "usd / month",
       },
     ]);
@@ -2079,37 +2080,533 @@ describe("S7 cost verifier", () => {
   }
 });
 
-describe("staging --s2-receipt budget evaluation and reconciled primary sources (asimposiumorg-rc-stats-runbooks-cost-model-w4tz)", () => {
-  function validStagingReceipt(overrides: Record<string, unknown> = {}): Uint8Array {
-    const base = {
-      schema_version: "s2-staging-cost-receipt-v1" as const,
-      run_id: "s2-staging-budget-test",
-      environment: "staging" as const,
-      measured_at: "2026-11-21T05:00:00.000Z",
-      measured_p95_ms: {
-        cursor: 18,
-        cached_face_ttfb: 120,
-        uncached_digest: 410,
-        pack_composition: 290,
-        delta_200: 210,
-        write_commit: 480,
-      },
-      edge_cache_hit_ratio: 0.94,
-      projected_monthly_cost_usd: 830.84,
-      d1_rows_read_per_write: 12,
-      d1_rows_written_per_write: 8,
-      ...overrides,
-    };
-    const checksum_sha256 = computeStagingS2ReceiptChecksum(
-      base as Parameters<typeof computeStagingS2ReceiptChecksum>[0],
-    );
-    return new TextEncoder().encode(JSON.stringify({ ...base, checksum_sha256 }));
+describe("--s2-receipt judges a hosted run from its raw answers (asimposiumorg-rc1222-epic-ejsx.27)", () => {
+  const REVISION = "d7dcb62796e2d42ff3838d26011e690c2248ddc2";
+  // The run and the verdict follow the newest price, so renewing the prices breaks nothing here.
+  const PRICES_READ = Math.max(
+    ...Object.values(CLOUDFLARE_PRICES).map(({ read_on }) => Date.parse(`${read_on}T00:00:00Z`)),
+  );
+  const DAY = 86_400_000;
+  const at = (time: number) => new Date(time).toISOString();
+  const ENDED = at(PRICES_READ + 36_600_000);
+  const NOW = at(PRICES_READ + DAY);
+  const encode = (value: unknown) => new TextEncoder().encode(JSON.stringify(value));
+  const sha256 = (value: Uint8Array | string) => createHash("sha256").update(value).digest("hex");
+
+  type Sums = Record<string, number>;
+  interface Run {
+    workers: Sums;
+    d1: Sums;
+    r2: Record<string, number>;
+    objectRequests: Sums;
+    objectTime: Sums;
+    ai: Sums;
+    ledger: Sums;
+    responses: { route: string; ms: number; cache: string }[];
   }
 
-  test("the staging verdict carries the same sources and documents all 4 §15 ambiguities", () => {
-    expect(evaluateStagingS2CostReceipt(undefined).pinned_sources).toEqual(
-      COST_MODEL_PINNED_SOURCES,
-    );
+  /** Ten minutes with 100 Fellows. 95 of 100 responses of a route take `ms`, five take longer. */
+  function run(): Run {
+    const route = (name: string, ms: number, cache: string) =>
+      Array.from({ length: 100 }, (_, index) => ({
+        route: name,
+        ms: index < 95 ? ms : ms + 5_000,
+        cache: cache === "none" || index >= 90 ? cache.replace("hit", "miss") : cache,
+      }));
+    return {
+      workers: { requests: 3_000, cpuTimeUs: 12_000_000 },
+      d1: { rowsRead: 2_000_000, rowsWritten: 90_000 },
+      r2: { PutObject: 1_500, ListObjects: 500, GetObject: 1_000, DeleteObject: 70 },
+      objectRequests: { requests: 4_000 },
+      objectTime: { activeTime: 3_000_000_000 },
+      ai: { totalNeurons: 1_000 },
+      ledger: { active_fellows: 100, active_fellow_seconds: 60_000, accepted_writes: 1_000 },
+      responses: [
+        ...route("cursor", 18, "hit"),
+        ...route("cached_face_ttfb", 120, "hit"),
+        ...route("uncached_digest", 410, "none"),
+        ...route("pack_composition", 290, "none"),
+        ...route("delta_200", 210, "none"),
+        ...route("write_commit", 480, "none"),
+      ],
+    };
+  }
+
+  interface Files {
+    receipt: Record<string, unknown>;
+    answers: Map<string, Uint8Array>;
+  }
+
+  /** What an honest run writes: the raw answers, and a receipt that counts them. */
+  function files(measured: Run = run(), ended = ENDED): Files {
+    const started = new Date(Date.parse(ended) - 600_000).toISOString();
+    const answer = (dataSet: string, rows: unknown[]) => ({
+      data: { viewer: { accounts: [{ [dataSet]: rows }] } },
+      errors: null,
+    });
+    const query = (dataSet: string) =>
+      `{ viewer { accounts { ${dataSet}(limit: 100, filter: { datetime_geq: "${started}", datetime_lt: "${ended}" }) { sum { requests } } } } }`;
+    const raw: [string, string, unknown][] = [
+      [
+        "workers",
+        query("workersInvocationsAdaptive"),
+        answer("workersInvocationsAdaptive", [{ sum: measured.workers }]),
+      ],
+      [
+        "d1",
+        query("d1AnalyticsAdaptiveGroups"),
+        answer("d1AnalyticsAdaptiveGroups", [{ sum: measured.d1 }]),
+      ],
+      [
+        "r2",
+        query("r2OperationsAdaptiveGroups"),
+        answer(
+          "r2OperationsAdaptiveGroups",
+          Object.entries(measured.r2).map(([actionType, requests]) => ({
+            dimensions: { actionType },
+            sum: { requests },
+          })),
+        ),
+      ],
+      [
+        "durable-object-requests",
+        query("durableObjectsInvocationsAdaptiveGroups"),
+        answer("durableObjectsInvocationsAdaptiveGroups", [{ sum: measured.objectRequests }]),
+      ],
+      [
+        "durable-object-time",
+        query("durableObjectsPeriodicGroups"),
+        answer("durableObjectsPeriodicGroups", [{ sum: measured.objectTime }]),
+      ],
+      [
+        "ai",
+        query("aiInferenceAdaptiveGroups"),
+        answer("aiInferenceAdaptiveGroups", [{ sum: measured.ai }]),
+      ],
+      [
+        "ledger",
+        `SELECT … WHERE created_at >= '${started}' AND created_at < '${ended}'`,
+        [{ success: true, results: [measured.ledger] }],
+      ],
+      [
+        "responses",
+        "bun e2e/load-degradation/load-budget-runner.ts",
+        { responses: measured.responses },
+      ],
+    ];
+    const answers = new Map(raw.map(([name, , value]) => [name, encode(value)]));
+    const said = (cache: string) => measured.responses.filter((one) => one.cache === cache).length;
+    return {
+      answers,
+      receipt: seal({
+        schema_version: "hosted-cost-receipt-v1",
+        run_id: "hosted-1",
+        environment: "staging",
+        synthetic: false,
+        revision: REVISION,
+        worker_version_id: "54b7b0f2-f308-4c87-a9db-1fd5312d653d",
+        window: { started_at: started, ended_at: ended },
+        counters: {
+          worker_requests: measured.workers.requests,
+          worker_cpu_us: measured.workers.cpuTimeUs ?? 0,
+          d1_rows_read: measured.d1.rowsRead,
+          d1_rows_written: measured.d1.rowsWritten,
+          r2_class_a: (measured.r2.PutObject ?? 0) + (measured.r2.ListObjects ?? 0),
+          r2_class_b: measured.r2.GetObject ?? 0,
+          durable_object_requests: measured.objectRequests.requests,
+          durable_object_active_us: measured.objectTime.activeTime ?? 0,
+          ai_neurons_milli: (measured.ai.totalNeurons ?? 0) * 1_000,
+          cache_hits: said("hit"),
+          cache_misses: said("miss"),
+          ...measured.ledger,
+        },
+        answers: raw.map(([name, text]) => {
+          const bytes = answers.get(name) as Uint8Array;
+          return { answer: name, sha256: sha256(bytes), bytes: bytes.byteLength, query: text };
+        }),
+      }),
+    };
+  }
+
+  /** The checksum of whatever the receipt says now, as somebody who changes it would write it. */
+  function seal(receipt: Record<string, unknown>): Record<string, unknown> {
+    const { checksum_sha256: _, ...rest } = receipt;
+    return { ...rest, checksum_sha256: sha256(canonicalJson(rest)) };
+  }
+
+  const LIMITS = {
+    p95_ms: {
+      cursor: FABLE_SECTION_15_BUDGETS.cursor_p95_ms_max,
+      cached_face_ttfb: FABLE_SECTION_15_BUDGETS.cached_face_ttfb_p95_ms_max,
+      uncached_digest: FABLE_SECTION_15_BUDGETS.uncached_digest_p95_ms_max,
+      pack_composition: FABLE_SECTION_15_BUDGETS.pack_composition_p95_ms_max,
+      delta_200: FABLE_SECTION_15_BUDGETS.delta_200_p95_ms_max,
+      write_commit: FABLE_SECTION_15_BUDGETS.write_commit_p95_ms_max,
+    },
+    usd_per_month: FABLE_SECTION_15_BUDGETS.monthly_cost_usd_max,
+    cache_hit_ratio: FABLE_SECTION_15_BUDGETS.edge_cache_hit_ratio_min,
+  };
+  const judge = ({ receipt, answers }: Files, now = NOW) =>
+    judgeHostedCost({
+      receipt: encode(receipt),
+      readAnswer: (name) => answers.get(name),
+      revision: REVISION,
+      now: new Date(now),
+      workload: hostedCostWorkload(),
+      limits: LIMITS,
+    });
+
+  test("the arithmetic matches a month worked out by hand", () => {
+    // 80 Fellows, four hours a day, thirty days; 9,600 drafts and 800 promotions a day.
+    expect(hostedCostWorkload()).toEqual({
+      fellow_hours_per_month: 9_600,
+      accepted_writes_per_month: 312_000,
+      cursor_requests_per_month: 2_592_000_000,
+      cursor_cpu_ms_per_request: 1,
+    });
+    // The window has 60,000 Fellow-seconds, 16 2/3 hours, so a month is 576 windows. By writes it
+    // is only 312. Per month, after what is included, in whole units:
+    //   requests  2,592,000,000 + 1,728,000 -> 2,584 x 0.30  = 775.20
+    //   CPU ms    2,592,000,000 + 6,912,000 -> 2,569 x 0.02  =  51.38
+    //   D1        51,840,000 rows written   ->     2 x 1.00  =   2.00  (rows read: included)
+    //   R2 A      1,152,000                 ->     1 x 4.50  =   4.50  (class B: included)
+    //   objects   2,304,000 requests        ->     2 x 0.15  =   0.30  (221,184 GB-s: included)
+    //   AI        576,000 neurons           ->   276 x 0.011 =   3.036
+    //   plan                                                     5.00  = 841.416
+    const verdict = judge(files());
+    expect(verdict).toMatchObject({
+      status: "pass",
+      code: "COST_MODEL_PASS",
+      exit_code: 0,
+      reasons: [],
+      over_limit: [],
+      judged_at: NOW,
+      computed: {
+        run_id: "hosted-1",
+        revision: REVISION,
+        worker_version_id: "54b7b0f2-f308-4c87-a9db-1fd5312d653d",
+        usd_per_month: 841.42,
+        p95_ms: {
+          cursor: 18,
+          cached_face_ttfb: 120,
+          uncached_digest: 410,
+          pack_composition: 290,
+          delta_200: 210,
+          write_commit: 480,
+        },
+        cache_hit_ratio: 0.9,
+      },
+    });
+    // Before anything is included the window costs 0.0009 + 0.00024 + 0.002 + 0.09 + 0.009
+    // + 0.00036 + 0.0006 + 0.0048 + 0.011 = 0.1189 dollars.
+    expect(verdict.computed?.usd_per_active_fellow_hour).toBeCloseTo(0.1189 / (60_000 / 3_600), 10);
+    expect(verdict.computed?.usd_per_accepted_write).toBeCloseTo(0.1189 / 1_000, 10);
+  });
+
+  test("the dearer of the two scales counts", () => {
+    const few = run();
+    few.ledger.accepted_writes = 200; // 1,560 windows a month by writes, 576 by hours
+    // 140,400,000 rows written -> 91 dollars instead of 2, and so on for the other lines.
+    expect(judge(files(few)).computed?.usd_per_month).toBeGreaterThan(841.42 + 89);
+  });
+
+  test("a stated result decides nothing", () => {
+    for (const [name, value] of Object.entries({
+      projected_monthly_cost_usd: 1,
+      measured_p95_ms: { cursor: 1 },
+      edge_cache_hit_ratio: 1,
+    })) {
+      const stated = files();
+      stated.receipt = seal({ ...stated.receipt, [name]: value });
+      expect(judge(stated)).toMatchObject({ exit_code: 1, code: "RECEIPT_INVALID" });
+    }
+    const old = files();
+    old.receipt = seal({
+      schema_version: "s2-staging-cost-receipt-v1",
+      run_id: "s2-staging-budget-test",
+      environment: "staging",
+      measured_at: ENDED,
+      measured_p95_ms: { cursor: 18 },
+      edge_cache_hit_ratio: 0.94,
+      projected_monthly_cost_usd: 830.84,
+    });
+    expect(judge(old)).toMatchObject({
+      exit_code: 1,
+      code: "RECEIPT_INVALID",
+      reasons: ["receipt: an old file that states its own results"],
+    });
+  });
+
+  test("a changed file is refused, also when its checksum was written again", () => {
+    const counters = (change: Files) => change.receipt.counters as Record<string, number>;
+    const refused = (change: Files, reason: string) =>
+      expect(judge(change)).toMatchObject({
+        status: "fail",
+        exit_code: 1,
+        code: "RECEIPT_INVALID",
+        reasons: [reason],
+      });
+
+    const altered = files();
+    counters(altered).d1_rows_written = 9;
+    refused(altered, "receipt: changed after it was written");
+    altered.receipt = seal(altered.receipt);
+    refused(altered, "counters: d1_rows_written differ from the raw answers");
+
+    const answer = files();
+    const cheap = run();
+    cheap.d1.rowsWritten = 9;
+    answer.answers.set("d1", files(cheap).answers.get("d1") as Uint8Array);
+    refused(answer, "d1: changed after the run");
+    answer.receipt = seal({ ...answer.receipt, answers: files(cheap).receipt.answers });
+    refused(answer, "counters: d1_rows_written differ from the raw answers");
+  });
+
+  test("a receipt without its query, Worker version or window is refused", () => {
+    for (const name of ["worker_version_id", "window", "answers", "checksum_sha256"]) {
+      const { [name]: _, ...rest } = files().receipt;
+      const without = { ...files(), receipt: name === "checksum_sha256" ? rest : seal(rest) };
+      expect({ name, ...judge(without) }).toMatchObject({
+        name,
+        exit_code: 1,
+        code: "RECEIPT_INVALID",
+      });
+    }
+    type Listed = Record<string, unknown>[];
+    const noQuery = files();
+    noQuery.receipt = seal({
+      ...noQuery.receipt,
+      answers: (noQuery.receipt.answers as Listed).map(({ query: _, ...rest }) => rest),
+    });
+    expect(judge(noQuery)).toMatchObject({ exit_code: 1, code: "RECEIPT_INVALID" });
+    const started = at(Date.parse(ENDED) - 600_000);
+    for (const query of ["SELECT 1", `SELECT 1 -- ${started}`, `SELECT 1 -- ${ENDED}`]) {
+      const otherWindow = files();
+      otherWindow.receipt = seal({
+        ...otherWindow.receipt,
+        answers: (otherWindow.receipt.answers as Listed).map((one) =>
+          one.answer === "ledger" ? { ...one, query } : one,
+        ),
+      });
+      expect(judge(otherWindow)).toMatchObject({
+        exit_code: 1,
+        reasons: ["ledger: the query does not name the window"],
+      });
+    }
+  });
+
+  test("a window without enough traffic proves nothing", () => {
+    const cases: [(measured: Run) => void, string][] = [
+      [(m) => (m.ledger.active_fellows = 19), "too little traffic: active_fellows"],
+      [
+        (m) => (m.ledger.active_fellow_seconds = 3_599),
+        "too little traffic: active_fellow_seconds",
+      ],
+      [(m) => (m.ledger.accepted_writes = 99), "too little traffic: accepted_writes"],
+      [(m) => (m.workers.requests = 999), "too little traffic: worker_requests"],
+      [(m) => m.responses.pop(), "too few responses: write_commit"],
+    ];
+    for (const [change, reason] of cases) {
+      const small = run();
+      change(small);
+      expect(judge(files(small))).toMatchObject({
+        status: "blocked",
+        exit_code: 78,
+        code: "RECEIPT_PROVES_NOTHING",
+        reasons: [reason],
+      });
+    }
+    for (const name of ["active_fellow_seconds", "accepted_writes"]) {
+      const none = run();
+      none.ledger[name] = 0;
+      const verdict = judge(files(none));
+      expect(verdict).toMatchObject({ exit_code: 78, reasons: [`too little traffic: ${name}`] });
+      expect(verdict.computed).toBeUndefined();
+    }
+  });
+
+  test("raw answers that do not say enough prove nothing", () => {
+    const cases: [(measured: Run) => void, string][] = [
+      [(m) => delete m.workers.cpuTimeUs, "workers: no sum.cpuTimeUs"],
+      [(m) => delete m.ai.totalNeurons, "ai: no sum.totalNeurons"],
+      [(m) => delete m.objectTime.activeTime, "durable-object-time: no sum.activeTime"],
+      [(m) => delete m.ledger.active_fellows, "ledger: no active_fellows"],
+      [(m) => (m.r2 = {}), "r2: the answer has no rows"],
+      [(m) => (m.r2 = { NewOperation: 1 }), "r2: unknown operation NewOperation"],
+      [
+        (m) => (m.r2 = Object.fromEntries(Array.from({ length: 100 }, (_, n) => [`Op${n}`, 1]))),
+        "r2: the answer may be cut off",
+      ],
+      [
+        (m) => (m.responses[0] = { route: "home", ms: 1, cache: "hit" }),
+        "responses: not a list of timed responses",
+      ],
+    ];
+    for (const [change, reason] of cases) {
+      const measured = run();
+      change(measured);
+      const broken = files(measured);
+      // A field that is absent from the raw answer is a zero in this receipt, which must not help.
+      broken.receipt = seal({
+        ...broken.receipt,
+        counters: { ...(files().receipt.counters as object) },
+      });
+      expect(judge(broken)).toMatchObject({ exit_code: 78, reasons: [reason] });
+    }
+    const absent = files();
+    absent.answers.delete("ai");
+    expect(judge(absent)).toMatchObject({ exit_code: 78, reasons: ["ai: absent or unreadable"] });
+    const silent = run();
+    for (const response of silent.responses) response.cache = "none";
+    expect(judge(files(silent))).toMatchObject({
+      exit_code: 78,
+      reasons: ["no response says whether it came from the cache"],
+      computed: { cache_hit_ratio: null },
+    });
+  });
+
+  test("made-up, local, old and foreign data show their arithmetic and stay blocked", () => {
+    const cases: [Record<string, unknown>, string, string][] = [
+      [{ synthetic: true }, NOW, "the data are made up"],
+      [{ environment: "local" }, NOW, "measured on a local run"],
+      [{ revision: "0".repeat(40) }, NOW, "measured on another revision"],
+      [{}, at(Date.parse(ENDED) + 30 * DAY + 1), "measured too long ago"],
+      [{}, at(Date.parse(ENDED) - 1), "measured too long ago"],
+    ];
+    for (const [change, now, reason] of cases) {
+      const other = files();
+      other.receipt = seal({ ...other.receipt, ...change });
+      expect(judge(other, now)).toMatchObject({
+        status: "blocked",
+        exit_code: 78,
+        code: "RECEIPT_PROVES_NOTHING",
+        reasons: [reason],
+        computed: { usd_per_month: 841.42 },
+      });
+    }
+    expect(judge(files(), at(Date.parse(ENDED) + 30 * DAY)).exit_code).toBe(0);
+
+    // A limit that made-up data exceed is listed, and the answer is still 78.
+    const slow = run();
+    for (const response of slow.responses) response.ms += 1_000;
+    const made = files(slow);
+    made.receipt = seal({ ...made.receipt, synthetic: true });
+    const verdict = judge(made);
+    expect(verdict.exit_code).toBe(78);
+    expect(verdict.over_limit).toContain("p95 cursor");
+  });
+
+  test("each limit of Fable 15 can fail by itself", () => {
+    for (const [name, limit] of Object.entries(LIMITS.p95_ms)) {
+      const slow = run();
+      for (const response of slow.responses) if (response.route === name) response.ms = limit;
+      expect(judge(files(slow))).toMatchObject({
+        status: "fail",
+        exit_code: 1,
+        code: "COST_MODEL_EXCEEDED",
+        over_limit: [`p95 ${name}`],
+      });
+    }
+    const dear = run();
+    dear.d1.rowsWritten = 500_000; // 288 million a month, 238 dollars
+    expect(judge(files(dear))).toMatchObject({ exit_code: 1, over_limit: ["usd per month"] });
+    const cold = run();
+    for (const response of cold.responses.slice(0, 21))
+      if (response.cache === "hit") response.cache = "miss";
+    expect(judge(files(cold))).toMatchObject({ exit_code: 1, over_limit: ["cache hit ratio"] });
+  });
+
+  test("prices that nobody compared for 90 days block, and both calculations use one table", () => {
+    const { worker_requests } = CLOUDFLARE_PRICES;
+    const table = {
+      older: { ...worker_requests, read_on: "2026-11-01" },
+      newer: { ...worker_requests, read_on: "2026-12-25" },
+    };
+    const outdated = (now: string) => outdatedPrices(new Date(now), table);
+    expect(outdated("2027-01-30T00:00:00.000Z")).toEqual([]);
+    expect(outdated("2027-01-30T00:00:00.001Z")).toEqual(["older"]);
+    expect(outdated("2027-03-25T00:00:00.001Z")).toEqual(["older", "newer"]);
+    expect(outdated("2026-12-24T23:59:59.999Z")).toEqual(["newer"]);
+
+    const later = at(PRICES_READ + 91 * DAY);
+    const verdict = judge(files(run(), later), later);
+    expect(verdict.exit_code).toBe(78);
+    expect(verdict.reasons).toEqual([
+      `prices not compared lately: ${Object.keys(CLOUDFLARE_PRICES).join(", ")}`,
+    ]);
+
+    expect(FABLE_WORKED_EXAMPLE.operator_ceiling?.pricing).toMatchObject({
+      retrieved_on: CLOUDFLARE_PRICES.worker_requests.read_on,
+      request_usd_per_million: CLOUDFLARE_PRICES.worker_requests.usd_per_unit,
+      cpu_usd_per_million_ms: CLOUDFLARE_PRICES.worker_cpu_ms.usd_per_unit,
+    });
+    for (const { source, quote, usd_per_unit } of Object.values(CLOUDFLARE_PRICES)) {
+      expect(source).toStartWith("https://developers.cloudflare.com/");
+      expect(quote).toContain(`$${usd_per_unit < 0.1 ? usd_per_unit : usd_per_unit.toFixed(2)}`);
+    }
+  });
+
+  test("the bill begins with the first unit beyond what is included", () => {
+    const included = Object.fromEntries(
+      Object.entries(CLOUDFLARE_PRICES).map(([name, price]) => [name, price.included_per_month]),
+    ) as Record<keyof typeof CLOUDFLARE_PRICES, number>;
+    expect(monthlyBillUsd(included).total).toBe(5);
+    for (const [name, price] of Object.entries(CLOUDFLARE_PRICES)) {
+      const { lines } = monthlyBillUsd({ ...included, [name]: price.included_per_month + 1 });
+      expect(lines).toMatchObject({ [name]: price.usd_per_unit });
+    }
+  });
+
+  test("the command reads real files, prints one line and says how to repeat it", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "hosted cost-"));
+    const path = join(dir, "receipt.json");
+    const save = ({ receipt, answers }: Files) => {
+      writeFileSync(path, encode(receipt), { mode: 0o600 });
+      for (const [name, bytes] of answers)
+        writeFileSync(join(dir, `${name}.json`), bytes, { mode: 0o600 });
+    };
+    const args = ["--s2-receipt", path, "--revision", REVISION, "--now", NOW];
+    expect(parseJsonOutput(await runStandaloneCli(args))).toMatchObject({
+      exit_code: 78,
+      code: "S2_COST_MEASUREMENT_UNAVAILABLE",
+      reasons: ["receipt: absent or unreadable"],
+    });
+
+    save(files());
+    const good = await runStandaloneCli(args);
+    expect({ exitCode: good.exitCode, stderr: good.stderr }).toEqual({ exitCode: 0, stderr: "" });
+    expect(good.stdout.trimEnd()).not.toContain("\n");
+    expect(parseJsonOutput(good)).toMatchObject({
+      code: "COST_MODEL_PASS",
+      computed: { usd_per_month: 841.42 },
+      not_in_the_bill: ["stored bytes in D1 and R2", "Vercel"],
+      repeat: `bun scripts/verify-cost-model.ts --s2-receipt '${path}' --revision ${REVISION} --now ${NOW}`,
+    });
+
+    const dear = run();
+    dear.d1.rowsWritten = 500_000;
+    save(files(dear));
+    const over = await runStandaloneCli(args);
+    expect(over.exitCode).toBe(1);
+    expect(parseJsonOutput(over)).toMatchObject({ code: "COST_MODEL_EXCEEDED" });
+
+    for (const wrong of [
+      ["--s2-receipt", path],
+      ["--s2-receipt", path, "--revision", "main"],
+      [...args.slice(0, 4), "--now", "yesterday"],
+      [...args, "--more"],
+    ]) {
+      const usage = await runStandaloneCli(wrong);
+      expect({ exitCode: usage.exitCode, stdout: usage.stdout }).toEqual({
+        exitCode: 2,
+        stdout: "",
+      });
+      expect(usage.stderr).toStartWith("Usage: --s2-receipt");
+    }
+  }, 60_000);
+
+  test("the sources and the four open readings of Fable 15 stay stated", () => {
+    expect(pinnedSourcesFullyVerified()).toBe(true);
     expect(
       FABLE_SECTION_15_RECONCILIATION_NOTES.requires_operator_signoff_to_edit_fable_section_15,
     ).toBe(true);
@@ -2119,78 +2616,5 @@ describe("staging --s2-receipt budget evaluation and reconciled primary sources 
       "FABLE_STORM_ROOM_UNRESOLVED",
       "FABLE_ROUNDED_DISPLAY_BASE_LOAD_MISMATCH",
     ]);
-  });
-
-  test("(a) no receipt exits 78 S2_COST_MEASUREMENT_UNAVAILABLE; (b) valid within-budget --s2-receipt exits 0 COST_MODEL_PASS; (c) over-budget or corrupted exits 1", async () => {
-    // (a) No receipt -> blocked exit 78
-    const absent = evaluateStagingS2CostReceipt(undefined);
-    expect(absent.exit_code).toBe(78);
-    expect(absent.code).toBe("S2_COST_MEASUREMENT_UNAVAILABLE");
-
-    // (b) Synthetic valid within-budget staging receipt -> exit 0 COST_MODEL_PASS
-    const dir = mkdtempSync(join(tmpdir(), "s2-staging-cost-"));
-    const goodPath = join(dir, "good-s2-receipt.json");
-    writeFileSync(goodPath, validStagingReceipt(), { mode: 0o600 });
-    const passCli = await runStandaloneCli(["--s2-receipt", goodPath]);
-    expect(passCli.exitCode).toBe(0);
-    expect(passCli.stderr).toBe("");
-    expect(parseJsonOutput(passCli)).toMatchObject({
-      status: "pass",
-      code: "COST_MODEL_PASS",
-      exit_code: 0,
-      budget_breaches: [],
-      pinned_sources_fully_verified: true,
-    });
-
-    // (c1) Over-budget staging receipt -> exit 1 COST_MODEL_EXCEEDED
-    const overBudgetPath = join(dir, "over-budget-s2-receipt.json");
-    writeFileSync(
-      overBudgetPath,
-      validStagingReceipt({
-        projected_monthly_cost_usd: FABLE_SECTION_15_BUDGETS.monthly_cost_usd_max + 250,
-        measured_p95_ms: {
-          cursor: 75,
-          cached_face_ttfb: 120,
-          uncached_digest: 410,
-          pack_composition: 290,
-          delta_200: 210,
-          write_commit: 480,
-        },
-      }),
-      { mode: 0o600 },
-    );
-    const overCli = await runStandaloneCli(["--s2-receipt", overBudgetPath]);
-    expect(overCli.exitCode).toBe(1);
-    expect(parseJsonOutput(overCli)).toMatchObject({
-      status: "fail",
-      code: "COST_MODEL_EXCEEDED",
-      exit_code: 1,
-    });
-    expect((parseJsonOutput(overCli) as { budget_breaches: string[] }).budget_breaches).toContain(
-      "MONTHLY_COST_CEILING_EXCEEDED",
-    );
-    expect((parseJsonOutput(overCli) as { budget_breaches: string[] }).budget_breaches).toContain(
-      "CURSOR_P95_EXCEEDED",
-    );
-
-    // (c2) Corrupted / tampered staging receipt -> exit 1 RECEIPT_INVALID
-    const badPath = join(dir, "tampered-s2-receipt.json");
-    const tampered = JSON.parse(new TextDecoder().decode(validStagingReceipt())) as Record<
-      string,
-      unknown
-    >;
-    tampered.projected_monthly_cost_usd = 12;
-    writeFileSync(badPath, JSON.stringify(tampered), { mode: 0o600 });
-    const badCli = await runStandaloneCli(["--s2-receipt", badPath]);
-    expect(badCli.exitCode).toBe(1);
-    expect(parseJsonOutput(badCli)).toMatchObject({
-      status: "fail",
-      code: "RECEIPT_INVALID",
-      exit_code: 1,
-      budget_breaches: ["CHECKSUM_MISMATCH"],
-    });
-
-    // (d) Direct helper returns null when legacy args are passed
-    expect(runStagingS2ReceiptCli(["--receipt", "/tmp/x"])).toBeNull();
   });
 });

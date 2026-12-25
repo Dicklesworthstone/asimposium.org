@@ -457,6 +457,10 @@ readonly -a S2_SOURCE_PATHS=(
   packages/contracts/src/diagnostic-safety.ts
   packages/contracts/src/artifacts.ts
   packages/contracts/src/s2-cost-receipt.ts
+  packages/contracts/src/hosted-cost-receipt.ts
+  scripts/lib/hosted-cost.ts
+  scripts/lib/cloudflare-prices.ts
+  e2e/load-degradation/fellow-polling.ts
   packages/contracts/src/index.ts
   packages/contracts/src/canonical-json.ts
   # `index.ts` is a re-export barrel, so these modules are executed by every run
