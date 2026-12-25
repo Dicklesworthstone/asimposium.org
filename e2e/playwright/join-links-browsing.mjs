@@ -362,10 +362,19 @@ export async function joinLinksJourney(lane) {
     );
     await button("Done").click();
 
-    // A stranger is faster than the sponsor, whose page still shows the link.
+    // A stranger is faster than the sponsor, whose page still shows the link. The console reads
+    // its list again every 20 seconds while it is visible. A read in between would take the link
+    // off the page, so this page is new and counts as hidden until the button is pressed.
+    await open();
+    await page.evaluate(() =>
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" }),
+    );
     await button(`Replace link ${second.id}`).waitFor();
     const stranger = await claim(second, "browser-stranger");
     await button(`Replace link ${second.id}`).click();
+    await page.evaluate(() => {
+      delete document.visibilityState;
+    });
     await says(alert, "Someone has already used this link");
     const card = page.locator(`li.proposal[data-enrollment-id="${second.id}"]`);
     await card.waitFor({ timeout: 20_000 });
