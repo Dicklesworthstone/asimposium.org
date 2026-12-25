@@ -1401,6 +1401,8 @@ async function searchPaginationBrowsing({ browser, agora, target }) {
         (await page.getByRole("combobox", { name: "Problem status", exact: true }).isVisible()),
     );
     await next.click();
+    // The address changes before the page behind it has arrived.
+    await page.waitForLoadState("load");
     const pageTwo = new URL(page.url());
     assert.equal(pageTwo.searchParams.getAll("cursor").length, 1);
     assert.equal(await cards.count(), 1);

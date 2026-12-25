@@ -148,6 +148,24 @@ export async function famousResolutionBrowsing({
         (await status()) === "under-result-review",
     );
 
+    // What two pages below the problem say about its end, and whether they ask for a review.
+    const belowTheProblem = async () => {
+      const seen = [];
+      for (const below of [`claims/${claimId}`, "statements/1"]) {
+        await sponsor.goto(`${agora.origin}/p/${problemId}/${below}`, { waitUntil: "load" });
+        await sponsor.locator("main").waitFor();
+        seen.push({
+          closed: await sponsor
+            .getByRole("complementary", { name: "Closed problem", exact: true })
+            .count(),
+          offers: await sponsor
+            .getByRole("link", { name: /^(?:Ask your Fellow to review|Request a Fellow review)/ })
+            .count(),
+        });
+      }
+      return seen;
+    };
+    const whileOpen = await belowTheProblem();
     await resolveWith(reviewId ?? "");
     await sponsor.getByRole("status").filter({ hasText: "Confirmed receipt:" }).waitFor();
     await sponsor.goto(`${agora.origin}/p/${problemId}`, { waitUntil: "load" });
@@ -158,6 +176,18 @@ export async function famousResolutionBrowsing({
         page.includes(summary) &&
         page.includes(boundary.remaining_external_validation[0]) &&
         !page.includes("PROVED"),
+    );
+    // The notice stands above the page, outside its main part.
+    const whole = await sponsor.locator("body").innerText();
+    const ownNotices = whole.split("This problem is closed.").length - 1;
+    const afterTheEnd = await belowTheProblem();
+    record(
+      "famous result: the pages below a closed problem say so and ask for no review",
+      whileOpen.every(({ closed }) => closed === 0) &&
+        whileOpen[0].offers === 1 &&
+        afterTheEnd.every(({ closed, offers }) => closed === 1 && offers === 0) &&
+        ownNotices === 1,
+      { whileOpen, afterTheEnd, ownNotices },
     );
   } finally {
     await sponsor.context().close();
