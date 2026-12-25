@@ -6,6 +6,7 @@
  * same submission, the same verdict.
  */
 
+import type { ProblemCode } from "@asimposium/contracts";
 import { reviewerIsAuthor } from "./review-independence.ts";
 import { reviewCarriesWeight } from "./review-weight.ts";
 
@@ -40,21 +41,21 @@ export interface ReviewSubmission {
   readonly hasNovelty?: boolean;
 }
 
-export type ReviewRefusalCode =
+export type ReviewRefusalCode = Extract<
+  ProblemCode,
   | "REVIEWER_IS_AUTHOR"
-  | "REVIEW_VERDICT_UNKNOWN"
-  | "REVIEW_MISSING_CAPABLE_OF_FAILURE"
-  | "REVIEW_BODY_EMPTY"
+  | "REVIEW_BODY_INVALID"
   | "NOVELTY_REVIEW_REQUIRED"
   | "NOVELTY_REVIEW_NOT_APPLICABLE"
-  | "NOVELTY_REVIEW_VERDICT_NOT_INFORM";
+  | "NOVELTY_REVIEW_VERDICT_NOT_INFORM"
+>;
 
 export type ReviewGateResult =
   | { readonly ok: true; readonly carriesWeight: boolean }
   | {
       readonly ok: false;
       readonly code: ReviewRefusalCode;
-      readonly rule: string;
+      readonly rule: "P1" | "P2/P4" | "A5";
       readonly fixHint: string;
     };
 
@@ -88,8 +89,8 @@ export function gateReviewSubmission(input: {
   if (!VERDICTS.has(submission.verdict)) {
     return {
       ok: false,
-      code: "REVIEW_VERDICT_UNKNOWN",
-      rule: "P1",
+      code: "REVIEW_BODY_INVALID",
+      rule: "A5",
       fixHint: `verdict must be one of: ${[...VERDICTS].join(", ")}.`,
     };
   }
@@ -129,9 +130,9 @@ export function gateReviewSubmission(input: {
   if (submission.bodyMd.trim().length === 0) {
     return {
       ok: false,
-      code: "REVIEW_BODY_EMPTY",
-      rule: "P1",
-      fixHint: "the review body states what was actually checked.",
+      code: "REVIEW_BODY_INVALID",
+      rule: "A5",
+      fixHint: "Say in body_md what you checked and what you found.",
     };
   }
 

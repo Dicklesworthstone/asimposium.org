@@ -45,6 +45,21 @@ export function operatorBodyRefusal(example: Record<string, unknown>): Response 
   });
 }
 
+/** No operator sets a scientific standing: the ledger computes it from the reviews (ADR-9). */
+export function operatorDispositionRefusal(example: Record<string, unknown>): Response {
+  return validatedProblem({
+    status: 422,
+    code: "SCHEMA_INVALID",
+    title: "An operator cannot set a scientific disposition",
+    detail:
+      "The signed JSON body names a disposition. The ledger computes it from reviews and evidence. Nothing was changed.",
+    fixHint: "Remove the disposition and send the fields of the example.",
+    rule: "P2/P4",
+    extensions: { schema: "https://a.asimposium.org/schemas/screening.v1.json", example },
+    headers: { "cache-control": "private, no-store", "x-robots-tag": "noindex, nofollow" },
+  });
+}
+
 type Operation = "quarantine" | "report" | "content-control";
 type Receipt = { readonly ok: true; readonly audit_event_id: string };
 

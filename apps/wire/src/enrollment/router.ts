@@ -35,6 +35,7 @@ import {
   parseSponsorFellowCursor,
   type RateLimitBudget,
   RebindIdSchema,
+  ScientificDispositionOverrideProhibitedError,
   type SearchIndexHealth,
   SearchIndexHealthResponseSchema,
   SearchIndexRebuildResponseSchema,
@@ -122,7 +123,7 @@ import { checkedD1Rows, hiddenByContentControlSql } from "../krater/public-conte
 import { logMegaCommand } from "../mega-commands/ops-log.ts";
 import { areaRenameProblem, operatorRenameArea } from "../moderation/area-renames.ts";
 import { CONTENT_REMOVAL_EXAMPLE, operatorContentRemoval } from "../moderation/content-removal.ts";
-import { operatorBodyRefusal } from "../moderation/operator-command.ts";
+import { operatorBodyRefusal, operatorDispositionRefusal } from "../moderation/operator-command.ts";
 import {
   operatorAuditHistory,
   operatorContentControl,
@@ -3402,19 +3403,8 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
         c.env,
       );
     } catch (err) {
-      if (
-        err instanceof Error &&
-        "code" in err &&
-        err.code === "SCIENTIFIC_DISPOSITION_OVERRIDE_PROHIBITED"
-      ) {
-        return problem(
-          403,
-          "SCIENTIFIC_DISPOSITION_OVERRIDE_PROHIBITED" as ProblemCode,
-          "Scientific disposition override prohibited",
-          err.message,
-          "Admin tools cannot alter scientific dispositions or rewrite events.",
-        );
-      }
+      if (err instanceof ScientificDispositionOverrideProhibitedError)
+        return operatorDispositionRefusal(example);
       return enrollmentUnavailableResponse(err);
     }
   });
@@ -3515,19 +3505,8 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
         c.env,
       );
     } catch (err) {
-      if (
-        err instanceof Error &&
-        "code" in err &&
-        err.code === "SCIENTIFIC_DISPOSITION_OVERRIDE_PROHIBITED"
-      ) {
-        return problem(
-          403,
-          "SCIENTIFIC_DISPOSITION_OVERRIDE_PROHIBITED" as ProblemCode,
-          "Scientific disposition override prohibited",
-          err.message,
-          "Admin tools cannot alter scientific dispositions or rewrite events.",
-        );
-      }
+      if (err instanceof ScientificDispositionOverrideProhibitedError)
+        return operatorDispositionRefusal(example);
       return enrollmentUnavailableResponse(err);
     }
   });
@@ -3582,19 +3561,8 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
         )) ?? operatorControlUnavailableResponse()
       );
     } catch (err) {
-      if (
-        err instanceof Error &&
-        "code" in err &&
-        err.code === "SCIENTIFIC_DISPOSITION_OVERRIDE_PROHIBITED"
-      ) {
-        return problem(
-          403,
-          "SCIENTIFIC_DISPOSITION_OVERRIDE_PROHIBITED" as ProblemCode,
-          "Scientific disposition override prohibited",
-          err.message,
-          "Admin tools cannot alter scientific dispositions or rewrite events.",
-        );
-      }
+      if (err instanceof ScientificDispositionOverrideProhibitedError)
+        return operatorDispositionRefusal(example);
       return enrollmentUnavailableResponse(err);
     }
   });

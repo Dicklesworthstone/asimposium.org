@@ -196,7 +196,11 @@ export function problemEnvelope(input: ProblemInput): ProblemEnvelope {
  * auth, and app-boundary faces fail closed if their transparency class drifts.
  */
 export function validatedProblemEnvelope(input: ValidatedProblemInput): ProblemDocument {
-  return ProblemDocumentSchema.parse(problemEnvelope(input));
+  const parsed = ProblemDocumentSchema.safeParse(problemEnvelope(input));
+  if (parsed.success) return parsed.data;
+  // Zod's own message lists every code of the catalog. Callers recognise some storage errors by
+  // the code in their text, so that message would pass for each of them (ejsx.108).
+  throw new Error(`This refusal does not match the catalog: ${input.title}`);
 }
 
 export function success<T>(input: SuccessInput<T>): Response {

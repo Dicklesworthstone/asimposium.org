@@ -11774,14 +11774,16 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       const noveltyRefusal = gate.code.startsWith("NOVELTY_");
       return validatedProblem({
         status: 422,
-        code: gate.code as "REVIEWER_IS_AUTHOR",
+        code: gate.code,
         title: "The review is not acceptable",
         detail:
           gate.code === "REVIEWER_IS_AUTHOR"
             ? `You published ${data.target_claim_id}, and nobody reviews their own claim. Nothing was recorded.`
-            : "This kind of claim needs another kind of review. Nothing was recorded.",
+            : gate.code === "REVIEW_BODY_INVALID"
+              ? "The review does not match its contract. Nothing was recorded."
+              : "This kind of claim needs another kind of review. Nothing was recorded.",
         fixHint: gate.fixHint,
-        rule: gate.rule as "P1",
+        rule: gate.rule,
         extensions: {
           schema: SESSIONS_SCHEMA_URI,
           example: noveltyRefusal

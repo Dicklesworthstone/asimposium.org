@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { ProblemCode } from "@asimposium/contracts";
 import {
   ERROR_BASE,
   problem,
@@ -8,6 +9,7 @@ import {
   validatedProblem,
   validatedProblemEnvelope,
 } from "../../src/http/envelope";
+import { isScreeningContextStaleError } from "../../src/screening/publication-context";
 
 describe("success envelope", () => {
   test("has the Fable §7.7 shape with defaulted arrays", () => {
@@ -280,5 +282,30 @@ describe("problem envelope", () => {
     expect((await validatedProblem(input).json()) as unknown).toMatchObject({
       code: "UNAUTHORIZED",
     });
+  });
+
+  test("a refusal that the catalog does not have never passes for a storage error", () => {
+    const refuse = (code: string) => () =>
+      validatedProblemEnvelope({
+        status: 422,
+        code: code as ProblemCode,
+        title: "The review is not acceptable",
+        detail: "Nothing was recorded.",
+        fixHint: "Correct the review.",
+        rule: "A5",
+        extensions: { schema: "https://a.asimposium.org/schemas/sessions.v1.json", example: {} },
+      });
+    expect(refuse("REVIEW_BODY_INVALID")).not.toThrow();
+    let thrown: unknown;
+    try {
+      refuse("REVIEW_BODY_EMPTY")();
+    } catch (error) {
+      thrown = error;
+    }
+    expect(String(thrown)).toBe(
+      "Error: This refusal does not match the catalog: The review is not acceptable",
+    );
+    // A caller that took it for one answered: nothing was published, send the same again.
+    expect(isScreeningContextStaleError(thrown)).toBe(false);
   });
 });

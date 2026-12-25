@@ -1306,6 +1306,7 @@ const ONLY_THE_WORKER = {
     "dead-end: RETRY_WHEN_TARGET_NOT_FOUND P10, Target proof gap for retry condition does not exist",
     "direct-claim: DEPENDENCY_NOT_FOUND P10, depends_on references unknown claims",
     "evidence: EVIDENCE_BODY_INVALID P9, The evidence target does not exist",
+    "evidence: EVIDENCE_BODY_INVALID A5, The selected hypothesis does not exist",
     "gap-close: GAP_NOT_FOUND A5, The gap publication is unavailable",
     "gap-open: GAP_TARGET_UNKNOWN A5, The pinned claim version is unavailable",
     "hypothesis-kill: HYPOTHESIS_NOT_FOUND A5, No such hypothesis",
@@ -1323,6 +1324,7 @@ const ONLY_THE_WORKER = {
     "retract: RETRACTION_TARGET_INVALID P10, Retraction target not found",
     "review: CLAIM_NOT_FOUND A5, No such claim",
     "revise: CLAIM_NOT_FOUND A5, No such claim on this problem",
+    "revise: DEPENDENCY_NOT_FOUND P10, depends_on references unknown claims",
     "session-close: WORKSHOP_OBJECT_NOT_FOUND A5, A close-time workshop object is unavailable",
     "session-close: SESSION_CLOSE_BODY_INVALID A2, The selected shared handoff is unavailable",
     "session-close: WORKSHOP_OBJECT_NOT_FOUND A5, A selected workshop object is unavailable",
@@ -1341,8 +1343,16 @@ const ONLY_THE_WORKER = {
     "revise: PROMOTE_BODY_INVALID A5, The workshop publication is unavailable",
     "revise: WORKSHOP_OBJECT_NOT_FOUND A5, The workshop publication is unavailable",
   ],
-  "what the Worker only looks at once it has found the claim": [
+  "what the Worker only looks at once it has found what the body names": [
     "revise: CYCLE_IN_DEPENDENCIES P10, A claim cannot depend on itself",
+    // Two members change the same object. The first of them has to be good.
+    "batch: OBJECT_VERSION_CONFLICT P9, A checkpoint can revise each claim once",
+    "batch: OBJECT_VERSION_CONFLICT P6, A dead end has two replacements in this batch",
+    // A check, a verification and a formal proof have to fit the claim and the evidence that they
+    // name. The same refusal says that a proof has a hole or does not state its theorem.
+    "evidence: EVIDENCE_BODY_INVALID P9, The scientific references do not match the public ledger",
+    "review: REVIEW_BODY_INVALID P9, The scientific references do not match the public ledger",
+    "review: NOVELTY_REVIEW_REQUIRED A5, The review is not acceptable",
   ],
   "which version, session, protocol or cursor is the current one": [
     "conflict-normalize: SCHEMA_INVALID A5, Statement context cursor is ahead of the problem",
@@ -1354,6 +1364,7 @@ const ONLY_THE_WORKER = {
     "reanchor: SCHEMA_INVALID A5, Statement context cursor is ahead of the problem",
     "review: SCHEMA_INVALID A5, Statement context cursor is ahead of the problem",
     "revise: SCHEMA_INVALID A5, Statement context cursor is ahead of the problem",
+    "revise: OBJECT_VERSION_CONFLICT P9, The base version is stale",
     "session-open: PROTOCOL_DIGEST_MISMATCH A5, Protocol digest does not match current version",
     "session-open: SESSION_EXISTS A5, An open session already exists for this problem",
     "workshop: WORKSHOP_VERSION_CONFLICT A5, The workshop object base version is stale",
@@ -1392,6 +1403,12 @@ const ONLY_THE_WORKER = {
   ],
 } as const satisfies Record<string, readonly string[]>;
 const LISTED = new Set<string>(Object.values(ONLY_THE_WORKER).flat());
+/** The kind of a request, and in a batch also the kinds of its members: it says what they say. */
+const kindsIn = (kind: string, sent: string): string[] => {
+  const members: unknown = kind === "batch" ? JSON.parse(sent)?.members : [];
+  const actions = Array.isArray(members) ? members : [];
+  return [kind, ...actions.map((one) => BATCH_ACTIONS[one?.action] ?? "")];
+};
 
 /** A claim that both sides take, to add one thing to. */
 const CLAIM = {
@@ -1444,6 +1461,16 @@ const HYPOTHESIS = {
   body_md: "Start with the tree that has two vertices.",
 };
 const GAP = { gap_id: "G-1", outcome: "closed-by" };
+const REVIEW = {
+  target_claim_id: "C-1",
+  target_version: 1,
+  verdict: "confirm",
+  basis: "Counted the leaves of all small trees by hand.",
+  rubric: ["counterexample"],
+  body_md: "Every small tree has a leaf.",
+};
+/** Stands for a saved draft of this world where a body is placed in it. */
+const DRAFT = `W-${"0".repeat(26)}`;
 const NOTE = { type: "note", title: "On trees", body_md: "A thought.", relates_to: [] };
 const FELLOW = {
   name: "orchid-vector",
@@ -1457,6 +1484,7 @@ const BODY = {
   retract: "RETRACT_BODY_INVALID A5",
   question: "QUESTION_BODY_INVALID P6",
   gap: "GAP_BODY_INVALID A5",
+  review: "REVIEW_BODY_INVALID A5",
 };
 
 /**
@@ -1530,12 +1558,7 @@ const SPECIAL: readonly {
   {
     kind: "review",
     body: json({
-      target_claim_id: "C-1",
-      target_version: 1,
-      verdict: "confirm",
-      basis: "Counted the leaves of all small trees by hand.",
-      rubric: ["counterexample"],
-      body_md: "Every small tree has a leaf.",
+      ...REVIEW,
       scientific_provenance: { model_family_self_declared: " Example " },
     }),
     client: "REVIEW_BODY_INVALID A5",
@@ -1586,9 +1609,20 @@ const SPECIAL: readonly {
     }),
     both: "DEAD_END_BODY_INVALID A5",
   },
+  // One draft in two lists, and twice in one.
+  ...[
+    { keep: [DRAFT], discard: [DRAFT] },
+    { promote: [DRAFT], keep: [DRAFT] },
+    { discard: [DRAFT, DRAFT] },
+  ].map((lists) => ({
+    kind: "session-close",
+    body: json({ handback: "The boundary case is next.", ...lists }),
+    both: "SESSION_CLOSE_BODY_INVALID A5",
+  })),
   // Blanks as long as the shortest text that the schema takes.
   { kind: "retract", body: json({ ...RETRACT, reason: " ".repeat(10) }), both: BODY.retract },
   { kind: "question-ask", body: json({ body_md: " ".repeat(10) }), both: BODY.question },
+  { kind: "review", body: json({ ...REVIEW, body_md: " \n" }), both: BODY.review },
   ...[" ", "C-1 ", "C-1@v1", "C-1@0", "E-1"].map((target_object) => ({
     kind: "retract",
     body: json({ ...RETRACT, target_object }),
@@ -1670,6 +1704,27 @@ const SPECIAL: readonly {
     client: "accepted",
     worker: "DUPLICATE_DEAD_END P11",
     because: "The Worker compares the words of two routes, not their letters.",
+  },
+  {
+    kind: "batch",
+    body: json({
+      members: [
+        member("tmp:a", "claim", CLAIM),
+        member("tmp:b", "evidence", {
+          ...EVIDENCE,
+          formal_artifact: {
+            language: "lean",
+            declaration: "two_eq_two",
+            source: "theorem two_eq_two : 2 = 2 := rfl",
+            toolchain: "leanprover/lean4:v4.20.0",
+            axiom_report: "does not depend on any axioms",
+          },
+        }),
+      ],
+    }),
+    client: "accepted",
+    worker: "EVIDENCE_BODY_INVALID P9",
+    because: "The Worker reads a formal proof once it has found the claim that it belongs to.",
   },
   {
     kind: "citation-correct",
@@ -1843,8 +1898,6 @@ const withIds = (body: JsonObject, ids: JsonObject): JsonObject => ({
 });
 const pairOf = ({ code, rule }: { code?: string | null; rule?: string | null }) =>
   `${code} ${rule ?? "without a rule"}`;
-/** Stands for a saved draft of this world where a body is placed in it. */
-const NO_DRAFT = `W-${"0".repeat(26)}`;
 /** Rules that the client knows, each broken alone. */
 const BROKEN_RULES: readonly ValidationCase[] = [
   { kind: "direct-claim", body: { kind: CLAIM.kind, statement: CLAIM.statement }, changes: [] },
@@ -1873,7 +1926,7 @@ const BROKEN_RULES: readonly ValidationCase[] = [
     body: {
       members: [
         member("tmp:b", "evidence", EVIDENCE),
-        member("tmp:c", "promote", { workshop_id: NO_DRAFT, expected_workshop_version: 1 }),
+        member("tmp:c", "promote", { workshop_id: DRAFT, expected_workshop_version: 1 }),
       ],
     },
     changes: [{ path: ["members", 1, "data", "expected_workshop_version"], value: 0 }],
@@ -1884,7 +1937,7 @@ const BROKEN_RULES: readonly ValidationCase[] = [
       members: [
         member("tmp:a", "claim", { ...CLAIM, statement: "" }),
         member("tmp:b", "claim", {
-          workshop_id: NO_DRAFT,
+          workshop_id: DRAFT,
           kind: CLAIM.kind,
           statement: "Every forest with an edge has a leaf.",
         }),
@@ -1981,16 +2034,13 @@ function validation(seen = new Map<string, number>()): Property<ValidationSystem
       const verdict = client.valid ? "accepted" : "refused";
       for (const what of [kind, verdict]) seen.set(what, (seen.get(what) ?? 0) + 1);
       const refusal = (one: string) => `${one}: ${pairOf(answer)}, ${answer.title}`;
-      const members: unknown = kind === "batch" ? JSON.parse(sent)?.members : [];
-      const actions = (Array.isArray(members) ? members : []).map(
-        (one) => BATCH_ACTIONS[one?.action] ?? "",
-      );
+      const kinds = kindsIn(kind, sent);
       if (!client.valid) {
         // The Worker stops at the first thing that it refuses. Before a missing falsifier it looks
         // up what the claim names, and in a batch another member may ask for what is not here.
         const last = client.code === "MISSING_FALSIFIER";
         const named = /^\/members\/(\d+)\//.exec(client.pointers[0] ?? "")?.[1];
-        const earlier = [kind, ...actions].filter(
+        const earlier = kinds.filter(
           (_, index) => last || (kind === "batch" && String(index - 1) !== named),
         );
         if (earlier.some((one) => LISTED.has(refusal(one)))) return;
@@ -2002,8 +2052,8 @@ function validation(seen = new Map<string, number>()): Property<ValidationSystem
       }
       expect(client.canonical_sha256).toBe(sha256(canonicalJson(JSON.parse(sent))));
       if (answer.status < 300) return;
-      // The route may still refuse what the body asks for. A batch says what its members say.
-      const refusals = [kind, ...actions, "any"].map(refusal);
+      // The route may still refuse what the body asks for.
+      const refusals = [...kinds, "any"].map(refusal);
       expect(
         refusals.filter((one) => LISTED.has(one)),
         `${refusals[0]}: ${answer.detail}`,
@@ -2326,7 +2376,9 @@ describe(`M-02 shrinking property suites (lane=${PBT_LANE}, seed=${PBT_SEED})`, 
           const sent = here ? json(withIds(JSON.parse(body), ids)) : body;
           const client = PRODUCT_VALIDATION.client(kind, sent);
           const worker = await answer(kind, sent);
-          const refusals = [kind, "any"].map((one) => `${one}: ${pairOf(worker)}, ${worker.title}`);
+          const refusals = [...kindsIn(kind, sent), "any"].map(
+            (one) => `${one}: ${pairOf(worker)}, ${worker.title}`,
+          );
           const listed = refusals.some((one) => LISTED.has(one));
           return {
             kind,

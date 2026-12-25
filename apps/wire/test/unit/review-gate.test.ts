@@ -77,7 +77,7 @@ describe("W5.7 the review gate", () => {
       reviewerFellowId: "F-2",
     });
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.code).toBe("REVIEW_VERDICT_UNKNOWN");
+    if (!result.ok) expect(result.code).toBe("REVIEW_BODY_INVALID");
   });
 
   test("an empty body is refused", () => {
@@ -87,7 +87,7 @@ describe("W5.7 the review gate", () => {
       reviewerFellowId: "F-2",
     });
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.code).toBe("REVIEW_BODY_EMPTY");
+    if (!result.ok) expect(result.code).toBe("REVIEW_BODY_INVALID");
   });
 });
 

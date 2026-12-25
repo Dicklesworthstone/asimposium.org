@@ -814,6 +814,16 @@ fn beyond_schema(kind: &WriteKind, request: &Value) -> Option<&'static str> {
             let address = address.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
             url::Url::parse(address).is_err().then_some("/locator")
         }
+        // A close does one thing with each draft that it names.
+        "session-close" => {
+            let mut named = BTreeSet::new();
+            ["/promote", "/keep", "/discard"].into_iter().find(|list| {
+                request
+                    .pointer(list)
+                    .and_then(Value::as_array)
+                    .is_some_and(|ids| ids.iter().any(|id| !named.insert(id.as_str())))
+            })
+        }
         // A target with a version and the concession speak of the same version.
         "retract" => {
             let (_, pin) = request["target_object"].as_str()?.split_once('@')?;
@@ -2051,6 +2061,38 @@ mod tests {
         );
         assert_eq!(retract(json!(1), reason, Value::Null), body);
         assert_eq!(retract(json!("C-1"), &" ".repeat(10), Value::Null), body);
+    }
+
+    #[test]
+    fn a_close_names_each_draft_once() {
+        let id = |last: char| format!("W-{}{last}", "0".repeat(25));
+        let close = |promote: &[String], keep: &[String], discard: &[String]| {
+            let body = json!({
+                "handback": "The boundary case is next.",
+                "promote": promote, "keep": keep, "discard": discard,
+            });
+            let verdict = validate_bundled("session-close", &body.to_string(), false).unwrap();
+            (verdict.code, verdict.pointers)
+        };
+        let (a, b, c) = (id('1'), id('2'), id('3'));
+        let invalid = Some("SESSION_CLOSE_BODY_INVALID");
+        assert_eq!(
+            close(&[a.clone()], &[b.clone()], &[c.clone()]),
+            (None, vec![])
+        );
+        for (lists, place) in [
+            ((vec![a.clone(), a.clone()], vec![], vec![]), "/promote"),
+            (
+                (vec![a.clone()], vec![b.clone(), a.clone()], vec![]),
+                "/keep",
+            ),
+            ((vec![c], vec![b.clone()], vec![a, b]), "/discard"),
+        ] {
+            assert_eq!(
+                close(&lists.0, &lists.1, &lists.2),
+                (invalid, vec![place.to_owned()])
+            );
+        }
     }
 
     #[test]

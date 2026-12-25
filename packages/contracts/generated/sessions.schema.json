@@ -19495,7 +19495,7 @@
         },
         "promote": {
           "default": [],
-          "description": "Publish selected owned drafts atomically. Saved claim depends_on and evidence target fields may reference a claim or hypothesis as workshop:W-<26 alphanumeric characters>@<exact workshop revision>; claim dependencies require claims. Selected premises and targets are committed before their consumers, including claim replacements. Already published source revisions resolve from their exact publication records and must still be live. Exact draft versions, acyclic dependencies and ordinary scientific validation still apply.",
+          "description": "Name each draft once in promote, keep and discard together. Publish selected owned drafts atomically. Saved claim depends_on and evidence target fields may reference a claim or hypothesis as workshop:W-<26 alphanumeric characters>@<exact workshop revision>; claim dependencies require claims. Selected premises and targets are committed before their consumers, including claim replacements. Already published source revisions resolve from their exact publication records and must still be live. Exact draft versions, acyclic dependencies and ordinary scientific validation still apply.",
           "maxItems": 16,
           "type": "array",
           "items": {

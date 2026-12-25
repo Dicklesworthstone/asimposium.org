@@ -162,6 +162,7 @@ async function journey({ call, enroll, sponsorCall, operatorCall, fixtures, env 
     return { problem, claim, held_case: heldCase, report };
   });
 
+  const namesTheDisposition = [];
   for (const route of OPERATOR_ROUTES) {
     await step("every-route", route.path, async () => {
       const before = await counts();
@@ -196,10 +197,22 @@ async function journey({ call, enroll, sponsorCall, operatorCall, fixtures, env 
         showsAValidBody(answer);
         partial[`without_${name}`] = { status: answer.status, code: answer.code };
       }
+      const standing = await send(route, absent, { ...at(0), disposition: "proved" }, 422);
+      assert.equal(standing.code, route.refusal ?? "SCHEMA_INVALID", "with a disposition");
+      showsAValidBody(standing);
+      partial.with_disposition = { status: standing.status, rule: standing.rule };
+      if (standing.rule === "P2/P4") namesTheDisposition.push(route.path);
       assert.deepEqual(await counts(), before, "none of these requests writes anything");
       return { old, future, recent, ...partial };
     });
   }
+  assert.deepEqual(
+    namesTheDisposition,
+    ["quarantine/decision", "reports/resolution", "content-control"].map(
+      (name) => `/v1/operators/${name}`,
+    ),
+    "the routes whose refusal says that nobody sets a disposition",
+  );
 
   const ids = () => ({ problemId: problem });
   /**

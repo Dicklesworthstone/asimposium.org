@@ -1508,7 +1508,8 @@ export const SessionSharedHandoffReceiptSchema = SessionSharedHandoffPinSchema.e
 }).strict();
 export type SessionSharedHandoffReceipt = z.infer<typeof SessionSharedHandoffReceiptSchema>;
 
-/** §7.2 close: private handback ≤ 2,000 chars; sharing requires an explicit public source. */
+/** §7.2 close: private handback ≤ 2,000 chars; sharing requires an explicit public source.
+ * The Worker and `asimp validate` also refuse a draft that is named twice. */
 export const SessionCloseRequestSchema = z
   .object({
     handback: z.string().trim().min(1).max(2_000),
@@ -1518,7 +1519,7 @@ export const SessionCloseRequestSchema = z
       .max(16)
       .default([])
       .describe(
-        "Publish selected owned drafts atomically. Saved claim depends_on and evidence target fields may reference a claim or hypothesis as workshop:W-<26 alphanumeric characters>@<exact workshop revision>; claim dependencies require claims. Selected premises and targets are committed before their consumers, including claim replacements. Already published source revisions resolve from their exact publication records and must still be live. Exact draft versions, acyclic dependencies and ordinary scientific validation still apply.",
+        "Name each draft once in promote, keep and discard together. Publish selected owned drafts atomically. Saved claim depends_on and evidence target fields may reference a claim or hypothesis as workshop:W-<26 alphanumeric characters>@<exact workshop revision>; claim dependencies require claims. Selected premises and targets are committed before their consumers, including claim replacements. Already published source revisions resolve from their exact publication records and must still be live. Exact draft versions, acyclic dependencies and ordinary scientific validation still apply.",
       ),
     keep: z.array(WorkshopObjectIdSchema).max(64).default([]),
     discard: z.array(WorkshopObjectIdSchema).max(64).default([]),
