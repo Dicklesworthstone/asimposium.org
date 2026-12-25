@@ -8,10 +8,10 @@ import {
   ProblemFaceResponseSchema,
   ProblemGovernanceEventSchema,
   ProblemIndexEntrySchema,
-  ProblemNextResponseSchema,
   type ProblemStatementBoundaries,
   ProblemsIndexResponseSchema,
   PublicMovesResponseSchema,
+  PublicProblemMovesSchema,
   ReadinessStatusSchema,
   ReviewRubricsDocSchema,
 } from "@asimposium/contracts";
@@ -4094,8 +4094,9 @@ describe("W6.1 public faces: TOON, full pack, orders/moves, and claims", () => {
       expect(jsonRes.headers.get("content-type")).toBe("application/json; charset=utf-8");
       const jsonEtag = jsonRes.headers.get("etag");
       expect(jsonEtag).toMatch(/^"[0-9a-f]{64}"$/);
-      const parsed = ProblemNextResponseSchema.parse(await jsonRes.json());
+      const parsed = PublicProblemMovesSchema.parse(await jsonRes.json());
       expect(parsed.problem_id).toBe("P-TEST");
+      expect(parsed.needs).toBeArray();
       expect(parsed.degraded).toBe(true);
 
       // moves.md

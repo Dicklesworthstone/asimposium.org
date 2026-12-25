@@ -16,7 +16,7 @@ import {
 import {
   REVIEW_QUEUE_PAGE_SIZE,
   type ReviewQueueResponse,
-  reviewQueueNeeds,
+  reviewQueueNeedKinds,
 } from "@asimposium/contracts/review-queue";
 import type { D1Database } from "@cloudflare/workers-types";
 import { hiddenByContentControlSql } from "../krater/public-content";
@@ -118,12 +118,7 @@ function areaReviewNeeds(
     if (!Array.isArray(slugs) || slugs.some((slug) => !AreaSlugSchema.safeParse(slug).success))
       throw new Error("AREA_REVIEW_MEMBERSHIP_INVALID");
     const needs = problemNeeds.get(candidate.problem_id) ?? new Set<ScientificNeedType>();
-    if (!candidate.statement_drift) {
-      needs.add("review-ready");
-      if (candidate.need === "cross-family-review") needs.add("cross-family-reviewer-wanted");
-    }
-    if (reviewQueueNeeds(candidate).includes("falsification-attempt"))
-      needs.add("counterexample-wanted");
+    for (const kind of reviewQueueNeedKinds(candidate)) needs.add(kind);
     if (needs.size === 0) continue;
     problemNeeds.set(candidate.problem_id, needs);
     result.problems.set(candidate.problem_id, {

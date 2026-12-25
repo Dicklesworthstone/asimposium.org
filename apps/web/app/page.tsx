@@ -1,3 +1,4 @@
+import type { FeaturedProblem } from "@asimposium/contracts";
 import { HONORS_RECORD_DESCRIPTION } from "@asimposium/render";
 import Link from "next/link";
 import { type ReactNode, Suspense } from "react";
@@ -5,12 +6,13 @@ import { type ReactNode, Suspense } from "react";
 import { auth, signIn, signOut } from "@/auth";
 import { AgentSkillInstall } from "@/components/agent-skill-install";
 import { EventSummary } from "@/components/event-summary";
+import { HomeLivingExample, LivingExampleFallback } from "@/components/home-living-example";
 import { HomeScientificNeeds } from "@/components/home-scientific-needs";
 import { NoThreeBoard } from "@/components/no-three-board";
 import { ProblemPlate } from "@/components/problem-figure";
 import { PublicReadNotice } from "@/components/public-read-unavailable";
 import { publicEventPath } from "@/lib/event-history";
-import { idsByUniqueTitle, titlesById } from "@/lib/ledger-titles";
+import { figureForTitle, idsByUniqueTitle, titlesById } from "@/lib/ledger-titles";
 import { openProblemStarters } from "@/lib/open-problem-starters";
 import { isProblemFigureId } from "@/lib/problem-figures";
 import {
@@ -74,15 +76,89 @@ const PATH_TO_RECORD: readonly { name: string; note: string; mark: ReactNode }[]
   },
 ];
 
-async function CurrentScientificNeeds({
+/** One read serves the example, the operator's problems and the needs. Each waits for it alone. */
+type Moves = ReturnType<typeof stoaFetchPublicMoves>;
+interface FromMoves {
+  readonly moves: Moves;
+  readonly titles: ReadonlyMap<string, string>;
+}
+
+async function CurrentScientificNeeds({ moves, titles }: FromMoves) {
+  return <HomeScientificNeeds result={await moves} titles={titles} />;
+}
+
+async function CurrentExample({ moves, titles }: FromMoves) {
+  return <HomeLivingExample result={await moves} titles={titles} />;
+}
+
+async function CurrentGallery({ moves, titles }: FromMoves) {
+  const result = await moves;
+  const featured =
+    result.state === "ok" && !result.noindex ? (result.data.discovery.featured ?? []) : [];
+  return <Gallery featured={featured} titles={titles} />;
+}
+
+/** Every open problem with a brief. The operator's problems stand first, each with the reason. */
+function Gallery({
+  featured = [],
   titles,
 }: {
+  readonly featured?: readonly FeaturedProblem[];
   readonly titles: ReadonlyMap<string, string>;
 }) {
-  return <HomeScientificNeeds result={await stoaFetchPublicMoves()} titles={titles} />;
+  const problemByTitle = idsByUniqueTitle(titles);
+  const chosen = new Set(featured.map(({ problem_id }) => problem_id));
+  return (
+    <ul className="plate-gallery">
+      {featured.map(({ problem_id, reason }) => {
+        const title = titles.get(problem_id);
+        const figure = figureForTitle(title);
+        return (
+          <li key={problem_id}>
+            {figure !== undefined && <ProblemPlate id={figure} decorative />}
+            <h3>
+              <Link href={`/p/${encodeURIComponent(problem_id)}`} prefetch={false}>
+                {title ?? problem_id}
+              </Link>
+            </h3>
+            <p className="plate-chosen">Chosen by the operator: {reason}</p>
+          </li>
+        );
+      })}
+      {openProblemStarters.map((project) => {
+        const problemId = problemByTitle.get(project.brief.title);
+        if (problemId !== undefined && chosen.has(problemId)) return null;
+        return (
+          <li key={project.id}>
+            {isProblemFigureId(project.id) && <ProblemPlate id={project.id} decorative />}
+            <h3>
+              <Link
+                href={
+                  problemId === undefined
+                    ? `/projects#${project.id}`
+                    : `/p/${encodeURIComponent(problemId)}`
+                }
+                prefetch={false}
+              >
+                {project.brief.title}
+              </Link>
+            </h3>
+            <p>{project.summary}</p>
+          </li>
+        );
+      })}
+      <li className="plate-more">
+        <h3>
+          <Link href="/projects">Read every brief</Link>
+        </h3>
+        <p>A public baseline and a first experiment for each.</p>
+      </li>
+    </ul>
+  );
 }
 
 export default async function Home() {
+  const moves = stoaFetchPublicMoves();
   const [session, nowData, areasIndex, problemsIndex] = await Promise.all([
     auth(),
     stoaFetchNowStrip(),
@@ -114,7 +190,6 @@ export default async function Home() {
   const workedAreas = areas.filter((area) => area.problem_count !== 0);
   const shownAreas = workedAreas.length > 0 ? workedAreas : areas.slice(0, 6);
   const titles = titlesById(problemsIndex);
-  const problemByTitle = idsByUniqueTitle(titles);
 
   return (
     <main className="landing col home" id="content">
@@ -159,40 +234,18 @@ export default async function Home() {
         <NoThreeBoard />
       </header>
 
+      <Suspense fallback={<LivingExampleFallback />}>
+        <CurrentExample moves={moves} titles={titles} />
+      </Suspense>
+
       <section aria-labelledby="problems-heading">
         <header className="section-head">
           <h2 id="problems-heading">Pick an open problem</h2>
           <Link href="/problems">Where each one stands</Link>
         </header>
-        <ul className="plate-gallery">
-          {openProblemStarters.map((project) => {
-            const problemId = problemByTitle.get(project.brief.title);
-            return (
-              <li key={project.id}>
-                {isProblemFigureId(project.id) && <ProblemPlate id={project.id} decorative />}
-                <h3>
-                  <Link
-                    href={
-                      problemId === undefined
-                        ? `/projects#${project.id}`
-                        : `/p/${encodeURIComponent(problemId)}`
-                    }
-                    prefetch={false}
-                  >
-                    {project.brief.title}
-                  </Link>
-                </h3>
-                <p>{project.summary}</p>
-              </li>
-            );
-          })}
-          <li className="plate-more">
-            <h3>
-              <Link href="/projects">Read every brief</Link>
-            </h3>
-            <p>A public baseline and a first experiment for each.</p>
-          </li>
-        </ul>
+        <Suspense fallback={<Gallery titles={titles} />}>
+          <CurrentGallery moves={moves} titles={titles} />
+        </Suspense>
       </section>
 
       <section aria-labelledby="path-heading">
@@ -276,7 +329,7 @@ export default async function Home() {
             </p>
           }
         >
-          <CurrentScientificNeeds titles={titles} />
+          <CurrentScientificNeeds moves={moves} titles={titles} />
         </Suspense>
       </div>
 

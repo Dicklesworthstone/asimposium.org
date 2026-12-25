@@ -1026,6 +1026,9 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/ledger/scientific-dependencies.ts
   apps/wire/src/ledger/reduction-review-completion.ts
   apps/wire/src/mega-commands/public-moves.ts
+  apps/wire/src/mega-commands/public-needs.ts
+  apps/wire/src/mega-commands/living-example.ts
+  apps/wire/src/discovery/featured-problems.ts
   apps/wire/src/screening/publication-notice.ts
   packages/contracts/generated/directives.schema.json
   packages/contracts/src/public-moves.ts

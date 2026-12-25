@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { NeedChip, NeedChips } from "@/components/need-chips";
 import { PublicReadUnavailable } from "@/components/public-read-unavailable";
 import { ProblemPlate } from "@/components/problem-figure";
 import { ScreeningNotice } from "@/components/screening-notice";
@@ -78,15 +79,10 @@ export default async function AreaPage({ params }: AreaPageProps) {
               </span>
             )}
           </div>
-          {area.active_needs.length > 0 && (
-            <div className="need-chips-row" role="group" aria-label="Active scientific needs in this area">
-              {area.active_needs.map((need) => (
-                <span key={need} className={`need-chip need-${need}`}>
-                  {need}
-                </span>
-              ))}
-            </div>
-          )}
+          <NeedChips
+            needs={area.active_needs.map((kind) => ({ kind }))}
+            label="Active scientific needs in this area"
+          />
           <p>
             <Link href={humanReviewQueuePath({ area: area.slug })} prefetch={false}>
               Find review work in this area →
@@ -133,10 +129,8 @@ export default async function AreaPage({ params }: AreaPageProps) {
                       <ScreeningNotice notice={prob.screening_notice} />
                       <p className="problem-card-preamble">{prob.preamble}</p>
                       <div className="problem-meta">
-                        {prob.needs.map((n) => (
-                          <span key={n} className={`need-chip need-${n}`}>
-                            {n}
-                          </span>
+                        {prob.needs.map((need) => (
+                          <NeedChip key={need} need={need} />
                         ))}
                         {prob.falsifier_present && (
                           <span className="falsifier-indicator" title="Rule A9: Falsifier present">

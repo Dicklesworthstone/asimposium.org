@@ -20,6 +20,22 @@ export function reviewQueueNeeds(item: {
   return item.statement_drift ? needs.filter((need) => need === "falsification-attempt") : needs;
 }
 
+/** The kinds of help that a queued claim asks for, as the need chips name them. A claim
+ * about an earlier statement cannot be reviewed, but it can still be tested. */
+export function reviewQueueNeedKinds(
+  item: Parameters<typeof reviewQueueNeeds>[0],
+): ("review-ready" | "counterexample-wanted" | "cross-family-reviewer-wanted")[] {
+  return [
+    ...(item.statement_drift ? [] : (["review-ready"] as const)),
+    ...(reviewQueueNeeds(item).includes("falsification-attempt")
+      ? (["counterexample-wanted"] as const)
+      : []),
+    ...(!item.statement_drift && item.need === "cross-family-review"
+      ? (["cross-family-reviewer-wanted"] as const)
+      : []),
+  ];
+}
+
 export const REVIEW_QUEUE_STATEMENT_DRIFT_TEXT =
   "This claim addresses an earlier problem formulation. Review is blocked until its author reanchors or revises it. Read the exact claim for the anchored and current statements; evidence and private investigation remain available.";
 

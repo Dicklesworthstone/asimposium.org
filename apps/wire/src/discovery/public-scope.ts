@@ -11,6 +11,13 @@ export function offScopePublicationSql(eventId: string): string {
       AND json_extract(scope_receipt.provenance_json, '$.public_action.notice') = 'off-scope')`;
 }
 
+/** ProblemIdSchema in SQL. The ledger retains older ids that no session can name, so nobody
+ * could work on them: they leave before any bound, or one of them could cost the others a place. */
+export function sessionProblemIdSql(problemId: string): string {
+  return `${problemId} GLOB 'P-[A-Z0-9]*' AND ${problemId} NOT GLOB '*[^A-Z0-9-]*'
+    AND length(${problemId}) BETWEEN 4 AND 33 AND instr(${problemId}, '--') = 0`;
+}
+
 /** Select the latest immutable formulation before examining its scope. A
  * clean successor can return to discovery without rewriting earlier work. */
 export function offScopeProblemSql(problemId: string, through: string, version?: string): string {

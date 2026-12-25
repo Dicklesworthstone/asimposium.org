@@ -1094,6 +1094,12 @@ export {
   WithdrawProblemBriefResponseSchema,
 } from "./problems.ts";
 export {
+  FEATURED_PROBLEMS_LIMIT,
+  type FeaturedProblem,
+  FeaturedProblemSchema,
+  type LivingExample,
+  LivingExampleSchema,
+  livingExampleReason,
   MovesDocumentSchema,
   PUBLIC_MOVES_PAGE_SIZE,
   type PublicMoveDiscovery,
@@ -1104,6 +1110,8 @@ export {
   PublicMovesResponseSchema,
   type PublicProblemMoves,
   PublicProblemMovesSchema,
+  type PublicProblemNeed,
+  PublicProblemNeedSchema,
 } from "./public-moves.ts";
 export {
   CANONICAL_CONTENT_LICENSE,

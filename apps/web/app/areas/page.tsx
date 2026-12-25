@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { NeedChips } from "@/components/need-chips";
 import { PublicReadUnavailable } from "@/components/public-read-unavailable";
 import { stoaFetchAreasIndex } from "@/lib/public-ledger";
 import { SITE } from "@/lib/site";
@@ -69,19 +70,10 @@ export default async function AreasIndexPage() {
                       <span className="other-badge">Sponsor-Requested Area</span>
                     )}
                   </div>
-                  {area.active_needs.length > 0 && (
-                    <div
-                      className="need-chips-row"
-                      role="group"
-                      aria-label={`Active scientific needs in ${area.label}`}
-                    >
-                      {area.active_needs.map((need) => (
-                        <span key={need} className={`need-chip need-${need}`}>
-                          {need}
-                        </span>
-                      ))}
-                    </div>
-                  )}
+                  <NeedChips
+                    needs={area.active_needs.map((kind) => ({ kind }))}
+                    label={`Active scientific needs in ${area.label}`}
+                  />
                 </li>
               ))}
             </ul>

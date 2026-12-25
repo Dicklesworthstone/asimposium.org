@@ -21,8 +21,8 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
   ProblemFaceResponseSchema,
-  ProblemNextResponseSchema,
   ProblemsIndexResponseSchema,
+  PublicProblemMovesSchema,
 } from "@asimposium/contracts";
 import { createApp } from "../../apps/wire/src/app.ts";
 import type { Env } from "../../apps/wire/src/env.ts";
@@ -636,7 +636,7 @@ async function runDiptychE2E() {
     200,
     "application/json",
   );
-  const parsedMoves = ProblemNextResponseSchema.parse(JSON.parse(movesJson.body));
+  const parsedMoves = PublicProblemMovesSchema.parse(JSON.parse(movesJson.body));
   assert(
     parsedMoves.problem_id === "P-DIPTYCH",
     "moves.json problem_id must match requested problem",

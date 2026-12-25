@@ -12,13 +12,16 @@ import {
   PublicMovesResponseSchema,
   type PublicProblemMoves,
   PublicProblemMovesSchema,
+  type PublicProblemNeed,
 } from "@asimposium/contracts";
 import type { ReviewQueueItem, ReviewQueueResponse } from "@asimposium/contracts/review-queue";
 import type { D1Database } from "@cloudflare/workers-types";
+import { FEATURED_PROBLEMS } from "../discovery/featured-problems.ts";
 import {
   offScopeClaimSql,
   offScopeProblemSql,
   offScopePublicationSql,
+  sessionProblemIdSql,
 } from "../discovery/public-scope.ts";
 import { loadReviewQueue } from "../discovery/review-queue-service.ts";
 import {
@@ -49,7 +52,13 @@ import {
   replacementClaimMoveStillCurrent,
   selectPublicLedgerMoves,
 } from "./ledger-moves.ts";
+import {
+  ExampleScanEndedError,
+  loadFeaturedProblems,
+  loadLivingExample,
+} from "./living-example.ts";
 import { compareMovePriority, selectTriageMove, uniqueMoves } from "./move-selection.ts";
+import { loadPublicNeeds } from "./public-needs.ts";
 import { loadPublicRetryMove, type PublicRetryReference } from "./public-retry-moves.ts";
 import { selectReanchorMove } from "./reanchor-moves.ts";
 import { selectSharpenStatementMove } from "./sharpen-moves.ts";
@@ -113,14 +122,9 @@ const HEAD_COLUMNS = `p.id, p.public_seq AS cursor, p.status, p.admission_mode, 
 export const PUBLIC_MOVE_HEAD_SQL = `SELECT ${HEAD_COLUMNS} FROM problems p
   WHERE p.id = ? AND p.status != 'private-draft' AND (p.unlisted = 0 OR ? = 1)
     AND NOT ${hiddenByContentControlSql("p.id", "'problem'")}`;
-/** ProblemIdSchema in SQL. The ledger retains older ids that no session can
- * name, so no move on them could be carried out. They leave before the page
- * bound: one unanswerable row must not cost the other problems their page. */
-const SESSION_PROBLEM_ID_SQL = `p.id GLOB 'P-[A-Z0-9]*' AND p.id NOT GLOB '*[^A-Z0-9-]*'
-    AND length(p.id) BETWEEN 4 AND 33 AND instr(p.id, '--') = 0`;
 export const PUBLIC_MOVE_DISCOVERY_SQL = `SELECT ${HEAD_COLUMNS} FROM problems p
   WHERE p.id > ? AND p.unlisted = 0
-    AND ${SESSION_PROBLEM_ID_SQL}
+    AND ${sessionProblemIdSql("p.id")}
     AND p.status IN ('active','dormant','under-result-review','sharpening')
     AND p.admission_mode <> 'archived-read-only'
     AND NOT ${hiddenByContentControlSql("p.id", "'problem'")}
@@ -229,6 +233,9 @@ export interface PublicMoveSelectors {
   retry: typeof loadPublicRetryMove;
   reanchor?: typeof selectReanchorMove;
   backToObject?: typeof selectBackToObjectMove;
+  needs?: typeof loadPublicNeeds;
+  example?: typeof loadLivingExample;
+  featured?: (db: D1Database) => ReturnType<typeof loadFeaturedProblems>;
 }
 const production: PublicMoveSelectors = {
   queue: loadReviewQueue,
@@ -247,6 +254,9 @@ const production: PublicMoveSelectors = {
   retry: loadPublicRetryMove,
   reanchor: selectReanchorMove,
   backToObject: selectBackToObjectMove,
+  needs: loadPublicNeeds,
+  example: loadLivingExample,
+  featured: (db) => loadFeaturedProblems(db, FEATURED_PROBLEMS),
 };
 
 interface SelectedProblem {
@@ -698,6 +708,14 @@ async function selectProblem(
   }
   const ranked = eligible.sort(compareMovePriority);
   const selected = ranked.slice(0, 3);
+  let needs: PublicProblemNeed[] | undefined;
+  try {
+    needs = await selectors.needs?.(db, head.id, head.cursor, items, ranked);
+  } catch {
+    omissions.push(
+      omitted("selector_unavailable", "The kinds of help needed are temporarily unavailable."),
+    );
+  }
   if (ranked.length > selected.length)
     omissions.push(
       omitted(
@@ -736,6 +754,26 @@ async function selectProblem(
         items: [],
       };
   }
+  if (needs !== undefined && needs.length > 0) {
+    // A claim that was withdrawn or hidden meanwhile takes only its own need with it.
+    const claims = [...new Set(needs.map(({ claim }) => claim))];
+    const checks = await db.batch<{ missing: number }>(
+      claims.map((claim) => {
+        const [id, version] = claim.split("@");
+        return db
+          .prepare(globalDiscovery ? GLOBAL_MOVE_REFERENCES_SQL : PUBLIC_MOVE_REFERENCES_SQL)
+          .bind(
+            head.id,
+            head.cursor,
+            JSON.stringify([{ id, kind: "claim", version: Number(version) }]),
+          );
+      }),
+    );
+    const readable = new Set(
+      claims.filter((_claim, index) => checks[index]?.results[0]?.missing === 0),
+    );
+    needs = needs.filter(({ claim }) => readable.has(claim));
+  }
   if (
     replacement?.move &&
     selected.includes(replacement.move) &&
@@ -755,6 +793,7 @@ async function selectProblem(
       ...emptyProblem(head, omissions),
       primary_move: selected[0] ?? null,
       alternatives: selected.slice(1),
+      ...(needs === undefined ? {} : { needs }),
     }),
     items,
   };
@@ -801,7 +840,33 @@ export async function loadPublicMoves(
       degraded: false,
       omitted: [] as MoveDiscoveryOmission[],
       selection_boundary: GLOBAL_MOVES_BOUNDARY,
-    },
+    } as PublicMovesResponse["discovery"],
+  };
+  const selectors = options.selectors ?? production;
+  /** What the first page adds. Each part is read last, on its own, and may be missing. */
+  const frontPage = async (database: D1Database) => {
+    if (query.after !== undefined) return;
+    try {
+      const example = await selectors.example?.(database);
+      if (example !== undefined) base.discovery.example = example;
+    } catch (error) {
+      base.discovery.omitted.push(
+        error instanceof ExampleScanEndedError
+          ? omitted(
+              "selection_limit",
+              "No example is named: none of the latest reviews and claims fits the rule, and older ones were not examined.",
+            )
+          : omitted("selector_unavailable", "The example is temporarily unavailable."),
+      );
+    }
+    try {
+      const featured = await selectors.featured?.(database);
+      if (featured !== undefined) base.discovery.featured = featured;
+    } catch {
+      base.discovery.omitted.push(
+        omitted("selector_unavailable", "The operator's list is temporarily unavailable."),
+      );
+    }
   };
   try {
     if (!db) throw new Error("PUBLIC_MOVES_DB_UNAVAILABLE");
@@ -840,7 +905,7 @@ export async function loadPublicMoves(
                 db,
                 head,
                 options.now ?? Date.now(),
-                options.selectors ?? production,
+                selectors,
                 true,
                 schedule,
               );
@@ -895,6 +960,7 @@ export async function loadPublicMoves(
         ),
       );
     }
+    await frontPage(db);
     return PublicMovesResponseSchema.parse(base);
   } catch {
     base.discovery.degraded = true;

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   generateMoveTemplatesDocument,
   getMoveTemplate,
+  livingExampleReason,
   type NextMoveCandidate,
   type PublicMovesResponse,
   type PublicProblemMoves,
@@ -202,6 +203,72 @@ test("live global faces distinguish unavailable selection from a complete empty 
     expect(body).toContain("&lt;script&gt;");
   }
   expect(renderPublicMovesMarkdown(document)).toContain("\\[link\\]");
+});
+
+test("both faces name the example, the operator's problems and the needs with their claims", () => {
+  const selected = { ...problem(), needs: [{ kind: "review-ready", claim: "C-1@1" }] } as const;
+  const face = (extra: object) =>
+    ({
+      ...generateMoveTemplatesDocument(),
+      discovery: {
+        scope: "public-needs",
+        problems: [selected],
+        scanned: 1,
+        next_after: null,
+        degraded: false,
+        omitted: [],
+        selection_boundary: "One bounded public admission page.",
+        ...extra,
+      },
+    }) as unknown as PublicMovesResponse;
+  const example = {
+    stage: "reviewed",
+    problem_id: "P-DEMO",
+    at: "2026-12-20T09:30:00.000Z",
+    claim: "C-1@1",
+    review_id: "R-3",
+    verdict: "refute",
+  } as const;
+  const featured = [{ problem_id: "P-DEMO", reason: "A <b>small</b> [case](https://x.invalid)." }];
+  const full = face({ example, featured });
+  const markdown = renderPublicMovesMarkdown(full);
+  const html = renderPublicMovesHtml(full, {
+    problemTitles: new Map([["P-DEMO", "Parity & more"]]),
+  });
+  for (const body of [markdown, html]) {
+    expect(body).toContain("A problem in progress");
+    expect(body).toContain(livingExampleReason(example));
+    expect(body).toContain("Put forward by the operator");
+    expect(body).not.toContain("<b>small</b>");
+    const order = ["grants no write", "A problem in progress", "Put forward by", "Needs: "];
+    const places = order.map((part) => body.indexOf(part));
+    expect(places).toEqual([...places].sort((a, b) => a - b));
+    expect(places).not.toContain(-1);
+  }
+  expect(markdown).toContain("[P-DEMO](/p/P-DEMO/claims/C-1@1.md): ");
+  expect(markdown).toContain("\nReview: [R-3](/p/P-DEMO/reviews/R-3.md).\n");
+  expect(html).toContain(' Review: <a href="/p/P-DEMO/reviews/R-3.md">R-3</a>.</p>');
+  expect(markdown).toContain("Needs: review-ready ([C-1@1](/p/P-DEMO/claims/C-1@1.md)).");
+  expect(markdown).not.toContain("](https://x.invalid)");
+  expect(html).toContain('<a href="/p/P-DEMO/claims/C-1@1">Parity &amp; more</a>: ');
+  expect(html).toContain('Needs: review-ready (<a href="/p/P-DEMO/claims/C-1@1">C-1@1</a>).');
+
+  const unclaimed = { stage: "needs-first-claim", problem_id: "P-NEW", at: example.at } as const;
+  expect(renderPublicMovesMarkdown(face({ example: unclaimed }))).toContain(
+    "[P-NEW](/p/P-NEW.md): ",
+  );
+  expect(renderPublicMovesHtml(face({ example: unclaimed }))).toContain(
+    '<a href="/p/P-NEW">P-NEW</a>: ',
+  );
+  for (const render of [renderPublicMovesMarkdown, renderPublicMovesHtml])
+    expect(render(face({ example: unclaimed }))).not.toContain("/reviews/R-");
+  for (const render of [renderPublicMovesMarkdown, renderPublicMovesHtml]) {
+    expect(render(face({ example: null }))).toContain(livingExampleReason(null));
+    // An absent example is not the same as none: the page then says nothing about it.
+    const absent = render(face({ featured: [] }));
+    expect(absent).not.toContain("A problem in progress");
+    expect(absent).not.toContain("Put forward by the operator");
+  }
 });
 
 test("a problem is headed by its title when the caller has one, and by its id otherwise", () => {

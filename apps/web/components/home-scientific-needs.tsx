@@ -3,6 +3,7 @@ import Link from "next/link";
 import type { PublicRead } from "@/lib/public-ledger";
 import { recommendedMoveHandoffHref, reviewForRecommendedMove } from "@/lib/problem-work";
 import { reviewSourceHref } from "@/lib/review-handoff";
+import { NeedChips } from "./need-chips";
 import { PublicReadNotice } from "./public-read-unavailable";
 
 /** Where the ledger's own next-move selection says help is wanted. */
@@ -17,8 +18,9 @@ export function HomeScientificNeeds({
   const face = result.state === "ok" && !result.noindex ? result.data : undefined;
   const discovery = face?.discovery;
   const incomplete = discovery?.degraded || discovery?.problems.some((problem) => problem.degraded);
-  const needs = discovery?.problems.flatMap(({ problem_id, primary_move, captured_cursor }) =>
-    primary_move ? [{ problem_id, primary_move, captured_cursor }] : [],
+  const needs = discovery?.problems.flatMap(
+    ({ problem_id, primary_move, captured_cursor, needs: kinds = [] }) =>
+      primary_move ? [{ problem_id, primary_move, captured_cursor, kinds }] : [],
   );
   const shown = 3;
   // An empty public ledger is not "no move selected": say plainly that there
@@ -44,7 +46,7 @@ export function HomeScientificNeeds({
           )}
           {needs.length > 0 ? (
             <ol className="claims-list">
-              {needs.slice(0, shown).map(({ problem_id, primary_move, captured_cursor }) => {
+              {needs.slice(0, shown).map(({ problem_id, primary_move, captured_cursor, kinds }) => {
                 const title = titles?.get(problem_id);
                 const review = reviewForRecommendedMove(problem_id, captured_cursor, primary_move);
                 const handoff = recommendedMoveHandoffHref(problem_id, captured_cursor, primary_move);
@@ -56,6 +58,13 @@ export function HomeScientificNeeds({
                         {title ?? problem_id}
                       </Link>
                     </h3>
+                    <NeedChips
+                      needs={kinds.map(({ kind, claim }) => ({
+                        kind,
+                        href: `/p/${encodeURIComponent(problem_id)}/claims/${claim}`,
+                      }))}
+                      label={`Help wanted on ${title ?? problem_id}`}
+                    />
                     <p className="need-why">{primary_move.why}</p>
                     <Link
                       href={review ? reviewSourceHref(review) : `/p/${encodeURIComponent(problem_id)}/moves`}

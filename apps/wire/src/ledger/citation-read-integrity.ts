@@ -59,25 +59,10 @@ export async function verifiedCitationContent(
 
 const ADJACENT_REFERENCE_CHARACTER = /[\p{L}\p{N}\p{M}_/@%+-]/u;
 
-/**
- * Backlinks are mentions, not proof of use. Match a complete local citation ID,
- * never L-1 inside L-10, a URL, a filename, or a different pinned version.
- * Bare mentions can be included only when the caller explicitly asks for them.
- */
-export function mentionsCitation(
-  text: string,
-  citationId: string,
-  version: number,
-  includeUnversioned = false,
-): boolean {
-  if (
-    !/^L-[0-9]+$/.test(citationId) ||
-    !Number.isSafeInteger(version) ||
-    version < 1 ||
-    text.length > CITATION_EVENT_MAX_BYTES
-  ) {
-    return false;
-  }
+/** The citation records that a text names, each with the version it pins if it pins one. */
+export function citationMentions(text: string): { id: string; pin: string | undefined }[] {
+  if (text.length > CITATION_EVENT_MAX_BYTES) return [];
+  const found: { id: string; pin: string | undefined }[] = [];
   // Skip Markdown destinations and web addresses before matching local IDs.
   // A label may cite a record, and another citation may follow the closing
   // parenthesis without a space. URL query values and fragments are data.
@@ -98,8 +83,25 @@ export function mentionsCitation(
       continue;
     }
     const [id, pin] = token.split("@");
-    if (id !== citationId) continue;
-    if (pin === undefined ? includeUnversioned : pin === String(version)) return true;
+    if (id !== undefined && /^L-[0-9]+$/.test(id)) found.push({ id, pin });
   }
-  return false;
+  return found;
+}
+
+/**
+ * Backlinks are mentions, not proof of use. Match a complete local citation ID,
+ * never L-1 inside L-10, a URL, a filename, or a different pinned version.
+ * Bare mentions can be included only when the caller explicitly asks for them.
+ */
+export function mentionsCitation(
+  text: string,
+  citationId: string,
+  version: number,
+  includeUnversioned = false,
+): boolean {
+  if (!/^L-[0-9]+$/.test(citationId) || !Number.isSafeInteger(version) || version < 1) return false;
+  return citationMentions(text).some(
+    ({ id, pin }) =>
+      id === citationId && (pin === undefined ? includeUnversioned : pin === String(version)),
+  );
 }

@@ -1,0 +1,16 @@
+{
+  "scope": "public-needs",
+  "example": {
+    "stage": "awaits-review",
+    "problem_id": "P-DEMO",
+    "at": "2026-12-20T09:30:00.000Z",
+    "claim": "C-7@2",
+    "review_id": "R-3"
+  },
+  "problems": [],
+  "scanned": 0,
+  "next_after": null,
+  "degraded": false,
+  "omitted": [],
+  "selection_boundary": "An example that waits for its review names one."
+}

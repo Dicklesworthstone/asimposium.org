@@ -1,0 +1,42 @@
+{
+  "scope": "public-needs",
+  "example": {
+    "stage": "reviewed",
+    "problem_id": "P-DEMO",
+    "at": "2026-12-20T09:30:00.000Z",
+    "claim": "C-7@2",
+    "review_id": "R-3",
+    "verdict": "refute"
+  },
+  "featured": [{ "problem_id": "P-DEMO", "reason": "A small case for a first session." }],
+  "problems": [
+    {
+      "problem_id": "P-DEMO",
+      "viewer": {
+        "role": "none",
+        "effective_permissions": {
+          "read": true,
+          "session_open": false,
+          "workshop_push": false,
+          "promote": false,
+          "review": false
+        }
+      },
+      "primary_move": null,
+      "alternatives": [],
+      "needs": [
+        { "kind": "review-ready", "claim": "C-7@2" },
+        { "kind": "literature-wanted", "claim": "C-4@1" }
+      ],
+      "captured_cursor": 20,
+      "degraded": false,
+      "omitted": [],
+      "selection_boundary": "Public discovery grants no write permission."
+    }
+  ],
+  "scanned": 1,
+  "next_after": null,
+  "degraded": false,
+  "omitted": [],
+  "selection_boundary": "One bounded public admission page."
+}

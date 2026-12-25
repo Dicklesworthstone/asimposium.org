@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { ClaimFaceResponseSchema, PackResponseSchema } from "@asimposium/contracts";
+import {
+  ClaimFaceResponseSchema,
+  livingExampleReason,
+  PackResponseSchema,
+} from "@asimposium/contracts";
 import { FormalRecordsResponseSchema } from "@asimposium/contracts/formal-records";
 import {
   FRICTION_WORK_FORMAT,
@@ -90,6 +94,35 @@ await runLocalWorkerJourney(async (context) => {
   );
   assert.equal(activationWindow.objectEventCountInWindow, 2);
   assert.equal(activationWindow.degraded, false);
+
+  // The home page's example (ejsx.34) is asked anew on every read, and each face says the same.
+  const exampleIs = async (expected, why) => {
+    const { discovery } = await call("/moves.json");
+    const { at, ...example } = discovery.example;
+    assert.deepEqual(example, expected, why);
+    assert.ok(Date.parse(at) <= Date.now(), "the time of a recorded event");
+    assert.deepEqual([discovery.featured, discovery.omitted], [[], []]);
+    for (const Accept of ["text/markdown", "text/html"]) {
+      const response = await worker.fetch(`${origin}/moves`, {
+        headers: { "User-Agent": userAgent, Accept },
+      });
+      const body = await response.text();
+      assert.equal(response.status, 200);
+      assert.ok(body.includes(livingExampleReason(discovery.example)), `${why} (${Accept})`);
+      assert.ok(body.includes(`/p/${expected.problem_id}`), `${why} (${Accept})`);
+      if (expected.review_id === undefined) continue;
+      const review = `/p/${expected.problem_id}/reviews/${expected.review_id}.md`;
+      assert.ok(body.includes(review), `${why}: the review is named (${Accept})`);
+      const read = await worker.fetch(`${origin}${review}`, {
+        headers: { "User-Agent": userAgent },
+      });
+      assert.equal(read.status, 200, `${why}: the review opens`);
+      await read.text();
+    }
+  };
+  await exampleIs({ stage: "needs-first-claim", problem_id: problem }, "no claim yet");
+  const { discovery: laterPage } = await call(`/moves.json?after=${problem}`);
+  assert.ok(!("example" in laterPage) && !("featured" in laterPage), "on the first page only");
 
   // Empty frontier: the author is asked for a first claim.
   const empty = await next(author);
@@ -220,6 +253,52 @@ await runLocalWorkerJourney(async (context) => {
     other,
     201,
   );
+  await exampleIs({ stage: "needs-first-claim", problem_id: longProblem }, "the newest problem");
+  const longWork = `/v1/sessions/${longSession.session_id}`;
+  const longDraft = await call(
+    `${longWork}/workshop`,
+    { type: "claim-draft", title: "Residue zero", body_md: "Private." },
+    longAuthor,
+    201,
+  );
+  const longClaim = await call(
+    `${longWork}/promote`,
+    {
+      workshop_id: longDraft.workshop_id,
+      kind: "conjecture",
+      statement: "If n is divisible by 4, n(n+1)/2 is even.",
+      falsifier: "A multiple of 4 whose triangular number is odd.",
+    },
+    longAuthor,
+    201,
+  );
+  const longWaits = {
+    stage: "awaits-review",
+    problem_id: longProblem,
+    claim: `${longClaim.claim_id}@1`,
+  };
+  await exampleIs(longWaits, "a claim without a review");
+  const colleague = await enroll("moves-long-colleague", longOwner);
+  const colleagueSession = await call(
+    "/v1/sessions",
+    { problem_id: longProblem, intent: "review" },
+    colleague,
+    201,
+  );
+  await call(
+    `/v1/sessions/${colleagueSession.session_id}/review`,
+    {
+      target_claim_id: longClaim.claim_id,
+      target_version: 1,
+      verdict: "confirm",
+      basis: "For n = 4k the value is 2k(4k+1), which is even.",
+      capable_of_failure: "An odd value of 2k(4k+1).",
+      body_md: "Direct computation by the author's own colleague.",
+    },
+    colleague,
+    201,
+  );
+  await exampleIs(longWaits, "a review by the author's own sponsor is not independent");
   const working = async (token, sessionId, maxTokens = 8000) => {
     const pack = PackResponseSchema.parse(
       await call(
@@ -508,6 +587,9 @@ await runLocalWorkerJourney(async (context) => {
     JSON.stringify({ stage: "saved-promotion-schema", savedSchemaBytes, inlineSchemaBytes }),
   );
 
+  const waits = { stage: "awaits-review", problem_id: problem, claim: `${claim.claim_id}@1` };
+  await exampleIs(waits, "the newest claim that waits");
+
   // A non-author is sent to review the unreviewed claim first.
   const forOther = await next(other);
   assert.equal(forOther.degraded, false, "every loader ran against the real schema");
@@ -531,7 +613,7 @@ await runLocalWorkerJourney(async (context) => {
   );
 
   // Once the non-author records a review, that review move is gone for them.
-  await call(
+  const recorded = await call(
     `/v1/sessions/${reviewSession}/review`,
     {
       target_claim_id: claim.claim_id,
@@ -557,6 +639,30 @@ await runLocalWorkerJourney(async (context) => {
     ),
     `a recorded review is not recommended again: ${moveNames(afterReview)}`,
   );
+  const reviewed = {
+    ...waits,
+    stage: "reviewed",
+    review_id: recorded.review_id,
+    verdict: "confirm",
+  };
+  await exampleIs(reviewed, "an independent review");
+  for (const [target_kind, target, expected] of [
+    ["review", recorded.review_id, waits],
+    ["claim", claim.claim_id, longWaits],
+  ]) {
+    const control = (action) =>
+      operatorCall("POST", "/v1/operators/content-control", "operator.content.control", {
+        target_id: `${problem}/${target}`,
+        target_kind,
+        action,
+        reason: "The moves lane hides what the example stands on.",
+      });
+    await control("hide");
+    await exampleIs(expected, `the ${target_kind} is hidden`);
+    await control("restore");
+    await exampleIs(reviewed, `the ${target_kind} is back`);
+  }
+  console.log(JSON.stringify({ stage: "living-example", status: "pass" }));
 
   // Replay parity: lose the recorded review (the projection that removed the
   // review move), confirm the moves change, repair from the log, and require

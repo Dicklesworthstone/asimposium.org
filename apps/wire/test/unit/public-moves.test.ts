@@ -26,6 +26,7 @@ import {
 } from "../../src/ledger/dead-end-retries.ts";
 import { readPublishedProblemFormulation } from "../../src/ledger/problem-formulation-read.ts";
 import { selectNormalizeConflictMove } from "../../src/mega-commands/conflict-moves.ts";
+import { ExampleScanEndedError } from "../../src/mega-commands/living-example.ts";
 import {
   GLOBAL_MOVE_REFERENCES_SQL,
   loadPublicMoves,
@@ -626,6 +627,78 @@ test("archived admissions stop recommendations even while the scientific status 
     return page;
   };
   expect(await named()).toMatchObject({ primary_move: null, alternatives: [], degraded: true });
+});
+
+test("the example and the operator's list stand on the first page only, and either may fail alone", async () => {
+  const f = fixture();
+  f.problem("P-DEMO");
+  const example = {
+    stage: "needs-first-claim",
+    problem_id: "P-DEMO",
+    at: instant,
+  } as const;
+  const featured = [{ problem_id: "P-DEMO", reason: "A small case." }];
+  f.selectors.example = async () => example;
+  f.selectors.featured = async () => featured;
+  const read = async (query = {}) =>
+    (await loadPublicMoves(f.db, query, { selectors: f.selectors })).discovery;
+  expect(await read()).toMatchObject({ example, featured, omitted: [] });
+  const later = await read({ after: "P-AAAA" });
+  expect(later.problems).toHaveLength(1);
+  expect([later.example, later.featured]).toEqual([undefined, undefined]);
+
+  f.selectors.example = async () => null;
+  expect((await read()).example).toBeNull();
+  for (const [error, reason] of [
+    [new ExampleScanEndedError(), "selection_limit"],
+    [new Error("D1_ERROR: no such table: secret"), "selector_unavailable"],
+  ] as const) {
+    f.selectors.example = async () => {
+      throw error;
+    };
+    const page = await read();
+    expect(page).not.toHaveProperty("example");
+    expect(page.omitted.map((entry) => entry.reason)).toEqual([reason]);
+    expect(JSON.stringify(page)).not.toContain("secret");
+    expect([page.featured, page.problems.length, page.degraded]).toEqual([featured, 1, false]);
+  }
+  f.selectors.example = async () => example;
+  f.selectors.featured = async () => {
+    throw new Error("unavailable");
+  };
+  const page = await read();
+  expect(page).not.toHaveProperty("featured");
+  expect(page).toMatchObject({ example, omitted: [{ reason: "selector_unavailable" }] });
+});
+
+test("a need names a claim that is still readable, and a failed read of the needs is disclosed", async () => {
+  const f = fixture();
+  f.problem("P-DEMO");
+  f.event("P-DEMO", 2, "C-1", "claim", "claim.created");
+  f.event("P-DEMO", 3, "C-2", "claim", "claim.created");
+  f.items.set("P-DEMO", [f.claim("P-DEMO", "C-1")]);
+  f.selectors.needs = async () => [
+    { kind: "review-ready", claim: "C-1@1" },
+    { kind: "literature-wanted", claim: "C-2@1" },
+  ];
+  const faces = async () => [
+    await loadPublicProblemMoves(f.db, "P-DEMO", { selectors: f.selectors }),
+    (await loadPublicMoves(f.db, {}, { selectors: f.selectors })).discovery.problems[0],
+  ];
+  const kinds = async () =>
+    (await faces()).map((face) => face?.needs?.map(({ kind }) => kind as string));
+  const both = ["review-ready", "literature-wanted"];
+  expect(await kinds()).toEqual([both, both]);
+  f.hide("P-DEMO", "C-2");
+  expect(await kinds()).toEqual([["review-ready"], ["review-ready"]]);
+  f.selectors.needs = async () => {
+    throw new Error("unavailable");
+  };
+  for (const face of await faces()) {
+    expect(face).not.toHaveProperty("needs");
+    expect(face?.primary_move?.move).toBe("review");
+    expect(face?.omitted.map(({ reason }) => reason)).toEqual(["selector_unavailable"]);
+  }
 });
 
 test("global conflict discovery skips off-scope assertions and claims before choosing a pair", async () => {

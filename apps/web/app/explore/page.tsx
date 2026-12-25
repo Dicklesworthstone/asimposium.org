@@ -1,6 +1,7 @@
 import { REVIEW_QUEUE_NEED_TEXT } from "@asimposium/contracts/review-queue";
 import type { Metadata } from "next";
 import Link from "next/link";
+import { NeedChips } from "@/components/need-chips";
 import { ProblemDirectory } from "@/components/problem-directory";
 import { PublicReadUnavailable } from "@/components/public-read-unavailable";
 import { ScientificBody } from "@/components/scientific-body";
@@ -99,19 +100,10 @@ export default async function ExplorePage() {
                       · slug unchanged.
                     </p>
                   ) : null}
-                  {area.active_needs.length > 0 && (
-                    <div
-                      className="need-chips-row"
-                      role="group"
-                      aria-label="Active scientific needs"
-                    >
-                      {area.active_needs.map((need) => (
-                        <span key={need} className={`need-chip need-${need}`}>
-                          {need}
-                        </span>
-                      ))}
-                    </div>
-                  )}
+                  <NeedChips
+                    needs={area.active_needs.map((kind) => ({ kind }))}
+                    label="Active scientific needs"
+                  />
                 </article>
               ))}
             </div>

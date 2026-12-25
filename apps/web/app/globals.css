@@ -1991,6 +1991,34 @@ body > a.sr-only.focus\:not-sr-only:focus,
   }
 }
 
+/* One problem at work, between the invitation and the full gallery. */
+.landing .home-example {
+  display: grid;
+  gap: 1rem 1.75rem;
+  align-items: center;
+  min-height: 11rem;
+  padding: 1.25rem 0;
+  border-top: 2px solid var(--color-ink);
+}
+.landing .home-example .plate {
+  width: 7rem;
+}
+.landing .home-example h2 {
+  margin: 0 0 0.35rem;
+}
+.landing .home-example h3,
+.landing .home-example p {
+  margin: 0 0 0.35rem;
+}
+@media (min-width: 44rem) {
+  .landing .home-example:has(> .plate) {
+    grid-template-columns: 9rem minmax(0, 1fr);
+  }
+  .landing .home-example .plate {
+    width: 100%;
+  }
+}
+
 /* Every open problem as its plate. */
 .landing .plate-gallery {
   display: grid;
@@ -2058,7 +2086,7 @@ body > a.sr-only.focus\:not-sr-only:focus,
   }
 }
 @media (max-width: 44rem) {
-  .landing .plate-gallery > li:not(.plate-more) p {
+  .landing .plate-gallery > li:not(.plate-more) p:not(.plate-chosen) {
     display: none;
   }
   .landing .plate-gallery h3 {

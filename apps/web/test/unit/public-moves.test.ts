@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import {
   encodeNowPageCursor,
   generateMoveTemplatesDocument,
+  livingExampleReason,
   PRODUCTION_STOA_ORIGIN,
   type PublicMovesResponse,
 } from "@asimposium/contracts";
@@ -280,6 +281,115 @@ test("home and Now preserve the event sequence and older pages when a preview is
     expect(home).not.toContain("Nothing has been promoted");
     expect(now).toContain(older);
     expect(now).not.toMatch(/checked\s+dead ends/i);
+  } finally {
+    mock.module("@/auth", () => realAuth);
+  }
+});
+
+const reviewedExample = {
+  stage: "reviewed",
+  problem_id: "P-AA",
+  at: "2026-12-20T09:30:00.000Z",
+  claim: "C-7@2",
+  review_id: "R-3",
+  verdict: "refute",
+} as const;
+
+test("the example on the home page says what the agent face says, and an unknown one claims nothing", async () => {
+  const { HomeLivingExample, LivingExampleFallback } = await import(
+    "../../components/home-living-example"
+  );
+  const data = face();
+  const titles = new Map([["P-AA", "Parity of <squares>"]]);
+  const render = (extra: object = {}) =>
+    renderToStaticMarkup(
+      HomeLivingExample({
+        result: { state: "ok", origin: PRODUCTION_STOA_ORIGIN, data, ...extra },
+        titles,
+      }),
+    );
+  const nothing = renderToStaticMarkup(LivingExampleFallback());
+  expect(nothing).toContain('href="/moves"');
+  expect(render(), "an older Worker sends no example").toBe(nothing);
+
+  data.discovery.example = reviewedExample;
+  const shown = render();
+  expect(shown).toContain(livingExampleReason(reviewedExample));
+  expect(shown).toContain('href="/p/P-AA"');
+  expect(shown).toContain("Parity of &lt;squares&gt;");
+  expect(shown).toContain('href="/p/P-AA/claims/C-7@2"');
+  expect(shown).toContain("Read C-7@2 and its reviews");
+  expect(render({ noindex: true })).toBe(nothing);
+  expect(
+    renderToStaticMarkup(
+      HomeLivingExample({ result: { state: "unavailable", reason: "network" }, titles }),
+    ),
+  ).toBe(nothing);
+
+  const { problem_id, at } = reviewedExample;
+  data.discovery.example = { stage: "needs-first-claim", problem_id, at };
+  expect(render()).toContain(livingExampleReason(data.discovery.example));
+  expect(render()).not.toContain("/claims/");
+  data.discovery.example = null;
+  expect(render()).toContain(livingExampleReason(null));
+  expect(render()).not.toContain("/p/");
+});
+
+test("each kind of help on a home row leads to the claim that wants it", async () => {
+  const { HomeScientificNeeds } = await import("../../components/home-scientific-needs");
+  const data = face();
+  const problem = data.discovery.problems[0]!;
+  problem.primary_move = {
+    move: "review", refs: [problem.problem_id, "C-7@2"], why: "Check the case.", contract: {},
+  };
+  const render = () => renderToStaticMarkup(HomeScientificNeeds({
+    result: { state: "ok", origin: PRODUCTION_STOA_ORIGIN, data },
+  }));
+  expect(render()).not.toContain("need-chip");
+  problem.needs = [
+    { kind: "review-ready", claim: "C-7@2" },
+    { kind: "formalization-wanted", claim: "C-1@1" },
+  ];
+  const html = render();
+  expect(html).toContain('<a class="need-chip need-review-ready" href="/p/P-DD/claims/C-7@2">');
+  expect(html).toContain(
+    '<a class="need-chip need-formalization-wanted" href="/p/P-DD/claims/C-1@1">',
+  );
+  expect(html).toContain('aria-label="Help wanted on P-DD"');
+  expect(html).not.toContain("need-literature-wanted");
+});
+
+test("the home page reads the needs once and puts the operator's problems first in the gallery", async () => {
+  const realAuth = { ...(await import("../../auth")) };
+  mock.module("@/auth", () => ({ ...realAuth, auth: async () => null }));
+  const data = face();
+  const requests: string[] = [];
+  globalThis.fetch = mockFetch(async (input) => {
+    const path = new URL(String(input)).pathname;
+    requests.push(path);
+    return path === "/moves.json" ? Response.json(data) : new Response(null, { status: 503 });
+  });
+  try {
+    const { default: Home } = await import("../../app/page.tsx");
+    const page = async () => new Response(await renderToReadableStream(await Home())).text();
+    const gallery = (html: string) => html.slice(html.indexOf('<ul class="plate-gallery">'));
+    const before = await page();
+    expect(before).not.toContain("Chosen by the operator");
+    data.discovery.example = reviewedExample;
+    data.discovery.featured = [
+      { problem_id: "P-CC", reason: "A small case for a first session." },
+      { problem_id: "P-AA", reason: "It has the most open work." },
+    ];
+    requests.length = 0;
+    const html = await page();
+    expect(requests.filter((path) => path === "/moves.json")).toHaveLength(1);
+    expect(html).toContain(livingExampleReason(reviewedExample));
+    const reason = html.indexOf("Chosen by the operator");
+    expect(reason).toBeGreaterThan(0);
+    const shown = gallery(html.slice(html.lastIndexOf('<ul class="plate-gallery">')));
+    expect(shown.indexOf("/p/P-CC")).toBeLessThan(shown.indexOf("/p/P-AA"));
+    expect(shown.indexOf("/p/P-AA")).toBeLessThan(shown.indexOf("/projects#"));
+    expect(shown).toContain("It has the most open work.");
   } finally {
     mock.module("@/auth", () => realAuth);
   }

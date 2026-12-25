@@ -5,6 +5,7 @@ import {
   PackResponseSchema,
   ProblemNextResponseSchema,
   PublicMovesResponseSchema,
+  PublicProblemMovesSchema,
   TriageResponseSchema,
 } from "@asimposium/contracts";
 import { ClaimsListResponseSchema } from "@asimposium/contracts/claims-list";
@@ -881,7 +882,7 @@ await runLocalWorkerJourney(
         );
         const json = JSON.parse(response.text);
         const scopes = problemScoped
-          ? [ProblemNextResponseSchema.parse(json)]
+          ? [PublicProblemMovesSchema.parse(json)]
           : PublicMovesResponseSchema.parse(json).discovery.problems;
         assert.ok(
           Array.isArray(scopes),
@@ -903,6 +904,13 @@ await runLocalWorkerJourney(
           ),
           "anonymous needs discovery grants no write authority",
         );
+        // The kinds of help name claims too, on the global and on the scoped answer.
+        if (target.startsWith("C-"))
+          assert.equal(
+            selectedScope.needs?.some((need) => need.claim === target) ?? false,
+            visible,
+            `${label}: ${path} names the claim that needs help only while it is visible`,
+          );
         const moves = [selectedScope.primary_move, ...selectedScope.alternatives].filter(Boolean);
         const relevant = moves.filter(
           (move) => move.refs.includes(scope) && move.refs.includes(target),

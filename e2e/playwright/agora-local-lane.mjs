@@ -101,6 +101,7 @@ import { errorDictionaryBrowsing } from "./error-dictionary-browsing.ts";
 import { famousResolutionBrowsing } from "./famous-resolution-browsing.mjs";
 import { fellowCalibrationJourney } from "./fellow-calibration-browsing.mjs";
 import { runGalleryJourney } from "./gallery-runner.ts";
+import { homeExampleJourney } from "./home-example-browsing.mjs";
 import {
   hypothesisLifecycleBrowsing,
   hypothesisPublicationWithdrawal,
@@ -6093,6 +6094,7 @@ async function main() {
     await context.close();
     await searchPaginationBrowsing({ browser, agora, target });
     await directoryWhileCounting({ browser, agora, target, record });
+    await homeExampleJourney({ browser, startAgora, stopChild, record });
   } finally {
     await browser?.close();
     await stopChild(agora?.child);

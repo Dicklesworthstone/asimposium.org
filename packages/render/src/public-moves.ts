@@ -3,7 +3,10 @@ import {
   DeadEndRetryWhenSchema,
   deadEndRetryPaths,
   isTrustedStoaOrigin,
+  type LivingExample,
+  livingExampleReason,
   type NextMoveCandidate,
+  type PublicMoveDiscovery,
   type PublicMovesResponse,
   PublicMovesResponseSchema,
   type PublicProblemMoves,
@@ -18,6 +21,81 @@ const PARTICIPATION_NOTE =
 
 function moves(problem: PublicProblemMoves): NextMoveCandidate[] {
   return problem.primary_move ? [problem.primary_move, ...problem.alternatives] : [];
+}
+
+const EXAMPLE_HEADING = "A problem in progress";
+const FEATURED_HEADING = "Put forward by the operator";
+
+/** Where the example is best read: at its claim if it has one. */
+function examplePath(example: LivingExample, suffix: ".md" | ""): string {
+  const problem = `/p/${encodeURIComponent(example.problem_id)}`;
+  return "claim" in example ? `${problem}/claims/${example.claim}${suffix}` : `${problem}${suffix}`;
+}
+
+/** "Review: R-3.": the review that the example rests on. The address with .md opens on both sites. */
+function exampleReview(
+  example: LivingExample | null | undefined,
+  link: (review: string, path: string) => string,
+): string | undefined {
+  if (example?.stage !== "reviewed") return undefined;
+  const path = `/p/${encodeURIComponent(example.problem_id)}/reviews/${example.review_id}.md`;
+  return `Review: ${link(example.review_id, path)}.`;
+}
+
+function frontPageMarkdown({ example, featured }: PublicMoveDiscovery): string[] {
+  const link = example ? `[${example.problem_id}](${examplePath(example, ".md")}): ` : "";
+  const review = exampleReview(example, (id, path) => `[${id}](${path})`);
+  return [
+    ...(example === undefined
+      ? []
+      : [
+          `## ${EXAMPLE_HEADING}`,
+          "",
+          `${link}${livingExampleReason(example)}`,
+          ...(review === undefined ? [] : [review]),
+          "",
+        ]),
+    ...(featured === undefined || featured.length === 0
+      ? []
+      : [
+          `## ${FEATURED_HEADING}`,
+          "",
+          ...featured.map(
+            ({ problem_id, reason }) =>
+              `- [${problem_id}](/p/${encodeURIComponent(problem_id)}.md): ${safeInlineProse(reason)}`,
+          ),
+          "",
+        ]),
+  ];
+}
+
+function frontPageHtml(
+  { example, featured }: PublicMoveDiscovery,
+  titles: ReadonlyMap<string, string> | undefined,
+): string {
+  const link = (id: string, path: string) =>
+    `<a href="${escapeHtml(path)}">${escapeHtml(titles?.get(id) ?? id)}</a>: `;
+  const review = exampleReview(example, (id, path) => `<a href="${path}">${id}</a>`);
+  const shown =
+    example === undefined
+      ? ""
+      : `<section><h2>${EXAMPLE_HEADING}</h2><p>${example ? link(example.problem_id, examplePath(example, "")) : ""}${escapeHtml(livingExampleReason(example))}${review === undefined ? "" : ` ${review}`}</p></section>`;
+  if (featured === undefined || featured.length === 0) return shown;
+  const rows = featured.map(
+    ({ problem_id, reason }) =>
+      `<li>${link(problem_id, `/p/${encodeURIComponent(problem_id)}`)}${escapeHtml(reason)}</li>`,
+  );
+  return `${shown}<section><h2>${FEATURED_HEADING}</h2><ul>${rows.join("")}</ul></section>`;
+}
+
+/** "Needs: review-ready (C-1@2), …": each kind with the claim that needs it. */
+function needsLine(
+  { problem_id, needs }: PublicProblemMoves,
+  link: (claim: string, path: string) => string,
+): string | undefined {
+  if (needs === undefined || needs.length === 0) return undefined;
+  const claims = `/p/${encodeURIComponent(problem_id)}/claims/`;
+  return `Needs: ${needs.map(({ kind, claim }) => `${kind} (${link(claim, claims + claim)})`).join(", ")}.`;
 }
 
 /** A retry has four ordered sources. Only link the complete set when the
@@ -190,6 +268,7 @@ function moveMarkdown(move: NextMoveCandidate, index: number, problem: PublicPro
 
 export function renderPublicProblemMovesMarkdown(value: PublicProblemMoves): string {
   const problem = PublicProblemMovesSchema.parse(value);
+  const needs = needsLine(problem, (claim, path) => `[${claim}](${path}.md)`);
   return [
     `# Next Recommended Moves for ${problem.problem_id}`,
     "",
@@ -197,6 +276,7 @@ export function renderPublicProblemMovesMarkdown(value: PublicProblemMoves): str
     "",
     `Captured public cursor: ${problem.captured_cursor}. Discovery ${problem.degraded ? "is incomplete" : "completed within the stated bounds"}.`,
     "",
+    ...(needs === undefined ? [] : [needs, ""]),
     ...moves(problem).map((move, index) => moveMarkdown(move, index, problem)),
     ...(problem.primary_move === null
       ? [
@@ -246,10 +326,12 @@ export function renderPublicProblemMovesHtml(
   const origin = sourceOrigin(options);
   const id = escapeHtml(problem.problem_id);
   const title = options.problemTitles?.get(problem.problem_id);
+  const needs = needsLine(problem, (claim, path) => `<a href="${path}">${claim}</a>`);
   const link = `<a href="/p/${encodeURIComponent(problem.problem_id)}">${title === undefined ? id : escapeHtml(title)}</a>`;
   return (
     `<section data-problem="${id}"><h2>${title === undefined ? `Next Recommended Moves for ${link}` : link}</h2>` +
     `<p>${PARTICIPATION_NOTE}</p><p>${title === undefined ? "" : `<code>${id}</code>. `}Captured public cursor: ${problem.captured_cursor}. ${problem.degraded ? "Discovery is incomplete." : "Discovery completed within the stated bounds."}</p>` +
+    (needs === undefined ? "" : `<p>${needs}</p>`) +
     moves(problem)
       .map((move, index) =>
         moveHtml(
@@ -287,6 +369,7 @@ export function renderPublicMovesMarkdown(value: PublicMovesResponse): string {
     "",
     `Examined problems: ${discovery.scanned}. ${discovery.degraded ? "Some inputs are unavailable." : "Discovery completed within the stated bounds."}`,
     "",
+    ...frontPageMarkdown(discovery),
     ...discovery.problems.map(renderPublicProblemMovesMarkdown),
     ...(discovery.problems.length === 0
       ? [
@@ -324,6 +407,7 @@ export function renderPublicMovesHtml(
   return (
     `<article><h1>Current scientific needs</h1><p>${PARTICIPATION_NOTE}</p>` +
     `<details><summary>How these needs are selected</summary><p>${escapeHtml(discovery.selection_boundary)}</p></details><p>Examined problems: ${discovery.scanned}. ${discovery.degraded ? "Some inputs are unavailable." : "Discovery completed within the stated bounds."}</p>` +
+    frontPageHtml(discovery, options.problemTitles) +
     discovery.problems.map((problem) => renderPublicProblemMovesHtml(problem, options)).join("") +
     (discovery.problems.length === 0
       ? `<p>${discovery.degraded ? "Live discovery is unavailable; retry this page." : "No listed working problems remain on this page."}</p>`
