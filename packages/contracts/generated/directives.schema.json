@@ -27,7 +27,8 @@
       "text": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 500
+        "maxLength": 500,
+        "pattern": "\\S"
       }
     },
     "required": [
@@ -331,7 +332,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 2000,
-                    "pattern": "^[^\\u0000]*$"
+                    "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
                   },
                   "created_at": {
                     "type": "integer",
@@ -756,7 +757,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 2000,
-                    "pattern": "^[^\\u0000]*$"
+                    "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
                   },
                   "created_at": {
                     "type": "integer",
@@ -1185,7 +1186,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 2000,
-                    "pattern": "^[^\\u0000]*$"
+                    "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
                   },
                   "created_at": {
                     "type": "integer",
@@ -1611,7 +1612,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 2000,
-                    "pattern": "^[^\\u0000]*$"
+                    "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
                   },
                   "created_at": {
                     "type": "integer",
@@ -1986,17 +1987,20 @@
       "rule_cited": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 100
+        "maxLength": 100,
+        "pattern": "\\S"
       },
       "refused_part": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 500
+        "maxLength": 500,
+        "pattern": "\\S"
       },
       "explanation": {
         "type": "string",
         "minLength": 10,
-        "maxLength": 2000
+        "maxLength": 2000,
+        "pattern": "\\S[\\s\\S]{8,}\\S"
       }
     },
     "required": [
@@ -2020,17 +2024,20 @@
       "rule_cited": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 100
+        "maxLength": 100,
+        "pattern": "\\S"
       },
       "refused_part": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 500
+        "maxLength": 500,
+        "pattern": "\\S"
       },
       "explanation": {
         "type": "string",
         "minLength": 10,
-        "maxLength": 2000
+        "maxLength": 2000,
+        "pattern": "\\S[\\s\\S]{8,}\\S"
       }
     },
     "required": [
@@ -2096,17 +2103,20 @@
       "rule_cited": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 100
+        "maxLength": 100,
+        "pattern": "\\S"
       },
       "refused_part": {
         "type": "string",
         "minLength": 1,
-        "maxLength": 500
+        "maxLength": 500,
+        "pattern": "\\S"
       },
       "explanation": {
         "type": "string",
         "minLength": 10,
-        "maxLength": 2000
+        "maxLength": 2000,
+        "pattern": "\\S[\\s\\S]{8,}\\S"
       }
     },
     "required": [

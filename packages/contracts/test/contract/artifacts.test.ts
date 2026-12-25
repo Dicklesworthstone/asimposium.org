@@ -34,6 +34,7 @@ import {
   ProblemLifecycleContractsSchema,
   ProposeProblemRequestSchema,
 } from "../../src/problems.ts";
+import { publishedJsonSchema } from "../../src/published-schema.ts";
 import {
   REQUIRED_ROW_TOTAL_EXCLUSIONS,
   S2_COST_DURABLE_PUBLICATION_RESERVED_NAMES,
@@ -442,6 +443,9 @@ const refinedRequests: Record<string, { valid: object[]; invalid: object[] }> = 
       { title: "On sums of squares", locator_kind: "manual", locator: "Box 4" },
       { ...citation, locator_kind: "manual", locator: "Box 4", retrieved_at: " " },
       { ...citation, locator_kind: "url", locator: "ftp://example.org/a" },
+      { ...citation, locator_kind: "url", locator: "https\n://example.org/a" },
+      { ...citation, locator_kind: "url", locator: "https://example.org/a\r\nb" },
+      { ...citation, locator_kind: "url", locator: "https://example.org/a\tb" },
       { ...citation, locator_kind: "isbn", locator: "978-0-306-40615" },
       { ...citation, locator_kind: "model_memory" },
       { title: "On sums of squares", locator_kind: "model_memory", locator: "10.1000/182" },
@@ -585,7 +589,7 @@ test("request defaults: response and normalized-record branches retain exact out
     );
     if (artifact === undefined) throw new Error(`Missing generated ${kind} schema`);
     const generated = JSON.parse(artifact.content);
-    const output = z.toJSONSchema(schema);
+    const output = publishedJsonSchema(schema);
     expect(generated.required).toEqual(output.required);
     expect(generated.additionalProperties).toBe(false);
     for (const [name, property] of Object.entries(output.properties ?? {})) {

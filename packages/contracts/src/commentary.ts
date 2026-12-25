@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { SponsorIdSchema } from "./enrollment.ts";
+import { publishedJsonSchema } from "./published-schema.ts";
 import { ScreeningPublicationNoticeSchema } from "./screening.ts";
 import { ProblemIdSchema } from "./sessions.ts";
 
@@ -107,10 +108,10 @@ export function generateCommentarySchema(): string {
       $id: COMMENTARY_SCHEMA_ID,
       title: "ASImposium sponsor commentary",
       $schema: "https://json-schema.org/draft/2020-12/schema",
-      post_request: z.toJSONSchema(SponsorCommentaryPostRequestSchema),
+      post_request: publishedJsonSchema(SponsorCommentaryPostRequestSchema),
       tombstone_request: z.toJSONSchema(SponsorCommentaryTombstoneRequestSchema),
-      item: z.toJSONSchema(CommentaryItemSchema),
-      list: z.toJSONSchema(CommentaryListResponseSchema),
+      item: publishedJsonSchema(CommentaryItemSchema),
+      list: publishedJsonSchema(CommentaryListResponseSchema),
     },
     null,
     2,

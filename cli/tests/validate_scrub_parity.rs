@@ -210,7 +210,12 @@ fn golden_valid_and_invalid_request_fixtures_match_contract_verdicts() {
             "expected INVALID for {fixture} against {target}, but validator accepted it!"
         );
         assert!(verdict.code.is_some());
-        assert!(verdict.rule.is_some());
+        // Only an enrollment that is not accepted says no more than that.
+        assert_eq!(
+            verdict.rule.is_none(),
+            verdict.code == Some("PAIRING_INVALID"),
+            "{fixture}"
+        );
     }
 }
 
@@ -347,7 +352,7 @@ fn cli_validate_and_scrub_fail_closed_on_malformed_inputs_without_reflecting_pat
         assert!(!stderr.contains("private-secret-path-canary"));
     }
 
-    // Invalid JSON fails closed with exit 2 and never echoes input bytes.
+    // Invalid JSON gets the refusal that the Worker gives it, and no output repeats the input.
     let mut child = asimp_bin()
         .args(["validate", "--stdin", "--kind", "promote", "--json"])
         .stdin(Stdio::piped())
@@ -362,10 +367,14 @@ fn cli_validate_and_scrub_fail_closed_on_malformed_inputs_without_reflecting_pat
         .write_all(b"{not-valid-json-canary-secret}")
         .unwrap();
     let out = child.wait_with_output().unwrap();
-    assert_eq!(out.status.code(), Some(2));
-    assert!(out.stdout.is_empty());
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(!stderr.contains("canary-secret"));
+    assert_eq!(out.status.code(), Some(1));
+    let verdict: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(verdict["valid"], false);
+    assert_eq!(verdict["code"], "PROMOTE_BODY_INVALID");
+    assert_eq!(verdict["rule"], "A5");
+    for output in [&out.stdout, &out.stderr] {
+        assert!(!String::from_utf8_lossy(output).contains("canary-secret"));
+    }
 }
 
 #[test]

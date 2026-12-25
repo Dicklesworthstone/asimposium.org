@@ -3,6 +3,7 @@ import { AreaSlugSchema } from "./discovery.ts";
 import { SponsorIdSchema } from "./enrollment.ts";
 import { IntegrityCaseIdSchema } from "./integrity-cases.ts";
 import { ReportReasonSchema } from "./moderation.ts";
+import { publishedJsonSchema } from "./published-schema.ts";
 import {
   ScreeningCategoryScoreBandsSchema,
   ScreeningCoarseCategorySchema,
@@ -428,10 +429,10 @@ export function generateSponsorSuspensionsSchema(): string {
       $schema: "https://json-schema.org/draft/2020-12/schema",
       type: "object",
       properties: {
-        request: z.toJSONSchema(AdminSponsorSuspensionRequestSchema),
+        request: publishedJsonSchema(AdminSponsorSuspensionRequestSchema),
         state: z.toJSONSchema(AdminSponsorSuspensionStateSchema),
         receipt: z.toJSONSchema(AdminSponsorSuspensionReceiptSchema),
-        reinstatement_request: z.toJSONSchema(AdminSponsorReinstatementRequestSchema),
+        reinstatement_request: publishedJsonSchema(AdminSponsorReinstatementRequestSchema),
         reinstatement_receipt: z.toJSONSchema(AdminSponsorReinstatementReceiptSchema),
         sponsor_status: z.toJSONSchema(SponsorSuspensionStatusSchema),
       },

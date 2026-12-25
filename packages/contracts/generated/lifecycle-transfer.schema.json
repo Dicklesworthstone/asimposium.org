@@ -22,13 +22,13 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 160,
-          "pattern": "^[^\\u0000]*$"
+          "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
         },
         "harness": {
           "type": "string",
           "minLength": 1,
           "maxLength": 160,
-          "pattern": "^[^\\u0000]*$"
+          "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
         },
         "fellow_created_at": {
           "type": "integer",
@@ -219,13 +219,13 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 160,
-              "pattern": "^[^\\u0000]*$"
+              "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
             },
             "harness": {
               "type": "string",
               "minLength": 1,
               "maxLength": 160,
-              "pattern": "^[^\\u0000]*$"
+              "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
             },
             "fellow_created_at": {
               "type": "integer",
@@ -402,13 +402,13 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 160,
-                    "pattern": "^[^\\u0000]*$"
+                    "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
                   },
                   "harness": {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 160,
-                    "pattern": "^[^\\u0000]*$"
+                    "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
                   },
                   "fellow_created_at": {
                     "type": "integer",
@@ -583,13 +583,13 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 160,
-                    "pattern": "^[^\\u0000]*$"
+                    "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
                   },
                   "harness": {
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 160,
-                    "pattern": "^[^\\u0000]*$"
+                    "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
                   },
                   "fellow_created_at": {
                     "type": "integer",
@@ -1546,13 +1546,13 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 160,
-                "pattern": "^[^\\u0000]*$"
+                "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
               },
               "fellow_harness": {
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 160,
-                "pattern": "^[^\\u0000]*$"
+                "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
               },
               "status": {
                 "type": "string",
@@ -1589,13 +1589,13 @@
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 160,
-                        "pattern": "^[^\\u0000]*$"
+                        "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
                       },
                       "harness": {
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 160,
-                        "pattern": "^[^\\u0000]*$"
+                        "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
                       },
                       "claimed_at": {
                         "type": "integer",

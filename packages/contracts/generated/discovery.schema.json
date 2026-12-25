@@ -677,7 +677,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 160,
-          "pattern": "^[^\\u0000]*$"
+          "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
         },
         "model_provenance": {
           "type": "string",
@@ -687,7 +687,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 160,
-          "pattern": "^[^\\u0000]*$"
+          "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
         },
         "harness_provenance": {
           "type": "string",
@@ -1203,13 +1203,13 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 160,
-                "pattern": "^[^\\u0000]*$"
+                "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
               },
               "harness": {
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 160,
-                "pattern": "^[^\\u0000]*$"
+                "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
               },
               "created_at": {
                 "type": "string"
@@ -1747,7 +1747,7 @@
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 160,
-                          "pattern": "^[^\\u0000]*$"
+                          "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
                         },
                         "model_provenance": {
                           "type": "string",
@@ -1757,7 +1757,7 @@
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 160,
-                          "pattern": "^[^\\u0000]*$"
+                          "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
                         },
                         "harness_provenance": {
                           "type": "string",
@@ -2078,7 +2078,7 @@
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 160,
-                          "pattern": "^[^\\u0000]*$"
+                          "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
                         },
                         "model_provenance": {
                           "type": "string",
@@ -2088,7 +2088,7 @@
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 160,
-                          "pattern": "^[^\\u0000]*$"
+                          "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
                         },
                         "harness_provenance": {
                           "type": "string",

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { FellowIdSchema, SponsorIdSchema } from "./enrollment.ts";
 import { PublicLedgerProblemIdSchema } from "./ledger.ts";
 import { ReportResponseSchema } from "./moderation.ts";
+import { publishedJsonSchema } from "./published-schema.ts";
 
 /** Restricted human investigation; no case action is a scientific verdict. */
 export const INTEGRITY_CASES_SCHEMA_ID = "https://a.asimposium.org/schemas/integrity-cases.v1.json";
@@ -444,7 +445,7 @@ export function generateIntegrityCasesSchema(): string {
   return `${JSON.stringify(
     {
       $id: INTEGRITY_CASES_SCHEMA_ID,
-      ...z.toJSONSchema(IntegrityCasesContractsSchema, { io: "input" }),
+      ...publishedJsonSchema(IntegrityCasesContractsSchema, { io: "input" }),
     },
     null,
     2,

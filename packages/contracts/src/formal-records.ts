@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { publishedJsonSchema } from "./published-schema.ts";
 import { ScreeningPublicationNoticeSchema } from "./screening.ts";
 import { EvidenceRequestSchema, ProblemIdSchema, ReviewRequestSchema } from "./sessions.ts";
 import {
@@ -133,7 +134,7 @@ export function generateFormalRecordsSchema(): string {
       title: "ASImposium formal work records",
       $comment:
         "Eight immutable evidence/review admissions per page. Exact targets bypass the scan. Runtime checks query mutual exclusion, target binding and formal-work presence. Reported work is not platform execution, certification or scientific standing.",
-      ...z.toJSONSchema(
+      ...publishedJsonSchema(
         z
           .object({ query: FormalRecordsQuerySchema, response: FormalRecordsResponseSchema })
           .strict(),

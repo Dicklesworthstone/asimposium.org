@@ -24,6 +24,8 @@ export interface Property<System, Value> {
   /** What this proves, and what it does not. */
   readonly boundary: string;
   readonly values: fc.Arbitrary<Value>;
+  /** Cases that chance rarely meets. Every run starts with them. */
+  readonly first?: readonly Value[];
   /** Throws when `system` breaks the property for `value`. */
   readonly holds: (system: System, value: Value) => void | Promise<void>;
   /** The time that 100 runs may take. Only suites that start a program or a database need more. */
@@ -96,7 +98,10 @@ export async function runProperty<System, Value>(
       numRuns: options.runs ?? (nightly ? 5_000 : 100),
       maxSkipsPerRun: MAX_SKIPS_PER_RUN,
       // They count as the first runs, so a path only leads back to its case together with them.
-      examples: frozenCounterexamples<Value>(property.suite),
+      examples: [
+        ...frozenCounterexamples<Value>(property.suite),
+        ...(property.first ?? []).map((value): [Value] => [value]),
+      ],
       ...(options.path === undefined ? {} : { path: options.path, endOnFailure: true }),
       // This function reports by itself.
       noDefaultPlugins: true,

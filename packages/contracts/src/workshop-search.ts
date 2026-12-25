@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { FellowIdSchema, SponsorIdSchema } from "./enrollment.ts";
+import { publishedJsonSchema } from "./published-schema.ts";
 import { ProblemIdSchema, WorkshopObjectIdSchema, WorkshopPushTypeSchema } from "./sessions.ts";
 
 export const WORKSHOP_SEARCH_PAGE_LIMIT = 20;
@@ -101,7 +102,7 @@ export const WorkshopSearchContractsSchema = z
 export function generateWorkshopSearchSchema(): string {
   return JSON.stringify(
     {
-      ...z.toJSONSchema(WorkshopSearchContractsSchema),
+      ...publishedJsonSchema(WorkshopSearchContractsSchema),
       $id: WORKSHOP_SEARCH_SCHEMA_ID,
     },
     null,

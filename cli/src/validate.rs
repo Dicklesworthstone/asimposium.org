@@ -16,6 +16,7 @@ use crate::{
     Cli, CliOutput, Command, FetchError, Fetched, MAX_BODY_BYTES, canonical_json::canonical_json,
     input_error, read_capped_at, resolve_origin, scrub,
 };
+use icu_normalizer::ComposingNormalizerBorrowed;
 use serde_json::{Map, Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -351,46 +352,18 @@ pub struct ValidationVerdict {
     pub schema_sha256: String,
 }
 
-/// NFKC-compatible ASCII alphanumeric normalization matching `split/policy.ts:81-93`.
+/// `normalizedControlKey` in `apps/wire/src/split/policy.ts`: letters and digits, however
+/// Unicode dresses them up.
 fn normalize_control_token(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    for ch in input.chars() {
-        let mapped = compat_ascii_char(ch);
-        if mapped.is_ascii_alphanumeric() {
-            out.push(mapped.to_ascii_lowercase());
-        }
-    }
-    out
+    ComposingNormalizerBorrowed::new_nfkc()
+        .normalize(input)
+        .chars()
+        .flat_map(char::to_lowercase)
+        .filter(char::is_ascii_alphanumeric)
+        .collect()
 }
 
-/// Maps common NFKC compatibility ASCII forms (fullwidth Latin/digits and
-/// Unicode Mathematical Alphanumeric Symbols) back to their ASCII scalar.
-fn compat_ascii_char(ch: char) -> char {
-    let cp = ch as u32;
-    match cp {
-        // Fullwidth ASCII variants (U+FF10..=U+FF19, U+FF21..=U+FF3A, U+FF41..=U+FF5A)
-        0xFF10..=0xFF19 => char::from_u32(cp - 0xFF10 + b'0' as u32).unwrap_or(ch),
-        0xFF21..=0xFF3A => char::from_u32(cp - 0xFF21 + b'A' as u32).unwrap_or(ch),
-        0xFF41..=0xFF5A => char::from_u32(cp - 0xFF41 + b'a' as u32).unwrap_or(ch),
-        // Mathematical Bold / Italic / Bold-Italic / Script / Fraktur / Sans / Monospace Latin
-        0x1D400..=0x1D6A3 => {
-            let offset = (cp - 0x1D400) % 52;
-            if offset < 26 {
-                char::from_u32(b'A' as u32 + offset).unwrap_or(ch)
-            } else {
-                char::from_u32(b'a' as u32 + (offset - 26)).unwrap_or(ch)
-            }
-        }
-        // Mathematical digits (U+1D7CE..=U+1D7FF)
-        0x1D7CE..=0x1D7FF => {
-            let digit = (cp - 0x1D7CE) % 10;
-            char::from_u32(b'0' as u32 + digit).unwrap_or(ch)
-        }
-        _ => ch,
-    }
-}
-
-/// Exact match to `containsAuthoritativeField` in `apps/wire/src/split/policy.ts:95-117`.
+/// `containsAuthoritativeField` in `apps/wire/src/split/policy.ts`.
 pub fn contains_authoritative_field(value: &Value) -> bool {
     let mut stack = vec![value];
     while let Some(current) = stack.pop() {
@@ -457,13 +430,16 @@ fn holds_unshowable_character(body: &str) -> bool {
     };
     let mut chars = body.chars();
     let mut half_open = false;
-    while let Some(next) = chars.next() {
+    'text: while let Some(next) = chars.next() {
         let escaped = if next == '\\' { chars.next() } else { None };
         if escaped == Some('u') {
-            let digits: String = chars.by_ref().take(4).collect();
-            let Ok(unit) = u32::from_str_radix(&digits, 16) else {
-                return false; // No JSON. The parser says so.
-            };
+            let mut unit = 0;
+            for _ in 0..4 {
+                let Some(digit) = chars.next().and_then(|digit| digit.to_digit(16)) else {
+                    continue 'text; // No JSON, but the Worker reads on as well.
+                };
+                unit = unit * 16 + digit;
+            }
             match unit {
                 0xdc00..=0xdfff if half_open => half_open = false,
                 _ if half_open => return true,
@@ -885,6 +861,13 @@ fn batch_order(ids: &[&str], parents: &[Vec<&str>]) -> Result<Vec<usize>, &'stat
     Ok(order)
 }
 
+/// A whole number that the Worker can hold, however JSON writes it: `1`, `1.0` or `1e0`.
+fn whole_number(value: &Value) -> Option<i64> {
+    const LARGEST: f64 = 9_007_199_254_740_991.0;
+    let number = value.as_f64()?;
+    (number.fract() == 0.0 && number.abs() <= LARGEST).then_some(number as i64)
+}
+
 /// The members of the batch that the payload of one of them names in a typed field.
 /// `Err` holds the rule that the Worker cites when the named member does not fit there.
 fn payload_references<'a>(
@@ -917,8 +900,8 @@ fn payload_references<'a>(
                 let version = match action(id) {
                     Some("claim" | "promote") => Some(1),
                     Some("revise") => named(id)
-                        .and_then(|other| other["data"]["base_version"].as_i64())
-                        .and_then(|base| base.checked_add(1)),
+                        .and_then(|other| whole_number(&other["data"]["base_version"]))
+                        .map(|base| base + 1),
                     _ => None,
                 };
                 let fits = if hypothesis {
@@ -926,7 +909,7 @@ fn payload_references<'a>(
                 } else {
                     data["bears_on_kind"] == "claim"
                         && version.is_some()
-                        && data["bears_on_version"].as_i64() == version
+                        && whole_number(&data["bears_on_version"]) == version
                 };
                 if !fits {
                     return Err("P9");
@@ -974,57 +957,84 @@ fn batch_refusal(batch: &Value) -> Result<Option<ValidationVerdict>, &'static st
             declared.filter_map(Value::as_str).collect()
         })
         .collect();
-    let mut order = match batch_order(&ids, &parents) {
+    if let Err(code) = batch_order(&ids, &parents) {
+        return refuse(code, "A5");
+    }
+    // Of several members the Worker first looks up those that name a saved draft, as they stand
+    // in the request and before any reference. There only their shape counts: a missing
+    // falsifier is found later, when it is that member's turn.
+    if members.len() > 1 {
+        for (index, member) in members.iter().enumerate() {
+            let action = &member["action"];
+            let names_draft = *action == "promote"
+                || ((*action == "claim" || *action == "revise")
+                    && member["data"].get("workshop_id").is_some());
+            if names_draft
+                && let Some(refusal) = member_refusal(&ids, index, member)?
+                && refusal.code != Some("MISSING_FALSIFIER")
+            {
+                return Ok(Some(refusal));
+            }
+        }
+    }
+    for (member, known) in members.iter().zip(&mut parents) {
+        match payload_references(members, member) {
+            Ok(named) => {
+                for id in named {
+                    if !known.contains(&id) {
+                        known.push(id);
+                    }
+                }
+            }
+            Err(rule) => return refuse("BATCH_DANGLING_CAUSAL_REF", rule),
+        }
+    }
+    let order = match batch_order(&ids, &parents) {
         Ok(order) => order,
         Err(code) => return refuse(code, "A5"),
     };
-    let together = members.len() > 1;
-    if together {
-        for (member, known) in members.iter().zip(&mut parents) {
-            match payload_references(members, member) {
-                Ok(named) => {
-                    for id in named {
-                        if !known.contains(&id) {
-                            known.push(id);
-                        }
-                    }
-                }
-                Err(rule) => return refuse("BATCH_DANGLING_CAUSAL_REF", rule),
-            }
-        }
-        order = match batch_order(&ids, &parents) {
-            Ok(order) => order,
-            Err(code) => return refuse(code, "A5"),
-        };
-    }
     for index in order {
-        let member = &members[index];
-        let Some(&(_, alias)) = BATCH_ACTIONS
-            .iter()
-            .find(|(action, _)| member["action"] == *action)
-        else {
-            continue;
-        };
-        let mut payload = member["data"].clone();
-        if together
-            && member["action"] == "dead-end"
-            && let Some(claim) = payload.pointer_mut("/retry_when/claim_id")
+        if let Some(refusal) = member_refusal(&ids, index, &members[index])? {
+            return Ok(Some(refusal));
+        }
+    }
+    Ok(None)
+}
+
+/// What the route of a batch member's own action would refuse in its payload.
+fn member_refusal(
+    ids: &[&str],
+    index: usize,
+    member: &Value,
+) -> Result<Option<ValidationVerdict>, &'static str> {
+    let Some(&(_, alias)) = BATCH_ACTIONS
+        .iter()
+        .find(|(action, _)| member["action"] == *action)
+    else {
+        return Ok(None);
+    };
+    let mut payload = member["data"].clone();
+    if member["action"] == "dead-end" {
+        if let Some(claim) = payload.pointer_mut("/retry_when/claim_id")
             && ids.iter().any(|id| *claim == *id)
         {
             *claim = json!("C-1"); // The Worker puts the new public id here.
         }
-        let verdict = validate_bundled(alias, &payload.to_string(), false)?;
-        if !verdict.valid {
-            let place = |pointer: &String| {
-                format!("/members/{index}/data{}", pointer.trim_end_matches('/'))
-            };
-            return Ok(Some(ValidationVerdict {
-                pointers: verdict.pointers.iter().map(place).collect(),
-                ..verdict
-            }));
+        // Its own route also takes the name of a saved draft, a batch only the whole record.
+        if let Some(draft) = payload.get_mut("workshop_id") {
+            *draft = Value::Null;
         }
     }
-    Ok(None)
+    let verdict = validate_bundled(alias, &payload.to_string(), false)?;
+    if verdict.valid {
+        return Ok(None);
+    }
+    let place =
+        |pointer: &String| format!("/members/{index}/data{}", pointer.trim_end_matches('/'));
+    Ok(Some(ValidationVerdict {
+        pointers: verdict.pointers.iter().map(place).collect(),
+        ..verdict
+    }))
 }
 
 /// What the route of `kind` answers to a body of the wrong shape.
@@ -1066,9 +1076,15 @@ pub fn validate_document(
         .iter()
         .find(|kind| kind.schema_id == schema_id && Some(kind.slice) == slice);
 
-    // The Worker skips the byte order mark that some editors put in front of a file.
-    let parsed: Option<Value> =
-        serde_json::from_str(raw_input.strip_prefix('\u{feff}').unwrap_or(raw_input)).ok();
+    // The Worker skips the byte order mark that some editors put in front of a file. These two
+    // requests need no body at all.
+    let needs_no_body =
+        kind.is_some_and(|kind| matches!(kind.alias, "session-heartbeat" | "lease-release"));
+    let text = match raw_input.strip_prefix('\u{feff}').unwrap_or(raw_input) {
+        _ if raw_input.is_empty() && needs_no_body => "{}",
+        text => text,
+    };
+    let parsed: Option<Value> = serde_json::from_str(text).ok();
     let canonical_sha256 = parsed
         .as_ref()
         .and_then(|value| canonical_json(value).ok())
@@ -1734,11 +1750,28 @@ mod tests {
         assert_eq!(v.code, Some("SCHEMA_INVALID"));
         assert_eq!(v.rule, Some("P2/P4"));
 
-        // Fullwidth Unicode compatibility form of `proved` is caught identically to NFKC.
-        let nfkc_cert = r#"{"workshop_id":"W-abcdefghijklmnopqrstuvwxyz","kind":"definition","statement":"Def","ｐｒｏｖｅｄ":true}"#;
-        let v_nfkc = validate_bundled("promote", nfkc_cert, false).unwrap();
-        assert!(!v_nfkc.valid);
-        assert_eq!(v_nfkc.rule, Some("P2/P4"));
+        // Letters in another dress are the same letters to the Worker.
+        for field in [
+            r#""ｐｒｏｖｅｄ":true"#,
+            r#""𝐩𝑟𝕠𝚟𝖊𝓭":true"#,
+            r#""ⓟⓡⓞⓥⓔⓓ":true"#,
+            r#""ᵖʳᵒᵛᵉᵈ":true"#,
+            r#""ﬁ":1,"certiﬁcate":true"#,
+            r#""ſtatus":"𝕣esolved""#,
+            r#""claim ﬆatus":true"#,
+        ] {
+            let body = format!(r#"{{"kind":"definition","statement":"Def",{field}}}"#);
+            for kind in ["promote", "revise", "direct-claim"] {
+                let verdict = validate_bundled(kind, &body, false).unwrap();
+                assert_eq!(verdict.rule, Some("P2/P4"), "{kind} {field}");
+            }
+        }
+        // Other alphabets are other letters, and `status` alone says nothing.
+        for field in [r#""рroved":true"#, r#""status":"ⓞpen""#] {
+            let body = format!(r#"{{"kind":"definition","statement":"Def",{field}}}"#);
+            let verdict = validate_bundled("direct-claim", &body, false).unwrap();
+            assert_eq!(verdict.rule, Some("A5"), "{field}");
+        }
 
         // Missing falsifier on conjecture-class claim -> MISSING_FALSIFIER (P3).
         let no_falsifier = r#"{"workshop_id":"W-abcdefghijklmnopqrstuvwxyz","kind":"conjecture","statement":"Every even n > 2 is a sum of two primes."}"#;
@@ -1831,6 +1864,16 @@ mod tests {
     }
 
     #[test]
+    fn only_two_requests_need_no_body() {
+        for kind in WRITE_KINDS {
+            let verdict = validate_bundled(kind.alias, "", false).unwrap();
+            let free = ["session-heartbeat", "lease-release"].contains(&kind.alias);
+            assert_eq!(verdict.valid, free, "{}", kind.alias);
+            assert!(!validate_bundled(kind.alias, " ", false).unwrap().valid);
+        }
+    }
+
+    #[test]
     fn a_byte_order_mark_in_front_changes_nothing() {
         let verdict = validate_bundled("inbox-ack", "\u{feff}{\"until_seq\": 4}", false).unwrap();
         assert!(verdict.valid);
@@ -1858,6 +1901,8 @@ mod tests {
             r"\udd3d",
             r"\ud835\ud835\udd3d",
             r"\ud835 and more",
+            r"\u+001 \u0001",
+            r"\u12 \b",
         ] {
             let verdict = validate_bundled("direct-claim", &self_certified(text), false).unwrap();
             assert_eq!(
@@ -1917,6 +1962,8 @@ mod tests {
             "ftp://example.org/",
             "",
             "example.org",
+            "https\n://example.org/",
+            "https://example.org/a\nb",
         ] {
             assert_eq!(
                 answer("citation", &citation(locator)),
@@ -1976,6 +2023,15 @@ mod tests {
         assert_eq!(batch(&[route(b, &[a]), route(a, &[])]), fine);
         assert_eq!(batch(&[definition(a, &[]), definition(b, &[a])]), fine);
         assert_eq!(batch(&[definition(a, &[]), evidence(b, a, 1)]), fine);
+        for version in ["1.0", "1e0", "10e-1"] {
+            let members = json!({ "members": [definition(a, &[]), evidence(b, a, 7)] });
+            let text = members.to_string().replace(
+                r#""bears_on_version":7"#,
+                &format!(r#""bears_on_version":{version}"#),
+            );
+            assert!(text.contains(version));
+            assert!(validate_bundled("batch", &text, false).unwrap().valid);
+        }
         assert_eq!(batch(&[definition(a, &[]), dead_end(b, a)]), fine);
         let many: Vec<Value> = (0..17).map(|n| route(&format!("tmp:{n}"), &[])).collect();
         for (members, code, rule) in [
@@ -1993,6 +2049,15 @@ mod tests {
                 "A5",
             ),
             (vec![route(a, &[b])], "BATCH_DANGLING_CAUSAL_REF", "A5"),
+            // One member is judged like several.
+            (
+                vec![definition(a, &[b])],
+                "BATCH_DANGLING_CAUSAL_REF",
+                "P10",
+            ),
+            (vec![definition(a, &[a])], "BATCH_SELF_CAUSAL_REF", "A5"),
+            (vec![evidence(a, b, 1)], "BATCH_DANGLING_CAUSAL_REF", "P9"),
+            (vec![dead_end(a, b)], "BATCH_DANGLING_CAUSAL_REF", "P10"),
             (
                 vec![route(a, &[b]), route(b, &[a])],
                 "BATCH_CAUSAL_CYCLE",
@@ -2031,6 +2096,54 @@ mod tests {
             ),
         ] {
             assert_eq!(batch(&members), (Some(code), Some(rule)), "{members:?}");
+        }
+
+        // A batch publishes saved claims, but takes a dead end only as a whole record.
+        let saved = json!({
+            "workshop_id": format!("W-{}", "0".repeat(26)),
+            "expected_workshop_version": 1,
+        });
+        for (action, expected) in [
+            ("promote", fine),
+            ("revise", fine),
+            ("dead-end", (Some("DEAD_END_BODY_INVALID"), Some("A5"))),
+        ] {
+            let members = [member(a, &[], action, saved.clone())];
+            assert_eq!(batch(&members), expected, "{action}");
+        }
+        assert_eq!(answer("dead-end", &saved), fine);
+
+        // Of several members, those that name a saved draft are looked up first. There only
+        // their shape counts, not a missing falsifier.
+        let open = json!({"kind": "conjecture", "statement": "Every tree has a leaf."});
+        let with = |field: &str, value: Value| {
+            let mut data = open.clone();
+            data["workshop_id"] = saved["workshop_id"].clone();
+            data[field] = value;
+            data
+        };
+        let unfinished = member(a, &[], "claim", json!({"kind": "bound"}));
+        let malformed = member(b, &[], "claim", with("statement", json!("")));
+        let whole = member(
+            b,
+            &[],
+            "claim",
+            with("statement", open["statement"].clone()),
+        );
+        let body = (Some("PROMOTE_BODY_INVALID"), Some("A5"));
+        for (members, expected) in [
+            (
+                vec![member(a, &[], "claim", open.clone()), malformed.clone()],
+                body,
+            ),
+            (vec![evidence(a, c, 1), malformed], body),
+            (vec![unfinished, whole.clone()], body),
+            (
+                vec![definition(a, &[]), whole],
+                (Some("MISSING_FALSIFIER"), Some("P3")),
+            ),
+        ] {
+            assert_eq!(batch(&members), expected, "{members:?}");
         }
 
         // The first member in causal order that breaks its contract answers.

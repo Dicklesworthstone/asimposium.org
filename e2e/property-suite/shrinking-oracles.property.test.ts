@@ -1290,39 +1290,280 @@ const BATCH_ACTIONS: Readonly<Record<string, string>> = {
 };
 
 /**
- * What only the Worker decides, although it answers with the code and rule of a wrong shape.
- * `asimp validate` sees a body and nothing else, so it cannot say any of this.
+ * Every refusal of a body that `asimp validate` accepts, under what the client lacks to give it:
+ * it sees the body and nothing else. A refusal that is not here is a rule that the client does
+ * not know. Teach it the rule, or enter the refusal under its reason.
  */
-const ONLY_THE_WORKER: readonly { kind: string; says: RegExp; because: string }[] = [
+const ONLY_THE_WORKER = {
+  "whether what the body or the address names exists": [
+    "citation-correct: CITATION_NOT_FOUND A1, Citation not found",
+    "conflict-normalize: CONFLICT_TARGET_UNKNOWN ADR-21, Conflicting claim target not found",
+    "conflict-resolve: CONFLICT_NOT_FOUND ADR-21, Conflict not found",
+    "dead-end: DEAD_END_NOT_FOUND P6, Dead end not found",
+    "dead-end: RETRY_WHEN_TARGET_NOT_FOUND P10, Target claim for retry condition does not exist",
+    "dead-end: RETRY_WHEN_TARGET_NOT_FOUND P10, Target proof gap for retry condition does not exist",
+    "direct-claim: DEPENDENCY_NOT_FOUND P10, depends_on references unknown claims",
+    "evidence: EVIDENCE_BODY_INVALID P9, The evidence target does not exist",
+    "gap-close: GAP_NOT_FOUND A5, The gap publication is unavailable",
+    "gap-open: GAP_TARGET_UNKNOWN A5, The pinned claim version is unavailable",
+    "hypothesis-kill: HYPOTHESIS_NOT_FOUND A5, No such hypothesis",
+    "hypothesis-lifecycle: HYPOTHESIS_NOT_FOUND P6, The hypothesis transition was not accepted",
+    "lease-acquire: LEASE_TARGET_NOT_FOUND A5, Lease target object not found",
+    "lease-challenge: LEASE_NOT_FOUND §7.5, Lease not found",
+    "lease-question: QUESTION_NOT_FOUND P10, Question not found",
+    "lease-release: LEASE_NOT_FOUND §7.5, Lease not found",
+    "promote: DEPENDENCY_NOT_FOUND P10, depends_on references unknown claims",
+    "question-answer: QUESTION_NOT_FOUND P10, Question not found",
+    "question-withdraw: QUESTION_NOT_FOUND P10, Question not found",
+    "reanchor: CLAIM_NOT_FOUND A5, Claim not found",
+    "relation: RELATION_ENDPOINT_UNKNOWN P10, A relation endpoint is unavailable at its pin",
+    "relation-dispute: RELATION_NOT_FOUND P10, Relation assertion is unavailable",
+    "retract: RETRACTION_TARGET_INVALID P10, Invalid retraction target",
+    "review: CLAIM_NOT_FOUND A5, No such claim",
+    "revise: CLAIM_NOT_FOUND A5, No such claim on this problem",
+    "session-close: WORKSHOP_OBJECT_NOT_FOUND A5, A close-time workshop object is unavailable",
+    "session-close: SESSION_CLOSE_BODY_INVALID A2, The selected shared handoff is unavailable",
+    "session-close: WORKSHOP_OBJECT_NOT_FOUND A5, A selected workshop object is unavailable",
+    "session-open: WRITE_REFUSED without a rule, The write is not authorized for this credential",
+    "synthesize: SYNTHESIS_UNANCHORED P13, Synthesis anchors ungrounded in ledger",
+    "workshop: WORKSHOP_NOT_FOUND without a rule, No such workshop object",
+    // A batch looks up the drafts that its claims name before anything else.
+    "batch: PROMOTE_BODY_INVALID A5, The workshop publication is unavailable",
+    "batch: WORKSHOP_OBJECT_NOT_FOUND A5, The workshop publication is unavailable",
+    // Four kinds can publish a saved draft: there is none, or it is a draft of something else.
+    "dead-end: PROMOTE_BODY_INVALID A5, The workshop publication is unavailable",
+    "dead-end: WORKSHOP_OBJECT_NOT_FOUND A5, The workshop publication is unavailable",
+    "direct-claim: WORKSHOP_OBJECT_NOT_FOUND A5, No such workshop object on this problem",
+    "promote: PROMOTE_BODY_INVALID A5, The workshop publication is unavailable",
+    "promote: WORKSHOP_OBJECT_NOT_FOUND A5, The workshop publication is unavailable",
+    "revise: PROMOTE_BODY_INVALID A5, The workshop publication is unavailable",
+    "revise: WORKSHOP_OBJECT_NOT_FOUND A5, The workshop publication is unavailable",
+  ],
+  "which version, session, protocol or cursor is the current one": [
+    "direct-claim: SCHEMA_INVALID A5, Statement context cursor is ahead of the problem",
+    "promote: SCHEMA_INVALID A5, Statement context cursor is ahead of the problem",
+    "reanchor: SCHEMA_INVALID A5, Statement context cursor is ahead of the problem",
+    "review: SCHEMA_INVALID A5, Statement context cursor is ahead of the problem",
+    "revise: SCHEMA_INVALID A5, Statement context cursor is ahead of the problem",
+    "session-open: PROTOCOL_DIGEST_MISMATCH A5, Protocol digest does not match current version",
+    "session-open: SESSION_EXISTS A5, An open session already exists for this problem",
+    "workshop: WORKSHOP_VERSION_CONFLICT A5, The workshop object base version is stale",
+    "dead-end: WORKSHOP_VERSION_CONFLICT A5, The selected workshop version changed",
+    "direct-claim: WORKSHOP_VERSION_CONFLICT A5, The selected workshop version changed",
+    "promote: WORKSHOP_VERSION_CONFLICT A5, The selected workshop version changed",
+    "revise: WORKSHOP_VERSION_CONFLICT A5, The selected workshop version changed",
+    "direct-claim: WORKSHOP_VERSION_CONFLICT A5, The workshop object changed before promotion",
+  ],
+  "the address of the request and the problem of its session": [
+    "conflict-normalize: CONFLICT_BODY_INVALID ADR-21, Problem mismatch",
+    "hypothesis-kill: HYPOTHESIS_BODY_INVALID A5, The hypothesis id disagrees with the route",
+    "retract: RETRACT_BODY_INVALID P10, Retraction problem does not match the session",
+  ],
+  "a judgement of the wording": [
+    "citation: CITATION_LOW_SUBSTANCE P8, Citation lacks substance",
+    "conflict-normalize: CONFLICT_BODY_INVALID ADR-21, Conflict substance validation failed",
+    "dead-end: DEAD_END_LOW_SUBSTANCE P6, Dead-end record lacks substantive analysis",
+    "question-ask: QUESTION_BODY_INVALID P6, Question body lacks substance",
+  ],
+  "the schema of a JSON document that stands inside a text": [
+    "evidence: EVIDENCE_BODY_INVALID A5, The friction report does not say what is blocked",
+  ],
+} as const satisfies Record<string, readonly string[]>;
+const LISTED = new Set<string>(Object.values(ONLY_THE_WORKER).flat());
+
+/** A claim that both sides take, to add one thing to. */
+const CLAIM = {
+  kind: "conjecture",
+  statement: "Every tree with two vertices has a leaf.",
+  falsifier: "A tree with two vertices and no leaf.",
+};
+const EVIDENCE = {
+  bears_on_kind: "claim",
+  bears_on_id: "tmp:a",
+  bears_on_version: 1,
+  direction: "supports",
+  kind: "computation",
+  source: { kind: "model_memory" },
+  mode: "exploratory",
+  body_md: "All trees with up to ten vertices were counted.",
+};
+const CONFLICT = {
+  claims: [
+    { claim_id: "C-1", version: 1 },
+    { claim_id: "C-2", version: 1 },
+  ],
+  aligned_definitions: "Both use the same finite graphs.",
+  aligned_scope: "Both speak of finite graphs only.",
+  aligned_quantifiers: "Both hold for every finite graph.",
+  smallest_disagreement: "The bound for exactly five vertices.",
+  agreed_facts: ["Graphs with four vertices are settled."],
+  discriminating_tests: ["Count the graphs with five vertices."],
+};
+const member = (tempId: string, action: string, data: JsonObject) => ({
+  tempId,
+  causedBy: [],
+  action,
+  data,
+});
+const FELLOW = {
+  name: "orchid-vector",
+  model: "example-1",
+  harness: "example",
+  requested_scopes: ["promote"],
+};
+const json = JSON.stringify;
+
+/**
+ * Bodies that chance does not write, and what each side says about them. Where the two differ,
+ * the entry says why the client cannot do better.
+ */
+const SPECIAL: readonly {
+  readonly kind: string;
+  readonly body: string;
+  /** Whether its ids are those of this world. */
+  readonly here?: true;
+  readonly both?: string;
+  readonly client?: string;
+  readonly worker?: string;
+  readonly because?: string;
+}[] = [
+  { kind: "session-heartbeat", body: "", both: "accepted" },
+  { kind: "lease-release", body: "", client: "accepted", worker: "LEASE_NOT_FOUND §7.5" },
   {
-    kind: "promote",
-    says: /^The workshop publication is unavailable/,
-    because: "The body names a saved draft, and only the Worker can read that.",
+    kind: "direct-claim",
+    body: '{"statement": "\\u+001 \\u0001"}',
+    both: "SCHEMA_INVALID A5",
+  },
+  ...["ｐｒｏｖｅｄ", "ⓟⓡⓞⓥⓔⓓ", "ᵖʳᵒᵛᵉᵈ", "certiﬁcate"].map((name) => ({
+    kind: "direct-claim",
+    body: json({ ...CLAIM, [name]: true }),
+    both: "SCHEMA_INVALID P2/P4",
+  })),
+  ...["1.0", "1e0"].map((version) => ({
+    kind: "batch",
+    body: json({
+      members: [member("tmp:a", "claim", CLAIM), member("tmp:b", "evidence", EVIDENCE)],
+    }).replace('"bears_on_version":1', `"bears_on_version":${version}`),
+    both: "accepted",
+  })),
+  {
+    kind: "citation",
+    body: json({
+      title: "On trees",
+      locator_kind: "url",
+      locator: "https\n://example.org/trees",
+      retrieved_at: "2026-12-24",
+    }),
+    both: "CITATION_BODY_INVALID P8",
+  },
+  ...[`${"[".repeat(200)}${"]".repeat(200)}`, "1e999"].map((value) => ({
+    kind: "direct-claim",
+    body: `{"proved": true, "x": ${value}}`,
+    client: "PROMOTE_BODY_INVALID A5",
+    worker: "SCHEMA_INVALID P2/P4",
+    because: "The client's JSON parser stops at such a value, before the field is read.",
+  })),
+  // Both count characters, not the two halves of a wide one.
+  {
+    kind: "direct-claim",
+    body: json({ ...CLAIM, statement: "𝔽".repeat(8_192) }),
+    both: "accepted",
   },
   {
-    kind: "hypothesis-kill",
-    says: /^The hypothesis id disagrees with the route/,
-    because: "It compares the body with the address of the request.",
+    kind: "direct-claim",
+    body: json({ ...CLAIM, statement: "𝔽".repeat(8_193) }),
+    both: "PROMOTE_BODY_INVALID A5",
   },
   {
-    kind: "hypothesis-lifecycle",
-    says: /^The hypothesis id disagrees with the route/,
-    because: "It compares the body with the address of the request.",
+    kind: "direct-claim",
+    body: json({ ...CLAIM, statement: `Every tree has a leaf.${" ".repeat(8_192)}` }),
+    client: "PROMOTE_BODY_INVALID A5",
+    worker: "accepted",
+    because: "A schema counts the blanks around a text. The Worker cuts them off first.",
   },
   {
-    kind: "evidence",
-    says: /^The friction report does not say what is blocked/,
-    because: "The detail is a JSON document inside a text, with a schema of its own.",
+    kind: "review",
+    body: json({
+      target_claim_id: "C-1",
+      target_version: 1,
+      verdict: "confirm",
+      basis: "Counted the leaves of all small trees by hand.",
+      rubric: ["counterexample"],
+      body_md: "Every small tree has a leaf.",
+      scientific_provenance: { model_family_self_declared: " Example " },
+    }),
+    client: "REVIEW_BODY_INVALID A5",
+    worker: "CLAIM_NOT_FOUND A5",
+    because: "A schema cannot say that the Worker trims a family and writes it in small letters.",
   },
   {
-    kind: "question-ask",
-    says: /^Question body lacks substance/,
-    because: "It judges the wording, not the shape.",
+    kind: "device-start",
+    body: json({ ...FELLOW, name: "krater" }),
+    client: "accepted",
+    worker: "NAME_RESERVED P-EN-NAME",
+    because: "The names that nobody may take are no part of a schema.",
+  },
+  {
+    kind: "enroll",
+    body: json({
+      enrollment_id: "",
+      secret: "",
+      name: "krater",
+      model: FELLOW.model,
+      harness: FELLOW.harness,
+      unknown: 1,
+    }),
+    here: true,
+    client: "REGISTRATION_BODY_INVALID A5",
+    worker: "NAME_RESERVED P-EN-NAME",
+    because: "The names that nobody may take are no part of a schema.",
+  },
+  {
+    kind: "enroll",
+    body: json({
+      ...{ enrollment_id: "ASIMP-EN-0000000000", secret: `v1.${"a".repeat(43)}` },
+      ...{ name: FELLOW.name, model: FELLOW.model, harness: FELLOW.harness, unknown: 1 },
+    }),
+    client: "REGISTRATION_BODY_INVALID A5",
+    worker: "PAIRING_INVALID without a rule",
+    because: "The Worker answers a credential that it does not know before it reads the rest.",
+  },
+  {
+    kind: "batch",
+    body: json({
+      members: [
+        member("tmp:a", "dead-end", {
+          workshop_id: `W-${"0".repeat(26)}`,
+          expected_workshop_version: 1,
+        }),
+      ],
+    }),
+    both: "DEAD_END_BODY_INVALID A5",
+  },
+  {
+    kind: "retract",
+    body: json({
+      problem_id: "P-ELSEWHERE",
+      target_object: "C-1",
+      reason: "The boundary case with one vertex refutes it.",
+    }),
+    client: "accepted",
+    worker: "RETRACT_BODY_INVALID P10",
+    because: "Only the Worker knows the problem of the session.",
   },
   {
     kind: "conflict-normalize",
-    says: /^Conflict substance validation failed/,
-    because: "It judges the wording, not the shape.",
+    body: json({ ...CONFLICT, problem_id: "P-ELSEWHERE" }),
+    client: "accepted",
+    worker: "CONFLICT_BODY_INVALID ADR-21",
+    because: "Only the Worker knows the problem of the session.",
+  },
+  {
+    kind: "direct-claim",
+    body: json({ ...CLAIM, client_context_cursor: 5_000 }),
+    client: "accepted",
+    worker: "SCHEMA_INVALID A5",
+    because: "Only the Worker knows how far the problem has come.",
   },
 ];
 
@@ -1331,6 +1572,7 @@ interface Verdict {
   readonly code: string | null;
   readonly rule: string | null;
   readonly canonical_sha256?: string | null;
+  readonly pointers: readonly string[];
 }
 interface Answer {
   readonly status: number;
@@ -1427,7 +1669,66 @@ interface ValidationCase {
   readonly kind: string;
   readonly body: JsonObject;
   readonly changes: readonly Change[];
+  /** Its ids stay as chance wrote them, so what it names does not exist here. */
+  readonly elsewhere?: boolean;
 }
+
+const withIds = (body: JsonObject, ids: JsonObject): JsonObject => ({
+  ...body,
+  ...Object.fromEntries(Object.entries(ids).filter(([name]) => name in body)),
+});
+const pairOf = ({ code, rule }: { code?: string | null; rule?: string | null }) =>
+  `${code} ${rule ?? "without a rule"}`;
+/** Stands for a saved draft of this world where a body is placed in it. */
+const NO_DRAFT = `W-${"0".repeat(26)}`;
+/** Rules that the client knows, each broken alone. */
+const BROKEN_RULES: readonly ValidationCase[] = [
+  { kind: "direct-claim", body: { kind: CLAIM.kind, statement: CLAIM.statement }, changes: [] },
+  { kind: "direct-claim", body: { ...CLAIM, disposition: "proved" }, changes: [] },
+  {
+    kind: "conflict-normalize",
+    body: { ...CONFLICT, claims: [...CONFLICT.claims.slice(1), ...CONFLICT.claims.slice(1)] },
+    changes: [],
+  },
+  {
+    kind: "batch",
+    body: { members: [member("tmp:a", "claim", { ...CLAIM, depends_on: ["tmp:b"] })] },
+    changes: [],
+  },
+  {
+    kind: "batch",
+    body: {
+      members: [member("tmp:b", "claim", CLAIM), member("tmp:c", "evidence", EVIDENCE)],
+    },
+    changes: [],
+  },
+  // Members that name a saved draft are looked up first, before any reference. A falsifier that
+  // is missing there is only found when it is that member's turn.
+  {
+    kind: "batch",
+    body: {
+      members: [
+        member("tmp:b", "evidence", EVIDENCE),
+        member("tmp:c", "promote", { workshop_id: NO_DRAFT, expected_workshop_version: 1 }),
+      ],
+    },
+    changes: [{ path: ["members", 1, "data", "expected_workshop_version"], value: 0 }],
+  },
+  {
+    kind: "batch",
+    body: {
+      members: [
+        member("tmp:a", "claim", { ...CLAIM, statement: "" }),
+        member("tmp:b", "claim", {
+          workshop_id: NO_DRAFT,
+          kind: CLAIM.kind,
+          statement: "Every forest with an edge has a leaf.",
+        }),
+      ],
+    },
+    changes: [],
+  },
+];
 
 function validation(seen = new Map<string, number>()): Property<ValidationSystem, ValidationCase> {
   const listed = Bun.spawnSync([ASIMP ?? "asimp", "validate", "--list-schemas", "--json"]);
@@ -1487,38 +1788,48 @@ function validation(seen = new Map<string, number>()): Property<ValidationSystem
             data: placed("", member.data as JsonObject, ids),
           })),
         }
-      : { ...body, ...Object.fromEntries(Object.entries(ids).filter(([name]) => name in body)) };
-  /** Everything that a route may say about the shape of such a body. */
-  const refusals = new Map<string, Promise<readonly string[]>>();
-  const refusalsOf = (system: ValidationSystem, kind: string) => {
-    const known =
-      refusals.get(kind) ??
-      system.server().then(async ({ answer }) => {
-        const kinds = kind === "batch" ? [kind, ...Object.values(BATCH_ACTIONS)] : [kind];
-        const answers = await Promise.all(kinds.map((one) => answer(one, "[]")));
-        return [...answers.map(pairOf), pairOf({ code: "SCHEMA_INVALID", rule: "A5" })];
-      });
-    refusals.set(kind, known);
-    return known;
-  };
-  const pairOf = ({ code, rule }: { code?: string | null; rule?: string | null }) =>
-    `${code} ${rule ?? "without a rule"}`;
+      : withIds(body, ids);
   return {
     suite: "m02-d-differential-asimp-vs-worker",
     boundary: "compiled-asimp-vs-assembled-worker-on-sqlite",
     prTimeLimitMs: 60_000,
+    first: BROKEN_RULES,
     values: fc
       .constantFrom(...requests.keys())
       .chain((kind) => bodyOf(kind).map((body) => ({ kind, body })))
-      .chain(({ kind, body }) => changesTo(kind, body).map((changes) => ({ kind, body, changes }))),
-    holds: async (system, { kind, body, changes }) => {
+      .chain(({ kind, body }) =>
+        fc
+          .tuple(changesTo(kind, body), fc.nat({ max: 3 }))
+          // An unknown credential is refused before all else, whatever the rest says (SPECIAL).
+          .map(([changes, one]) => ({
+            kind,
+            body,
+            changes,
+            elsewhere: one === 3 && kind !== "enroll",
+          })),
+      ),
+    holds: async (system, { kind, body, changes, elsewhere = false }) => {
       const server = await system.server();
-      const sent = JSON.stringify(changes.reduce(changed, placed(kind, body, server.ids)));
+      const about = elsewhere ? body : placed(kind, body, server.ids);
+      const sent = JSON.stringify(changes.reduce(changed, about));
       const client = system.client(kind, sent);
       const answer = await server.answer(kind, sent);
       const verdict = client.valid ? "accepted" : "refused";
       for (const what of [kind, verdict]) seen.set(what, (seen.get(what) ?? 0) + 1);
+      const refusal = (one: string) => `${one}: ${pairOf(answer)}, ${answer.title}`;
+      const members: unknown = kind === "batch" ? JSON.parse(sent)?.members : [];
+      const actions = (Array.isArray(members) ? members : []).map(
+        (one) => BATCH_ACTIONS[one?.action] ?? "",
+      );
       if (!client.valid) {
+        // The Worker stops at the first thing that it refuses. Before a missing falsifier it looks
+        // up what the claim names, and in a batch another member may ask for what is not here.
+        const last = client.code === "MISSING_FALSIFIER";
+        const named = /^\/members\/(\d+)\//.exec(client.pointers[0] ?? "")?.[1];
+        const earlier = [kind, ...actions].filter(
+          (_, index) => last || (kind === "batch" && String(index - 1) !== named),
+        );
+        if (earlier.some((one) => LISTED.has(refusal(one)))) return;
         expect({ answer: pairOf(answer), refused: [400, 422].includes(answer.status) }).toEqual({
           answer: pairOf(client),
           refused: true,
@@ -1526,13 +1837,13 @@ function validation(seen = new Map<string, number>()): Property<ValidationSystem
         return;
       }
       expect(client.canonical_sha256).toBe(sha256(canonicalJson(JSON.parse(sent))));
-      // The route may still refuse what the body asks for: no such claim, no such session.
-      const about = `${answer.title}: ${answer.detail}`;
-      if (ONLY_THE_WORKER.some((one) => one.kind === kind && one.says.test(about))) return;
+      if (answer.status < 300) return;
+      // The route may still refuse what the body asks for. A batch says what its members say.
+      const refusals = [kind, ...actions].map(refusal);
       expect(
-        (await refusalsOf(system, kind)).filter((one) => one === pairOf(answer)),
-        about,
-      ).toEqual([]);
+        refusals.filter((one) => LISTED.has(one)),
+        `${refusals[0]}: ${answer.detail}`,
+      ).not.toEqual([]);
     },
   };
 }
@@ -1794,6 +2105,28 @@ describe(`M-02 shrinking property suites (lane=${PBT_LANE}, seed=${PBT_SEED})`, 
           });
         }
       }
+      const said = await Promise.all(
+        SPECIAL.map(async ({ kind, body, here }) => {
+          const { answer, ids } = await PRODUCT_VALIDATION.server();
+          const sent = here ? json(withIds(JSON.parse(body), ids)) : body;
+          const client = PRODUCT_VALIDATION.client(kind, sent);
+          const worker = await answer(kind, sent);
+          return {
+            kind,
+            body,
+            client: client.valid ? "accepted" : pairOf(client),
+            worker: worker.status < 300 ? "accepted" : pairOf(worker),
+          };
+        }),
+      );
+      expect(said).toEqual(
+        SPECIAL.map(({ kind, body, both = "", client = both, worker = both }) => ({
+          kind,
+          body,
+          client,
+          worker,
+        })),
+      );
       const seen = new Map<string, number>();
       await assertProperty(validation(seen), PRODUCT_VALIDATION);
       // Agreement says little where one of the two answers never comes.
@@ -1867,6 +2200,22 @@ describe(`M-02 shrinking property suites (lane=${PBT_LANE}, seed=${PBT_SEED})`, 
                 return shape.valid ? PRODUCT_VALIDATION.client(kind, body) : shape;
               },
             }),
+            ...[
+              ["a claim without a falsifier", "MISSING_FALSIFIER P3"],
+              ["a claim that calls itself proved", "SCHEMA_INVALID P2/P4"],
+              ["a conflict of a claim with itself", "CONFLICT_BODY_INVALID ADR-21"],
+              ["a batch that names a claim it does not hold", "BATCH_DANGLING_CAUSAL_REF P10"],
+              ["evidence about a member that is not there", "BATCH_DANGLING_CAUSAL_REF P9"],
+            ].map(([what, refusal]) =>
+              validationControl(`a client that accepts ${what}`, {
+                client: (kind, body) => {
+                  const verdict = PRODUCT_VALIDATION.client(kind, body);
+                  if (pairOf(verdict) !== refusal) return verdict;
+                  const canonical_sha256 = sha256(canonicalJson(JSON.parse(body)));
+                  return { valid: true, code: null, rule: null, canonical_sha256, pointers: [] };
+                },
+              }),
+            ),
           ]),
     ];
     const missed: string[] = [];

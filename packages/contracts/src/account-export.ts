@@ -6,6 +6,7 @@ import {
   OptionalProblemBoundaryFields,
   ProposalDistinctionSchema,
 } from "./problem-boundaries.ts";
+import { publishedJsonSchema } from "./published-schema.ts";
 import { ProblemIdSchema, SponsorWorkshopObjectSchema } from "./sessions.ts";
 
 /** Private data portability. A page is a bounded slice of one account revision;
@@ -299,7 +300,7 @@ export function generateSponsorDataExportSchema(): string {
     title: "ASImposium private account export pages",
     description:
       "Signed sponsor read. Pages share one account revision; changed ownership or data invalidates the continuation. Missing bodies fail the page. Credentials, internal security data and binary artifacts are excluded explicitly.",
-    ...z.toJSONSchema(
+    ...publishedJsonSchema(
       z
         .object({
           request: SponsorDataExportRequestSchema,

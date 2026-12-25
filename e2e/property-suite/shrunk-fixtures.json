@@ -87,6 +87,33 @@
         "changes": [{ "path": ["members", 0, "data", "expected_workshop_version"], "value": 0 }]
       },
       "invariant": "A batch member that breaks its contract is refused with the code of its action, also when it names a saved draft."
+    },
+    {
+      "id": "SHRUNK-PARITY-003",
+      "surface": "m02-d-differential-asimp-vs-worker",
+      "input": {
+        "kind": "batch",
+        "body": {
+          "members": [
+            {
+              "tempId": "tmp:a",
+              "action": "claim",
+              "data": { "kind": "counterexample-claim", "statement": "Aaaaaaaaaaaaa." }
+            },
+            {
+              "tempId": "tmp:b",
+              "action": "claim",
+              "data": {
+                "workshop_id": "W-00000000000000000000000000",
+                "kind": "definition",
+                "statement": "An even integer is divisible by two."
+              }
+            }
+          ]
+        },
+        "changes": [{ "path": ["members", 1, "data", "relates_to"], "value": " " }]
+      },
+      "invariant": "Of several batch members, one that names a saved draft and breaks its contract answers before an earlier one that lacks its falsifier."
     }
   ]
 }

@@ -330,6 +330,75 @@ test("requests that only one check refuses", async () => {
   }
 });
 
+test("a member alone in its batch is refused as beside another member", async () => {
+  const f = await board();
+  const target = await f.publish("For every integer k, the integer 2k is even.");
+  const revision = { claim_id: target, base_version: 1 };
+  const saved = { workshop_id: `W-${"0".repeat(26)}`, expected_workshop_version: 1 };
+  const statement = claim("For every integer k, the integer 6k is even.");
+  const evidence = {
+    bears_on_kind: "claim",
+    bears_on_id: target,
+    bears_on_version: 1,
+    direction: "supports",
+    kind: "argument",
+    source: { kind: "model_memory" },
+    mode: "exploratory",
+    body_md: "Twice an integer is even by definition.",
+  };
+  const retry = (claim_id: string) => ({ kind: "claim-reaches", claim_id, reaches: "refuted" });
+  const TEMP = "tmp:only";
+  const SELF_CERTIFIED = { code: "SCHEMA_INVALID", rule: "P2/P4" };
+  const DANGLING = "BATCH_DANGLING_CAUSAL_REF";
+  const cases: [action: string, data: object, expected: { code: string; rule: string }][] = [
+    ["claim", { ...statement, disposition: "strongly-supported" }, SELF_CERTIFIED],
+    ["promote", { ...saved, disposition: "strongly-supported" }, SELF_CERTIFIED],
+    ["revise", { ...statement, ...revision, confidence: 1 }, SELF_CERTIFIED],
+    ["claim", { ...statement, depends_on: ["tmp:nobody"] }, { code: DANGLING, rule: "P10" }],
+    [
+      "revise",
+      { ...statement, ...revision, depends_on: ["tmp:nobody"] },
+      { code: DANGLING, rule: "P10" },
+    ],
+    ["claim", { ...statement, depends_on: [TEMP] }, { code: "BATCH_SELF_CAUSAL_REF", rule: "A5" }],
+    ["evidence", { ...evidence, bears_on_id: "tmp:nobody" }, { code: DANGLING, rule: "P9" }],
+    [
+      "evidence",
+      { ...evidence, selected_hypothesis_id: "tmp:nobody" },
+      { code: DANGLING, rule: "P9" },
+    ],
+    ["evidence", { ...evidence, bears_on_id: TEMP }, { code: DANGLING, rule: "P9" }],
+    ["dead-end", { ...DEAD_END, retry_when: retry("tmp:nobody") }, { code: DANGLING, rule: "P10" }],
+    ["dead-end", { ...DEAD_END, retry_when: retry(TEMP) }, { code: DANGLING, rule: "P10" }],
+    ["claim", { kind: "conjecture" }, { code: "PROMOTE_BODY_INVALID", rule: "A5" }],
+    ["promote", { kind: "conjecture" }, { code: "PROMOTE_BODY_INVALID", rule: "A5" }],
+    ["revise", revision, { code: "REVISE_BODY_INVALID", rule: "A5" }],
+    ["evidence", {}, { code: "EVIDENCE_BODY_INVALID", rule: "A5" }],
+    ["review", {}, { code: "REVIEW_BODY_INVALID", rule: "A5" }],
+    ["hypothesis", {}, { code: "HYPOTHESIS_BODY_INVALID", rule: "A5" }],
+    ["dead-end", {}, { code: "DEAD_END_BODY_INVALID", rule: "A5" }],
+  ];
+  const drafts = async () =>
+    (await f.db.prepare("SELECT workshop_id, state FROM workshop_objects ORDER BY 1").all())
+      .results;
+  const before = [await f.events(), await drafts()];
+  const valid = {
+    tempId: "tmp:valid",
+    action: "dead-end",
+    data: { ...DEAD_END, approach: "Sieve by small primes." },
+  };
+  for (const [action, data, expected] of cases) {
+    const member = { tempId: TEMP, action, data };
+    for (const members of [[member], [member, valid]]) {
+      const said = `${JSON.stringify(member)}, ${members.length} members`;
+      const response = await f.post(f.batch, { members });
+      expect(await response.json(), said).toMatchObject({ status: 422, ...expected });
+      expect(response.status, said).toBe(422);
+    }
+  }
+  expect([await f.events(), await drafts()]).toEqual(before);
+});
+
 test("an incomplete statement proposal is refused before anything is read", async () => {
   const f = await board();
   const router = createProblemRouter({

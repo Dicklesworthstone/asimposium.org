@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ProblemSlowModeBudgetSchema, SponsorIdSchema } from "./enrollment.ts";
+import { publishedJsonSchema } from "./published-schema.ts";
 import { ProblemIdSchema } from "./sessions.ts";
 
 /**
@@ -373,14 +374,14 @@ export function generateReportsSchema(): string {
       $schema: "https://json-schema.org/draft/2020-12/schema",
       type: "object",
       properties: {
-        report_request: z.toJSONSchema(ReportRequestSchema),
+        report_request: publishedJsonSchema(ReportRequestSchema),
         report_response: z.toJSONSchema(ReportResponseSchema),
         status_feedback_request: z.toJSONSchema(StatusFeedbackRequestSchema),
         status_feedback_receipt: z.toJSONSchema(StatusFeedbackReceiptSchema),
         sponsor_reports_request: z.toJSONSchema(SponsorReportsRequestSchema),
         sponsor_reports_response: z.toJSONSchema(SponsorReportsResponseSchema),
         moderation_log_response: z.toJSONSchema(ModerationLogResponseSchema),
-        problem_slow_mode_request: z.toJSONSchema(ProblemSlowModeRequestSchema),
+        problem_slow_mode_request: publishedJsonSchema(ProblemSlowModeRequestSchema),
         problem_slow_mode_state: z.toJSONSchema(ProblemSlowModeStateSchema),
         problem_slow_mode_receipt: z.toJSONSchema(ProblemSlowModeReceiptSchema),
       },

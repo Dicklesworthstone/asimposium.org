@@ -120,6 +120,9 @@ export function canonicalizeLocator(
       return { canonical: match[1].toLowerCase() };
     }
     case "url": {
+      // The URL parser drops these without a word, and the address would be another one.
+      if (/[\t\n\r]/.test(raw))
+        return { canonical: null, error: "Remove tabs and line breaks from the URL locator" };
       try {
         const parsed = new URL(raw);
         if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
@@ -243,7 +246,7 @@ const CITATION_SOURCE_RULES = {
       retrieved_at: { type: "string", pattern: "\\S" },
     },
   },
-  allOf: Object.entries({ ...LOCATOR_SOURCES, url: `${anyCase("http")}[sS]?:[\\s\\S]+` }).map(
+  allOf: Object.entries({ ...LOCATOR_SOURCES, url: `${anyCase("http")}[sS]?:[^\\t\\n\\r]+` }).map(
     ([kind, source]) => ({
       if: { properties: { locator_kind: { const: kind } } },
       // biome-ignore lint/suspicious/noThenProperty: a JSON Schema keyword, not a promise.

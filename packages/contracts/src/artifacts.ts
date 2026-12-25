@@ -158,6 +158,7 @@ import {
 } from "./problem.ts";
 import { ProblemLifecycleContractsSchema } from "./problems.ts";
 import { generateMovesSchema } from "./public-moves.ts";
+import { publishedJsonSchema } from "./published-schema.ts";
 import {
   QUESTIONS_SCHEMA_ID,
   QuestionsListQuerySchema,
@@ -314,38 +315,15 @@ function formatJson(value: unknown): string {
   return `${JSON.stringify(value, null, 2)}\n`;
 }
 
-/** `.trim()` leaves no trace in a JSON Schema, and `.min(n)` counts what is left after
- * it. Without this pattern the published schema accepts blank text that the parser refuses. */
-function publishTrimmedMinimum({
-  zodSchema,
-  jsonSchema,
-}: {
-  zodSchema: z.core.$ZodTypes;
-  jsonSchema: z.core.JSONSchema.BaseSchema;
-}) {
-  const { minLength: minimum = 0, pattern } = jsonSchema;
-  const trims = (zodSchema._zod.def.checks ?? []).some(({ _zod: { def } }) => {
-    return def.check === "overwrite" && (def as z.core.$ZodCheckOverwriteDef).tx(" a ") === "a";
-  });
-  if (minimum < 1 || !trims) return;
-  const readable = minimum === 1 ? "\\S" : `\\S[\\s\\S]{${minimum - 2},}\\S`;
-  if (pattern === undefined) jsonSchema.pattern = readable;
-  else if (new RegExp(pattern).test(" ".repeat(minimum)))
-    jsonSchema.pattern = `^(?=[\\s\\S]*${readable})${pattern.replace(/^\^/, "")}`;
-}
-
 /** Mixed protocol documents describe raw requests and normalized responses.
  * Defaulted request fields may be absent on the wire. Keep every other branch
  * in output mode, including shared schemas nested in sponsor responses. */
 function requestAwareJsonSchema(schema: z.ZodObject) {
-  const document = z.toJSONSchema(schema);
+  const document = publishedJsonSchema(schema);
   for (const [name, contract] of Object.entries(schema.shape)) {
     if (!name.endsWith("_request") && !name.endsWith("_query") && !name.endsWith("_submission"))
       continue;
-    const { $schema: _dialect, ...input } = z.toJSONSchema(contract, {
-      io: "input",
-      override: publishTrimmedMinimum,
-    });
+    const { $schema: _dialect, ...input } = publishedJsonSchema(contract, { io: "input" });
     if (document.properties === undefined) throw new Error("CONTRACT_PROPERTIES_MISSING");
     document.properties[name] = input;
   }
@@ -390,7 +368,7 @@ function generatedEnrollmentJsonSchema(): string {
     title: "ASImposium enrollment contracts",
     description:
       "Fable §5.2 enrollment contract. Public enrollment ids are path-safe; credentials are body-only.",
-    ...z.toJSONSchema(EnrollmentContractsSchema, { override: publishTrimmedMinimum }),
+    ...publishedJsonSchema(EnrollmentContractsSchema),
   };
 
   return formatJson(withExamples("enrollment", document));
@@ -402,7 +380,7 @@ function generatedEnrollmentCapsuleJsonSchema(): string {
     title: "ASImposium public enrollment capsule",
     description:
       "Public fragment-safe onboarding projection. Sponsor-private scopes, directives, and budgets are intentionally absent.",
-    ...z.toJSONSchema(EnrollmentCapsuleProjectionSchema),
+    ...publishedJsonSchema(EnrollmentCapsuleProjectionSchema),
   };
   return formatJson(document);
 }
@@ -632,7 +610,7 @@ function generatedLedgerJsonSchema(): string {
       "W6.1 public read faces: a problems index, bounded problem digest, exact-version claim statement, computed standing, evidence and reviews, and full evidence on immutable hypotheses. omitted[] is mandatory on every face.",
     $comment:
       "Runtime Zod additionally checks canonical UTC instants, real CSL calendar dates, unique item ids, claim/version agreement, latest_version >= version, unchallenged-state consistency and an explicit omission when claim text is absent. These relational checks are not expressed by this Draft 2020-12 projection.",
-    ...z.toJSONSchema(LedgerContractsSchema),
+    ...publishedJsonSchema(LedgerContractsSchema),
   };
   return formatJson(withExamples("ledger", document));
 }
@@ -1131,7 +1109,7 @@ export function generatedArtifacts(): readonly GeneratedArtifact[] {
           "Areas, material events and Fellow history. Null counts or outcomes mean unavailable evidence; omitted explains bounded or unavailable projections.",
         $comment:
           "Runtime Zod also restricts area slugs to the seed taxonomy or other-* names. Material event types are reading classifications of ledger events, not raw event type names.",
-        ...z.toJSONSchema(
+        ...publishedJsonSchema(
           z
             .object({
               areas: AreasIndexResponseSchema,
@@ -1162,7 +1140,7 @@ export function generatedArtifacts(): readonly GeneratedArtifact[] {
           "ASImposium sponsor/fellow lifecycle, bilateral transfer, and account management contracts",
         description:
           "W3.8 Bilateral transfer, account export, deletion preview, and deletion contracts.",
-        ...z.toJSONSchema(
+        ...publishedJsonSchema(
           z.object({
             manifest: SponsorFellowTransferManifestSchema,
             transfer_initiate_request: SponsorFellowTransferInitiateRequestSchema,

@@ -558,6 +558,163 @@ function revisionMemberInvalidProblem(tempId: string): Response {
     },
   });
 }
+/** A claim member that sets what only the platform computes, refused as on the routes for one claim. */
+function authoritativeMemberProblem(member: BatchWriteMember): Response | null {
+  if (member.action !== "claim" && member.action !== "promote" && member.action !== "revise")
+    return null;
+  const authoritative = rejectAuthoritativeFields(member.data);
+  if (authoritative === null) return null;
+  const revision = member.action === "revise";
+  return validatedProblem({
+    status: 422,
+    code: "SCHEMA_INVALID",
+    title: "Authoritative fields are not author-writable",
+    detail: `${revision ? "Revision" : "Claim"} member ${member.tempId} carried a disposition, proof, confidence, certification, or status-upgrade field.`,
+    fixHint: authoritative.fixHint,
+    rule: "P2/P4",
+    extensions: {
+      schema: SESSIONS_SCHEMA_URI,
+      example: revision
+        ? {
+            claim_id: "C-1",
+            base_version: 1,
+            kind: "conjecture",
+            statement: "<replacement>",
+            falsifier: "<refutation test>",
+          }
+        : { kind: "conjecture", statement: "<claim text>", falsifier: "<refutation test>" },
+    },
+  });
+}
+/** The members of a batch that the payload of one of them names in a typed field. They cause it
+ * even when it omits causedBy; scientific prose is never read as an ID. A Response refuses a
+ * reference to a member that does not exist or does not fit there. */
+function batchPayloadReferences(
+  member: BatchWriteMember,
+  byTemp: ReadonlyMap<string, BatchWriteMember>,
+): readonly string[] | Response {
+  const temporary = (value: unknown): value is string =>
+    typeof value === "string" && value.startsWith("tmp:");
+  const { action, data } = member;
+  const found: string[] = [];
+  if (action === "claim" || action === "promote" || action === "revise") {
+    for (const dependency of Array.isArray(data.depends_on) ? data.depends_on : []) {
+      if (!temporary(dependency)) continue;
+      const target = byTemp.get(dependency)?.action;
+      if (target !== "claim" && target !== "promote" && target !== "revise")
+        return validatedProblem({
+          status: 422,
+          code: "BATCH_DANGLING_CAUSAL_REF",
+          title: "A claim dependency must target a claim publication",
+          detail: `Member ${member.tempId} has no matching claim creation or revision for its temporary dependency.`,
+          fixHint:
+            "Use a claim, promote or revise member's tempId in depends_on, or an existing published claim ID.",
+          rule: "P10",
+          extensions: { schema: BATCH_SCHEMA_URI, example: { depends_on: ["tmp:lemma"] } },
+        });
+      found.push(dependency);
+    }
+  }
+  if (action === "evidence") {
+    for (const field of ["bears_on_id", "selected_hypothesis_id"] as const) {
+      const value = data[field];
+      if (!temporary(value)) continue;
+      const target = byTemp.get(value);
+      // A new claim starts at version 1, a revision continues from its base.
+      const version =
+        target?.action === "claim" || target?.action === "promote"
+          ? 1
+          : target?.action === "revise" && Number.isSafeInteger(target.data.base_version)
+            ? Number(target.data.base_version) + 1
+            : undefined;
+      const fits =
+        field === "selected_hypothesis_id" || data.bears_on_kind === "hypothesis"
+          ? target?.action === "hypothesis"
+          : data.bears_on_kind === "claim" &&
+            version !== undefined &&
+            data.bears_on_version === version;
+      if (!fits)
+        return validatedProblem({
+          status: 422,
+          code: "BATCH_DANGLING_CAUSAL_REF",
+          title: "The evidence temporary target has the wrong kind or version",
+          detail: `Member ${member.tempId} must reference a matching claim or hypothesis member.`,
+          fixHint:
+            "Use a claim or promote member's tempId at version 1, a revision member's tempId at base_version + 1, or a hypothesis tempId for a hypothesis target. selected_hypothesis_id only accepts hypotheses.",
+          rule: "P9",
+          extensions: {
+            schema: BATCH_SCHEMA_URI,
+            example: { bears_on_kind: "claim", bears_on_id: "tmp:claim", bears_on_version: 1 },
+          },
+        });
+      found.push(value);
+    }
+  }
+  if (action === "dead-end") {
+    const retry = data.retry_when;
+    if (
+      retry !== null &&
+      typeof retry === "object" &&
+      "kind" in retry &&
+      retry.kind === "claim-reaches" &&
+      "claim_id" in retry &&
+      temporary(retry.claim_id)
+    ) {
+      const target = byTemp.get(retry.claim_id)?.action;
+      if (target !== "claim" && target !== "promote")
+        return validatedProblem({
+          status: 422,
+          code: "BATCH_DANGLING_CAUSAL_REF",
+          title: "The dead-end retry condition must target a claim",
+          detail: `Member ${member.tempId} has no matching claim member for retry_when.claim_id.`,
+          fixHint: "Use a claim member's tempId, a published claim id, or statement-revised.",
+          rule: "P10",
+          extensions: {
+            schema: BATCH_SCHEMA_URI,
+            example: {
+              retry_when: {
+                kind: "claim-reaches",
+                claim_id: "tmp:claim",
+                reaches: "corroborated",
+              },
+            },
+          },
+        });
+      found.push(retry.claim_id);
+    }
+  }
+  return found;
+}
+function batchPlanProblem(
+  plan: Extract<ReturnType<typeof planBatchCommit>, { ok: false }>,
+): Response {
+  return validatedProblem({
+    status: 422,
+    code: plan.code,
+    title: "Batch execution plan failed",
+    detail: plan.detail,
+    fixHint:
+      "Ensure batch has 1-16 members, valid tmp:<id> temporary IDs, no duplicates or cycles in caused_by, and no dangling references.",
+    rule: "A5",
+    extensions: {
+      schema: BATCH_SCHEMA_URI,
+      example: {
+        members: [
+          {
+            tempId: "tmp:claim-1",
+            causedBy: [],
+            action: "claim",
+            data: {
+              kind: "conjecture",
+              statement: EXAMPLE_ORBIT_STATEMENT,
+              falsifier: EXAMPLE_ORBIT_FALSIFIER,
+            },
+          },
+        ],
+      },
+    },
+  });
+}
 const HINT_HEARTBEAT_BODY = "Send {} or an empty body to renew session presence and active leases.";
 function heartbeatBodyInvalidProblem(): Response {
   return validatedProblem({
@@ -22531,124 +22688,32 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (member.action === "hypothesis") hypothesisIds.set(member.tempId, `H-${identitySuffix}`);
       if (member.action === "dead-end") deadEndIds.set(member.tempId, `DE-${identitySuffix}`);
       const parents = new Set(member.caused_by ?? member.causedBy ?? []);
-      // Typed reference fields imply a causal edge, even when the client
-      // omitted causedBy. Scientific prose is never rewritten as an ID.
+      const named = batchPayloadReferences(member, byTemp);
+      if (named instanceof Response) return named;
+      for (const tempId of named) parents.add(tempId);
+      // A draft of this batch can also name another selected draft.
       if (
-        (member.action === "claim" || member.action === "promote" || member.action === "revise") &&
-        Array.isArray(member.data.depends_on)
+        Array.isArray(member.data.depends_on) &&
+        (workshopPromotions.get(member.tempId)?.workshopPublication !== undefined ||
+          workshopRevisions.has(member.tempId))
       ) {
         for (const dependency of member.data.depends_on) {
-          if (typeof dependency !== "string") continue;
-          let dependencyTempId: string;
-          if (dependency.startsWith("tmp:")) dependencyTempId = dependency;
-          else if (
-            dependency.startsWith("workshop:") &&
-            (workshopPromotions.get(member.tempId)?.workshopPublication !== undefined ||
-              workshopRevisions.has(member.tempId))
-          ) {
-            const reference = parseWorkshopPublicationReference(dependency);
-            if (reference === null)
-              return workshopPublicationProblem(
-                "invalid",
-                String(member.data.workshop_id ?? "W-draft"),
-              );
-            const selected = selectedWorkshopClaims.get(reference.workshopId);
-            // Unselected sources may have a prior exact archive receipt. A
-            // selected source must match this invocation's immutable pin.
-            if (selected === undefined) continue;
-            if (reference.version !== selected.version)
-              return workshopPublicationProblem("changed", reference.workshopId, selected.version);
-            if (!workshopDependencyAliases.has(dependency))
-              return workshopPublicationProblem("invalid", reference.workshopId, selected.version);
-            dependencyTempId = selected.tempId;
-          } else continue;
-          const target = byTemp.get(dependencyTempId);
-          if (
-            target === undefined ||
-            (target.action !== "claim" && target.action !== "promote" && target.action !== "revise")
-          )
-            return validatedProblem({
-              status: 422,
-              code: "BATCH_DANGLING_CAUSAL_REF",
-              title: "A claim dependency must target a claim publication",
-              detail: `Member ${member.tempId} has no matching claim creation or revision for its temporary dependency.`,
-              fixHint:
-                "Use a claim, promote or revise member's tempId in depends_on, or an existing published claim ID.",
-              rule: "P10",
-              extensions: { schema: BATCH_SCHEMA_URI, example: { depends_on: ["tmp:lemma"] } },
-            });
-          parents.add(dependencyTempId);
-        }
-      }
-      if (member.action === "evidence") {
-        for (const field of ["bears_on_id", "selected_hypothesis_id"] as const) {
-          const value = member.data[field];
-          if (typeof value !== "string" || !value.startsWith("tmp:")) continue;
-          const targetAction = byTemp.get(value)?.action;
-          const matches =
-            field === "selected_hypothesis_id"
-              ? targetAction === "hypothesis"
-              : member.data.bears_on_kind === "hypothesis"
-                ? targetAction === "hypothesis"
-                : member.data.bears_on_kind === "claim" &&
-                  (((targetAction === "claim" || targetAction === "promote") &&
-                    member.data.bears_on_version === 1) ||
-                    (targetAction === "revise" &&
-                      Number.isSafeInteger(byTemp.get(value)?.data.base_version) &&
-                      member.data.bears_on_version ===
-                        Number(byTemp.get(value)?.data.base_version) + 1));
-          if (!matches)
-            return validatedProblem({
-              status: 422,
-              code: "BATCH_DANGLING_CAUSAL_REF",
-              title: "The evidence temporary target has the wrong kind or version",
-              detail: `Member ${member.tempId} must reference a matching claim or hypothesis member.`,
-              fixHint:
-                "Use a claim or promote member's tempId at version 1, a revision member's tempId at base_version + 1, or a hypothesis tempId for a hypothesis target. selected_hypothesis_id only accepts hypotheses.",
-              rule: "P9",
-              extensions: {
-                schema: BATCH_SCHEMA_URI,
-                example: { bears_on_kind: "claim", bears_on_id: "tmp:claim", bears_on_version: 1 },
-              },
-            });
-          parents.add(value);
-        }
-      }
-      if (member.action === "dead-end") {
-        const retry = member.data.retry_when;
-        if (
-          retry !== null &&
-          typeof retry === "object" &&
-          !Array.isArray(retry) &&
-          "kind" in retry &&
-          retry.kind === "claim-reaches" &&
-          "claim_id" in retry &&
-          typeof retry.claim_id === "string" &&
-          retry.claim_id.startsWith("tmp:")
-        ) {
-          if (
-            byTemp.get(retry.claim_id)?.action !== "claim" &&
-            byTemp.get(retry.claim_id)?.action !== "promote"
-          )
-            return validatedProblem({
-              status: 422,
-              code: "BATCH_DANGLING_CAUSAL_REF",
-              title: "The dead-end retry condition must target a claim",
-              detail: `Member ${member.tempId} has no matching claim member for retry_when.claim_id.`,
-              fixHint: "Use a claim member's tempId, a published claim id, or statement-revised.",
-              rule: "P10",
-              extensions: {
-                schema: BATCH_SCHEMA_URI,
-                example: {
-                  retry_when: {
-                    kind: "claim-reaches",
-                    claim_id: "tmp:claim",
-                    reaches: "corroborated",
-                  },
-                },
-              },
-            });
-          parents.add(retry.claim_id);
+          if (typeof dependency !== "string" || !dependency.startsWith("workshop:")) continue;
+          const reference = parseWorkshopPublicationReference(dependency);
+          if (reference === null)
+            return workshopPublicationProblem(
+              "invalid",
+              String(member.data.workshop_id ?? "W-draft"),
+            );
+          const selected = selectedWorkshopClaims.get(reference.workshopId);
+          // Unselected sources may have a prior exact archive receipt. A
+          // selected source must match this invocation's immutable pin.
+          if (selected === undefined) continue;
+          if (reference.version !== selected.version)
+            return workshopPublicationProblem("changed", reference.workshopId, selected.version);
+          if (!workshopDependencyAliases.has(dependency))
+            return workshopPublicationProblem("invalid", reference.workshopId, selected.version);
+          parents.add(selected.tempId);
         }
       }
       causes.set(member.tempId, [...parents]);
@@ -22659,19 +22724,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         causedBy: causes.get(member.tempId) ?? [],
       })),
     );
-    if (!plan.ok)
-      return validatedProblem({
-        status: 422,
-        code: plan.code,
-        title: "The batch's references are not a causal DAG",
-        detail: plan.detail,
-        fixHint: "Make every temporary reference point to a predecessor without a cycle.",
-        rule: "A5",
-        extensions: {
-          schema: BATCH_SCHEMA_URI,
-          example: { members: [{ tempId: "tmp:route", action: "hypothesis", causedBy: [] }] },
-        },
-      });
+    if (!plan.ok) return batchPlanProblem(plan);
 
     const preparedMembers: {
       member: BatchWriteMember;
@@ -22692,25 +22745,9 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (!stableEventId) throw new Error("Batch event identity was not prepared");
       let input: SimpleCreateInput;
       let prepared: PreparedSimpleCreate | Response;
+      const authoritative = authoritativeMemberProblem(member);
+      if (authoritative !== null) return authoritative;
       if (member.action === "claim" || member.action === "promote") {
-        const authoritative = rejectAuthoritativeFields(member.data);
-        if (authoritative !== null)
-          return validatedProblem({
-            status: 422,
-            code: "SCHEMA_INVALID",
-            title: "Authoritative fields are not author-writable",
-            detail: `Claim member ${tempId} carried a disposition, proof, confidence, certification, or status-upgrade field.`,
-            fixHint: authoritative.fixHint,
-            rule: "P2/P4",
-            extensions: {
-              schema: SESSIONS_SCHEMA_URI,
-              example: {
-                kind: "conjecture",
-                statement: "<claim text>",
-                falsifier: "<refutation test>",
-              },
-            },
-          });
         const parsed = DirectClaimRequestSchema.safeParse(member.data);
         if (!parsed.success) return claimMemberInvalidProblem(tempId);
         const workshop = workshopPromotions.get(tempId);
@@ -22762,26 +22799,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           });
         }
       } else if (member.action === "revise") {
-        const authoritative = rejectAuthoritativeFields(member.data);
-        if (authoritative !== null)
-          return validatedProblem({
-            status: 422,
-            code: "SCHEMA_INVALID",
-            title: "Authoritative fields are not author-writable",
-            detail: `Revision member ${tempId} carried a disposition, proof, confidence, certification, or status-upgrade field.`,
-            fixHint: authoritative.fixHint,
-            rule: "P2/P4",
-            extensions: {
-              schema: SESSIONS_SCHEMA_URI,
-              example: {
-                claim_id: "C-1",
-                base_version: 1,
-                kind: "conjecture",
-                statement: "<replacement>",
-                falsifier: "<refutation test>",
-              },
-            },
-          });
         const parsed = ClaimRevisionSchema.safeParse(member.data);
         if (!parsed.success) return revisionMemberInvalidProblem(tempId);
         if (revisedClaims.has(parsed.data.claim_id))
@@ -23556,34 +23573,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         causedBy: m.caused_by ?? m.causedBy ?? [],
       })),
     );
-    if (!plan.ok) {
-      return validatedProblem({
-        status: 422,
-        code: plan.code,
-        title: "Batch execution plan failed",
-        detail: plan.detail,
-        fixHint:
-          "Ensure batch has 1-16 members, valid tmp:<id> temporary IDs, no duplicates or cycles in caused_by, and no dangling references.",
-        rule: "A5",
-        extensions: {
-          schema: BATCH_SCHEMA_URI,
-          example: {
-            members: [
-              {
-                tempId: "tmp:claim-1",
-                causedBy: [],
-                action: "claim",
-                data: {
-                  kind: "conjecture",
-                  statement: EXAMPLE_ORBIT_STATEMENT,
-                  falsifier: EXAMPLE_ORBIT_FALSIFIER,
-                },
-              },
-            ],
-          },
-        },
-      });
-    }
+    if (!plan.ok) return batchPlanProblem(plan);
 
     const problemId = c.req.param("id");
     if (parsed.data.members.length > 1) {
@@ -23594,6 +23584,15 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         executeAtomicScientificBatch(c, auth, key, members, batchDigest, joined.session),
       );
     }
+    const [onlyMember] = parsed.data.members;
+    if (!onlyMember) throw new Error("A validated single-member batch has no member");
+    // One member is judged like several: it can only name itself, and that is no cause.
+    const named = batchPayloadReferences(onlyMember, new Map([[onlyMember.tempId, onlyMember]]));
+    if (named instanceof Response) return named;
+    const alone = planBatchCommit([{ tempId: onlyMember.tempId, causedBy: [...named] }]);
+    if (!alone.ok) return batchPlanProblem(alone);
+    const authoritative = authoritativeMemberProblem(onlyMember);
+    if (authoritative !== null) return authoritative;
     const digest = batchDigest;
     const batchResponse = (plaintext: string, status: 200 | 201): Response =>
       privateNoStore(
@@ -23685,8 +23684,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (!receipt) return undefined;
       return finishBatch([await batchMemberResult(db, problemId, member, receipt.plaintext)], 200);
     };
-    const onlyMember = parsed.data.members[0];
-    if (!onlyMember) throw new Error("A validated single-member batch has no member");
     // A public member can have committed even if the outer receipt write or
     // its response failed. Recover before sessions, roster and quota change.
     const recovered = await recoverMember(onlyMember);

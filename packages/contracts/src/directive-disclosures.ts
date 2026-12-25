@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { EnrollmentFirstDirectiveSchema, FellowIdSchema, SponsorIdSchema } from "./enrollment.ts";
+import { publishedJsonSchema } from "./published-schema.ts";
 import { ProblemIdSchema } from "./sessions.ts";
 
 export const DIRECTIVE_DISCLOSURES_SCHEMA_ID =
@@ -206,10 +207,10 @@ export function generateDirectiveDisclosuresSchema(): string {
       $id: DIRECTIVE_DISCLOSURES_SCHEMA_ID,
       $schema: "https://json-schema.org/draft/2020-12/schema",
       title: "Exact-result sponsor directive disclosures",
-      request: z.toJSONSchema(SponsorDirectiveDisclosureRequestSchema),
-      state: z.toJSONSchema(SponsorDirectiveDisclosureStateSchema),
-      receipt: z.toJSONSchema(SponsorDirectiveDisclosureReceiptSchema),
-      publication: z.toJSONSchema(DirectiveDisclosurePublicationSchema),
+      request: publishedJsonSchema(SponsorDirectiveDisclosureRequestSchema),
+      state: publishedJsonSchema(SponsorDirectiveDisclosureStateSchema),
+      receipt: publishedJsonSchema(SponsorDirectiveDisclosureReceiptSchema),
+      publication: publishedJsonSchema(DirectiveDisclosurePublicationSchema),
     },
     null,
     2,

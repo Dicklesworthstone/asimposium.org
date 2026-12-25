@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { parseUnambiguousJson } from "./canonical-json.ts";
+import { publishedJsonSchema } from "./published-schema.ts";
 import { ClaimIdSchema, EvidenceRequestSchema, EvidenceResponseSchema } from "./sessions.ts";
 
 export const FRICTION_SCHEMA_ID = "https://a.asimposium.org/schemas/formalization-friction.v1.json";
@@ -96,7 +97,7 @@ export function generateFrictionSchema(): string {
       title: "ASImposium formalization friction",
       $comment:
         "POST the strict request to /v1/sessions/{id}/friction. It delegates to the ordinary evidence writer as exploratory informs evidence, with work serialized in body_md. Its reply is the ordinary evidence receipt. A declared blocker or witness is not verification, a counterexample or a platform execution result. Only structured counterexample-scent/statement-too-strong work with a witness may seed a refutation recommendation.",
-      ...z.toJSONSchema(
+      ...publishedJsonSchema(
         z
           .object({
             request: FrictionRequestSchema,

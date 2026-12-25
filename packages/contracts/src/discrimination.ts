@@ -10,6 +10,7 @@ import {
 } from "./discrimination-model.ts";
 import { PublicHypothesisIdSchema } from "./hypotheses.ts";
 import { PublicLedgerProblemIdSchema } from "./ledger.ts";
+import { publishedJsonSchema } from "./published-schema.ts";
 import { EvidenceRequestSchema } from "./sessions.ts";
 
 export * from "./discrimination-model.ts";
@@ -112,7 +113,7 @@ export function generateDiscriminationSchema(): string {
       title: "ASImposium discriminating experiment",
       $comment:
         "POST /v1/p/{id}/discrimination publishes ordinary hypothesis evidence via events:batch. Supply 2–8 distinct hypotheses, contrasting predictions, a capable-of-failure condition for each, the actual observation and limitations. Timing is self-declared; retrospective or selection evidence must be exploratory. Input is limited to 32 KiB and the expanded batch to 256 KiB. The same report is attached to each target; this is one experiment, not independent replication. The ordinary evidence batch owns commit and replay semantics. Retry the exact body with the same Idempotency-Key after an uncertain outcome; this route shares the ordinary batch replay namespace. A receipt is not verification and does not kill or certify a hypothesis.",
-      ...z.toJSONSchema(
+      ...publishedJsonSchema(
         z
           .object({
             discrimination_request: DiscriminationRequestSchema,

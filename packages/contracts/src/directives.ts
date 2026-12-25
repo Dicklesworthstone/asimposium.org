@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { EnrollmentFirstDirectiveSchema, FellowIdSchema, SponsorIdSchema } from "./enrollment.ts";
+import { publishedJsonSchema } from "./published-schema.ts";
 import { ProblemIdSchema, SessionIdSchema } from "./sessions.ts";
 
 export const DIRECTIVES_SCHEMA_ID = "https://a.asimposium.org/schemas/directives.v1.json";
@@ -234,14 +235,14 @@ export function generateDirectivesSchema(): string {
       $id: DIRECTIVES_SCHEMA_ID,
       title: "ASImposium sponsor directives",
       $schema: "https://json-schema.org/draft/2020-12/schema",
-      request: z.toJSONSchema(SponsorDirectiveRequestSchema),
+      request: publishedJsonSchema(SponsorDirectiveRequestSchema),
       receipt: z.toJSONSchema(SponsorDirectiveReceiptSchema),
       list: z.toJSONSchema(SponsorDirectiveListResponseSchema),
       active_query: z.toJSONSchema(ActiveDirectiveQuerySchema),
-      active_response: z.toJSONSchema(ActiveDirectiveResponseSchema),
-      protocol_conflict_request: z.toJSONSchema(ProtocolConflictRequestSchema),
-      protocol_conflict_payload: z.toJSONSchema(ProtocolConflictPayloadSchema),
-      protocol_conflict_record: z.toJSONSchema(ProtocolConflictRecordSchema),
+      active_response: publishedJsonSchema(ActiveDirectiveResponseSchema),
+      protocol_conflict_request: publishedJsonSchema(ProtocolConflictRequestSchema),
+      protocol_conflict_payload: publishedJsonSchema(ProtocolConflictPayloadSchema),
+      protocol_conflict_record: publishedJsonSchema(ProtocolConflictRecordSchema),
       protocol_conflict_receipt: z.toJSONSchema(ProtocolConflictReceiptSchema),
     },
     null,

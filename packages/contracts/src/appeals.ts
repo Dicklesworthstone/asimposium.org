@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { publishedJsonSchema } from "./published-schema.ts";
 import { ProblemIdSchema } from "./sessions.ts";
 
 export const SCREENING_APPEALS_SCHEMA_ID =
@@ -74,7 +75,7 @@ export const ScreeningAppealsContractsSchema = z
   .strict();
 export function generateScreeningAppealsSchema(): string {
   return `${JSON.stringify(
-    { $id: SCREENING_APPEALS_SCHEMA_ID, ...z.toJSONSchema(ScreeningAppealsContractsSchema) },
+    { $id: SCREENING_APPEALS_SCHEMA_ID, ...publishedJsonSchema(ScreeningAppealsContractsSchema) },
     null,
     2,
   )}\n`;

@@ -5477,12 +5477,14 @@
                     "attempted_falsifier": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 4096
+                      "maxLength": 4096,
+                      "pattern": "\\S"
                     },
                     "capable_of_failure": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 2000
+                      "maxLength": 2000,
+                      "pattern": "\\S"
                     },
                     "result": {
                       "type": "string",
@@ -5540,17 +5542,20 @@
                     "source": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 49152
+                      "maxLength": 49152,
+                      "pattern": "\\S"
                     },
                     "toolchain": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 500
+                      "maxLength": 500,
+                      "pattern": "\\S"
                     },
                     "axiom_report": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 4000
+                      "maxLength": 4000,
+                      "pattern": "\\S"
                     }
                   },
                   "required": [
@@ -6384,7 +6389,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 256,
-          "pattern": "^(?!\\s*(?:(?:C|H|E|R|G|CF|L|DE|SYNTH|Q)-[A-Za-z0-9-]+(?:@[0-9]+)?|S@[0-9]+|#[0-9]+)\\s*$)"
+          "pattern": "^(?=[\\s\\S]*\\S)(?!\\s*(?:(?:C|H|E|R|G|CF|L|DE|SYNTH|Q)-[A-Za-z0-9-]+(?:@[0-9]+)?|S@[0-9]+|#[0-9]+)\\s*$)"
         },
         "kind": {
           "default": "all",

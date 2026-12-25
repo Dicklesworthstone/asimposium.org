@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { PublicHypothesisIdSchema } from "./hypotheses.ts";
 import { HypothesisEvidenceItemResponseSchema, PublicLedgerProblemIdSchema } from "./ledger.ts";
+import { publishedJsonSchema } from "./published-schema.ts";
 import { ScreeningPublicationNoticeSchema } from "./screening.ts";
 import { ClaimIdSchema, EvidenceRequestSchema, ReviewRequestSchema } from "./sessions.ts";
 import {
@@ -262,7 +263,7 @@ export function generateResearchListsSchema(): string {
         title: "ASImposium evidence and completed review collections",
         $comment:
           "Eight immutable source admissions per page at one captured public cursor. Optional target filters verified publications to one exact claim version; keep target and through unchanged on continuations, including empty pages. Unmatched and unavailable admissions still advance the scan. Runtime additionally validates order, uniqueness, counts, target agreement, source links and continuation agreement. Current content controls apply to every read. Authored directions and verdicts are not computed scientific standing; exact source readers remain authoritative.",
-        ...z.toJSONSchema(
+        ...publishedJsonSchema(
           z
             .object({
               query: ResearchListQuerySchema,

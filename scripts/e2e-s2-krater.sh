@@ -456,6 +456,7 @@ readonly -a S2_SOURCE_PATHS=(
   scripts/harness/runner.ts
   packages/contracts/src/diagnostic-safety.ts
   packages/contracts/src/artifacts.ts
+  packages/contracts/src/published-schema.ts
   packages/contracts/src/s2-cost-receipt.ts
   packages/contracts/src/hosted-cost-receipt.ts
   scripts/lib/hosted-cost.ts
