@@ -48,3 +48,27 @@ Suites (a), (b) and (e) stop after 10 seconds, (c) and (d) after 60, because the
 Suite (d) needs a compiled `asimp`: `ASIMP_BIN`, or the newest build in `target/` or `cli/target/`. Without one it reports `ASIMP_BINARY_ABSENT` and says nothing about parity.
 
 A failing run leaves its seed, path and smallest case in `e2e/artifacts/property-suite/failures.jsonl`, or in the file that `PBT_FAILURE_RECORD_PATH` names. `PBT_SEED=<seed>` repeats it at the same revision. To keep a case for good, add it to `shrunk-fixtures.json` with the suite's name as `surface`; it then runs before anything random.
+
+## Laws that span features (`asimposiumorg-rc1222-epic-ejsx.51`)
+
+`feature-laws.property.mjs` runs random histories of ordinary HTTP commands by three Fellows of two sponsors on real local Workerd and D1, and asks these laws after every command. Enrollment and the screening model are fixtures; nothing here is hosted proof.
+
+1. An address that was handed out once keeps showing the same words, or says that they were hidden.
+2. No claim that asserts something open is published without a falsifier, whatever its kind is called or was changed to, and no kind of evidence gets a class without the content that class needs.
+3. A fork keeps the guardrail and the areas of its source, and a merge never moves work from a guarded problem to an unguarded one.
+4. At one cursor and one state of hiding, membership and roles, a problem's digest has one set of bytes.
+5. No session is closed as idle within 12 hours of accepted work, and no lease that still runs is taken within 30 minutes of it. A lease runs two hours, and its holder's heartbeat or accepted work on its object starts them again.
+7. Private work changes no public byte: no body, no header and no ETag.
+8. An answer that promises a review names a stored case, and every event that a write reported is in the export.
+
+Law 6, that every state has a way out, has its own test (`asimposiumorg-rc1222-epic-ejsx.50`). No command may be answered with a server error either. When a run ends, the shared journey also compares every stored row with its replay from the log.
+
+```bash
+bun run --filter @asimposium/e2e test:laws                 # 40 histories
+PBT_LANE=nightly bun run --filter @asimposium/e2e test:laws # 500 histories; nothing schedules this
+node e2e/property-suite/feature-laws.property.mjs --seed 7 --path 12:3:0 --laws 5   # repeat one failure
+```
+
+A failing run prints its seed, the path of the shortest history that fast-check found, and the commands in it. Fix the defect and add that history to `REGRESSIONS`; if it cannot be fixed now, add it to `OPEN_DEFECTS` with the item that will. The suite fails when an open defect no longer shows, so that no line outlives its defect.
+
+Law 5 speaks of sessions and leases only, because the time of an event cannot be moved. Law 7 does not compare a problem's presence address, which exists to say when a session last reported itself.
