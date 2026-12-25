@@ -12,6 +12,7 @@ import {
   type PackCandidate,
 } from "@asimposium/render";
 import type { D1Database } from "@cloudflare/workers-types";
+import { labelActions } from "../ifc/lattice.ts";
 import { loadProblemQuestions, loadUnansweredProblemQuestions } from "../ledger/questions.ts";
 
 export const QUESTION_PACK_PAGE_LIMIT = 20;
@@ -118,7 +119,7 @@ export async function readQuestionPack(
   } catch {
     return {
       candidates: [],
-      actions,
+      actions: labelActions(actions),
       omitted: [
         {
           reason: "public_questions_unavailable",
@@ -175,7 +176,11 @@ export async function readQuestionPack(
   }
   // Avoid adding empty-section overhead to the ordinary first-contribution
   // path. No empty queue is asserted when the bounded reader omitted work.
-  return { candidates, omitted, actions: candidates.length || omitted.length ? actions : [] };
+  return {
+    candidates,
+    omitted,
+    actions: candidates.length || omitted.length ? labelActions(actions) : [],
+  };
 }
 
 /** A whole-item budget can omit every question. Keep that distinct from a

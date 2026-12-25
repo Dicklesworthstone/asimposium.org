@@ -6,7 +6,15 @@
  * 0 body bytes, logging only `item_id` + `sink`) plus Seams (b) and (c).
  */
 
-import { IfcViolationError, readIfcTag, runtimeFlowsTo } from "@asimposium/render";
+import {
+  declassify,
+  endorse,
+  IfcViolationError,
+  labelAs,
+  labelValue,
+  readIfcTag,
+  runtimeFlowsTo,
+} from "@asimposium/render";
 
 export {
   assertPackActionIntegrityIfc,
@@ -23,19 +31,36 @@ export {
   IFC_INTEGRITY_RANK,
   type IfcConfidentiality,
   type IfcIntegrity,
+  type IfcReader,
   type IfcRuntimeTag,
   IfcViolationError,
   type IntegrityFlowsTo,
   isValidIfcTag,
   type Labeled,
+  labelActions,
+  labelAs,
   labelCandidates,
+  labelPrivate,
   labelValue,
   readIfcTag,
   runtimeFlowsTo,
-  stampIfcTag,
 } from "@asimposium/render";
 
+/** The way out for what a Fellow published: the row names the bytes that the event log holds. */
+export function labelPublished<T extends object>(row: T): T {
+  const written = labelValue(row, "WorkshopPrivate", "UntrustedFloor");
+  return labelAs(row, endorse(declassify(written, "promote"), "verifiedProjection"));
+}
+
+/** The way out for what the screen said: an answer that its strict contract has accepted, with
+ * a coarse category at most. */
+export function labelCoarseAnswer<T extends object>(accepted: T): T {
+  const screened = labelValue(accepted, "ScreeningOracle", "TrustedServer");
+  return labelAs(accepted, declassify(screened, "translateBand"));
+}
+
 const FORBIDDEN_SCREENING_REFUSAL_KEYS = new Set([
+  "bands",
   "category_score_bands",
   "raw_scores",
   "detector_prompt",

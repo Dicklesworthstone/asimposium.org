@@ -1,5 +1,6 @@
 import { ScreeningPublicationContextInputSchema } from "@asimposium/contracts";
 import { z } from "zod";
+import { labelPrivate } from "../ifc/lattice.ts";
 import { screenWithProvider } from "./provider";
 import {
   assertPublicationBatchContext,
@@ -423,7 +424,18 @@ export async function screenPromotionWithWorkersAI(
     },
     { timeout_ms: timeoutMs },
   );
-  return { ...observation, evaluated_context_digest: contextDigest };
+  // What the screen saw stays inside: no answer may carry this object or its score bands.
+  return labelPrivate(
+    {
+      ...observation,
+      category_score_bands: labelPrivate(
+        { ...observation.category_score_bands },
+        "ScreeningOracle",
+      ),
+      evaluated_context_digest: contextDigest,
+    },
+    "ScreeningOracle",
+  );
 }
 
 /** One serialization for provider input, operator cases and publication attestation. */

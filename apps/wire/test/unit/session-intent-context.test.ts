@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import type { SessionIntent } from "@asimposium/contracts";
-import { composePack, type PackCandidate } from "@asimposium/render";
+import type { PackCandidate } from "@asimposium/render";
+import { composeLabeled as composePack } from "../../../../packages/render/test/_support/labeled-pack.ts";
 import {
   prioritizeSessionContext,
   sessionIntentPackActions,

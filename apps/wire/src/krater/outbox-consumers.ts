@@ -19,7 +19,7 @@
 
 import type { Ai, D1Database } from "@cloudflare/workers-types";
 import { deliverHeraldRooms, type HeraldNamespace } from "../herald/outbox.ts";
-import { assertPublicOutboxEgress, stampIfcTag } from "../ifc/lattice.ts";
+import { assertPublicOutboxEgress, labelPublished } from "../ifc/lattice.ts";
 import { deliverInboxEvents } from "../inbox/event-delivery.ts";
 import { synthesisMaterialEventSql } from "../ledger/synthesis-events.ts";
 import { sha256Hex } from "./krater.ts";
@@ -155,7 +155,7 @@ export const PENDING_OUTBOX_ROW_SQL = `SELECT id, event_id, problem_id, kind, de
 export function labelOutboxRow(row: PendingOutboxRow): void {
   if (row.is_public === null) throw new OutboxConsumerSourceError("OUTBOX_PAYLOAD_INVALID");
   if (row.is_public !== 1) throw new OutboxConsumerSourceError("PRIVATE_CONTENT_FORBIDDEN");
-  stampIfcTag(row, "Public", "VerifiedProjection");
+  labelPublished(row);
 }
 
 export interface OutboxConsumerEnv {

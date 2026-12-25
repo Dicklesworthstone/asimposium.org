@@ -10,6 +10,7 @@ import {
   type PackCandidate,
 } from "@asimposium/render";
 import type { D1Database } from "@cloudflare/workers-types";
+import { labelActions } from "../ifc/lattice.ts";
 import { checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
 import {
   type CitationContentRow,
@@ -425,6 +426,6 @@ export async function readOrientationPack(
   return {
     candidates: [...formulation.candidates, ...delta.candidates],
     omitted: [...formulation.omitted, ...delta.omitted],
-    actions: [...formulation.actions, ...delta.actions],
+    actions: labelActions([...formulation.actions, ...delta.actions]),
   };
 }

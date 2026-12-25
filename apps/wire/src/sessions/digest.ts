@@ -1,5 +1,6 @@
 import type { NextMoveCandidate } from "@asimposium/contracts";
 import type { PackActionCandidate, PackCandidate } from "@asimposium/render";
+import { labelActions } from "../ifc/lattice.ts";
 import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
 import { readPublishedProblemFormulation } from "../ledger/problem-formulation-read.ts";
 import { readWorkingMovesPack, type WorkingMovesPackInput } from "./working-moves.ts";
@@ -219,14 +220,14 @@ export async function readDigestPack(
         why_included: "statement commitment, record counts and canonical next move at this cursor",
       },
     ],
-    actions: [
+    actions: labelActions([
       {
         method: "GET",
         url: nextUrl,
         public_read: false,
         why: "Read the current complete move contract before writing.",
       },
-    ],
+    ]),
     omitted: [
       ...omitted,
       {

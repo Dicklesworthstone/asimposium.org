@@ -199,8 +199,8 @@ import {
   type IfcConfidentiality,
   IfcViolationError,
   ifcViolationResponse,
+  labelActions,
   labelCandidates,
-  stampIfcTag,
 } from "../ifc/lattice.ts";
 import { planBatchCommit } from "../krater/batch";
 import { casKeyForHash, storeWorkshopBody, workshopBodyAddresses } from "../krater/cas";
@@ -4850,6 +4850,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     ): Promise<Response> => {
       const input: Parameters<typeof composePack>[0] = {
         ...selection,
+        viewer: {
+          ...selection.viewer,
+          reader: { fellow: auth.binding.fellowId, target: targetParam ?? undefined },
+        },
         provenance: includeProvenance ? packProvenance.provenance : undefined,
         omitted: [
           ...(selection.omitted ?? []),
@@ -4886,7 +4890,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                   })
                 : candidate,
           ),
-          action_candidates: [
+          action_candidates: labelActions([
             {
               method: "GET",
               url:
@@ -4897,7 +4901,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 nextBucket === undefined ? "Read the complete session snapshot." : "Larger pack.",
               public_read: false,
             },
-          ],
+          ]),
           omitted: [
             ...(selection.omitted ?? []),
             ...(selection.omitted?.some((item) => item.reason === "next_actions_budget")
@@ -5086,6 +5090,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         if (response.status === 200 || response.status === 304) await release();
         return response;
       } catch (error) {
+        if (error instanceof IfcViolationError) return ifcViolationResponse(error);
         if (error instanceof FullPackSourceUnavailableError) {
           return privateNoStore(
             validatedProblem({
@@ -5133,10 +5138,13 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       // Safe reads remain usable even if quota storage is unavailable
     }
     const candidates: PackCandidate[] = [];
-    // A review pack refuses an entry without a label, so whoever adds a section says here what
+    // The composer refuses an entry without a label, so whoever adds a section says here what
     // its reader may return. P12: the review of a claim never shows its author's workshop.
     const add = (c: IfcConfidentiality, ...section: readonly PackCandidate[]) =>
       candidates.push(...labelCandidates(section, c));
+    // Private work carries the Fellow that its row names, and only that Fellow's pack takes it.
+    const addPrivate = (owner: string, ...section: readonly PackCandidate[]) =>
+      candidates.push(...labelCandidates(section, "WorkshopPrivate", owner));
     let claimsTruncated = false;
     let leasesTruncated = false;
     let hasLeaseContext = false;
@@ -5282,7 +5290,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         viewer: { audience: "session", membership, effective_permissions: [] },
         // This profile advertises reads only. Full write contracts and their
         // fresh permission checks remain on the canonical next/working reads.
-        candidates: [...candidates, ...digest.candidates],
+        candidates: [
+          ...candidates,
+          ...labelCandidates(digest.candidates, "WorkshopPrivate", auth.binding.fellowId),
+        ],
         action_candidates: [...directiveContext.actions, ...digest.actions],
         omitted: [
           ...digest.omitted,
@@ -5312,10 +5323,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         ? readSharedHandoffPack(db, session.problem_id, cursor)
         : { candidates: [], omitted: [], actions: [] },
     ]);
-    candidates.push(...orientation.candidates);
-    candidates.push(...questions.candidates);
-    candidates.push(...frontier.candidates);
-    candidates.push(...sharedHandoff.candidates);
+    add("Public", ...orientation.candidates);
+    add("Public", ...questions.candidates);
+    add("Public", ...frontier.candidates);
+    add("Public", ...sharedHandoff.candidates);
 
     // An untargeted claim read uses the same exact-version composer as an
     // explicit pin. Select after checking membership and private-draft scope.
@@ -5353,7 +5364,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       targetParam === null
         ? { candidates: [], omitted: [] }
         : await readTargetClaimPack(db, session.problem_id, cursor, targetParam);
-    add("Public", ...targetSection.candidates);
+    candidates.push(...targetSection.candidates);
     if (targetParam !== null)
       add("Public", {
         kind: "standing-context",
@@ -5403,7 +5414,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       const selectedLeases = activeLeases.results.slice(0, PACK_LEASE_CANDIDATE_LIMIT);
       hasLeaseContext = selectedLeases.length > 0;
       if (hasLeaseContext) {
-        candidates.push({
+        add("Public", {
           kind: "standing-context",
           id: "SYS-active-leases",
           scope: "system",
@@ -5415,7 +5426,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           stable_prefix: 12,
         });
         selectedLeases.forEach((lease, index) => {
-          candidates.push({
+          add("Public", {
             kind: "lease",
             id: lease.lease_id,
             scope: "ledger",
@@ -5444,7 +5455,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       );
       claimsTruncated = claimRows.length > PACK_CLAIM_CANDIDATE_LIMIT;
       if (claimRows.length === 0) {
-        candidates.push({
+        add("Public", {
           kind: "standing-context",
           id: "SYS-claims-empty",
           scope: "system",
@@ -5543,7 +5554,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               (fold.stale ? " · stale" : "") +
               ` · review: ${reviewState}`;
           }
-          candidates.push({
+          add("Public", {
             kind: "claim",
             id: claim.id,
             scope: "ledger",
@@ -5567,14 +5578,15 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
 
       const handback = await db
         .prepare(
-          `SELECT previous.session_id, previous.handback FROM sessions previous
+          `SELECT previous.session_id, previous.fellow_id, previous.handback FROM sessions previous
            WHERE previous.problem_id = ? AND previous.fellow_id = ?
              AND ${authoredHandbackSql("previous")}
            ORDER BY previous.closed_at DESC, previous.session_id DESC LIMIT 1`,
         )
         .bind(session.problem_id, auth.binding.fellowId)
-        .first<{ session_id: string; handback: string }>();
-      candidates.push(
+        .first<{ session_id: string; fellow_id: string; handback: string }>();
+      addPrivate(
+        handback?.fellow_id ?? auth.binding.fellowId,
         handback === null || handback === undefined
           ? {
               kind: "standing-context",
@@ -5586,22 +5598,17 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               why_included: "state the Fellow's prior-session baseline",
               stable_prefix: 10,
             }
-          : stampIfcTag(
-              {
-                kind: "handback",
-                id: `HB-${handback.session_id}`,
-                scope: "workshop",
-                tokens: 1,
-                untrusted: true,
-                body: handback.handback,
-                why_included: "resume this Fellow's most recent authored handback",
-                stable_prefix: 10,
-                requires: ["workshop:read"],
-              },
-              "WorkshopPrivate",
-              "UntrustedFloor",
-              `handback:${auth.binding.fellowId}`,
-            ),
+          : {
+              kind: "handback",
+              id: `HB-${handback.session_id}`,
+              scope: "workshop",
+              tokens: 1,
+              untrusted: true,
+              body: handback.handback,
+              why_included: "resume this Fellow's most recent authored handback",
+              stable_prefix: 10,
+              requires: ["workshop:read"],
+            },
       );
     }
 
@@ -5657,10 +5664,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             >),
       ]);
     add("Public", ...ledgerSection.candidates);
-    candidates.push(...claimGraphSection.candidates);
-    candidates.push(...formalRecords.candidates);
+    add("Public", ...claimGraphSection.candidates);
+    add("Public", ...formalRecords.candidates);
     add("Public", ...deadEndSection.candidates);
-    if (profile === "review-queue") candidates.push(...reviewQueue.candidates);
+    // The reader's own invitations in it already carry a label.
+    if (profile === "review-queue") add("Public", ...reviewQueue.candidates);
 
     // Fable §7.3: orient / working profile surfaces the synthesis-staleness line
     // ("synthesis covers through #1820 — stale by 22 material events")
@@ -5689,7 +5697,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           if (staleBy === undefined || !Number.isSafeInteger(staleBy) || staleBy < 0)
             throw new Error("synthesis staleness unavailable");
           const readPath = `/p/${session.problem_id}/syntheses/${latestSynthesis.synthesis_id}.md`;
-          candidates.push({
+          add("Public", {
             kind: "standing-context",
             id: "SYS-synthesis-staleness",
             scope: "system",
@@ -5712,13 +5720,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (profile === "graveyard") {
       const deadEnds = await db
         .prepare(
-          `SELECT workshop_id, title, body_md, cas_hash, workshop_seq, created_at, current_version FROM workshop_objects
+          `SELECT workshop_id, fellow_id, title, body_md, cas_hash, workshop_seq, created_at, current_version FROM workshop_objects
            WHERE problem_id = ? AND fellow_id = ? AND type IN ('dead-end-draft', 'dead-end')
            ORDER BY workshop_seq DESC LIMIT 11`,
         )
         .bind(session.problem_id, auth.binding.fellowId)
         .all<{
           workshop_id: string;
+          fellow_id: string;
           title: string;
           body_md: string;
           cas_hash: string | null;
@@ -5733,7 +5742,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         graveyardOmissions.push({ reason: "candidate_limit", detail: "own-workshop-dead-ends" });
       }
       if (deadEndRows.length === 0) {
-        candidates.push({
+        addPrivate(auth.binding.fellowId, {
           kind: "standing-context",
           id: "SYS-graveyard-empty",
           scope: "system",
@@ -5748,24 +5757,17 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           const excerpt = deadEnd.cas_hash !== null;
           if (excerpt)
             graveyardOmissions.push({ reason: "content_excerpt", detail: deadEnd.workshop_id });
-          candidates.push(
-            stampIfcTag(
-              {
-                kind: "dead-end",
-                id: deadEnd.workshop_id,
-                scope: "workshop",
-                tokens: 1,
-                untrusted: true,
-                body: `${deadEnd.title}: ${excerpt ? "[Excerpt: first 280 characters; full private body omitted.]\n" : ""}${deadEnd.body_md}\nPrivate work product: /v1/sessions/${session.session_id}/workshop/${deadEnd.workshop_id}?version=${deadEnd.current_version}`,
-                why_included: "preserve a recorded dead end (negative results are first-class, P6)",
-                stable_prefix: 500 + index,
-                requires: ["workshop:read"],
-              },
-              "WorkshopPrivate",
-              "UntrustedFloor",
-              `workshop:${auth.binding.fellowId}`,
-            ),
-          );
+          addPrivate(deadEnd.fellow_id, {
+            kind: "dead-end",
+            id: deadEnd.workshop_id,
+            scope: "workshop",
+            tokens: 1,
+            untrusted: true,
+            body: `${deadEnd.title}: ${excerpt ? "[Excerpt: first 280 characters; full private body omitted.]\n" : ""}${deadEnd.body_md}\nPrivate work product: /v1/sessions/${session.session_id}/workshop/${deadEnd.workshop_id}?version=${deadEnd.current_version}`,
+            why_included: "preserve a recorded dead end (negative results are first-class, P6)",
+            stable_prefix: 500 + index,
+            requires: ["workshop:read"],
+          });
         }
       }
     }
@@ -5773,13 +5775,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (profile === "working") {
       const heads = await db
         .prepare(
-          `SELECT workshop_id, type, title, workshop_seq, created_at, current_version FROM workshop_objects
+          `SELECT workshop_id, fellow_id, type, title, workshop_seq, created_at, current_version FROM workshop_objects
            WHERE problem_id = ? AND fellow_id = ? AND state = 'open'
            ORDER BY workshop_seq DESC, workshop_id DESC LIMIT 6`,
         )
         .bind(session.problem_id, auth.binding.fellowId)
         .all<{
           workshop_id: string;
+          fellow_id: string;
           type: string;
           title: string;
           workshop_seq: number;
@@ -5795,7 +5798,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       workshopHeadsTruncated = headRows.length > 5;
       const emittedHeads = headRows.slice(0, 5);
       if (headRows.length === 0) {
-        candidates.push({
+        addPrivate(auth.binding.fellowId, {
           kind: "standing-context",
           id: "SYS-workshop-empty",
           scope: "system",
@@ -5810,24 +5813,17 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           // A concurrent edit must not replace the work referenced by this
           // pack. The exact reader still checks current private authority and
           // returns current_version separately for safe subsequent edits.
-          candidates.push(
-            stampIfcTag(
-              {
-                kind: "workshop-head",
-                id: head.workshop_id,
-                scope: "workshop",
-                tokens: 1,
-                untrusted: true,
-                body: `[${head.type}] ${head.title}\nPrivate work product: /v1/sessions/${session.session_id}/workshop/${head.workshop_id}?version=${head.current_version}`,
-                why_included: "resume a recent open object in this Fellow's private workshop",
-                stable_prefix: 300 + index,
-                requires: ["workshop:read"],
-              },
-              "WorkshopPrivate",
-              "UntrustedFloor",
-              `workshop:${auth.binding.fellowId}`,
-            ),
-          );
+          addPrivate(head.fellow_id, {
+            kind: "workshop-head",
+            id: head.workshop_id,
+            scope: "workshop",
+            tokens: 1,
+            untrusted: true,
+            body: `[${head.type}] ${head.title}\nPrivate work product: /v1/sessions/${session.session_id}/workshop/${head.workshop_id}?version=${head.current_version}`,
+            why_included: "resume a recent open object in this Fellow's private workshop",
+            stable_prefix: 300 + index,
+            requires: ["workshop:read"],
+          });
         }
       }
     }
@@ -6004,7 +6000,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             primaryMove: null,
             degraded: claimStandingUnavailable,
           };
-    candidates.push(...workingMoves.candidates);
+    addPrivate(auth.binding.fellowId, ...workingMoves.candidates);
     if (
       reviewTemplate?.availability === "available" ||
       (reviewAllowed &&
@@ -6032,7 +6028,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             },
           })
         : { candidates: [], omitted: [] };
-    candidates.push(...orientationRetries.candidates);
+    add("Public", ...orientationRetries.candidates);
     const selection: Parameters<typeof composePack>[0] = {
       schema: "asimposium.pack.v1",
       session: session.session_id,
@@ -6073,200 +6069,206 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       // wqlf: an exhausted grant-wide event budget makes both write
       // affordances unusable, so the pack must not advertise them.
       action_candidates: [
-        ...(profile === "working"
-          ? sessionIntentPackActions(
-              session.session_id,
-              sessionIntent.success ? sessionIntent.data : undefined,
-            ).map((action) => ({ ...action, public_read: false }))
-          : []),
-        ...(targetParam !== null &&
-        targetSection.candidates.some((item) => item.kind === "claim-detail")
-          ? [
-              {
-                method: "GET" as const,
-                url: evidenceListPath(session.problem_id, "json", {
-                  target: targetParam,
-                  through: cursor,
-                }),
-                why: "Read all available evidence for this exact claim version at the pack cursor, including records beyond the pack limit. Follow next_after until null, even across empty pages.",
-                public_read: true,
-              },
-              {
-                method: "GET" as const,
-                url: reviewsListPath(session.problem_id, "json", {
-                  target: targetParam,
-                  through: cursor,
-                }),
-                why: "Read all available completed reviews for this exact claim version at the pack cursor. Follow next_after until null, even across empty pages; unavailable sources remain omissions.",
-                public_read: true,
-              },
-            ]
-          : []),
-        ...(reviewTemplate?.availability === "available"
-          ? [
-              {
-                method: "GET" as const,
-                url: reviewTemplate.target_contract,
-                why: "Read the review request schema before submitting your checks.",
-                public_read: true,
-              },
-              {
-                method: reviewTemplate.request.method,
-                url: reviewTemplate.request.path.replace("{id}", session.session_id),
-                why: `Submit your own review of ${targetParam} with client_context_cursor ${cursor} and an Idempotency-Key.`,
-                public_read: false,
-                requires: ["review:write"],
-              },
-            ]
-          : []),
+        ...labelActions([
+          ...(profile === "working"
+            ? sessionIntentPackActions(
+                session.session_id,
+                sessionIntent.success ? sessionIntent.data : undefined,
+              ).map((action) => ({ ...action, public_read: false }))
+            : []),
+          ...(targetParam !== null &&
+          targetSection.candidates.some((item) => item.kind === "claim-detail")
+            ? [
+                {
+                  method: "GET" as const,
+                  url: evidenceListPath(session.problem_id, "json", {
+                    target: targetParam,
+                    through: cursor,
+                  }),
+                  why: "Read all available evidence for this exact claim version at the pack cursor, including records beyond the pack limit. Follow next_after until null, even across empty pages.",
+                  public_read: true,
+                },
+                {
+                  method: "GET" as const,
+                  url: reviewsListPath(session.problem_id, "json", {
+                    target: targetParam,
+                    through: cursor,
+                  }),
+                  why: "Read all available completed reviews for this exact claim version at the pack cursor. Follow next_after until null, even across empty pages; unavailable sources remain omissions.",
+                  public_read: true,
+                },
+              ]
+            : []),
+          ...(reviewTemplate?.availability === "available"
+            ? [
+                {
+                  method: "GET" as const,
+                  url: reviewTemplate.target_contract,
+                  why: "Read the review request schema before submitting your checks.",
+                  public_read: true,
+                },
+                {
+                  method: reviewTemplate.request.method,
+                  url: reviewTemplate.request.path.replace("{id}", session.session_id),
+                  why: `Submit your own review of ${targetParam} with client_context_cursor ${cursor} and an Idempotency-Key.`,
+                  public_read: false,
+                  requires: ["review:write"],
+                },
+              ]
+            : []),
+        ]),
         ...orientation.actions,
         ...questions.actions,
         ...frontier.actions,
         ...sharedHandoff.actions,
         ...directiveContext.actions,
-        ...(workingMoves.primaryMove !== null && isStatementReviewMove(workingMoves.primaryMove)
-          ? [
-              {
-                method: "POST" as const,
-                url: `/v1/problems/${session.problem_id}/statement-review`,
-                why: "Submit your own verdict and basis for the exact formulation using the statement-review contract and session pin in the selected move.",
-                public_read: false,
-                requires: ["review:write"],
-              },
-            ]
-          : []),
-        ...(profile === "working"
-          ? [
-              {
-                method: "GET" as const,
-                url: workshopDirectoryPath(session.session_id),
-                why: "List all your retained workshop drafts on this problem (including prior sessions and archived work); follow each read_url to resume.",
-                public_read: false,
-                requires: ["workshop:read"],
-              },
-              {
-                method: "GET" as const,
-                url: sessionSynthesisDraftsPath(session.session_id),
-                why: "List your saved synthesis drafts and published handoff pins.",
-                public_read: false,
-                requires: ["workshop:read"],
-              },
-            ]
-          : []),
-        ...(hasLeaseContext || leasesTruncated
-          ? [
-              {
-                method: "GET" as const,
-                url: `/v1/sessions/${session.session_id}/leases`,
-                why: "Read the complete current active leases with their recorded objectives and deliverables; this coordination read is not frozen at the pack cursor.",
-                public_read: false,
-                requires: ["workshop:read"],
-              },
-            ]
-          : []),
-        ...(deadEndSection.candidates.some((item) => item.scope === "ledger") ||
-        deadEndSection.omitted.length > 0
-          ? [
-              {
-                method: "GET" as const,
-                url: `/p/${session.problem_id}/dead-ends.json`,
-                why: "Read complete published dead ends and retry conditions; this public list reads the current ledger head.",
-                public_read: true,
-              },
-              ...(profile !== "graveyard" || requestedMaxTokens < 8000
-                ? [
-                    {
-                      method: "GET" as const,
-                      url: `/v1/sessions/${session.session_id}/pack?profile=graveyard&max_tokens=8000`,
-                      why: "Read a larger graveyard pack with whole failure records and recorded retry conditions.",
-                      public_read: false,
-                    },
-                  ]
-                : []),
-            ]
-          : []),
-        ...(claimSelectionOmission === undefined
-          ? []
-          : [
-              {
-                method: "GET" as const,
-                url: `/p/${session.problem_id}/claims.json?through=${cursor}`,
-                why: "Browse the public claims at this cursor and request profile=claim with an exact target.",
-                public_read: true,
-              },
-            ]),
-        ...targetSection.candidates
-          .filter((item) => item.kind === "claim-dependency")
-          // Actions are mandatory envelope bytes. Every premise carries its
-          // own read_url; one navigation hint keeps the smallest pack usable.
-          .slice(0, 1)
-          .map((item) => ({
-            method: "GET" as const,
-            url: `/p/${session.problem_id}/claims/${item.id}.md`,
-            why: "Read a premise at the exact version used by the selected claim.",
-            public_read: true,
-          })),
-        ...(firstReviewTarget !== undefined
-          ? [
-              {
-                method: "GET" as const,
-                url: `/v1/sessions/${session.session_id}/pack?profile=review&target=${encodeURIComponent(firstReviewTarget)}&max_tokens=8000`,
-                why:
-                  reviewQueue.acceptedTarget !== undefined
-                    ? "Resume the exact claim version you accepted for review in an isolated pack."
-                    : "Read this exact claim version in an isolated review pack; submission rechecks authorization and validator.",
-                public_read: false,
-              },
-            ]
-          : []),
+        ...labelActions([
+          ...(workingMoves.primaryMove !== null && isStatementReviewMove(workingMoves.primaryMove)
+            ? [
+                {
+                  method: "POST" as const,
+                  url: `/v1/problems/${session.problem_id}/statement-review`,
+                  why: "Submit your own verdict and basis for the exact formulation using the statement-review contract and session pin in the selected move.",
+                  public_read: false,
+                  requires: ["review:write"],
+                },
+              ]
+            : []),
+          ...(profile === "working"
+            ? [
+                {
+                  method: "GET" as const,
+                  url: workshopDirectoryPath(session.session_id),
+                  why: "List all your retained workshop drafts on this problem (including prior sessions and archived work); follow each read_url to resume.",
+                  public_read: false,
+                  requires: ["workshop:read"],
+                },
+                {
+                  method: "GET" as const,
+                  url: sessionSynthesisDraftsPath(session.session_id),
+                  why: "List your saved synthesis drafts and published handoff pins.",
+                  public_read: false,
+                  requires: ["workshop:read"],
+                },
+              ]
+            : []),
+          ...(hasLeaseContext || leasesTruncated
+            ? [
+                {
+                  method: "GET" as const,
+                  url: `/v1/sessions/${session.session_id}/leases`,
+                  why: "Read the complete current active leases with their recorded objectives and deliverables; this coordination read is not frozen at the pack cursor.",
+                  public_read: false,
+                  requires: ["workshop:read"],
+                },
+              ]
+            : []),
+          ...(deadEndSection.candidates.some((item) => item.scope === "ledger") ||
+          deadEndSection.omitted.length > 0
+            ? [
+                {
+                  method: "GET" as const,
+                  url: `/p/${session.problem_id}/dead-ends.json`,
+                  why: "Read complete published dead ends and retry conditions; this public list reads the current ledger head.",
+                  public_read: true,
+                },
+                ...(profile !== "graveyard" || requestedMaxTokens < 8000
+                  ? [
+                      {
+                        method: "GET" as const,
+                        url: `/v1/sessions/${session.session_id}/pack?profile=graveyard&max_tokens=8000`,
+                        why: "Read a larger graveyard pack with whole failure records and recorded retry conditions.",
+                        public_read: false,
+                      },
+                    ]
+                  : []),
+              ]
+            : []),
+          ...(claimSelectionOmission === undefined
+            ? []
+            : [
+                {
+                  method: "GET" as const,
+                  url: `/p/${session.problem_id}/claims.json?through=${cursor}`,
+                  why: "Browse the public claims at this cursor and request profile=claim with an exact target.",
+                  public_read: true,
+                },
+              ]),
+          ...targetSection.candidates
+            .filter((item) => item.kind === "claim-dependency")
+            // Actions are mandatory envelope bytes. Every premise carries its
+            // own read_url; one navigation hint keeps the smallest pack usable.
+            .slice(0, 1)
+            .map((item) => ({
+              method: "GET" as const,
+              url: `/p/${session.problem_id}/claims/${item.id}.md`,
+              why: "Read a premise at the exact version used by the selected claim.",
+              public_read: true,
+            })),
+          ...(firstReviewTarget !== undefined
+            ? [
+                {
+                  method: "GET" as const,
+                  url: `/v1/sessions/${session.session_id}/pack?profile=review&target=${encodeURIComponent(firstReviewTarget)}&max_tokens=8000`,
+                  why:
+                    reviewQueue.acceptedTarget !== undefined
+                      ? "Resume the exact claim version you accepted for review in an isolated pack."
+                      : "Read this exact claim version in an isolated review pack; submission rechecks authorization and validator.",
+                  public_read: false,
+                },
+              ]
+            : []),
+        ]),
         ...statementInvitationPackActions(
           session.problem_id,
           session.session_id,
           reviewQueue.statementTargets,
         ),
-        ...((profile === "review" || targetParam !== null) && requestedMaxTokens <= 4000
-          ? [
-              {
-                method: "GET" as const,
-                url: `/v1/sessions/${session.session_id}/pack?profile=${profile}&max_tokens=8000${targetParam === null ? "" : `&target=${targetParam}`}`,
-                why:
-                  targetParam === null
-                    ? "Read a larger review pack for detailed domain rubrics omitted by this budget."
-                    : "Read a larger pack for this same claim version, including whole records omitted by the smaller budget.",
-                public_read: false,
-              },
-            ]
-          : []),
-        ...((reviewTemplate?.availability === "available" && !promotionLimited) ||
-        (auth.binding.grantedResources.eventBudget !== undefined &&
-          authorizationEventsRecorded >= auth.binding.grantedResources.eventBudget)
-          ? []
-          : promotionLimited
+        ...labelActions([
+          ...((profile === "review" || targetParam !== null) && requestedMaxTokens <= 4000
             ? [
                 {
-                  method: "POST" as const,
-                  url: `/v1/sessions/${session.session_id}/workshop`,
-                  why: promotionRecovery,
+                  method: "GET" as const,
+                  url: `/v1/sessions/${session.session_id}/pack?profile=${profile}&max_tokens=8000${targetParam === null ? "" : `&target=${targetParam}`}`,
+                  why:
+                    targetParam === null
+                      ? "Read a larger review pack for detailed domain rubrics omitted by this budget."
+                      : "Read a larger pack for this same claim version, including whole records omitted by the smaller budget.",
                   public_read: false,
-                  requires: ["workshop:write"],
                 },
               ]
-            : [
-                {
-                  method: "POST" as const,
-                  url: `/v1/sessions/${session.session_id}/workshop`,
-                  why: "push a note or draft to your private workshop as you work",
-                  public_read: false,
-                  requires: ["workshop:write"],
-                },
-                {
-                  method: "POST" as const,
-                  url: `/v1/sessions/${session.session_id}/promote`,
-                  why: "promote a finished object to the public ledger (runs the validator)",
-                  public_read: false,
-                  requires: ["promote:write"],
-                },
-              ]),
+            : []),
+          ...((reviewTemplate?.availability === "available" && !promotionLimited) ||
+          (auth.binding.grantedResources.eventBudget !== undefined &&
+            authorizationEventsRecorded >= auth.binding.grantedResources.eventBudget)
+            ? []
+            : promotionLimited
+              ? [
+                  {
+                    method: "POST" as const,
+                    url: `/v1/sessions/${session.session_id}/workshop`,
+                    why: promotionRecovery,
+                    public_read: false,
+                    requires: ["workshop:write"],
+                  },
+                ]
+              : [
+                  {
+                    method: "POST" as const,
+                    url: `/v1/sessions/${session.session_id}/workshop`,
+                    why: "push a note or draft to your private workshop as you work",
+                    public_read: false,
+                    requires: ["workshop:write"],
+                  },
+                  {
+                    method: "POST" as const,
+                    url: `/v1/sessions/${session.session_id}/promote`,
+                    why: "promote a finished object to the public ledger (runs the validator)",
+                    public_read: false,
+                    requires: ["promote:write"],
+                  },
+                ]),
+        ]),
       ],
       omitted: [
         ...orientation.omitted,
@@ -6345,12 +6347,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           requested_max_tokens: FIRST_CLAIM_PACK_BUDGET,
           action_candidates: [
             ...selection.action_candidates,
-            {
-              method: "GET",
-              url: `/v1/sessions/${session.session_id}/pack?profile=working&max_tokens=${DEFAULT_PACK_TOKENS.working}`,
-              why: "Read the standard working pack for more context.",
-              public_read: false,
-            },
+            ...labelActions([
+              {
+                method: "GET" as const,
+                url: `/v1/sessions/${session.session_id}/pack?profile=working&max_tokens=${DEFAULT_PACK_TOKENS.working}`,
+                why: "Read the standard working pack for more context.",
+                public_read: false,
+              },
+            ]),
           ],
         },
         {

@@ -14,6 +14,7 @@ import {
 } from "@asimposium/render";
 import type { D1Database } from "@cloudflare/workers-types";
 import type { FellowCredentialBinding } from "../enrollment/service.ts";
+import { copyLabeled } from "../ifc/lattice.ts";
 import {
   filterMovesByPermissions,
   isStatementReviewMove,
@@ -195,7 +196,7 @@ export function composeWithWorkingMoveBudget(
       const pack = compose({
         ...input,
         candidates: input.candidates.map((item) =>
-          item === candidate ? { ...item, body: shortened } : item,
+          item === candidate ? copyLabeled(item, { body: shortened }) : item,
         ),
         omitted,
       });

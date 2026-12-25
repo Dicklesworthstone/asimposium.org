@@ -20,10 +20,11 @@
 
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { composePack, renderProjection } from "../../src/index.ts";
+import { renderProjection } from "../../src/index.ts";
 import type { PackCandidate, PackComposerInput } from "../../src/pack-composer.ts";
 import type { Projection } from "../../src/types.ts";
 import { safeWorkingPack } from "../_support/fixtures.ts";
+import { composeLabeled as composePack } from "../_support/labeled-pack.ts";
 
 /**
  * The same cursor at a smaller budget: fewer items, and the drop recorded in `omitted[]`

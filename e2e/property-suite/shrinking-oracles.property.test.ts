@@ -40,7 +40,7 @@ import {
   withQuotaReservation,
 } from "../../apps/wire/src/sessions/quota.ts";
 import { fixture } from "../../apps/wire/test/support/session-routes.ts";
-import { labelCandidates } from "../../packages/render/src/ifc.ts";
+import { labelActions, labelCandidates } from "../../packages/render/src/ifc.ts";
 import {
   composedPackToProjection,
   composePack,
@@ -405,9 +405,9 @@ function packInput({ profile, budget, entries }: PackCase): PackComposerInput {
         ...(state === "restricted" ? { requires: ["restricted:none"] } : {}),
       })),
     ]),
-    action_candidates: [
+    action_candidates: labelActions([
       { method: "GET", url: "/p/P-PBTPACK.md", why: "Read problem digest.", public_read: true },
-    ],
+    ]),
   };
 }
 
@@ -551,14 +551,14 @@ const packs = (seen = new Set<string>()): Property<PackSystem, PackCase> => ({
           stable_prefix: 100 + index,
         })),
       ]),
-      action_candidates: [
+      action_candidates: labelActions([
         {
           method: "GET",
           url: `/p/P-PBTPACK/events.json?since=12&through=${13 + laterEvents.length}`,
           why: "Read the events of this window.",
           public_read: true,
         },
-      ],
+      ]),
     });
     const plain = <Item extends { tokens: number }>(items: readonly Item[]) =>
       items.map(({ tokens: _tokens, ...item }) => item);

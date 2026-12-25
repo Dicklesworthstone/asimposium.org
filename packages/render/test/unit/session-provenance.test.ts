@@ -2,12 +2,12 @@ import { expect, test } from "bun:test";
 import type { SessionProvenance } from "@asimposium/contracts";
 import {
   composedPackToProjection,
-  composePack,
   labelCandidates,
   type PackComposerInput,
   prepareProjection,
   renderAllFaces,
 } from "../../src/index.ts";
+import { composeLabeled as composePack } from "../_support/labeled-pack.ts";
 
 function provenance(): SessionProvenance {
   return {

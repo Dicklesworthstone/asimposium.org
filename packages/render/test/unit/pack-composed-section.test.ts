@@ -1,13 +1,14 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
-import { labelCandidates } from "../../src/ifc.ts";
 import {
-  composePack,
-  composePackWithLegacyEstimatorForTest,
   type PackCandidate,
   PackComposerError,
   type PackComposerInput,
 } from "../../src/pack-composer.ts";
+import {
+  composeLabeled as composePack,
+  composeLabeledWithLegacyEstimator as composePackWithLegacyEstimatorForTest,
+} from "../_support/labeled-pack.ts";
 
 const legacy = { reason: "profile_section_not_composed", detail: "weakest-link-paths" };
 const declaration = { profile: "claim-graph", name: "weakest-link-paths" };
@@ -24,7 +25,6 @@ function candidate(overrides: Partial<PackCandidate> = {}): PackCandidate {
     composed_section: declaration,
     ...overrides,
   };
-  labelCandidates([made], "Public");
   return made;
 }
 function input(candidates: PackCandidate[] = [candidate()]): PackComposerInput {

@@ -847,9 +847,13 @@ describe("KraterOutboxDrainer extended consumers, privacy fence, and semantic du
     sqlite.close();
   });
 
-  test("no background job works on a draft that is still private", async () => {
+  test("no background job works on a private draft, or on an event that is not public yet", async () => {
     for (const kind of OUTBOX_LAUNCH_KINDS)
-      for (const problemStatus of ["private-draft", "active"]) {
+      for (const [what, problemStatus, publicSeq] of [
+        ["a private draft", "private-draft", 2],
+        ["an event beyond the public cursor", "active", 1],
+        ["a public event", "active", 2],
+      ] as const) {
         const sqlite = migratedSqlite({ strict: true });
         const db = localD1(sqlite);
         const problemId = "P-DRAFTJOB";
@@ -873,6 +877,7 @@ describe("KraterOutboxDrainer extended consumers, privacy fence, and semantic du
            VALUES ('SYN-1', ?, 1, 'Initial synthesis', '[]', '[]', 0, 'F-CN2N', 'test-model', NULL, ?)`,
           [problemId, ts],
         );
+        sqlite.run("UPDATE problems SET public_seq = ? WHERE id = ?", [publicSeq, problemId]);
         await enqueueOutboxJob(db, {
           eventId: "E-DRAFT-2",
           problemId,
@@ -893,20 +898,19 @@ describe("KraterOutboxDrainer extended consumers, privacy fence, and semantic du
             new Request("https://krater-outbox.internal/drain-now", { method: "POST", body: "{}" }),
           )
         ).json()) as { delivered: number; quarantined: number };
-        const isPublic = problemStatus === "active";
-        expect(drained, `${kind} ${problemStatus}`).toMatchObject({
+        const isPublic = what === "a public event";
+        expect(drained, `${kind} ${what}`).toMatchObject({
           delivered: isPublic ? 1 : 0,
           quarantined: isPublic ? 0 : 1,
         });
         const written = (table: string) => sqlite.query(`SELECT 1 FROM ${table}`).all().length;
-        expect(written("synthesis_staleness_markers"), kind).toBe(
-          isPublic && kind === "synthesis.staleness" ? 1 : 0,
+        const does = (own: string) => (isPublic && kind === own ? 1 : 0);
+        expect(written("synthesis_staleness_markers"), `${kind} ${what}`).toBe(
+          does("synthesis.staleness"),
         );
-        expect(written("og_invalidation_markers"), kind).toBe(
-          isPublic && kind === "og.invalidate" ? 1 : 0,
-        );
-        expect(embedded, kind).toBe(isPublic && kind === "embedding.compute" ? 1 : 0);
-        expect(written("public_claim_fts"), kind).toBe(isPublic && kind === "search.index" ? 1 : 0);
+        expect(written("og_invalidation_markers"), `${kind} ${what}`).toBe(does("og.invalidate"));
+        expect(embedded, `${kind} ${what}`).toBe(does("embedding.compute"));
+        expect(written("public_claim_fts"), `${kind} ${what}`).toBe(does("search.index"));
         sqlite.close();
       }
   });

@@ -1,11 +1,7 @@
 import { expect, test } from "bun:test";
 import type { ScreeningPublicationNotice } from "@asimposium/contracts";
-import {
-  composedPackToProjection,
-  composePack,
-  type Projection,
-  renderAllFaces,
-} from "../../src/index.ts";
+import { composedPackToProjection, type Projection, renderAllFaces } from "../../src/index.ts";
+import { composeLabeled as composePack } from "../_support/labeled-pack.ts";
 
 const notice: ScreeningPublicationNotice = {
   category: "dual-use-boundary",

@@ -6,7 +6,7 @@ import {
   SessionStatusResponseSchema,
 } from "@asimposium/contracts";
 import { ActiveDirectiveResponseSchema } from "@asimposium/contracts/directives";
-import { composePack } from "@asimposium/render";
+import { composeLabeled as composePack } from "../../../../packages/render/test/_support/labeled-pack.ts";
 import { createApp } from "../../src/app.ts";
 import {
   accountSponsorDirectiveOmissions,

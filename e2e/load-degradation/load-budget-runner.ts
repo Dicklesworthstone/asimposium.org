@@ -21,6 +21,7 @@ import {
   createPublicCursorCache,
   type PublicCursorCache,
 } from "../../apps/wire/src/herald/public-cursor-cache.ts";
+import { labelActions, labelCandidates } from "../../packages/render/src/ifc.ts";
 import { composePack } from "../../packages/render/src/pack-composer.ts";
 import { renderAllFaces } from "../../packages/render/src/render.ts";
 import { FABLE_SECTION_15_BUDGETS } from "../../scripts/verify-cost-model.ts";
@@ -424,15 +425,15 @@ export async function runLocalLoadBenchmarks(
           membership: "contributor",
           effective_permissions: ["read", "write"],
         },
-        candidates: packCandidates,
-        action_candidates: [
+        candidates: labelCandidates(packCandidates, "Public"),
+        action_candidates: labelActions([
           {
             method: "GET",
             url: "/p/P-4DSP.json",
             why: "inspect problem",
             public_read: true,
           },
-        ],
+        ]),
       });
       packCompMs.push(performance.now() - t0);
     }

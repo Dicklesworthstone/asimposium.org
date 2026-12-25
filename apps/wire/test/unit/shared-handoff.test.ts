@@ -7,8 +7,9 @@ import {
   type SessionSharedHandoffPin,
   SessionSharedHandoffReceiptSchema,
 } from "@asimposium/contracts";
-import { composedPackToProjection, composePack, renderProjection } from "@asimposium/render";
+import { composedPackToProjection, renderProjection } from "@asimposium/render";
 import type { D1Database } from "@cloudflare/workers-types";
+import { composeLabeled as composePack } from "../../../../packages/render/test/_support/labeled-pack.ts";
 import { accountArrivalContextOmissions } from "../../src/sessions/research-frontier-pack.ts";
 import {
   isSessionSharedHandoffChanged,

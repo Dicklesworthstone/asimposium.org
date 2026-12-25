@@ -2,9 +2,9 @@ import { test } from "bun:test";
 import assert from "node:assert/strict";
 import type { D1Database } from "@cloudflare/workers-types";
 import {
-  composePack,
-  composePackWithLegacyEstimatorForTest,
-} from "../../../../packages/render/src/pack-composer.ts";
+  composeLabeled as composePack,
+  composeLabeledWithLegacyEstimator as composePackWithLegacyEstimatorForTest,
+} from "../../../../packages/render/test/_support/labeled-pack.ts";
 import type { ClaimDependencySnapshot } from "../../src/ledger/claim-dependency-snapshot.ts";
 import {
   type CeilingNode,

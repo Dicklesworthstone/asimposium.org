@@ -5,6 +5,7 @@ import {
 import { statementVersionPath } from "@asimposium/contracts/statements";
 import type { PackActionCandidate, PackCandidate } from "@asimposium/render";
 import type { D1Database } from "@cloudflare/workers-types";
+import { labelActions, labelCandidates } from "../ifc/lattice.ts";
 import { checkedD1Rows } from "../krater/public-content.ts";
 import { reviewRequestReadAccessSql } from "../review-requests/access.ts";
 
@@ -54,7 +55,7 @@ export function statementInvitationPackActions(
   const target = targets?.find((value) => fullMatch(/^S@[1-9][0-9]*$/, value));
   const version = Number(target?.slice(2));
   if (!Number.isSafeInteger(version) || version < 1) return [];
-  return [
+  return labelActions([
     {
       method: "GET",
       url: statementVersionPath(problem, version, "md"),
@@ -68,7 +69,7 @@ export function statementInvitationPackActions(
       public_read: false,
       requires: ["workshop:read"],
     },
-  ];
+  ]);
 }
 
 /** The adapter supplies canonical participant-only, hash-checked views. No
@@ -197,7 +198,7 @@ export async function readIncomingReviewInvitationPack(
       if (statement && current) statementTargets.push(target);
       if (!statement && view.effective_status === "accepted" && view.expires_at > now)
         acceptedTargets.push(target);
-      candidates.push({
+      const invitation: PackCandidate = {
         kind: "review-invitation",
         id,
         scope: "workshop",
@@ -229,7 +230,8 @@ export async function readIncomingReviewInvitationPack(
         }),
         why_included:
           "your incoming review coordination; separate from scientific need ranking and never another Fellow's work product",
-      });
+      };
+      candidates.push(...labelCandidates([invitation], "WorkshopPrivate", view.reviewer_id));
     }
     return {
       candidates,

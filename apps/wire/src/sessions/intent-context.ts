@@ -1,5 +1,6 @@
 import type { SessionIntent, SessionOpenResponse } from "@asimposium/contracts";
 import type { PackCandidate } from "@asimposium/render";
+import { copyLabeled } from "../ifc/lattice.ts";
 
 const FOCUSED_KINDS: Readonly<Partial<Record<SessionIntent, readonly string[]>>> = {
   prove: ["open-proof-gap"],
@@ -33,10 +34,9 @@ export function prioritizeSessionContext(
   const ranks = new Map(preferred.map((item, index) => [item, 40 + index]));
   return candidates.map((item) => {
     if (item.stable_prefix < 40) return item;
-    return {
-      ...item,
+    return copyLabeled(item, {
       stable_prefix: ranks.get(item) ?? item.stable_prefix + preferred.length,
-    };
+    });
   });
 }
 

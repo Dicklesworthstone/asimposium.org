@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
-import { composePack } from "@asimposium/render";
 import type { D1Database } from "@cloudflare/workers-types";
+import { composeLabeled as composePack } from "../../../../packages/render/test/_support/labeled-pack.ts";
 import {
   accountSponsorDirectiveOmissions,
   MAX_PACK_FORBIDS,

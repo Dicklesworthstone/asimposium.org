@@ -1,3 +1,4 @@
+import { labelPrivate } from "../ifc/lattice.ts";
 import type { ContextualPromotionCandidate, ContextualScreeningInput } from "./types";
 
 /** The provider gets enough statement context to adjudicate scope, not an archive. */
@@ -163,7 +164,7 @@ export function normalizeContextualScreeningInput(input: unknown): ContextualScr
       "contextual screening input exceeds the aggregate byte budget.",
     );
   }
-  return normalized;
+  return labelPrivate(normalized, "WorkshopPrivate");
 }
 
 /** Recheck an alternate route's provider payload without preserving its source object. */

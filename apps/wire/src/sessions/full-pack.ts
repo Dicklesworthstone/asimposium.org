@@ -15,7 +15,7 @@ import {
 } from "@asimposium/render";
 import type { D1Database } from "@cloudflare/workers-types";
 import { PassingReadError } from "../http/passing-read.ts";
-import { labelCandidates } from "../ifc/lattice.ts";
+import { labelActions, labelCandidates } from "../ifc/lattice.ts";
 import { readPublicEventTail } from "../ledger/event-tail-read.ts";
 import {
   type FullPackContentOmission,
@@ -234,18 +234,21 @@ function page(
       stable_prefix: index + 1,
     })) ?? []),
     ...(input.publicFace === undefined && omitProvenanceForBudget && input.provenance != null
-      ? [
-          {
-            kind: "standing-context",
-            id: "SYS-session-provenance",
-            scope: "system" as const,
-            untrusted: false,
-            tokens: 1,
-            stable_prefix: 1,
-            body: sessionPackProvenanceReference(input.session, input.provenance),
-            why_included: "Recover captured metadata omitted by this budget.",
-          },
-        ]
+      ? labelCandidates(
+          [
+            {
+              kind: "standing-context",
+              id: "SYS-session-provenance",
+              scope: "system" as const,
+              untrusted: false,
+              tokens: 1,
+              stable_prefix: 1,
+              body: sessionPackProvenanceReference(input.session, input.provenance),
+              why_included: "Recover captured metadata omitted by this budget.",
+            },
+          ],
+          "ReviewBlinded",
+        )
       : []),
     ...records.map(({ candidate }) => ({
       ...candidate,
@@ -256,7 +259,7 @@ function page(
     })),
   ];
   // The context of the public page and the verified event window hold published records only.
-  if (input.publicFace !== undefined) labelCandidates(candidates, "Public");
+  labelCandidates(candidates, "Public");
   return composePack({
     schema: "asimposium.pack.v1",
     session: input.session,
@@ -272,7 +275,7 @@ function page(
       effective_permissions: [],
     },
     candidates,
-    action_candidates: [
+    action_candidates: labelActions([
       ...(hasMore
         ? [
             {
@@ -304,7 +307,7 @@ function page(
             },
           ]
         : []),
-    ],
+    ]),
     omitted: [
       ...(input.publicFace?.omitted ?? []),
       ...(provenance?.omitted ?? []),

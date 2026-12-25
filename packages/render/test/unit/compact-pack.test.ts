@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { stableStringify } from "../../src/canonical.ts";
-import { composedPackToProjection, composePack } from "../../src/pack-composer.ts";
+import { composedPackToProjection } from "../../src/pack-composer.ts";
 import { renderProjection } from "../../src/render.ts";
 import { safeWorkingPack } from "../_support/fixtures.ts";
+import { composeLabeled as composePack } from "../_support/labeled-pack.ts";
 
 describe("compact canonical JSON packs (M-04 / fqtf)", () => {
   test("pack JSON face is single-line canonical JSON deeply equal to pretty JSON and smaller", () => {

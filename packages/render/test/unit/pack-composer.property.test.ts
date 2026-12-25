@@ -3,14 +3,16 @@ import { describe, expect, test } from "bun:test";
 import {
   bucketizePackBudget,
   composedPackToProjection,
-  composePack,
   PACK_BUDGET_BUCKETS,
   type PackCandidate,
   PackComposerError,
   type PackComposerInput,
   prepareProjection,
 } from "../../src/index.ts";
-import { composePackWithLegacyEstimatorForTest } from "../../src/pack-composer.ts";
+import {
+  composeLabeled as composePack,
+  composeLabeledWithLegacyEstimator as composePackWithLegacyEstimatorForTest,
+} from "../_support/labeled-pack.ts";
 
 /**
  * ceq property tests: the pack engine's guarantees must hold over ARBITRARY

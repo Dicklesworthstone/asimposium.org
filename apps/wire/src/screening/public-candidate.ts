@@ -32,7 +32,8 @@ import {
   assertScreeningRefusalEgress,
   IfcViolationError,
   ifcViolationResponse,
-  stampIfcTag,
+  labelCoarseAnswer,
+  labelPrivate,
 } from "../ifc/lattice.ts";
 import { removedTextNeedsPerson } from "../krater/content-removal.ts";
 import { postureOf, postureSince, recordRefusalStatements } from "../moderation/posture";
@@ -93,12 +94,6 @@ function privateNoStore(body: unknown, status: number): Response {
   });
 }
 
-/** An answer that its strict contract has accepted: a coarse category at most.
- * `privateNoStore` refuses every other body. */
-function coarseAnswer<T extends object>(accepted: T): T {
-  return stampIfcTag(accepted, "Public", "TrustedServer", "translateBand");
-}
-
 /** `held` says why a hold names no category: the author's posture (2i3s), or a
  * decision that is left to a person. Neither tells what the screen said. */
 export function screeningHoldResponse(
@@ -107,7 +102,7 @@ export function screeningHoldResponse(
   held?: "quarantine-first" | "left-to-reviewer",
 ): Response {
   return privateNoStore(
-    coarseAnswer(
+    labelCoarseAnswer(
       ScreeningPromotionHoldResponseSchema.parse({
         code: "SCREENING_HOLD",
         ...(held === undefined
@@ -421,7 +416,7 @@ function screeningDeniedResponse(category: string, caseId: string): Response | u
     appeal: SCREENING_APPEAL_CODE,
     case_id: caseId,
   });
-  return parsed.success ? privateNoStore(coarseAnswer(parsed.data), 403) : undefined;
+  return parsed.success ? privateNoStore(labelCoarseAnswer(parsed.data), 403) : undefined;
 }
 
 /** The answer for exactly these bytes once their case is rejected. Never a
@@ -431,7 +426,7 @@ export function rejectedCaseResponse(
 ): Response {
   if (rejected.humanConfirmedRejection !== false)
     return privateNoStore(
-      coarseAnswer(
+      labelCoarseAnswer(
         ScreeningPromotionDeniedResponseSchema.parse({
           code: "POLICY_DENIED",
           review: "rejected",
@@ -457,10 +452,9 @@ export async function screenPublicCandidate(
   batchContext?: PublicationBatchContext,
 ): Promise<Response | ScreenedPublication> {
   // The adapter cannot mutate a candidate after the route has validated it.
-  let input: WorkersAIPromotionInput = Object.freeze({
-    ...candidate,
-    publicationContext: undefined,
-  });
+  const unpublished = (fields: WorkersAIPromotionInput): WorkersAIPromotionInput =>
+    Object.freeze(labelPrivate(fields, "WorkshopPrivate", fields.fellowId));
+  let input = unpublished({ ...candidate, publicationContext: undefined });
   // §9.1/§10.4 (P7): credential-shaped runs never reach a provider, a public
   // event, or a projection. Deterministic, so it runs before the model.
   const secrets = scanFieldsForCredentials({
@@ -491,7 +485,7 @@ export async function screenPublicCandidate(
         ),
       ),
     });
-    input = Object.freeze({ ...input, publicationContext: frozenContext });
+    input = unpublished({ ...input, publicationContext: frozenContext });
     await promotionScreeningBinding(input); // Complete envelope bound before case lookup or provider.
   } catch (error) {
     return screeningContextUnavailableProblem(error);

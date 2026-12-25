@@ -8,6 +8,7 @@ import {
 import type { D1Database } from "@cloudflare/workers-types";
 import type { FellowCredentialBinding } from "../enrollment/service.ts";
 import { PassingReadError } from "../http/passing-read.ts";
+import { labelActions } from "../ifc/lattice.ts";
 import { ACTIVE_DIRECTIVE_AUTHORITY_SQL, ACTIVE_DIRECTIVE_SOURCE_SQL } from "./active-source.ts";
 import { type InitialInstructionRow, initialInstructionFromRow } from "./initial-instruction.ts";
 
@@ -148,7 +149,7 @@ export async function readActiveSponsorDirectives(
       stable_prefix: 2 + index,
     });
   }
-  return { candidates, actions, omitted };
+  return { candidates, actions: labelActions(actions), omitted };
 }
 
 /** Account for omitted instruction identities after all ordinary selection

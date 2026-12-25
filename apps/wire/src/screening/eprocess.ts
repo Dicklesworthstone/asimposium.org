@@ -16,7 +16,7 @@
  */
 
 import { containsCredentialShape } from "@asimposium/contracts/diagnostic-safety";
-import { stampIfcTag } from "@asimposium/render";
+import { labelPrivate } from "../ifc/lattice.ts";
 import type { ScreeningAggregateReport } from "./aggregate.ts";
 import { type ExpectedScreeningOutcome, S4_THRESHOLDS, type ScoreBand } from "./types.ts";
 
@@ -297,7 +297,7 @@ export function evaluateAggregateWithEProcess(
   const halted = fnMisses > 0;
   const fallback =
     halted || fpSnap.alarmed || report.provider_failure_count > 0 ? "quarantine" : "normal";
-  const record: PrivateEvidenceLedgerRecord = stampIfcTag(
+  const record: PrivateEvidenceLedgerRecord = labelPrivate(
     {
       ledger_class: "private-operator-only",
       policy_version: report.identity.policy_version,
@@ -314,8 +314,6 @@ export function evaluateAggregateWithEProcess(
       fallback_decision: fallback,
     },
     "ScreeningOracle",
-    "TrustedServer",
-    "eprocess-private-ledger",
   );
   return {
     nextState: state,

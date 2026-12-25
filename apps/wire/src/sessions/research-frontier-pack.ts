@@ -9,6 +9,7 @@ import {
   screeningNoticeText,
 } from "@asimposium/render";
 import type { D1Database } from "@cloudflare/workers-types";
+import { labelActions } from "../ifc/lattice.ts";
 import { hypothesisItemPath } from "../ledger/hypotheses-face.ts";
 import { loadLiveHypotheses } from "../ledger/hypotheses-service.ts";
 import {
@@ -248,7 +249,7 @@ export async function readResearchFrontierPack(
   ]);
   return {
     candidates: [...hypotheses.candidates, ...gaps.candidates],
-    actions: [...hypotheses.actions, ...gaps.actions],
+    actions: labelActions([...hypotheses.actions, ...gaps.actions]),
     omitted: [...hypotheses.omitted, ...gaps.omitted],
   };
 }

@@ -2,6 +2,7 @@ import {
   CredentialLookupError,
   StoredCredentialDamagedError,
 } from "../enrollment/credential-lookup.ts";
+import { IfcViolationError, ifcViolationResponse } from "../ifc/lattice.ts";
 import { DEFAULT_RETRY_SECONDS, type ValidatedProblemInput, validatedProblem } from "./envelope.ts";
 import { PassingReadError } from "./passing-read.ts";
 import { redactPathname } from "./redact.ts";
@@ -102,6 +103,7 @@ export function writeFailure(
  * error and the redacted path, never the text of the error.
  */
 export function unhandledErrorProblem(error: unknown, request: Request): Response {
+  if (error instanceof IfcViolationError) return ifcViolationResponse(error);
   const seconds = storageRetryAfter(error);
   const reads = request.method === "GET" || request.method === "HEAD";
   console.error(

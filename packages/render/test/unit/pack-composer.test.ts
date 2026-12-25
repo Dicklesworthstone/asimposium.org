@@ -3,8 +3,6 @@ import { spawnSync } from "node:child_process";
 import {
   bucketizePackBudget,
   composedPackToProjection,
-  composePack,
-  labelCandidates,
   PACK_BUDGET_BUCKETS,
   type PackCandidate,
   type PackComposerInput,
@@ -15,6 +13,7 @@ import {
   unservableBody,
 } from "../../src/index.ts";
 import { MAX_BODY_CODE_POINTS } from "../../src/prepare.ts";
+import { composeLabeled as composePack } from "../_support/labeled-pack.ts";
 
 function candidate(
   id: string,
@@ -33,7 +32,6 @@ function candidate(
     stable_prefix: stablePrefix,
     ...overrides,
   };
-  labelCandidates([made], "Public");
   return made;
 }
 
@@ -310,9 +308,9 @@ describe("stable-prefix composition", () => {
   });
 
   test("a fresh Bun process emits the same canonical bytes", () => {
-    const composerUrl = new URL("../../src/pack-composer.ts", import.meta.url).href;
+    const composerUrl = new URL("../_support/labeled-pack.ts", import.meta.url).href;
     const source = `
-      const { composePack } = await import(${JSON.stringify(composerUrl)});
+      const { composeLabeled: composePack } = await import(${JSON.stringify(composerUrl)});
       const pack = composePack({
         schema: "asimposium.pack.v1", session: "SES-1", problem: "bounded-sums", profile: "working",
         cursor: 41, requested_max_tokens: 800,
@@ -544,10 +542,8 @@ describe("visibility and action affordances", () => {
       stable_prefix: -1,
       requires: {},
     };
-    const published = (entry: typeof malformedWorkshop) => {
-      labelCandidates([entry], "Public");
-      return entry as unknown as PackComposerInput["candidates"][number];
-    };
+    const published = (entry: typeof malformedWorkshop) =>
+      entry as unknown as PackComposerInput["candidates"][number];
     const withMalformedWorkshop = composePack(
       input({
         ...shared,

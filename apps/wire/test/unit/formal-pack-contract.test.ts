@@ -6,8 +6,9 @@ import {
   getMoveTemplate,
   WorkshopPushRequestSchema,
 } from "@asimposium/contracts";
-import { composePack, neutralizeUntrustedBody } from "@asimposium/render";
+import { neutralizeUntrustedBody } from "@asimposium/render";
 import type { D1Database } from "@cloudflare/workers-types";
+import { composeLabeled as composePack } from "../../../../packages/render/test/_support/labeled-pack.ts";
 import type { VerifiedDeadEndRetry } from "../../src/ledger/dead-end-retries.ts";
 import { loadFormalRecords } from "../../src/ledger/formal-records-service.ts";
 import { MOVE_MEMBERSHIP_SQL } from "../../src/mega-commands/live-provider.ts";

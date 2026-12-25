@@ -19,6 +19,7 @@ import {
 } from "@asimposium/render";
 import type { D1PreparedStatement, D1Result } from "@cloudflare/workers-types";
 import type { Env } from "../env";
+import { labelCandidates } from "../ifc/lattice.ts";
 import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content";
 import {
   type CitationContentRow,
@@ -442,7 +443,11 @@ export async function readTargetClaimPack(
   const statements = targetClaimStatements(db, problemId, cursor, target);
   const results = await db.batch(statements);
   assertBatchResults(results, statements.length, "Target claim snapshot unavailable");
-  return composeTargetClaimPack(db, results, problemId, target, cursor);
+  const section = await composeTargetClaimPack(db, results, problemId, target, cursor);
+  // The label names the version that the ledger returned, not the one that was asked for.
+  const read = results[0]?.results[0] as { id: string } | undefined;
+  labelCandidates(section.candidates, "ReviewBlinded", read?.id);
+  return section;
 }
 
 export async function readPublicClaimSnapshot(

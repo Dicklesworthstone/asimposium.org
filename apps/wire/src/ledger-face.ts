@@ -86,7 +86,7 @@ import {
 } from "./http/envelope";
 import { ifNoneMatchMatches, selectMediaFace } from "./http/representation";
 import { readFailure } from "./http/storage-failure";
-import { labelCandidates } from "./ifc/lattice.ts";
+import { IfcViolationError, labelActions, labelCandidates } from "./ifc/lattice.ts";
 import {
   bibtexForClaim,
   CitationInputError,
@@ -1367,7 +1367,7 @@ async function loadProblemFace(
     requested_max_tokens: PROBLEM_DIGEST_TOKEN_BUDGET,
     viewer: { audience: "public", membership: "none", effective_permissions: [] },
     candidates,
-    action_candidates: [
+    action_candidates: labelActions([
       ...resolution.actions,
       ...resultReview.actions,
       ...(formulation === null
@@ -1445,7 +1445,7 @@ async function loadProblemFace(
         why: "the public problem index",
         public_read: true,
       },
-    ],
+    ]),
     omitted: [
       ...currentRosterNotice(rosterSnapshot.sponsorshipJson),
       ...resolution.omitted,
@@ -3254,6 +3254,7 @@ export function createLedgerFaceRoutes(): Hono<{ Bindings: Env }> {
     try {
       face = await loadProblemFullFace(c.env.DB, problemId, query.data);
     } catch (error) {
+      if (error instanceof IfcViolationError) throw error;
       if (error instanceof FullPackSourceUnavailableError) return problemNotFound(c.req.method);
       if (error instanceof EventTailReadError && error.code === "CURSOR_INVALID") return invalid();
       return unavailable(error);

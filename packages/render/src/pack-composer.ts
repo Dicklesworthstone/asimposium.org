@@ -17,7 +17,12 @@ import {
   SessionProvenanceSchema,
 } from "@asimposium/contracts";
 import { byteLength, contentFingerprint, stableStringify } from "./canonical.ts";
-import { assertPackActionIntegrityIfc, assertPackCandidateIfc, IfcViolationError } from "./ifc.ts";
+import {
+  assertPackActionIntegrityIfc,
+  assertPackCandidateIfc,
+  type IfcReader,
+  IfcViolationError,
+} from "./ifc.ts";
 import { codePointCountThroughLimit, ITEM_ID_PATTERN, MAX_BODY_CODE_POINTS } from "./prepare.ts";
 import { renderProjection } from "./render.ts";
 import {
@@ -103,6 +108,9 @@ export interface PackViewer {
   readonly audience: PackAudience;
   readonly membership: PackMembership;
   readonly effective_permissions: readonly string[];
+  /** The Fellow whose own private work may stand in this pack, and the claim version that a
+   * review pack is about. Internal: neither is part of the answer. */
+  readonly reader?: IfcReader | undefined;
 }
 
 export interface PackComposerInput {
@@ -376,6 +384,7 @@ function assertViewer(value: unknown): {
   readonly audience: PackAudience;
   readonly membership: PackMembership;
   readonly permissions: readonly string[];
+  readonly reader: IfcReader;
 } {
   if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return refuse("INVALID_INPUT", "viewer must be an object");
@@ -396,7 +405,19 @@ function assertViewer(value: unknown): {
     audience: viewer.audience,
     membership: viewer.membership,
     permissions: assertPermissionList(viewer.effective_permissions, "viewer.effective_permissions"),
+    reader: assertReader(viewer.reader),
   };
+}
+
+function assertReader(value: unknown): IfcReader {
+  if (value === undefined) return {};
+  const { fellow, target } = (value ?? {}) as Record<string, unknown>;
+  if (
+    (fellow !== undefined && typeof fellow !== "string") ||
+    (target !== undefined && typeof target !== "string")
+  )
+    return refuse("INVALID_INPUT", "viewer.reader must name a Fellow and a claim version as text");
+  return { fellow, target };
 }
 
 function assertComposedSection(
@@ -436,6 +457,7 @@ function assertCandidates(
   value: unknown,
   audience: PackAudience,
   profile: string,
+  reader: IfcReader,
 ): readonly ValidatedCandidate[] {
   if (!Array.isArray(value)) return refuse("INVALID_INPUT", "candidates must be an array");
   const ids = new Set<string>();
@@ -456,7 +478,7 @@ function assertCandidates(
     }
 
     const id = assertScalarText(candidate.id, `candidates[${index}].id`);
-    assertPackCandidateIfc(raw, profile, audience, id);
+    assertPackCandidateIfc(raw, profile, audience, id, reader);
     // Mirror the renderer's item-id grammar (prepare.ts) so these refusals
     // keep the composer's own error type instead of leaking
     // RenderContractError out of the selection-time estimation pass.
@@ -617,7 +639,7 @@ function assertActions(value: unknown, audience: PackAudience): ValidatedActions
     }
 
     const url = assertScalarText(action.url, `action_candidates[${index}].url`);
-    assertPackActionIntegrityIfc(raw, url);
+    assertPackActionIntegrityIfc(raw, url, audience);
     if (!isSafeWorkerPath(url)) {
       refuse(
         "INVALID_ACTION",
@@ -946,7 +968,12 @@ function composePackWithSelectionEstimator(
     });
   }
 
-  const candidates = assertCandidates(source.candidates, viewer.audience, common.profile);
+  const candidates = assertCandidates(
+    source.candidates,
+    viewer.audience,
+    common.profile,
+    viewer.reader,
+  );
   const validatedActions = assertActions(source.action_candidates, viewer.audience);
   const actions = validatedActions.values;
 

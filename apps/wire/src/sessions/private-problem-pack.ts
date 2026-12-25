@@ -12,6 +12,7 @@ import {
   type FellowCredentialBinding,
   fellowCanAccessPrivateProblem,
 } from "../enrollment/service.ts";
+import { labelActions, labelCandidates } from "../ifc/lattice.ts";
 import { sha256Hex } from "../krater/krater.ts";
 import { problemBoundaryFields, type StoredProblemBoundaries } from "../problems/boundaries.ts";
 import { authoredHandbackSql } from "./implicit-session.ts";
@@ -187,7 +188,13 @@ export async function readPrivateProblemPack(
   };
   if (!["hello", "orient", "working", "digest"].includes(input.profile)) return section;
 
-  section.candidates.push({
+  // Private work carries the Fellow that its row names. The formulation belongs to whoever
+  // may prepare it, and `source` has just checked that this Fellow may.
+  const add = (owner: string, ...entries: readonly PackCandidate[]) =>
+    section.candidates.push(...labelCandidates(entries, "WorkshopPrivate", owner));
+  const reader = input.credential.fellowId;
+
+  add(reader, {
     kind: "standing-context",
     id: "SYS-private-problem",
     scope: "system",
@@ -233,7 +240,7 @@ export async function readPrivateProblemPack(
         reason: "item_too_large",
         detail: `private-problem-formulation: read the complete formulation at ${detailUrl}`,
       });
-    section.candidates.push({
+    add(reader, {
       kind: "problem-formulation",
       id: `S@${problem.current_statement_version}`,
       scope: "workshop",
@@ -251,14 +258,14 @@ export async function readPrivateProblemPack(
     // The final source witness also catches authority loss during composition.
     const handback = await input.db
       .prepare(`WITH context AS (${PRIVATE_PACK_SOURCE_SQL})
-        SELECT previous.session_id, previous.handback FROM context
+        SELECT previous.session_id, previous.fellow_id, previous.handback FROM context
         JOIN sessions previous ON previous.problem_id = context.id AND previous.fellow_id = ?1
         WHERE ${authoredHandbackSql("previous")}
         ORDER BY previous.closed_at DESC, previous.session_id DESC LIMIT 1`)
       .bind(...scope(input))
-      .first<{ session_id: string; handback: string }>();
+      .first<{ session_id: string; fellow_id: string; handback: string }>();
     if (handback)
-      section.candidates.push({
+      add(handback.fellow_id, {
         kind: "handback",
         id: `HB-${handback.session_id}`,
         scope: "workshop",
@@ -271,7 +278,7 @@ export async function readPrivateProblemPack(
       });
 
     if (effectivePermissions.includes("workshop:write")) {
-      section.candidates.push({
+      add(reader, {
         kind: "standing-context",
         id: "SYS-private-preparation",
         scope: "system",
@@ -308,7 +315,7 @@ export async function readPrivateProblemPack(
       detail: `Read ${detailUrl} or ${workingUrl} for the complete private formulation.`,
     });
     if (input.profile === "digest")
-      section.candidates.push({
+      add(reader, {
         kind: "standing-context",
         id: "SYS-digest",
         scope: "system",
@@ -331,17 +338,23 @@ export async function readPrivateProblemPack(
   if (input.profile === "working") {
     const heads = await input.db
       .prepare(`WITH context AS (${PRIVATE_PACK_SOURCE_SQL})
-        SELECT w.workshop_id, w.type, w.title, w.current_version FROM context
+        SELECT w.workshop_id, w.fellow_id, w.type, w.title, w.current_version FROM context
         JOIN workshop_objects w ON w.problem_id = context.id AND w.fellow_id = ?1
         WHERE w.state = 'open'
         ORDER BY w.workshop_seq DESC, w.workshop_id DESC LIMIT 6`)
       .bind(...scope(input))
-      .all<{ workshop_id: string; type: string; title: string; current_version: number }>();
+      .all<{
+        workshop_id: string;
+        fellow_id: string;
+        type: string;
+        title: string;
+        current_version: number;
+      }>();
     if (!heads.success) throw new Error("PRIVATE_WORKSHOP_HEADS_UNAVAILABLE");
     if (heads.results.length > 5)
       section.omitted.push({ reason: "candidate_limit", detail: "own-workshop-heads" });
     for (const [index, head] of heads.results.slice(0, 5).entries())
-      section.candidates.push({
+      add(head.fellow_id, {
         kind: "workshop-head",
         id: head.workshop_id,
         scope: "workshop",
@@ -367,5 +380,6 @@ export async function readPrivateProblemPack(
       why: "Prepare the private formulation and resume your retained workshop work.",
     });
   }
+  labelActions(section.actions);
   return section;
 }

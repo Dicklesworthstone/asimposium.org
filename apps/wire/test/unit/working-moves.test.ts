@@ -1,8 +1,9 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { getMoveTemplate, type MoveKind, type NextMoveCandidate } from "@asimposium/contracts";
-import { type ComposedPackItem, composePack, type PackComposerInput } from "@asimposium/render";
+import type { ComposedPackItem, PackComposerInput } from "@asimposium/render";
 import type { D1Database } from "@cloudflare/workers-types";
+import { composeLabeled as composePack } from "../../../../packages/render/test/_support/labeled-pack.ts";
 import type { FellowCredentialBinding } from "../../src/enrollment/service.ts";
 import { firstClaimMove } from "../../src/mega-commands/ledger-moves.ts";
 import type {

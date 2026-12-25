@@ -444,9 +444,9 @@ describe("public ledger D1 round-trip wave budgets (asimposiumorg-0fs.2)", () =>
         { profile: "working", match: "SELECT object_id, fellow_id, parallel_safe, status FROM (" },
         {
           profile: "graveyard",
-          match: "SELECT workshop_id, title, body_md, cas_hash, workshop_seq",
+          match: "SELECT workshop_id, fellow_id, title, body_md, cas_hash, workshop_seq",
         },
-        { profile: "working", match: "SELECT workshop_id, type, title, workshop_seq" },
+        { profile: "working", match: "SELECT workshop_id, fellow_id, type, title, workshop_seq" },
       ];
       for (const { profile, match } of cases) {
         for (const receipt of [

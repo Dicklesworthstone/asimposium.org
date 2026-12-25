@@ -45,7 +45,7 @@ import {
   rejectAuthoritativeFields,
   sha256Hex,
 } from "../../apps/wire/src/split/policy.ts";
-import { IfcViolationError, labelCandidates } from "../../packages/render/src/ifc.ts";
+import { IfcViolationError, labelCandidates, labelPrivate } from "../../packages/render/src/ifc.ts";
 import { composePack, type PackCandidate } from "../../packages/render/src/pack-composer.ts";
 
 export interface ProtocolFixtureResult {
@@ -425,18 +425,20 @@ export async function runProtocolFixtureTable(): Promise<readonly ProtocolFixtur
   // P12: Review-pack isolation (composed by exclusion, zero author workshop bytes)
   {
     const workshopSecret = "WORKSHOP_PRIVATE_CANARY_DO_NOT_LEAK";
-    const reviewPack = (candidates: readonly PackCandidate[]) =>
+    const reader = "F-READER";
+    const pack = (profile: "review" | "working", candidates: readonly PackCandidate[]) =>
       composePack({
         schema: "asimposium.pack.v1",
         session: "S-REV-1",
         problem: "P-4DSP",
-        profile: "review",
+        profile,
         cursor: 5,
         requested_max_tokens: 4000,
         viewer: {
           audience: "session",
           membership: "contributor",
           effective_permissions: ["review", "author:workshop:read"],
+          reader: { fellow: reader },
         },
         candidates: labelCandidates(candidates, "Public"),
         action_candidates: [],
@@ -451,26 +453,34 @@ export async function runProtocolFixtureTable(): Promise<readonly ProtocolFixtur
       why_included: "review target",
       stable_prefix: 1,
     };
-    const draft: PackCandidate = {
-      kind: "workshop-draft",
-      id: "W-1",
-      scope: "workshop",
-      tokens: 100,
-      untrusted: true,
-      body: workshopSecret,
-      why_included: "author-private workshop excluded from review profile",
-      stable_prefix: 2,
-      requires: ["author:workshop:read"],
-    };
-    // The target alone is a pack. With the draft beside it there is none, whoever may read
-    // the draft elsewhere, and the refusal names the draft without its text.
+    const draft: PackCandidate = labelPrivate(
+      {
+        kind: "workshop-draft",
+        id: "W-1",
+        scope: "workshop",
+        tokens: 100,
+        untrusted: true,
+        body: workshopSecret,
+        why_included: "author-private workshop excluded from review profile",
+        stable_prefix: 2,
+        requires: ["author:workshop:read"],
+      },
+      "WorkshopPrivate",
+      reader,
+    );
+    // The reader's own working pack carries the draft, so nothing but the review rule can
+    // keep it out. A review pack of the target alone is served. With the draft beside it
+    // there is none, and the refusal names the draft without its text.
     let isolated = false;
-    const served = reviewPack([target]).items.map((item) => item.id);
+    const ids = (composed: ReturnType<typeof pack>) => composed.items.map((item) => item.id);
+    const served =
+      ids(pack("review", [target])).includes("C-1") &&
+      ids(pack("working", [target, draft])).includes("W-1");
     try {
-      reviewPack([target, draft]);
+      pack("review", [target, draft]);
     } catch (error) {
       isolated =
-        served.includes("C-1") &&
+        served &&
         error instanceof IfcViolationError &&
         error.itemId === "W-1" &&
         !`${error.stack} ${JSON.stringify(error)}`.includes(workshopSecret);

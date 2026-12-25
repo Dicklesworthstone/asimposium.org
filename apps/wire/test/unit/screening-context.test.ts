@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 
+import { readIfcTag } from "../../src/ifc/lattice.ts";
 import {
   assertContextualScreeningInput,
   buildContextualScreeningInput,
@@ -137,6 +138,7 @@ const CONTEXT_OPTIONS = {
 
 test("contextual input is bounded, server-shaped, and presents the newest retained history chronologically", () => {
   const input = buildContextualScreeningInput(source());
+  expect(readIfcTag(input)).toEqual({ c: "WorkshopPrivate", i: "UntrustedFloor" });
   expect(input).toEqual({
     problem_statement: CANARY_PROBLEM,
     current_promotion: {

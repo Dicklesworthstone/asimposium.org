@@ -11,6 +11,7 @@ import {
   type PackCandidate,
 } from "@asimposium/render";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
+import { labelActions } from "../ifc/lattice.ts";
 import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
 import { readSynthesisPage } from "../ledger/synthesis-read.ts";
 
@@ -244,14 +245,14 @@ export async function readSharedHandoffPack(
           stable_prefix: 11,
         },
       ],
-      actions: [
+      actions: labelActions([
         {
           method: "GET",
           url: readUrl,
           why: "Read the exact synthesis selected for this shared handoff, including its anchors, coverage and disclosed omissions. Current content controls still apply.",
           public_read: true,
         },
-      ],
+      ]),
       omitted: referenceOnly
         ? [
             {
