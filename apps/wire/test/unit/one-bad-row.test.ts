@@ -723,7 +723,12 @@ describe("one stored record that cannot be shown", () => {
       expect(left, field).toBeString();
       // The last one may be missing. Then the review says that it could not have failed.
       const without = field === "capable_of_failure" ? [] : [rest];
-      for (const body of [...without, { ...rest, [field]: 7 }]) {
+      // Another verdict than the stored column names is a different fault: then log and
+      // projection disagree. The contract accepts blanks in the longer text.
+      const unreadable: unknown[] = [7];
+      if (field !== "verdict") unreadable.push("");
+      if (field !== "verdict" && field !== "body_md") unreadable.push("  ");
+      for (const body of [...without, ...unreadable.map((text) => ({ ...rest, [field]: text }))]) {
         await content(review, JSON.stringify(body));
         expect({ field, ...(await standing()) }).toMatchObject({
           field,

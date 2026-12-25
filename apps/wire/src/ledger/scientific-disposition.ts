@@ -47,6 +47,14 @@ import { readPremiseAwareDisposition } from "./scientific-dependencies.ts";
 import { reviewResolutionMatches } from "./scientific-review-resolutions.ts";
 import { isNegativeReview, scientificInputEffects } from "./scientific-withdrawal-effects.ts";
 
+/** What gives a review its weight. */
+const WeighedReviewSchema = ReviewRequestSchema.pick({
+  verdict: true,
+  basis: true,
+  body_md: true,
+  capable_of_failure: true,
+});
+
 export interface ScientificRow {
   claim_id: string;
   event_id: string;
@@ -578,13 +586,18 @@ export async function foldScientificHistory(
       continue;
     }
     const payload = value as Record<string, unknown>;
-    // Every review states the first three and may state the last. One that does not can be
+    // A review whose text its own contract would refuse is left out of every list. It can be
     // weighed no better than a withheld one, so an adverse finding keeps its dispute from the
-    // stored columns below.
+    // stored columns below. The log keeps null for a missing `capable_of_failure`.
     const { verdict, basis, body_md, capable_of_failure } = payload;
     if (
       row.type === "review.created" &&
-      [verdict, basis, body_md, capable_of_failure ?? ""].some((text) => typeof text !== "string")
+      !WeighedReviewSchema.safeParse({
+        verdict,
+        basis,
+        body_md,
+        capable_of_failure: capable_of_failure ?? undefined,
+      }).success
     ) {
       markStale(row);
       continue;

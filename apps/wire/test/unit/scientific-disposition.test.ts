@@ -731,7 +731,7 @@ test("novelty standing is exact-version and earlier cursor reviews never establi
 test("novelty requires an exact valid search record and a weighted independent review", async () => {
   const claim = await noveltyClaim();
   const positive = await noveltyReview(2, "new");
-  for (const change of [{ tier: "T0" }, { capable_of_failure: "" }, { capable_of_failure: null }]) {
+  for (const change of [{ tier: "T0" }, { capable_of_failure: null }]) {
     expect(await foldScientificRows([claim, await changedPayload(positive, change)])).toMatchObject(
       {
         novelty: "unreviewed",
@@ -748,6 +748,8 @@ test("novelty requires an exact valid search record and a weighted independent r
     { target_version: 2 },
     { verdict: "confirm" },
     { novelty: { verdict: "new" } },
+    // No review could ever be written with an empty text here. It is damage, not an admission.
+    { capable_of_failure: "" },
   ]) {
     expect(await foldScientificRows([claim, await changedPayload(positive, change)])).toMatchObject(
       {
