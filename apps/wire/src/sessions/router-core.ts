@@ -5477,12 +5477,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         // The promote opens it; the reviews on the exact pinned version drive
         // it further (corroborated, disputed, …) via the state machine.
         const selectedClaims = claimRows.slice(0, PACK_CLAIM_CANDIDATE_LIMIT);
+        const unreadableReceipts = new Set<number>();
         const screeningNotices = await readPublicationNotices(
           db,
           session.problem_id,
           selectedClaims
             .filter((claim) => claim.statement !== null)
             .map((claim) => claim.source_seq),
+          unreadableReceipts,
         );
         let dispositions = new Map<string, ScientificDisposition>();
         try {
@@ -5491,14 +5493,18 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             session.problem_id,
             cursor,
             PACK_CLAIM_CANDIDATE_LIMIT,
+            undefined,
+            undefined,
+            // One claim without a standing leaves the others theirs. Its public statement
+            // was authenticated separately by readPackClaimHeads at this cursor.
+            () => {
+              claimStandingUnavailable = true;
+            },
           );
         } catch (error) {
           if (error instanceof ScientificReadBudgetExceededError) claimHistoryBudgetExceeded = true;
-          else if (profile === "working" && error instanceof ScientificInputError) {
-            // The batch cannot attest standing. The public statements were
-            // authenticated separately by readPackClaimHeads at this cursor.
-            claimStandingUnavailable = true;
-          } else throw error;
+          else if (error instanceof ScientificInputError) claimStandingUnavailable = true;
+          else throw error;
         }
         // A bounded coordination prefix must not erase a selected claim's
         // lease tag. Return at most one current holder per selected claim,
@@ -5531,7 +5537,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           // The budget applies to the complete selected board history. A
           // prefix cannot supply a claim's disposition or an empty-board signal.
           if (claimHistoryBudgetExceeded) continue;
-          if (claim.statement === null) {
+          if (claim.statement === null || unreadableReceipts.has(claim.source_seq)) {
             claimContentUnavailable = true;
             continue;
           }

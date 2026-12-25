@@ -5,7 +5,7 @@ import {
   eventContentHiddenSql,
   hiddenByContentControlSql,
 } from "../krater/public-content.ts";
-import { publicationScreeningNotice } from "../screening/publication-notice.ts";
+import { listedScreeningNotice } from "../screening/publication-notice.ts";
 import {
   type ClaimRelationKindName,
   isClaimRelationKind,
@@ -277,11 +277,6 @@ function edgePayload(value: Record<string, unknown> | null, objectId: string) {
   };
 }
 
-/** Legacy absence is undefined. A corrupt receipt fails the read closed rather than erasing a warning. */
-function relationNotice(raw: string | null): ScreeningPublicationNotice | undefined {
-  return publicationScreeningNotice(raw);
-}
-
 /** One database snapshot, no projection fallback and no per-edge reads. */
 export async function readClaimRelations(
   db: D1Database,
@@ -350,14 +345,17 @@ export async function readClaimRelations(
         ? await checkedBody(row.payload_json, row.payload_sha256)
         : null;
     const edge = edgePayload(body, row.object_id);
-    if (!edge) {
+    // Without a readable receipt nobody can tell whether a warning belongs to the relation.
+    // It is then unavailable like one without a readable body, and the others stay.
+    const screening = listedScreeningNotice(row.screening_provenance_json);
+    if (!edge || screening === null) {
       output.omitted.push({
         reason: "content_unavailable",
         detail: `typed-relations:${row.event_id}`,
       });
       continue;
     }
-    const notice = relationNotice(row.screening_provenance_json);
+    const { notice } = screening;
     // Receipts qualify only readable, hash-verified publications. In particular,
     // a later dispute never supplies or replaces the assertion's notice.
     const pins =
@@ -389,8 +387,10 @@ export async function readClaimRelations(
         row.dispute_seq <= row.through
           ? await checkedBody(row.dispute_json, row.dispute_sha256)
           : null;
+      const disputeScreening = listedScreeningNotice(row.dispute_screening_provenance_json);
       if (
         payload &&
+        disputeScreening !== null &&
         edgePayload(payload, row.object_id) &&
         typeof payload.disputed_by === "string" &&
         payload.disputed_by.length > 0 &&
@@ -403,7 +403,7 @@ export async function readClaimRelations(
             /^E-[A-Za-z0-9][A-Za-z0-9._:-]*$/.exec(payload.refuting_evidence_id)?.[0] ===
               payload.refuting_evidence_id))
       ) {
-        const disputeNotice = relationNotice(row.dispute_screening_provenance_json);
+        const { notice: disputeNotice } = disputeScreening;
         status = "disputed";
         dispute = {
           event: row.dispute_id,

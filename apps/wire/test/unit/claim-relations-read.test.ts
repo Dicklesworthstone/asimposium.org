@@ -266,6 +266,7 @@ for (const subject of ["assertion", "dispute"] as const) {
     test(`${subject} ${corruption} screening provenance cannot silently become a clean publication`, async () => {
       const f = fixture(),
         edge = await f.pair(),
+        other = await f.relation("C-2@1", "C-1@1"),
         d = await f.dispute(edge),
         publication = subject === "assertion" ? edge : d;
       f.warn(edge.id, assertionNotice);
@@ -288,7 +289,18 @@ for (const subject of ["assertion", "dispute"] as const) {
       } finally {
         f.sqlite.exec("PRAGMA ignore_check_constraints = OFF");
       }
-      await assert.rejects(f.read(), /PUBLIC_SCREENING_RECEIPT_UNAVAILABLE/);
+      // The damaged record costs itself, and its place says so. The other relation stays.
+      const damaged = await f.read();
+      assert.ok(damaged.relations.some(({ event }) => event === other.id));
+      assert.ok(!JSON.stringify(damaged).includes("PRIVATE-RECEIPT"));
+      const shown = damaged.relations.find(({ event }) => event === edge.id);
+      if (subject === "assertion") assert.equal(shown, undefined);
+      else {
+        assert.equal(shown?.status, "unavailable");
+        assert.equal(shown?.dispute, undefined);
+      }
+      const place = `typed-relations:${edge.id}${subject === "assertion" ? "" : ":dispute-state"}`;
+      assert.ok(damaged.omitted.some(({ detail }) => detail === place));
       if (corruption === "oversized")
         assert.equal(
           f.raw()[0]?.[
@@ -305,7 +317,11 @@ for (const subject of ["assertion", "dispute"] as const) {
       const hidden = await f.read();
       assert.ok(!JSON.stringify(hidden).includes("PRIVATE-RECEIPT"));
       assert.ok(!JSON.stringify(hidden).includes("dual-use-boundary"));
-      if (subject === "assertion") assert.deepEqual(hidden.relations, []);
+      if (subject === "assertion")
+        assert.deepEqual(
+          hidden.relations.map(({ event }) => event),
+          [other.id],
+        );
       else {
         assert.equal(hidden.relations[0]?.status, "unavailable");
         assert.equal(hidden.relations[0]?.dispute, undefined);

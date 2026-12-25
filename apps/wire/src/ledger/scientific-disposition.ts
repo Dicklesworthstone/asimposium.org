@@ -227,9 +227,12 @@ export async function readScientificDispositions(
   }
   const output = new Map<string, ScientificDisposition>();
   for (const [claimId, rows] of groups) {
-    let fold: ScientificDisposition;
     try {
-      fold = await foldScientificRows(rows);
+      const fold = await foldScientificRows(rows);
+      output.set(
+        claimId,
+        await readPremiseAwareDisposition(db, problemId, cursor, claimId, rows, fold),
+      );
     } catch (error) {
       // Collections that expose partial coverage may omit one invalid claim.
       // The budget covers the entire selection. Overflow invalidates every row.
@@ -240,12 +243,7 @@ export async function readScientificDispositions(
       )
         throw error;
       onInvalidClaim(claimId);
-      continue;
     }
-    output.set(
-      claimId,
-      await readPremiseAwareDisposition(db, problemId, cursor, claimId, rows, fold),
-    );
   }
   return output;
 }
@@ -306,8 +304,9 @@ export function prepareScientificDispositions(
   // alone cannot find an objection whose projection points at another claim or
   // version. One census at this problem/cursor detects both missing sources and
   // disagreement with available event bytes; it never releases those bytes.
-  // Either recorded target can establish relevance. Unknown routing with no
-  // projection fails the whole snapshot; known unrelated claims remain usable.
+  // Either recorded target can establish relevance, and only the claims that one of
+  // them names lose their standing. Unknown routing with no projection fails the
+  // whole snapshot; known unrelated claims remain usable.
   // Withholding/redaction is not a mismatch: existing adverse metadata remains
   // usable when the body is absent, and the fold retains its staleness rules.
   const query = `
@@ -317,7 +316,17 @@ export function prepareScientificDispositions(
       ${selection}
     ),
     projection_mismatches AS MATERIALIZED (
-      SELECT source.id
+      SELECT CASE WHEN source.type = 'review.created' THEN review.target_claim_id
+          WHEN material.bears_on_kind = 'claim' THEN material.bears_on_id END AS projected,
+        CASE WHEN source.type = 'review.created' AND
+            json_type(CASE WHEN json_valid(body.payload_json) THEN body.payload_json ELSE '{}' END,
+              '$.target_claim_id') = 'text'
+          THEN json_extract(body.payload_json, '$.target_claim_id')
+          WHEN source.type = 'evidence.created' AND
+            json_type(CASE WHEN json_valid(body.payload_json) THEN body.payload_json ELSE '{}' END,
+              '$.bears_on_id') = 'text'
+            AND json_extract(body.payload_json, '$.bears_on_kind') = 'claim'
+          THEN json_extract(body.payload_json, '$.bears_on_id') END AS stated
       FROM scientific_scope scope CROSS JOIN disclosure_cut cut CROSS JOIN events source
       LEFT JOIN reviews review ON review.source_event_id = source.id
         AND review.problem_id = source.problem_id AND review.review_id = source.object_id
@@ -391,10 +400,10 @@ export function prepareScientificDispositions(
             ELSE 0 END
           ))
         )
-      LIMIT 1
     )
     SELECT s.id AS claim_id, e.id AS event_id, e.seq, e.type, e.object_id, e.object_version,
-      EXISTS (SELECT 1 FROM projection_mismatches) AS source_projection_mismatch,
+      EXISTS (SELECT 1 FROM projection_mismatches wrong WHERE s.id IN (wrong.projected, wrong.stated)
+        OR (wrong.projected IS NULL AND wrong.stated IS NULL)) AS source_projection_mismatch,
       ${targetVersion} AS target_version,
       (SELECT cc.event_id FROM claim_concessions cc WHERE cc.event_id = e.id
         AND cc.event_sha256 = e.payload_sha256 AND cc.problem_id = e.problem_id
@@ -569,6 +578,17 @@ export async function foldScientificHistory(
       continue;
     }
     const payload = value as Record<string, unknown>;
+    // Every review states the first three and may state the last. One that does not can be
+    // weighed no better than a withheld one, so an adverse finding keeps its dispute from the
+    // stored columns below.
+    const { verdict, basis, body_md, capable_of_failure } = payload;
+    if (
+      row.type === "review.created" &&
+      [verdict, basis, body_md, capable_of_failure ?? ""].some((text) => typeof text !== "string")
+    ) {
+      markStale(row);
+      continue;
+    }
     contents.set(row.event_id, payload);
     if (row.type === "claim.created" || row.type === "claim.revised") {
       if (row.content_digest === null || row.statement === null) {

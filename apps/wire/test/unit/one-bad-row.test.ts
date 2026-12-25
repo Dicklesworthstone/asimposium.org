@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { PackProfileSchema } from "@asimposium/contracts";
 import { ClaimsListResponseSchema } from "@asimposium/contracts/claims-list";
 import { FormalRecordsResponseSchema } from "@asimposium/contracts/formal-records";
 import { HypothesesResponseSchema } from "@asimposium/contracts/hypotheses";
@@ -11,6 +12,7 @@ import { StatementHistoryResponseSchema } from "@asimposium/contracts/statements
 import { SynthesesListResponseSchema } from "@asimposium/contracts/syntheses";
 import { createApp } from "../../src/app.ts";
 import { sha256Hex } from "../../src/krater/krater.ts";
+import { readScientificDispositions } from "../../src/ledger/scientific-disposition.ts";
 import { publishSynthesisDraftForSponsor } from "../../src/problems/synthesis-drafts.ts";
 import { screenPublicCandidate } from "../../src/screening/public-candidate.ts";
 import { admitStatement, PROBLEM, problemWithWork } from "../support/problem-with-work.ts";
@@ -339,7 +341,7 @@ async function storedRows({ work }: Board) {
         event.id,
       );
   };
-  return { events, spoil, restore };
+  return { events, spoil, restore, content };
 }
 
 describe("one stored record that cannot be shown", () => {
@@ -459,6 +461,183 @@ describe("one stored record that cannot be shown", () => {
         ]);
     }, 60_000);
 
+  test("every pack still answers, with the standing of every other claim", async () => {
+    const site = await board();
+    const { events, spoil, restore } = await storedRows(site);
+    const pack = async (profile: string) => {
+      // Reads are counted per Fellow and minute, and this test needs more of them.
+      await site.work.db.prepare("DELETE FROM fellow_read_windows").run();
+      const exact = profile === "claim" || profile === "review";
+      const response = await site.work.peer.call(
+        `${site.work.theirs}/pack?profile=${profile}&max_tokens=8000${exact ? "&target=C-1@1" : ""}`,
+      );
+      const text = await response.text();
+      // An exact target that cannot be read is refused. No other pack may refuse.
+      const failed = exact && response.status < 500 ? undefined : `${response.status} ${text}`;
+      if (response.status !== 200)
+        return { failed, standing: new Map<string, boolean>(), said: "", refused: true };
+      const { items, omitted } = JSON.parse(text) as { items: Face[]; omitted: Face[] };
+      const claims = items.filter(({ kind }) => kind === "claim");
+      const standing = new Map(
+        claims.map(({ id, body }) => [
+          String(id),
+          !String(body).includes("scientific standing unavailable"),
+        ]),
+      );
+      return { failed: undefined, standing, said: JSON.stringify(omitted), refused: false };
+    };
+    const whole = new Map<string, readonly string[]>();
+    for (const profile of PackProfileSchema.options) {
+      const { failed, standing } = await pack(profile);
+      expect(failed, profile).toBeUndefined();
+      expect([...standing.values()].every(Boolean), profile).toBe(true);
+      whole.set(profile, [...standing.keys()]);
+    }
+    expect([...whole.values()].filter((claims) => claims.length > 1).length).toBeGreaterThan(4);
+
+    const wrong: string[] = [];
+    let withoutStanding = 0;
+    let withoutReceipt = 0;
+    // Four of the faults, one for each way in which a pack reads a record: its body, its place
+    // in the stored tables and its screening receipt.
+    for (const fault of [
+      "an empty body",
+      "an odd version",
+      "an odd id",
+      "an unreadable screening receipt",
+    ] as const) {
+      const kinds = new Set<string>();
+      for (const event of events) {
+        if (kinds.has(event.type) && event.object_id !== "C-2") continue;
+        kinds.add(event.type);
+        await spoil[fault](event);
+        // A review and evidence name the claim whose standing they change.
+        const { target_claim_id, bears_on_id } = JSON.parse(event.payload_json) as Face;
+        const touched = [event.object_id, target_claim_id, bears_on_id];
+        for (const [profile, claims] of whole) {
+          const where = `${fault}, ${event.type} ${event.object_id}: ${profile}`;
+          const { failed, standing, said, refused } = await pack(profile);
+          // An exact pack about the damaged record itself has nothing to show.
+          if (failed !== undefined && (profile === "claim" || profile === "review"))
+            if (event.object_id === "C-1") continue;
+          if (failed !== undefined) {
+            wrong.push(`${where} answers ${failed}`);
+            continue;
+          }
+          // Its receipt says whether a claim passed the screen with a warning. A claim whose
+          // receipt cannot be read is left out: shown, it would look like one without a warning.
+          if (
+            fault === "an unreadable screening receipt" &&
+            event.type === "claim.created" &&
+            claims.includes(event.object_id) &&
+            !refused
+          ) {
+            withoutReceipt += 1;
+            if (standing.has(event.object_id)) wrong.push(`${where} shows it like a clean claim`);
+            if (!said.includes("content_unavailable"))
+              wrong.push(`${where} leaves it out silently`);
+          }
+          for (const claim of claims.filter((id) => standing.get(id) !== true)) {
+            if (standing.get(claim) === false) {
+              withoutStanding += 1;
+              if (!said.includes("claim-scientific-standing"))
+                wrong.push(`${where} gives ${claim} no standing without a word`);
+            }
+            const about = events.find(
+              ({ object_id, type }) => object_id === claim && type === "claim.created",
+            )!.payload_json;
+            const rests = touched.some((id) => id && about.includes(JSON.stringify(id)));
+            if (!touched.includes(claim) && !rests) wrong.push(`${where} also loses ${claim}`);
+          }
+        }
+        await restore(event);
+      }
+    }
+    expect(wrong).toEqual([]);
+    expect(withoutStanding).toBeGreaterThan(0);
+    expect(withoutReceipt).toBeGreaterThan(0);
+
+    // When D1 says that it could not read the history at all, no claim has a standing. Every
+    // pack still answers with the claims themselves.
+    const { db } = site.work;
+    const prepare = db.prepare.bind(db);
+    let failedReads = 0;
+    db.prepare = ((sql: string) => {
+      const statement = prepare(sql);
+      if (!sql.includes("projection_mismatches AS MATERIALIZED")) return statement;
+      const all = async () => {
+        failedReads += 1;
+        return { success: false, results: [], meta: {} };
+      };
+      return Object.assign(statement, { bind: () => ({ all }), all });
+    }) as typeof db.prepare;
+    try {
+      for (const [profile, claims] of whole) {
+        const { failed, standing, said, refused } = await pack(profile);
+        expect(failed, profile).toBeUndefined();
+        if (refused) continue;
+        expect([...standing.keys()], profile).toEqual([...claims]);
+        expect([...standing.values()].some(Boolean), profile).toBe(false);
+        if (claims.length > 0) expect(said, profile).toContain("claim-scientific-standing");
+      }
+      expect(failedReads).toBeGreaterThan(4);
+    } finally {
+      db.prepare = prepare;
+    }
+  }, 180_000);
+
+  test("a record that contradicts itself about its claim costs only the claims it names", async () => {
+    const site = await board();
+    const { events, restore, content } = await storedRows(site);
+    const { db } = site.work;
+    const claims = events
+      .filter(({ type }) => type === "claim.created")
+      .map(({ object_id }) => object_id);
+    expect(claims.length).toBeGreaterThan(2);
+    const without = async () => {
+      const lost: string[] = [];
+      const read = await readScientificDispositions(
+        db,
+        PROBLEM,
+        events.at(-1)!.seq,
+        claims.length,
+        undefined,
+        undefined,
+        (claim) => lost.push(claim),
+      );
+      expect([...read.keys(), ...lost].sort()).toEqual([...claims].sort());
+      return lost.sort();
+    };
+    // Retractions and dependencies on this board leave every claim its standing.
+    expect(await without()).toEqual([]);
+    for (const [type, field] of [
+      ["review.created", "target_claim_id"],
+      ["evidence.created", "bears_on_id"],
+    ] as const) {
+      const record = events.find(
+        (one) =>
+          one.type === type &&
+          claims.includes(String((JSON.parse(one.payload_json) as Face)[field])),
+      )!;
+      const body = JSON.parse(record.payload_json) as Face;
+      const about = String(body[field]);
+      const other = claims.findLast((claim) => claim !== about)!;
+      // The table says one claim, the body another.
+      await content(record, JSON.stringify({ ...body, [field]: other }));
+      const named = await without();
+      expect(named, `${type} about ${about} and ${other}`).toEqual(
+        expect.arrayContaining([about, other]),
+      );
+      expect(named.length, `${type} about ${about} and ${other}`).toBeLessThan(claims.length);
+      // It belongs to no row of the table and names no claim, so it could be about any of them.
+      await content(record, JSON.stringify({ ...body, [field]: 7 }));
+      await db.prepare("UPDATE events SET object_id = 'X-1' WHERE id = ?").bind(record.id).run();
+      expect(await without(), `${type} about no claim`).toEqual([...claims].sort());
+      await restore(record);
+      expect(await without()).toEqual([]);
+    }
+  }, 60_000);
+
   test("the search says how many matches it cannot verify", async () => {
     shared ??= prepare();
     const { read, events, spoil, restore } = await shared;
@@ -526,7 +705,7 @@ describe("one stored record that cannot be shown", () => {
     const disputed = { disposition: "disputed", stale: false, unreadable: [] };
     expect(await standing()).toEqual(disputed);
 
-    const { events, spoil, restore } = await storedRows(site);
+    const { events, spoil, restore, content } = await storedRows(site);
     const review = events.find(({ object_id }) => object_id === reviewId)!;
     for (const fault of FAULTS.filter((name) => name.includes("body"))) {
       await spoil[fault](review);
@@ -536,6 +715,22 @@ describe("one stored record that cannot be shown", () => {
         stale: true,
         unreadable: [reviewId],
       });
+      await restore(review);
+    }
+    // A record that is an object, but lacks what every review states, says no more than "{}".
+    for (const field of ["verdict", "basis", "body_md", "capable_of_failure"]) {
+      const { [field]: left, ...rest } = JSON.parse(review.payload_json) as Face;
+      expect(left, field).toBeString();
+      // The last one may be missing. Then the review says that it could not have failed.
+      const without = field === "capable_of_failure" ? [] : [rest];
+      for (const body of [...without, { ...rest, [field]: 7 }]) {
+        await content(review, JSON.stringify(body));
+        expect({ field, ...(await standing()) }).toMatchObject({
+          field,
+          disposition: "disputed",
+          stale: true,
+        });
+      }
       await restore(review);
     }
     expect(await standing()).toEqual(disputed);
