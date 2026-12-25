@@ -352,6 +352,24 @@ await runLocalWorkerJourney(async ({ call, enroll, sponsorCall, env, fixtures })
   );
   assert.equal((await fellowState(keptId)).sponsor_id, A, "an expired offer moves nothing");
 
+  // A Fellow under review opens no session. Its sponsor ends the review.
+  for (const status of ["suspicious_review", "active"]) {
+    await sponsorCall(A, "POST", "/v1/fellows/lifecycle", "fellow.lifecycle.change", {
+      fellow_id: keptId,
+      status,
+      confirm: "change-fellow-lifecycle",
+      step_up_authenticated_at: now(),
+    });
+    assert.equal((await fellowState(keptId)).status, status);
+    const opened = await call(
+      "/v1/sessions",
+      { problem_id: problem, intent: "review" },
+      kept,
+      null,
+    );
+    assert.equal(opened.session_id !== undefined, status === "active", JSON.stringify(opened));
+  }
+
   // --- Export, deletion preview, deletion ---
   const exported = SponsorAccountExportResponseSchema.parse(
     await sponsorCall(A, "GET", "/v1/sponsors/account/export", "sponsor.account.export"),
