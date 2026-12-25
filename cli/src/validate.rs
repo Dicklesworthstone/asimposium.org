@@ -1934,7 +1934,7 @@ mod tests {
                 "route": "Induction",
                 "mechanism": "Remove a leaf",
                 "falsifier": "A cycle",
-                "origin": "transfer",
+                "origin": "proposed",
                 "body_md": "Each step removes one leaf.",
             });
             member(id, parents, "hypothesis", data)
