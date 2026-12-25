@@ -43,7 +43,7 @@ function displayInstruction(text: string): string {
 /** One bounded snapshot selects current focus separately from cumulative
  * forbids. Applicable global/scoped focus transitions share committed inbox
  * sequence order. An acknowledged unfocus still clears that problem's focus.
- * There is no unforbid verb: ACK, focus and unfocus never cancel prohibitions.
+ * Only an unforbid that names it ends a prohibition: ACK, focus and unfocus never do.
  * Keep historical disclosure records independent of this current-state read. */
 export async function readActiveSponsorDirectives(
   db: D1Database,

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DirectiveIdSchema } from "./directives.ts";
 import { FellowIdSchema, SponsorIdSchema } from "./enrollment.ts";
 import { ProblemIdSchema } from "./sessions.ts";
 
@@ -11,6 +12,7 @@ import { ProblemIdSchema } from "./sessions.ts";
  *   focus <fellow> <text≤500>
  *   forbid <fellow> <text≤500>
  *   unfocus <fellow>
+ *   unforbid <fellow> <directive>
  *   pause <fellow>
  *   resume <fellow>
  *   revoke <fellow>
@@ -25,6 +27,7 @@ export const DIRECTOR_GRAMMAR_VERBS = [
   "focus",
   "forbid",
   "unfocus",
+  "unforbid",
   "pause",
   "resume",
   "revoke",
@@ -80,6 +83,17 @@ export const DirectorUnfocusCommandSchema = z
   })
   .strict();
 export type DirectorUnfocusCommand = z.infer<typeof DirectorUnfocusCommandSchema>;
+
+/** Ends exactly one prohibition. A verb that lifts all of them could also lift
+ * one that the sponsor had forgotten. */
+export const DirectorUnforbidCommandSchema = z
+  .object({
+    verb: z.literal("unforbid"),
+    fellow_id: FellowIdSchema,
+    directive_id: DirectiveIdSchema,
+  })
+  .strict();
+export type DirectorUnforbidCommand = z.infer<typeof DirectorUnforbidCommandSchema>;
 
 export const DirectorPauseCommandSchema = z
   .object({
@@ -145,6 +159,7 @@ export const DirectorCommandSchema = z.discriminatedUnion("verb", [
   DirectorFocusCommandSchema,
   DirectorForbidCommandSchema,
   DirectorUnfocusCommandSchema,
+  DirectorUnforbidCommandSchema,
   DirectorPauseCommandSchema,
   DirectorResumeCommandSchema,
   DirectorRevokeCommandSchema,
@@ -204,7 +219,7 @@ export function parseDirectorCommand(input: string): DirectorCommandParseResult 
       code: "UNKNOWN_DIRECTOR_VERB",
       message: `Unknown directive verb "${tokens[0]}". Supported verbs: ${DIRECTOR_GRAMMAR_VERBS.join(", ")}.`,
       verbs: DIRECTOR_GRAMMAR_VERBS,
-      hint: "Valid syntax: assign, focus, forbid, unfocus, pause, resume, revoke, transfer, publish, hide, cap.",
+      hint: "Valid syntax: assign, focus, forbid, unfocus, unforbid, pause, resume, revoke, transfer, publish, hide, cap.",
     };
   }
 
@@ -329,6 +344,26 @@ export function parseDirectorCommand(input: string): DirectorCommandParseResult 
         };
       }
       return { ok: true, command: parsed.data as DirectorCommand, raw: trimmed };
+    }
+
+    case "unforbid": {
+      // unforbid <fellow> <directive>
+      const parsed = DirectorUnforbidCommandSchema.safeParse({
+        verb,
+        fellow_id: tokens[1],
+        directive_id: tokens[2],
+      });
+      if (!parsed.success || tokens.length > 3) {
+        return {
+          ok: false,
+          code: "INVALID_DIRECTOR_COMMAND",
+          message:
+            "unforbid takes a <fellow> and the id of the one prohibition to end, and nothing else.",
+          verbs: DIRECTOR_GRAMMAR_VERBS,
+          hint: "unforbid <fellow> <directive>. The console lists each prohibition in force with its id.",
+        };
+      }
+      return { ok: true, command: parsed.data, raw: trimmed };
     }
 
     case "unfocus":
@@ -568,6 +603,8 @@ export function formatDirectorCommand(command: DirectorCommand): string {
       return `forbid ${command.fellow_id} ${command.text}`;
     case "unfocus":
       return `unfocus ${command.fellow_id}`;
+    case "unforbid":
+      return `unforbid ${command.fellow_id} ${command.directive_id}`;
     case "pause":
       return `pause ${command.fellow_id}`;
     case "resume":

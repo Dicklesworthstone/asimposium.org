@@ -264,6 +264,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
   let proposals: readonly EnrollmentApprovalCard[] = [];
   let fellows: readonly SponsorFellowSummary[] = [];
   let directives: readonly SponsorDirectiveReceipt[] = [];
+  let prohibitions: readonly SponsorDirectiveReceipt[] | undefined;
   let briefs: readonly SponsorProblemBrief[] = [];
   let briefsLoaded = false;
   let sponsorProblems: readonly SponsorProblemSummary[] = [];
@@ -286,6 +287,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
       proposalResult,
       fellowInventory,
       directiveResult,
+      prohibitionResult,
       ,
       briefResult,
       problemResult,
@@ -298,6 +300,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
       stoaPendingProposals(sponsorId),
       stoaFellows(sponsorId, fellowCursor).then(stampFellowInventory),
       stoaSponsorDirectives(sponsorId),
+      stoaSponsorDirectives(sponsorId, "prohibitions-in-force"),
       stoaBootstrapSponsor(sponsorId),
       stoaProblemBriefs(sponsorId),
       stoaSponsorProblems(sponsorId),
@@ -335,6 +338,8 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
       fellowInventoryTime = fellowInventory.readAt;
     }
     if (directiveResult.ok) directives = directiveResult.data.directives;
+    if (prohibitionResult.ok)
+      prohibitions = prohibitionResult.data.directives.filter(({ verb }) => verb === "forbid");
   }
 
   const enrollmentBrief = sponsorId !== undefined && requestedBrief !== undefined &&
@@ -748,6 +753,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
             sponsorId={sponsorId ?? ""}
             fellows={fellows}
             directives={directives}
+            prohibitions={prohibitions}
             configured={configured && writesConfigured}
           />
         </section>

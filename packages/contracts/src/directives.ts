@@ -4,11 +4,13 @@ import { publishedJsonSchema } from "./published-schema.ts";
 import { ProblemIdSchema, SessionIdSchema } from "./sessions.ts";
 
 export const DIRECTIVES_SCHEMA_ID = "https://a.asimposium.org/schemas/directives.v1.json";
-export const DIRECTIVE_VERBS = ["focus", "forbid", "unfocus"] as const;
+export const DIRECTIVE_VERBS = ["focus", "forbid", "unfocus", "unforbid"] as const;
+/** The most directives that one read of a sponsor's list returns. */
+export const SPONSOR_DIRECTIVE_LIST_MAX = 100;
 export const SponsorDirectiveVerbSchema = z.enum(DIRECTIVE_VERBS);
 export type SponsorDirectiveVerb = z.infer<typeof SponsorDirectiveVerbSchema>;
 
-const DirectiveIdSchema = z
+export const DirectiveIdSchema = z
   .string()
   .length(36)
   .regex(/^DIR-[a-f0-9]{32}$/);
@@ -17,33 +19,34 @@ const EnrollmentInstructionIdSchema = z
   .length(35)
   .regex(/^EI-[a-f0-9]{32}$/);
 
-export const SponsorDirectiveRequestSchema = z
-  .object({
-    fellow_id: FellowIdSchema,
-    problem_id: ProblemIdSchema.optional(),
-    verb: SponsorDirectiveVerbSchema,
-    text: z.string().trim().min(1).max(500).optional(),
-  })
-  .strict()
-  .superRefine((value, ctx) => {
-    if (value.verb === "unfocus" && value.text !== undefined) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["text"],
-        message: "unfocus does not accept directive text",
-      });
-    }
-    if (value.verb !== "unfocus" && value.text === undefined) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["text"],
-        message: `${value.verb} requires directive text`,
-      });
-    }
-  });
-export type SponsorDirectiveRequest = z.infer<typeof SponsorDirectiveRequestSchema>;
+export const SponsorDirectiveTextSchema = z.string().trim().min(1).max(500);
+const DirectiveTarget = { fellow_id: FellowIdSchema, problem_id: ProblemIdSchema.optional() };
 
-export const SponsorDirectiveReceiptSchema = z
+/** The order of the fields is part of a stored directive: its digest covers the
+ * parsed request, and every disclosure compares the two again. `unforbid` names
+ * exactly one earlier `forbid`; the problem follows from that one. */
+export const SponsorDirectiveRequestSchema = z.discriminatedUnion("verb", [
+  z
+    .object({
+      ...DirectiveTarget,
+      verb: z.enum(["focus", "forbid"]),
+      text: SponsorDirectiveTextSchema,
+    })
+    .strict(),
+  z.object({ ...DirectiveTarget, verb: z.literal("unfocus") }).strict(),
+  z
+    .object({
+      fellow_id: FellowIdSchema,
+      verb: z.literal("unforbid"),
+      directive_id: DirectiveIdSchema,
+    })
+    .strict(),
+]);
+export type SponsorDirectiveRequest = z.infer<typeof SponsorDirectiveRequestSchema>;
+/** A request that carries an instruction: `focus` or `forbid`. */
+export type SponsorInstructionRequest = Extract<SponsorDirectiveRequest, { text: string }>;
+
+const DirectiveReceiptBase = z
   .object({
     schema: z.literal(DIRECTIVES_SCHEMA_ID),
     directive_id: DirectiveIdSchema,
@@ -56,12 +59,19 @@ export const SponsorDirectiveReceiptSchema = z
     acknowledged_at: z.number().int().positive().nullable(),
   })
   .strict();
+export const SponsorDirectiveReceiptSchema = z.discriminatedUnion("verb", [
+  DirectiveReceiptBase.extend({ verb: z.enum(["focus", "forbid", "unfocus"]) }),
+  DirectiveReceiptBase.extend({
+    verb: z.literal("unforbid"),
+    ends_directive_id: DirectiveIdSchema,
+  }),
+]);
 export type SponsorDirectiveReceipt = z.infer<typeof SponsorDirectiveReceiptSchema>;
 
 export const SponsorDirectiveListQuerySchema = z
   .object({
     fellow_id: FellowIdSchema.optional(),
-    limit: z.coerce.number().int().positive().max(100).default(50),
+    limit: z.coerce.number().int().positive().max(SPONSOR_DIRECTIVE_LIST_MAX).default(50),
   })
   .strict();
 
@@ -143,18 +153,18 @@ const ActiveDirectiveFields = {
   seq: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
 };
 export const ActiveDirectiveFocusSchema = z.discriminatedUnion("verb", [
-  SponsorDirectiveReceiptSchema.extend({
+  DirectiveReceiptBase.extend({
     ...ActiveDirectiveFields,
     verb: z.literal("focus"),
     text: z.string().min(1).max(500),
   }),
-  SponsorDirectiveReceiptSchema.extend({
+  DirectiveReceiptBase.extend({
     ...ActiveDirectiveFields,
     verb: z.literal("unfocus"),
     text: z.null(),
   }),
 ]);
-export const ActiveDirectiveForbidSchema = SponsorDirectiveReceiptSchema.extend({
+export const ActiveDirectiveForbidSchema = DirectiveReceiptBase.extend({
   ...ActiveDirectiveFields,
   verb: z.literal("forbid"),
   text: z.string().min(1).max(500),

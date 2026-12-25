@@ -2,8 +2,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "b
 import { type SponsorWorkshopView, SponsorWorkshopViewSchema } from "@asimposium/contracts";
 import {
   type SponsorDirectiveReceipt,
-  type SponsorDirectiveRequest,
   SponsorDirectiveRequestSchema,
+  type SponsorInstructionRequest,
 } from "@asimposium/contracts/directives";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { StoaCall } from "../../lib/stoa";
@@ -49,14 +49,14 @@ function source(currentVersion = 3, state: "open" | "archived" | "discarded" = "
   });
 }
 
-function receipt(request: SponsorDirectiveRequest): SponsorDirectiveReceipt {
+function receipt(request: SponsorInstructionRequest): SponsorDirectiveReceipt {
   return {
     schema: "https://a.asimposium.org/schemas/directives.v1.json",
     directive_id: `DIR-${"a".repeat(32)}`,
     fellow_id: request.fellow_id,
     problem_id: request.problem_id ?? null,
     verb: request.verb,
-    text: request.text ?? null,
+    text: request.text,
     created_at: 1_793_016_000_000,
     delivered: true,
     acknowledged_at: null,
@@ -115,7 +115,7 @@ describe("private workshop revision request", () => {
   let refreshThrows = false;
   const reads: unknown[] = [];
   const publications: unknown[] = [];
-  const deliveries: { principal: string; request: SponsorDirectiveRequest; key: string }[] = [];
+  const deliveries: { principal: string; request: SponsorInstructionRequest; key: string }[] = [];
   const refreshes: string[] = [];
 
   beforeAll(async () => {
@@ -132,7 +132,7 @@ describe("private workshop revision request", () => {
         reads.push({ principal, request });
         return revisionResult;
       },
-      stoaIssueDirective: async (principal: string, request: SponsorDirectiveRequest, key: string) => {
+      stoaIssueDirective: async (principal: string, request: SponsorInstructionRequest, key: string) => {
         deliveries.push({ principal, request, key });
         if (dispatchThrows) throw new Error("PRIVATE_TRANSPORT_DIAGNOSTIC");
         return directiveResult ?? { ok: true, data: receipt(request) };

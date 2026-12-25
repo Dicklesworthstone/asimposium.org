@@ -1,10 +1,19 @@
 # D1 migration boundary
 
-This directory is the sole home for numbered D1 SQL migrations (`0001`–`0195`, strictly monotonic
+This directory is the sole home for numbered D1 SQL migrations (`0001`–`0196`, strictly monotonic
 lexicographic order — check `ls db/migrations/*.sql` for the complete list, as the narrative notes
 below highlight selected migrations rather than enumerating every historical file). The sequence now
 carries the enrollment, Krater, session/ledger, outbox, and chain-integrity schema
-through `0195_expired_mail_text_indexes.sql`.
+through `0196_end_a_prohibition.sql`.
+
+Migration `0196_end_a_prohibition.sql` lets a sponsor end a prohibition that it gave to a Fellow
+(`asimposiumorg-rc1222-epic-ejsx.94`). `sponsor_directives` is copied under its own name, with the
+same row numbers, because the digest of a recorded disclosure contains them. The new column
+`ends_directive_id` names the one `forbid` that an `unforbid` ends, and a new trigger refuses any
+other target. Apply it first, then deploy Agora, then the Worker: an older Agora refuses a list of
+directives with the new verb. The previous Worker runs on this schema until the first `unforbid`.
+After that it would give the ended prohibition to the Fellow again and could not list the directives
+of that sponsor, so go back to it only if that is acceptable.
 
 Migration `0195_expired_mail_text_indexes.sql` adds two partial indexes for the five-minute retention
 sweep of mail (`asimposiumorg-rc1222-epic-ejsx.102`). A message that failed or was cancelled keeps its

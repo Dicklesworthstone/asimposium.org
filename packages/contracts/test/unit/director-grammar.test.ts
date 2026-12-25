@@ -11,12 +11,13 @@ import {
 } from "../../src/director-grammar.ts";
 
 describe("Director Grammar Parser & Serializer", () => {
-  test("all 11 closed verbs are recognized and listed", () => {
+  test("all 12 closed verbs are recognized and listed", () => {
     expect(DIRECTOR_GRAMMAR_VERBS).toEqual([
       "assign",
       "focus",
       "forbid",
       "unfocus",
+      "unforbid",
       "pause",
       "resume",
       "revoke",
@@ -83,6 +84,15 @@ describe("Director Grammar Parser & Serializer", () => {
         expected: {
           verb: "unfocus",
           fellow_id: "FEL-12345678",
+        },
+      },
+      {
+        name: "unforbid one directive",
+        input: "unforbid FEL-12345678 DIR-0123456789abcdef0123456789abcdef",
+        expected: {
+          verb: "unforbid",
+          fellow_id: "FEL-12345678",
+          directive_id: "DIR-0123456789abcdef0123456789abcdef",
         },
       },
       {
@@ -294,6 +304,24 @@ describe("Director Grammar Parser & Serializer", () => {
       if (!res.ok) {
         expect(res.code).toBe("INVALID_DIRECTOR_COMMAND");
         expect(res.message).toContain("takes only a <fellow> argument");
+      }
+    });
+
+    test("unforbid names exactly one prohibition", () => {
+      const id = "DIR-0123456789abcdef0123456789abcdef";
+      for (const rest of [
+        "",
+        "all",
+        "DIR-0123",
+        `${id} ${id}`,
+        `${id} because it was too strict`,
+      ]) {
+        const res = parseDirectorCommand(`unforbid FEL-12345678 ${rest}`);
+        expect(res.ok, rest).toBe(false);
+        if (!res.ok) {
+          expect(res.code).toBe("INVALID_DIRECTOR_COMMAND");
+          expect(res.hint).toStartWith("unforbid <fellow> <directive>");
+        }
       }
     });
   });

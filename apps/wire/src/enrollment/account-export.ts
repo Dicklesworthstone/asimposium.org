@@ -119,7 +119,7 @@ const QUERIES: Record<SponsorDataExportSection, string> = {
   directives: page(
     "sponsor_directives",
     "d",
-    "d.id, d.fellow_id, d.problem_id, d.verb, d.body, d.created_at",
+    "d.id, d.fellow_id, d.problem_id, d.verb, d.body, d.created_at, d.ends_directive_id",
     "d.sponsor_id = ?1",
   ),
   private_problems: page(

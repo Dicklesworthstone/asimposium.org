@@ -500,6 +500,8 @@ describe("capabilities disclosure census over every mounted router (asimposiumor
       "signed sponsor-plane write; capabilities summarizes this surface as sponsor_surface and never enumerates it",
     "GET /v1/sponsors/directives":
       "signed sponsor-plane read; summarized by sponsor_surface, never enumerated",
+    "GET /v1/sponsors/directives/prohibitions":
+      "signed sponsor-plane read; summarized by sponsor_surface, never enumerated",
     "POST /v1/problems/<id>/commentary":
       "signed sponsor-plane write; capabilities summarizes this surface as sponsor_surface and never enumerates it",
     "POST /v1/problems/<id>/commentary/<commentaryId>/tombstone":

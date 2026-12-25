@@ -17,6 +17,7 @@ import {
   type SponsorDirectiveDisclosureState,
   SponsorDirectiveDisclosureStateSchema,
 } from "@asimposium/contracts/directive-disclosures";
+import type { SponsorDirectiveVerb } from "@asimposium/contracts/directives";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import {
   canonicalJson,
@@ -172,10 +173,13 @@ interface Directive {
   fellow_id: string;
   sponsor_id: string;
   problem_id: string | null;
-  verb: "focus" | "forbid" | "unfocus";
+  verb: SponsorDirectiveVerb;
   body: string | null;
   created_at: number;
   request_digest: string;
+  /** Only on `unforbid`. Coverage and lineage digests of earlier records cover the
+   * other rows without this field, so it must not appear there as null. */
+  ends_directive_id?: string;
 }
 interface RecordRow {
   event_id: string;
@@ -362,7 +366,8 @@ export async function readDirectiveDisclosureSnapshot(
         AND fellow_id IN (SELECT value FROM json_each(?)) ORDER BY rowid LIMIT 129`)
       .bind(fellowJson),
     db
-      .prepare(`SELECT rowid AS row_id, id, fellow_id, sponsor_id, problem_id, verb, body, created_at, request_digest
+      .prepare(`SELECT rowid AS row_id, id, fellow_id, sponsor_id, problem_id, verb, body, created_at, request_digest,
+        ends_directive_id
       FROM sponsor_directives WHERE fellow_id IN (SELECT value FROM json_each(?))
         AND (problem_id IS NULL OR problem_id = ?) ORDER BY rowid LIMIT 257`)
       .bind(fellowJson, problemId),
@@ -381,7 +386,12 @@ export async function readDirectiveDisclosureSnapshot(
   if (results.length !== 5) throw new DirectiveDisclosureError("unavailable");
   const fellows = checkedRows<Fellow>(results[0]!, 32);
   const transfers = checkedRows<Transfer>(results[1]!, 128);
-  const directives = checkedRows<Directive>(results[2]!, 256);
+  const directives = checkedRows<
+    Omit<Directive, "ends_directive_id"> & { ends_directive_id: string | null }
+  >(results[2]!, 256).map(
+    ({ ends_directive_id, ...row }): Directive =>
+      ends_directive_id === null ? row : { ...row, ends_directive_id },
+  );
   const records = checkedRows<RecordRow>(results[3]!, 64);
   const principal = checkedRows<{
     sponsor_id: string;
@@ -397,6 +407,9 @@ export async function readDirectiveDisclosureSnapshot(
       ...(directive.problem_id === null ? {} : { problem_id: directive.problem_id }),
       verb: directive.verb,
       ...(directive.body === null ? {} : { text: directive.body }),
+      ...(directive.ends_directive_id === undefined
+        ? {}
+        : { directive_id: directive.ends_directive_id }),
     };
     // Delivery may infer the problem from the enrollment grant while the
     // original signed request intentionally omitted problem_id.
@@ -625,6 +638,9 @@ export async function readDirectiveDisclosureSnapshot(
               verb: d.verb,
               text: d.body,
               created_at: d.created_at,
+              ...(d.ends_directive_id === undefined
+                ? {}
+                : { ends_directive_id: d.ends_directive_id }),
             })),
           ]
         : [],

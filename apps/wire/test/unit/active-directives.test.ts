@@ -57,7 +57,7 @@ function fixture() {
       notice_type TEXT,seq INTEGER,target_id TEXT,acknowledged_at INTEGER,
       UNIQUE(fellow_id,seq));
     CREATE TABLE sponsor_directives(id TEXT PRIMARY KEY,sponsor_id TEXT,fellow_id TEXT,
-      problem_id TEXT,verb TEXT,body TEXT,notice_id TEXT,created_at INTEGER);
+      problem_id TEXT,verb TEXT,body TEXT,notice_id TEXT,created_at INTEGER,ends_directive_id TEXT);
     INSERT INTO enrollment_fellows VALUES('F-ONE','SP-ONE','active',1),('F-TWO','SP-TWO','active',1);`);
   function seedCredential(fellow = "F-ONE", sponsor = "SP-ONE") {
     const binding = fixtureBinding(fellow, sponsor);
@@ -122,7 +122,7 @@ function fixture() {
       id,
       options.ack ?? null,
     );
-    db.query("INSERT INTO sponsor_directives VALUES(?,?,?,?,?,?,?,?)").run(
+    db.query("INSERT INTO sponsor_directives VALUES(?,?,?,?,?,?,?,?,NULL)").run(
       id,
       sponsor,
       fellow,

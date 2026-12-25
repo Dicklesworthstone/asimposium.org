@@ -8,7 +8,7 @@ import {
 } from "@asimposium/contracts";
 import type {
   SponsorDirectiveReceipt,
-  SponsorDirectiveRequest,
+  SponsorInstructionRequest,
 } from "@asimposium/contracts/directives";
 import {
   STATEMENTS_SCHEMA_ID,
@@ -190,7 +190,7 @@ describe("exact review request action", () => {
   const reads: unknown[][] = [];
   const statementReads: unknown[][] = [];
   const currentReads: unknown[][] = [];
-  const writes: Array<{ sponsor: string; request: SponsorDirectiveRequest; key: string }> = [];
+  const writes: Array<{ sponsor: string; request: SponsorInstructionRequest; key: string }> = [];
   let requestClaimReview: typeof import("../../app/console/review-actions").requestClaimReview;
   let requestInboxReview: typeof import("../../app/console/review-actions").requestInboxReview;
 
@@ -211,7 +211,7 @@ describe("exact review request action", () => {
       },
       stoaIssueDirective: async (
         principal: string,
-        request: SponsorDirectiveRequest,
+        request: SponsorInstructionRequest,
         key: string,
       ) => {
         writes.push({ sponsor: principal, request, key });

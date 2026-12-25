@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DirectiveIdSchema, SponsorDirectiveVerbSchema } from "./directives.ts";
 import { EnrollmentFirstDirectiveSchema, FellowIdSchema, SponsorIdSchema } from "./enrollment.ts";
 import { publishedJsonSchema } from "./published-schema.ts";
 import { ProblemIdSchema } from "./sessions.ts";
@@ -147,9 +148,10 @@ export const SponsorDirectiveDisclosureStateSchema = z
                     .object({
                       directive_id: z.string().regex(/^DIR-[a-f0-9]{32}$/),
                       source_kind: z.literal("directive"),
-                      verb: z.enum(["focus", "forbid", "unfocus"]),
+                      verb: SponsorDirectiveVerbSchema,
                       text: z.string().max(500).nullable(),
                       created_at: Integer.min(1),
+                      ends_directive_id: DirectiveIdSchema.optional(),
                     })
                     .strict(),
                 ]),

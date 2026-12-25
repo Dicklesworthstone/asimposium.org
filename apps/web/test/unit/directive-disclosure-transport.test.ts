@@ -4,6 +4,7 @@ import {
   DIRECTIVE_DISCLOSURE_MAX_RESPONSE_BYTES,
   type SponsorDirectiveDisclosureRequest,
 } from "@asimposium/contracts/directive-disclosures";
+import { DIRECTIVES_SCHEMA_ID } from "@asimposium/contracts/directives";
 import { payloadDigest, SERVICE_ENVELOPE_HEADER } from "../../lib/service-envelope";
 import {
   disclosureCommand, disclosureCompleted, disclosureDirectiveId, disclosureInitial, disclosureInitialInstructionId,
@@ -12,6 +13,7 @@ import {
 
 mock.module("server-only", () => ({}));
 const { stoaDirectiveDisclosure, stoaRecordDirectiveDisclosure } = await import("../../lib/directive-disclosures");
+const { stoaSponsorDirectives } = await import("../../lib/stoa");
 const envKeys = ["STOA_ORIGIN", "SERVICE_ENVELOPE_PRIVATE_KEY_HEX", "SERVICE_ENVELOPE_KID"] as const;
 const realFetch = globalThis.fetch;
 let previous: Map<string, string | undefined>;
@@ -57,6 +59,32 @@ test("disclosure reads and declarations sign the exact claim version and current
     });
     if (!isRead) expect(headers.get("idempotency-key")).toBe("retain-this-declaration");
   }
+});
+
+test("the console reads its directives and its prohibitions in force, each at its own signed address", async () => {
+  const forbid = {
+    schema: DIRECTIVES_SCHEMA_ID, directive_id: `DIR-${"a".repeat(32)}`, fellow_id: "fellow-01JXYZ",
+    problem_id: null, verb: "forbid", text: "Do not touch lemma 1.", created_at: 1_798_000_000,
+    delivered: true, acknowledged_at: null,
+  } as const;
+  const reads: { url: string; claims: { route: string; action: string } }[] = [];
+  globalThis.fetch = mock(async (url: string | URL | Request, init?: RequestInit) => {
+    const envelope = new Headers(init?.headers).get(SERVICE_ENVELOPE_HEADER) ?? "{}";
+    reads.push({ url: String(url), claims: JSON.parse(envelope).claims });
+    return Response.json({ schema: DIRECTIVES_SCHEMA_ID, directives: [forbid] });
+  }) as unknown as typeof fetch;
+  for (const [which, route] of [
+    ["recent", "/v1/sponsors/directives"],
+    ["prohibitions-in-force", "/v1/sponsors/directives/prohibitions"],
+  ] as const) {
+    expect(await stoaSponsorDirectives(disclosureSponsor, which)).toMatchObject({
+      ok: true, data: { directives: [{ directive_id: forbid.directive_id }] },
+    });
+    expect(reads.pop()).toMatchObject({
+      url: PRODUCTION_STOA_ORIGIN + route, claims: { route, action: "list-directives" },
+    });
+  }
+  expect(reads).toEqual([]);
 });
 
 test("malformed targets, caller-supplied authority and invalid keys never dispatch", async () => {

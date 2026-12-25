@@ -599,7 +599,7 @@ function isProblemPath(pathname: string): boolean {
   // Follows belong to the inbox router (W6.3); claiming them here made
   // /v1/problems/:id/follow unreachable (ROUTE_NOT_FOUND).
   if (/^\/v1\/problems\/[^/]+\/follow(?:\.(?:json|md))?$/.test(pathname)) return false;
-  if (pathname === "/v1/sponsors/directives") return true;
+  if (/^\/v1\/sponsors\/directives(?:\/prohibitions)?$/.test(pathname)) return true;
   if (/^\/v1\/sponsors\/disclosures\/[^/]+\/[^/]+\/[^/]+$/.test(pathname)) return true;
   if (/^\/p\/[^/]+\/disclosures\/[^/]+\.(?:json|md)$/.test(pathname)) return true;
   if (pathname === "/v1/problems" || pathname.startsWith("/v1/problems/")) return true;

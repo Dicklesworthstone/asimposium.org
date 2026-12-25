@@ -6,6 +6,9 @@ import {
   ActiveDirectiveQuerySchema,
   ActiveDirectiveResponseSchema,
   generateDirectivesSchema,
+  SponsorDirectiveListQuerySchema,
+  SponsorDirectiveReceiptSchema,
+  SponsorDirectiveRequestSchema,
 } from "../../src/directives.ts";
 import { ContractProblemSchema } from "../../src/problem.ts";
 import { getPublicSchema } from "../../src/public-schemas.ts";
@@ -33,6 +36,29 @@ test("active-directive query and completion fixtures agree with generated JSON S
   }
   expect(ActiveDirectiveQuerySchema.parse({})).toEqual({ limit: 50 });
   expect(ActiveDirectiveQuerySchema.safeParse({ since: 0 }).success).toBe(false);
+});
+
+test("a sponsor's request takes exactly the fields of its verb, in the parser and in the schema", () => {
+  const document = JSON.parse(generateDirectivesSchema());
+  const ajv = new Ajv2020({ strict: false });
+  for (const [name, schema, generated] of [
+    ["requests", SponsorDirectiveRequestSchema, document.request],
+    ["receipts", SponsorDirectiveReceiptSchema, document.receipt],
+  ] as const) {
+    const validate = ajv.compile(generated);
+    for (const [prefix, valid] of [
+      ["valid", true],
+      ["invalid", false],
+    ] as const) {
+      const fixtures = golden[`${prefix}_${name}`];
+      expect(fixtures.length).toBeGreaterThan(0);
+      for (const fixture of fixtures) {
+        const label = JSON.stringify(fixture);
+        expect(schema.safeParse(fixture).success, label).toBe(valid);
+        expect(validate(fixture), label).toBe(valid);
+      }
+    }
+  }
 });
 
 test("all directive continuation refusals teach and missing teaching fields are rejected", () => {

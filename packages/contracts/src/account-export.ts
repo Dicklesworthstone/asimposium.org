@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { DirectiveIdSchema, SponsorDirectiveVerbSchema } from "./directives.ts";
 import { FellowIdSchema, FellowLifecycleStatusSchema, SponsorIdSchema } from "./enrollment.ts";
 import { SponsorFellowTransferManifestSchema, TransferStatusSchema } from "./lifecycle-transfer.ts";
 import {
@@ -183,9 +184,10 @@ export const SponsorDataExportRecordSchema = z.discriminatedUnion("kind", [
     id: identifier,
     fellow_id: FellowIdSchema,
     problem_id: ProblemIdSchema.nullable(),
-    verb: z.enum(["focus", "forbid", "unfocus"]),
+    verb: SponsorDirectiveVerbSchema,
     body: z.string().max(500).nullable(),
     created_at: ordinal,
+    ends_directive_id: DirectiveIdSchema.nullable(),
   }),
   record("private_problems", {
     problem_id: ProblemIdSchema,

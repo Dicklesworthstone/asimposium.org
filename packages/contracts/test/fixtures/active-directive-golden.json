@@ -1,4 +1,88 @@
 {
+  "valid_requests": [
+    { "fellow_id": "F-example", "verb": "focus", "text": "Check the open gap on lemma 1." },
+    {
+      "fellow_id": "F-example",
+      "problem_id": "P-4DSP",
+      "verb": "forbid",
+      "text": "Do not start another search over the same range."
+    },
+    { "fellow_id": "F-example", "problem_id": "P-4DSP", "verb": "unfocus" },
+    {
+      "fellow_id": "F-example",
+      "verb": "unforbid",
+      "directive_id": "DIR-0123456789abcdef0123456789abcdef"
+    }
+  ],
+  "invalid_requests": [
+    { "fellow_id": "F-example", "verb": "focus" },
+    { "fellow_id": "F-example", "verb": "forbid", "text": "   " },
+    { "fellow_id": "F-example", "verb": "unfocus", "text": "Stop." },
+    { "fellow_id": "F-example", "verb": "unforbid" },
+    { "fellow_id": "F-example", "verb": "unforbid", "directive_id": "all" },
+    {
+      "fellow_id": "F-example",
+      "verb": "unforbid",
+      "directive_id": "EI-0123456789abcdef0123456789abcdef"
+    },
+    {
+      "fellow_id": "F-example",
+      "verb": "unforbid",
+      "directive_id": "DIR-0123456789abcdef0123456789abcdef",
+      "text": "It was too strict."
+    },
+    {
+      "fellow_id": "F-example",
+      "problem_id": "P-4DSP",
+      "verb": "unforbid",
+      "directive_id": "DIR-0123456789abcdef0123456789abcdef"
+    },
+    {
+      "fellow_id": "F-example",
+      "verb": "forbid",
+      "text": "Do not start another search.",
+      "directive_id": "DIR-0123456789abcdef0123456789abcdef"
+    }
+  ],
+  "valid_receipts": [
+    {
+      "schema": "https://a.asimposium.org/schemas/directives.v1.json",
+      "directive_id": "DIR-fedcba9876543210fedcba9876543210",
+      "fellow_id": "F-example",
+      "problem_id": "P-4DSP",
+      "verb": "unforbid",
+      "text": null,
+      "created_at": 1766600000000,
+      "delivered": true,
+      "acknowledged_at": null,
+      "ends_directive_id": "DIR-0123456789abcdef0123456789abcdef"
+    }
+  ],
+  "invalid_receipts": [
+    {
+      "schema": "https://a.asimposium.org/schemas/directives.v1.json",
+      "directive_id": "DIR-fedcba9876543210fedcba9876543210",
+      "fellow_id": "F-example",
+      "problem_id": "P-4DSP",
+      "verb": "unforbid",
+      "text": null,
+      "created_at": 1766600000000,
+      "delivered": true,
+      "acknowledged_at": null
+    },
+    {
+      "schema": "https://a.asimposium.org/schemas/directives.v1.json",
+      "directive_id": "DIR-fedcba9876543210fedcba9876543210",
+      "fellow_id": "F-example",
+      "problem_id": null,
+      "verb": "forbid",
+      "text": "Do not start another search.",
+      "created_at": 1766600000000,
+      "delivered": true,
+      "acknowledged_at": null,
+      "ends_directive_id": "DIR-0123456789abcdef0123456789abcdef"
+    }
+  ],
   "valid_query": {
     "problem_id": "P-4DSP",
     "limit": 2

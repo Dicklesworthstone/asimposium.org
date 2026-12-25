@@ -6,7 +6,7 @@ import {
   type NextMoveCandidate,
   PublicClaimTargetSchema,
 } from "@asimposium/contracts";
-import { SponsorDirectiveRequestSchema } from "@asimposium/contracts/directives";
+import { SponsorDirectiveTextSchema } from "@asimposium/contracts/directives";
 import { PublicHypothesisIdSchema } from "@asimposium/contracts/hypotheses";
 import { ProofGapIdSchema } from "@asimposium/contracts/proof-gaps";
 import { EvidenceListEntrySchema } from "@asimposium/contracts/research-lists";
@@ -65,7 +65,7 @@ export function parseProblemWorkMove(value: unknown): ProblemWorkMove | undefine
   };
   // The same handoff serves existing Fellows and new enrollments. Admit only
   // complete target sets that fit the existing 500-character directive contract.
-  return SponsorDirectiveRequestSchema.shape.text.safeParse(problemWorkMoveText(source)).success
+  return SponsorDirectiveTextSchema.safeParse(problemWorkMoveText(source)).success
     ? source
     : undefined;
 }

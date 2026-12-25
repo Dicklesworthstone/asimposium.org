@@ -4,123 +4,269 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "request": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "properties": {
-      "fellow_id": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 80,
-        "pattern": "^[^\\u0000]*$"
-      },
-      "problem_id": {
-        "type": "string",
-        "pattern": "^(?!.*--)P-[A-Z0-9][A-Z0-9-]{1,30}$"
-      },
-      "verb": {
-        "type": "string",
-        "enum": [
-          "focus",
-          "forbid",
-          "unfocus"
-        ]
-      },
-      "text": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 500,
-        "pattern": "\\S"
-      }
-    },
-    "required": [
-      "fellow_id",
-      "verb"
-    ],
-    "additionalProperties": false
-  },
-  "receipt": {
-    "$schema": "https://json-schema.org/draft/2020-12/schema",
-    "type": "object",
-    "properties": {
-      "schema": {
-        "type": "string",
-        "const": "https://a.asimposium.org/schemas/directives.v1.json"
-      },
-      "directive_id": {
-        "type": "string",
-        "minLength": 36,
-        "maxLength": 36,
-        "pattern": "^DIR-[a-f0-9]{32}$"
-      },
-      "fellow_id": {
-        "type": "string",
-        "minLength": 1,
-        "maxLength": 80,
-        "pattern": "^[^\\u0000]*$"
-      },
-      "problem_id": {
-        "anyOf": [
-          {
+    "oneOf": [
+      {
+        "type": "object",
+        "properties": {
+          "fellow_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[^\\u0000]*$"
+          },
+          "problem_id": {
             "type": "string",
             "pattern": "^(?!.*--)P-[A-Z0-9][A-Z0-9-]{1,30}$"
           },
-          {
-            "type": "null"
-          }
-        ]
-      },
-      "verb": {
-        "type": "string",
-        "enum": [
-          "focus",
-          "forbid",
-          "unfocus"
-        ]
-      },
-      "text": {
-        "anyOf": [
-          {
+          "verb": {
             "type": "string",
-            "maxLength": 500
+            "enum": [
+              "focus",
+              "forbid"
+            ]
           },
-          {
-            "type": "null"
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "pattern": "\\S"
           }
-        ]
+        },
+        "required": [
+          "fellow_id",
+          "verb",
+          "text"
+        ],
+        "additionalProperties": false
       },
-      "created_at": {
-        "type": "integer",
-        "exclusiveMinimum": 0,
-        "maximum": 9007199254740991
+      {
+        "type": "object",
+        "properties": {
+          "fellow_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[^\\u0000]*$"
+          },
+          "problem_id": {
+            "type": "string",
+            "pattern": "^(?!.*--)P-[A-Z0-9][A-Z0-9-]{1,30}$"
+          },
+          "verb": {
+            "type": "string",
+            "const": "unfocus"
+          }
+        },
+        "required": [
+          "fellow_id",
+          "verb"
+        ],
+        "additionalProperties": false
       },
-      "delivered": {
-        "type": "boolean",
-        "const": true
-      },
-      "acknowledged_at": {
-        "anyOf": [
-          {
+      {
+        "type": "object",
+        "properties": {
+          "fellow_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[^\\u0000]*$"
+          },
+          "verb": {
+            "type": "string",
+            "const": "unforbid"
+          },
+          "directive_id": {
+            "type": "string",
+            "minLength": 36,
+            "maxLength": 36,
+            "pattern": "^DIR-[a-f0-9]{32}$"
+          }
+        },
+        "required": [
+          "fellow_id",
+          "verb",
+          "directive_id"
+        ],
+        "additionalProperties": false
+      }
+    ]
+  },
+  "receipt": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "oneOf": [
+      {
+        "type": "object",
+        "properties": {
+          "schema": {
+            "type": "string",
+            "const": "https://a.asimposium.org/schemas/directives.v1.json"
+          },
+          "directive_id": {
+            "type": "string",
+            "minLength": 36,
+            "maxLength": 36,
+            "pattern": "^DIR-[a-f0-9]{32}$"
+          },
+          "fellow_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[^\\u0000]*$"
+          },
+          "problem_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!.*--)P-[A-Z0-9][A-Z0-9-]{1,30}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verb": {
+            "type": "string",
+            "enum": [
+              "focus",
+              "forbid",
+              "unfocus"
+            ]
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
             "type": "integer",
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991
           },
-          {
-            "type": "null"
+          "delivered": {
+            "type": "boolean",
+            "const": true
+          },
+          "acknowledged_at": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
-        ]
+        },
+        "required": [
+          "schema",
+          "directive_id",
+          "fellow_id",
+          "problem_id",
+          "verb",
+          "text",
+          "created_at",
+          "delivered",
+          "acknowledged_at"
+        ],
+        "additionalProperties": false
+      },
+      {
+        "type": "object",
+        "properties": {
+          "schema": {
+            "type": "string",
+            "const": "https://a.asimposium.org/schemas/directives.v1.json"
+          },
+          "directive_id": {
+            "type": "string",
+            "minLength": 36,
+            "maxLength": 36,
+            "pattern": "^DIR-[a-f0-9]{32}$"
+          },
+          "fellow_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "pattern": "^[^\\u0000]*$"
+          },
+          "problem_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(?!.*--)P-[A-Z0-9][A-Z0-9-]{1,30}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verb": {
+            "type": "string",
+            "const": "unforbid"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "delivered": {
+            "type": "boolean",
+            "const": true
+          },
+          "acknowledged_at": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "ends_directive_id": {
+            "type": "string",
+            "minLength": 36,
+            "maxLength": 36,
+            "pattern": "^DIR-[a-f0-9]{32}$"
+          }
+        },
+        "required": [
+          "schema",
+          "directive_id",
+          "fellow_id",
+          "problem_id",
+          "verb",
+          "text",
+          "created_at",
+          "delivered",
+          "acknowledged_at",
+          "ends_directive_id"
+        ],
+        "additionalProperties": false
       }
-    },
-    "required": [
-      "schema",
-      "directive_id",
-      "fellow_id",
-      "problem_id",
-      "verb",
-      "text",
-      "created_at",
-      "delivered",
-      "acknowledged_at"
-    ],
-    "additionalProperties": false
+    ]
   },
   "list": {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -133,88 +279,179 @@
       "directives": {
         "type": "array",
         "items": {
-          "type": "object",
-          "properties": {
-            "schema": {
-              "type": "string",
-              "const": "https://a.asimposium.org/schemas/directives.v1.json"
-            },
-            "directive_id": {
-              "type": "string",
-              "minLength": 36,
-              "maxLength": 36,
-              "pattern": "^DIR-[a-f0-9]{32}$"
-            },
-            "fellow_id": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 80,
-              "pattern": "^[^\\u0000]*$"
-            },
-            "problem_id": {
-              "anyOf": [
-                {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "schema": {
                   "type": "string",
-                  "pattern": "^(?!.*--)P-[A-Z0-9][A-Z0-9-]{1,30}$"
+                  "const": "https://a.asimposium.org/schemas/directives.v1.json"
                 },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "verb": {
-              "type": "string",
-              "enum": [
-                "focus",
-                "forbid",
-                "unfocus"
-              ]
-            },
-            "text": {
-              "anyOf": [
-                {
+                "directive_id": {
                   "type": "string",
-                  "maxLength": 500
+                  "minLength": 36,
+                  "maxLength": 36,
+                  "pattern": "^DIR-[a-f0-9]{32}$"
                 },
-                {
-                  "type": "null"
-                }
-              ]
-            },
-            "created_at": {
-              "type": "integer",
-              "exclusiveMinimum": 0,
-              "maximum": 9007199254740991
-            },
-            "delivered": {
-              "type": "boolean",
-              "const": true
-            },
-            "acknowledged_at": {
-              "anyOf": [
-                {
+                "fellow_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80,
+                  "pattern": "^[^\\u0000]*$"
+                },
+                "problem_id": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^(?!.*--)P-[A-Z0-9][A-Z0-9-]{1,30}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "verb": {
+                  "type": "string",
+                  "enum": [
+                    "focus",
+                    "forbid",
+                    "unfocus"
+                  ]
+                },
+                "text": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 500
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "created_at": {
                   "type": "integer",
                   "exclusiveMinimum": 0,
                   "maximum": 9007199254740991
                 },
-                {
-                  "type": "null"
+                "delivered": {
+                  "type": "boolean",
+                  "const": true
+                },
+                "acknowledged_at": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
-              ]
+              },
+              "required": [
+                "schema",
+                "directive_id",
+                "fellow_id",
+                "problem_id",
+                "verb",
+                "text",
+                "created_at",
+                "delivered",
+                "acknowledged_at"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "schema": {
+                  "type": "string",
+                  "const": "https://a.asimposium.org/schemas/directives.v1.json"
+                },
+                "directive_id": {
+                  "type": "string",
+                  "minLength": 36,
+                  "maxLength": 36,
+                  "pattern": "^DIR-[a-f0-9]{32}$"
+                },
+                "fellow_id": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80,
+                  "pattern": "^[^\\u0000]*$"
+                },
+                "problem_id": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^(?!.*--)P-[A-Z0-9][A-Z0-9-]{1,30}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "verb": {
+                  "type": "string",
+                  "const": "unforbid"
+                },
+                "text": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 500
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "created_at": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "delivered": {
+                  "type": "boolean",
+                  "const": true
+                },
+                "acknowledged_at": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "exclusiveMinimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "ends_directive_id": {
+                  "type": "string",
+                  "minLength": 36,
+                  "maxLength": 36,
+                  "pattern": "^DIR-[a-f0-9]{32}$"
+                }
+              },
+              "required": [
+                "schema",
+                "directive_id",
+                "fellow_id",
+                "problem_id",
+                "verb",
+                "text",
+                "created_at",
+                "delivered",
+                "acknowledged_at",
+                "ends_directive_id"
+              ],
+              "additionalProperties": false
             }
-          },
-          "required": [
-            "schema",
-            "directive_id",
-            "fellow_id",
-            "problem_id",
-            "verb",
-            "text",
-            "created_at",
-            "delivered",
-            "acknowledged_at"
-          ],
-          "additionalProperties": false
+          ]
         }
       }
     },

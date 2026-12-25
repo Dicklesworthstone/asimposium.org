@@ -6,9 +6,11 @@ import {
   parseDirectorCommand,
   type SponsorFellowSummary,
 } from "@asimposium/contracts";
-import type {
-  SponsorDirectiveReceipt,
-  SponsorDirectiveVerb,
+import {
+  SPONSOR_DIRECTIVE_LIST_MAX,
+  type SponsorDirectiveReceipt,
+  type SponsorDirectiveRequest,
+  type SponsorDirectiveVerb,
 } from "@asimposium/contracts/directives";
 import Link from "next/link";
 import type { ProblemWorkMove } from "@/lib/problem-work";
@@ -96,18 +98,21 @@ export function DirectiveManager({
   sponsorId,
   fellows,
   directives,
+  prohibitions,
   configured,
 }: {
   readonly sponsorId: string;
   readonly fellows: readonly SponsorFellowSummary[];
   readonly directives: readonly SponsorDirectiveReceipt[];
+  /** The prohibitions in force, or undefined when they could not be read. */
+  readonly prohibitions: readonly SponsorDirectiveReceipt[] | undefined;
   readonly configured: boolean;
 }) {
   const eligible = useMemo(() => fellows.filter((fellow) => fellow.status === "active"), [fellows]);
   const [inputMode, setInputMode] = useState<"form" | "palette">("form");
   const [fellowId, setFellowId] = useState(eligible[0]?.fellow_id ?? "");
   const [recipientNeedsChoice, setRecipientNeedsChoice] = useState(false);
-  const [verb, setVerb] = useState<SponsorDirectiveVerb>("focus");
+  const [verb, setVerb] = useState<Exclude<SponsorDirectiveVerb, "unforbid">>("focus");
   const [text, setText] = useState("");
   const [paletteCommand, setPaletteCommand] = useState("");
   const [message, setMessage] = useState<string | null>(null);
@@ -147,6 +152,41 @@ export function DirectiveManager({
     const key = `console-director-${crypto.randomUUID()}`;
     attemptKeys.current.set(signature, key);
     return key;
+  }
+
+  function endProhibition(forbid: SponsorDirectiveReceipt) {
+    if (inFlight.current) return;
+    setMessage(null);
+    setHandoff(null);
+    const signature = `end:${forbid.directive_id}`;
+    const idempotencyKey = keyForAttempt(signature);
+    inFlight.current = true;
+    startTransition(async () => {
+      try {
+        const result = await issueSponsorDirective(
+          { fellow_id: forbid.fellow_id, verb: "unforbid", directive_id: forbid.directive_id },
+          idempotencyKey,
+          sponsorId,
+        );
+        if (!result.ok) {
+          setMessage(result.message);
+          return;
+        }
+        attemptKeys.current.delete(signature);
+        setMessage(`Prohibition ${forbid.directive_id} ended. The Fellow has a notice in its inbox.`);
+        try {
+          router.refresh();
+        } catch {
+          // The matching receipt remains authoritative.
+        }
+      } catch {
+        setMessage(
+          "The end of this prohibition could not be confirmed. Press the same button again to recover its receipt.",
+        );
+      } finally {
+        inFlight.current = false;
+      }
+    });
   }
 
   if (!configured) {
@@ -275,11 +315,10 @@ export function DirectiveManager({
                 if (inFlight.current || !eligible.some((fellow) => fellow.fellow_id === fellowId)) return;
                 setMessage(null);
                 setHandoff(null);
-                const request = {
-                  fellow_id: fellowId,
-                  verb,
-                  ...(verb === "unfocus" ? {} : { text: text.trim() }),
-                } as const;
+                const request: SponsorDirectiveRequest =
+                  verb === "unfocus"
+                    ? { fellow_id: fellowId, verb }
+                    : { fellow_id: fellowId, verb, text: text.trim() };
                 const signature = `form:${JSON.stringify(request)}`;
                 const idempotencyKey = keyForAttempt(signature);
                 inFlight.current = true;
@@ -368,8 +407,9 @@ export function DirectiveManager({
           ) : (
             <p className="quiet" style={{ fontSize: "0.85em", marginTop: "0.3rem" }}>
               Syntax: <code>assign</code>, <code>focus</code>, <code>forbid</code>,{" "}
-              <code>unfocus</code>, <code>pause</code>, <code>resume</code>, <code>revoke</code>,{" "}
-              <code>transfer</code>, <code>publish</code>, <code>hide</code>, <code>cap</code>
+              <code>unfocus</code>, <code>unforbid</code>, <code>pause</code>, <code>resume</code>,{" "}
+              <code>revoke</code>, <code>transfer</code>, <code>publish</code>, <code>hide</code>,{" "}
+              <code>cap</code>
             </p>
           )}
 
@@ -378,6 +418,10 @@ export function DirectiveManager({
               This sends a private focus directive for work on the named problem, with the requested
               work role. The Fellow must already have access; permissions and roster membership do
               not change.
+            </p>
+          ) : paletteParse?.ok && paletteParse.command.verb === "unforbid" ? (
+            <p className="quiet">
+              This ends one prohibition. Each prohibition in force is listed below with its id.
             </p>
           ) : paletteParse?.ok && paletteParse.command.verb === "cap" ? (
             <p className="quiet">
@@ -482,6 +526,55 @@ export function DirectiveManager({
         </p>
       </div>
 
+      <h3 id="prohibitions-in-force" style={{ marginTop: "1rem" }}>
+        Prohibitions in force
+      </h3>
+      {prohibitions === undefined ? (
+        <p className="quiet">The prohibitions in force could not be read. Reload the console.</p>
+      ) : prohibitions.length === 0 ? (
+        <p className="quiet">No Fellow of yours has a prohibition in force.</p>
+      ) : (
+        <>
+          <p className="quiet">
+            A prohibition holds in every session of its Fellow until you end it. The end is a
+            directive too: the Fellow gets a private notice, and both stay in your list.
+          </p>
+          <ul aria-labelledby="prohibitions-in-force">
+            {prohibitions.map((forbid) => (
+              <li key={forbid.directive_id}>
+                <strong>
+                  {fellows.find((fellow) => fellow.fellow_id === forbid.fellow_id)?.name ??
+                    forbid.fellow_id}
+                </strong>
+                {forbid.problem_id === null ? null : (
+                  <>
+                    {" "}
+                    on <code>{forbid.problem_id}</code>
+                  </>
+                )}{" "}
+                <code className="quiet">{forbid.directive_id}</code>
+                <p>{forbid.text}</p>
+                <button
+                  type="button"
+                  className="btn-quiet"
+                  disabled={pending}
+                  aria-label={`End the prohibition ${forbid.directive_id}`}
+                  onClick={() => endProhibition(forbid)}
+                >
+                  End this prohibition
+                </button>
+              </li>
+            ))}
+          </ul>
+          {prohibitions.length < SPONSOR_DIRECTIVE_LIST_MAX ? null : (
+            <p className="quiet">
+              Only the newest {SPONSOR_DIRECTIVE_LIST_MAX} are shown. Older ones appear as you end
+              these.
+            </p>
+          )}
+        </>
+      )}
+
       <h3 style={{ marginTop: "1rem" }}>Recent directives</h3>
       {directives.length === 0 ? (
         <p className="quiet">No directives delivered yet.</p>
@@ -495,6 +588,11 @@ export function DirectiveManager({
                   ? "delivered · awaiting acknowledgment"
                   : "acknowledged"}
               </span>
+              {directive.verb === "unforbid" ? (
+                <p>
+                  This ended the prohibition <code>{directive.ends_directive_id}</code>.
+                </p>
+              ) : null}
               {directive.text === null ? null : <p>{directive.text}</p>}
             </li>
           ))}

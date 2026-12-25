@@ -67,6 +67,10 @@ describe("issueSponsorDirective server action", () => {
     lastStoaCallArgs: null,
   };
   const getLastStoaCallArgs = () => capture.lastStoaCallArgs;
+  const sentText = () => {
+    const request = capture.lastStoaCallArgs?.request;
+    return request !== undefined && "text" in request ? request.text : "";
+  };
   let stoaCallResult: StoaCall<SponsorDirectiveReceipt> = {
     ok: true,
     data: VALID_RECEIPT,
@@ -428,6 +432,47 @@ describe("issueSponsorDirective server action", () => {
       }
     });
 
+    test("unforbid sends one named prohibition and accepts only the receipt that ends it", async () => {
+      currentAuthSponsorId = VALID_SPONSOR_ID;
+      const forbidden = `DIR-${"a".repeat(32)}`;
+      const ended = {
+        ...VALID_RECEIPT,
+        verb: "unforbid" as const,
+        text: null,
+        ends_directive_id: forbidden,
+      };
+      const send = () =>
+        executeDirectorCommand(
+          `unforbid ${VALID_FELLOW_ID} ${forbidden}`,
+          VALID_IDEMPOTENCY_KEY,
+          VALID_SPONSOR_ID,
+        );
+      stoaCallResult = { ok: true, data: ended };
+      expect(await send()).toEqual({
+        ok: true,
+        verb: "unforbid",
+        message: `Prohibition ${forbidden} ended for Fellow ${VALID_FELLOW_ID}.`,
+        receipt: ended,
+      });
+      expect(getLastStoaCallArgs()?.request).toEqual({
+        fellow_id: VALID_FELLOW_ID,
+        verb: "unforbid",
+        directive_id: forbidden,
+      });
+      for (const other of [
+        { ...ended, ends_directive_id: `DIR-${"b".repeat(32)}` },
+        { ...ended, fellow_id: "FEL-87654321" },
+        { ...VALID_RECEIPT, verb: "unfocus" as const, text: null },
+      ]) {
+        stoaCallResult = { ok: true, data: other };
+        const result = await send();
+        expect(result.ok ? "accepted" : result.message).toContain("did not match");
+      }
+      stoaCallResult = { ok: false, reason: "refused", status: 404 };
+      const refused = await send();
+      expect(refused.ok ? "accepted" : refused.message).toContain("It may have ended already.");
+    });
+
     test("problem handoff binds a private request to the signed-in owner, selected Fellow and exact problem", async () => {
       currentAuthSponsorId = VALID_SPONSOR_ID;
       const form = new FormData();
@@ -439,7 +484,7 @@ describe("issueSponsorDirective server action", () => {
       expect((await submit()).ok).toBe(false);
       const first = getLastStoaCallArgs();
       expect(first?.request).toMatchObject({ fellow_id: VALID_FELLOW_ID, problem_id: "P-SP4D", verb: "focus" });
-      const receipt = { ...VALID_RECEIPT, problem_id: "P-SP4D", text: first!.request.text! };
+      const receipt = { ...VALID_RECEIPT, problem_id: "P-SP4D", text: sentText() };
       stoaCallResult = { ok: true, data: receipt };
       expect(await submit()).toEqual({
         ok: true, receipt, workshopHref: `/console/workshop/${VALID_FELLOW_ID}/P-SP4D`,
@@ -468,10 +513,10 @@ describe("issueSponsorDirective server action", () => {
       stoaCallResult = { ok: false, reason: "unreachable" };
       await submit(source);
       const first = getLastStoaCallArgs()!;
-      expect(first.request.text).toContain("close-gap");
-      expect(first.request.text).toContain("ledger sequence 20");
-      expect(first.request.text).toContain("G-2, C-1@1");
-      stoaCallResult = { ok: true, data: { ...VALID_RECEIPT, problem_id: "P-SP4D", text: first.request.text! } };
+      expect(sentText()).toContain("close-gap");
+      expect(sentText()).toContain("ledger sequence 20");
+      expect(sentText()).toContain("G-2, C-1@1");
+      stoaCallResult = { ok: true, data: { ...VALID_RECEIPT, problem_id: "P-SP4D", text: sentText() } };
       expect((await submit(source)).ok).toBe(true);
       expect(getLastStoaCallArgs()?.idempotencyKey).toBe(first.idempotencyKey);
       for (const next of [{ ...source, through: "21" }, { ...source, move: "formalize" }, { ...source, refs: "G-2,C-1@2" }] as const) {
@@ -508,12 +553,12 @@ describe("issueSponsorDirective server action", () => {
       expect((await submit(source)).ok).toBe(false);
       const first = getLastStoaCallArgs();
       expect(first).not.toBeNull();
-      expect(first?.request.text).toContain(`${hypothesis}, ${evidence}`);
+      expect(sentText()).toContain(`${hypothesis}, ${evidence}`);
       expect(first?.request).toMatchObject({
         fellow_id: VALID_FELLOW_ID, problem_id: "P-SP4D", verb: "focus",
       });
       stoaCallResult = {
-        ok: true, data: { ...VALID_RECEIPT, problem_id: "P-SP4D", text: first!.request.text! },
+        ok: true, data: { ...VALID_RECEIPT, problem_id: "P-SP4D", text: sentText() },
       };
       expect((await submit(source)).ok).toBe(true);
       expect(getLastStoaCallArgs()?.idempotencyKey).toBe(first?.idempotencyKey);

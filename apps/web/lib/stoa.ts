@@ -275,6 +275,7 @@ const ROUTE_SPONSOR_WORKSHOP_ACTION = "/v1/sponsors/workshop/action";
 const ROUTE_BOOTSTRAP = "/v1/sponsors/bootstrap";
 const ROUTE_DEVICE_LOOKUP = "/v1/device-lookup";
 const ROUTE_SPONSOR_DIRECTIVES = "/v1/sponsors/directives";
+const ROUTE_SPONSOR_PROHIBITIONS = "/v1/sponsors/directives/prohibitions";
 const ROUTE_OPERATOR_FELLOW_CAP = "/v1/operators/fellow-cap";
 const ROUTE_OPERATOR_FELLOW_CAP_STATE = "/v1/operators/sponsors/:sponsorId/fellow-cap";
 const ROUTE_OPERATOR_FELLOW_CAP_HISTORY = "/v1/operators/sponsors/:sponsorId/fellow-cap/history";
@@ -1157,13 +1158,16 @@ export function stoaIssueDirective(
   });
 }
 
+/** The newest directives, or the newest 100 prohibitions that are in force. */
 export function stoaSponsorDirectives(
   principalId: string,
+  which: "recent" | "prohibitions-in-force" = "recent",
 ): Promise<StoaCall<SponsorDirectiveListResponse>> {
+  const route = which === "recent" ? ROUTE_SPONSOR_DIRECTIVES : ROUTE_SPONSOR_PROHIBITIONS;
   return callStoa({
     method: "GET",
-    route: ROUTE_SPONSOR_DIRECTIVES,
-    path: ROUTE_SPONSOR_DIRECTIVES,
+    route,
+    path: route,
     action: ACTION_DIRECTIVE_LIST,
     principalId,
     body: "",

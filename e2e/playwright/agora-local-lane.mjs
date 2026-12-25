@@ -4557,6 +4557,51 @@ async function main() {
           (await directiveCard.locator(".palette-input").inputValue()) === "");
       record("directive palette: another sponsor's Fellow never receives it",
         !JSON.stringify(await inbox(reviewerToken)).includes(paletteText));
+      // A prohibition holds until the sponsor ends it with the button beside it (ejsx.94).
+      const forbidText = "Do not search beyond the modulo 8 classes (lane forbid 7Q4).";
+      const activeForbids = async () => {
+        const response = await fetch(`${target.origin}/v1/directives/active`, {
+          headers: { "user-agent": USER_AGENT, authorization: `Bearer ${authorToken}` },
+        });
+        return (await response.json()).forbids?.map(({ text }) => text);
+      };
+      const forbidList = directiveCard.locator('ul[aria-labelledby="prohibitions-in-force"]');
+      record("prohibition: the console says that none is in force before the first one",
+        (await directiveCard.innerText()).includes("No Fellow of yours has a prohibition in force."));
+      await directiveCard.locator(".palette-input").fill(`forbid ${fellowId} ${forbidText}`);
+      await directiveCard.getByRole("button", { name: "Send command", exact: true }).click();
+      await forbidList.getByText(forbidText).waitFor({ timeout: 20_000 });
+      const forbiddenRow = () =>
+        target.env.DB.prepare("SELECT * FROM sponsor_directives WHERE body = ?")
+          .bind(forbidText)
+          .first();
+      const forbiddenBefore = await forbiddenRow();
+      const endButton = forbidList.getByRole("button", {
+        name: `End the prohibition ${forbiddenBefore?.id}`,
+        exact: true,
+      });
+      record("prohibition: the console lists it by Fellow and id, and the Fellow has it",
+        (await forbidList.locator("li").count()) === 1 &&
+          (await forbidList.innerText()).includes("lane-author") &&
+          (await endButton.count()) === 1 &&
+          JSON.stringify(await activeForbids()) === JSON.stringify([forbidText]));
+      await endButton.focus();
+      await sponsorPage.keyboard.press("Enter");
+      await directiveCard.getByRole("status")
+        .filter({ hasText: `Prohibition ${forbiddenBefore?.id} ended.` })
+        .waitFor({ timeout: 20_000 });
+      await directiveCard.getByText("No Fellow of yours has a prohibition in force.")
+        .waitFor({ timeout: 20_000 });
+      const endings = await target.env.DB.prepare(
+        "SELECT verb, body FROM sponsor_directives WHERE ends_directive_id = ?",
+      ).bind(forbiddenBefore?.id ?? "missing-prohibition").all();
+      record("prohibition: the button ends it for the Fellow, and the log keeps both",
+        JSON.stringify(await activeForbids()) === "[]" &&
+          JSON.stringify(endings.results) === JSON.stringify([{ verb: "unforbid", body: null }]) &&
+          JSON.stringify(await forbiddenRow()) === JSON.stringify(forbiddenBefore) &&
+          (await directiveCard.innerText())
+            .includes(`This ended the prohibition ${forbiddenBefore?.id}.`),
+        endings.results);
       // This one names a problem, so an event about it would have a place to go.
       await directiveCard.locator(".palette-input").fill(`assign ${fellowId} ${problemId}`);
       await directiveCard.getByRole("button", { name: "Send command", exact: true }).click();
@@ -4568,7 +4613,7 @@ async function main() {
       );
       const afterDirectives = await published();
       const cardText = await directiveCard.innerText();
-      record("directive: sending three, one about a problem, publishes nothing, as the card says",
+      record("directive: sending five, one about a problem, publishes nothing, as the card says",
         namingProblem.length === 1 && beforeDirectives.cursor > 0 && beforeDirectives.events > 0 &&
           beforeDirectives.counts_pending === 0 &&
           JSON.stringify(afterDirectives) === JSON.stringify(beforeDirectives) &&

@@ -18,6 +18,7 @@ import {
   type SponsorDirectiveReceipt,
   type SponsorDirectiveRequest,
   SponsorDirectiveRequestSchema,
+  type SponsorInstructionRequest,
 } from "@asimposium/contracts/directives";
 import { revalidatePath } from "next/cache";
 import { auth } from "@/auth";
@@ -94,16 +95,13 @@ async function deliverDirective(
         result.reason === "unconfigured"
           ? "Directive delivery is not configured on this deployment."
           : result.reason === "refused"
-            ? "Stoa refused the directive. Refresh the console and check the Fellow assignment."
+            ? parsed.data.verb === "unforbid"
+              ? "Stoa refused to end this prohibition. It may have ended already. Reload the console to see which prohibitions are in force."
+              : "Stoa refused the directive. Refresh the console and check the Fellow assignment."
             : "Directive delivery could not be confirmed. Retry with the same draft.",
     };
   }
-  if (
-    result.data.fellow_id !== parsed.data.fellow_id ||
-    result.data.verb !== parsed.data.verb ||
-    result.data.text !== (parsed.data.text ?? null) ||
-    (parsed.data.problem_id !== undefined && result.data.problem_id !== parsed.data.problem_id)
-  ) {
+  if (!receiptMatches(parsed.data, result.data)) {
     return {
       ok: false,
       message: "The directive receipt did not match this request. Keep the draft and retry unchanged.",
@@ -112,7 +110,18 @@ async function deliverDirective(
   return { ok: true, receipt: result.data };
 }
 
-function assignmentRequest(cmd: DirectorAssignCommand): SponsorDirectiveRequest {
+function receiptMatches(sent: SponsorDirectiveRequest, receipt: SponsorDirectiveReceipt): boolean {
+  if (receipt.fellow_id !== sent.fellow_id) return false;
+  if (sent.verb === "unforbid")
+    return receipt.verb === "unforbid" && receipt.ends_directive_id === sent.directive_id;
+  return (
+    receipt.verb === sent.verb &&
+    receipt.text === (sent.verb === "unfocus" ? null : sent.text) &&
+    (sent.problem_id === undefined || receipt.problem_id === sent.problem_id)
+  );
+}
+
+function assignmentRequest(cmd: DirectorAssignCommand): SponsorInstructionRequest {
   return {
     fellow_id: cmd.fellow_id,
     problem_id: cmd.problem_id,
@@ -197,13 +206,10 @@ export async function executeDirectorCommand(
   switch (cmd.verb) {
     case "focus":
     case "forbid":
-    case "unfocus": {
-      const dirReq: SponsorDirectiveRequest = {
-        fellow_id: cmd.fellow_id,
-        verb: cmd.verb,
-        ...(cmd.verb === "unfocus" ? {} : { text: cmd.text }),
-      };
-      const issued = await deliverDirective(session.user.id, dirReq, idempotencyKey);
+    case "unfocus":
+    case "unforbid": {
+      // The three forms of this command are the three forms of the request.
+      const issued = await deliverDirective(session.user.id, cmd, idempotencyKey);
       if (!issued.ok) {
         return { ok: false, message: issued.message };
       }
@@ -213,7 +219,9 @@ export async function executeDirectorCommand(
         message:
           cmd.verb === "unfocus"
             ? `Focus cleared for Fellow ${cmd.fellow_id}.`
-            : `${cmd.verb} directive delivered to Fellow ${cmd.fellow_id}.`,
+            : cmd.verb === "unforbid"
+              ? `Prohibition ${cmd.directive_id} ended for Fellow ${cmd.fellow_id}.`
+              : `${cmd.verb} directive delivered to Fellow ${cmd.fellow_id}.`,
         receipt: issued.receipt,
       };
     }

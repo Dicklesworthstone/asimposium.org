@@ -4,8 +4,8 @@ import {
 } from "@asimposium/contracts";
 import {
   type SponsorDirectiveReceipt,
-  type SponsorDirectiveRequest,
   SponsorDirectiveRequestSchema,
+  type SponsorInstructionRequest,
 } from "@asimposium/contracts/directives";
 import { workshopRevisionPath } from "@asimposium/contracts/workshop-directory";
 
@@ -54,7 +54,7 @@ export function workshopRevisionInstructionLimit(target: WorkshopRevisionTarget)
 export function workshopRevisionDirective(
   target: WorkshopRevisionTarget,
   instruction: unknown,
-): SponsorDirectiveRequest | undefined {
+): SponsorInstructionRequest | undefined {
   const pin = parseWorkshopRevisionTarget(target);
   if (
     !pin ||
@@ -68,7 +68,7 @@ export function workshopRevisionDirective(
     verb: "focus",
     text: directivePrefix(pin) + instruction.trim(),
   });
-  return parsed.success ? parsed.data : undefined;
+  return parsed.success && parsed.data.verb === "focus" ? parsed.data : undefined;
 }
 
 export interface WorkshopRevisionAttempt {

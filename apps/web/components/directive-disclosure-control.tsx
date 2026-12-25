@@ -193,7 +193,7 @@ export function DirectiveDisclosureControl({ sponsorId, initial, returnPath, sto
           {scope.directives.length === 0 ? <p>No inspectable directives appear in this scope. Stoa still checks the complete result lineage before accepting a declaration.</p> : <ul aria-label="Your private directives in this scope">
             {scope.directives.map((directive) => <li key={directive.directive_id}>
               <details><summary>{directive.source_kind === "enrollment-instruction" ? "Initial enrollment instruction" : directive.verb} · <code>{directive.directive_id}</code></summary>
-                <p className="whitespace-pre-wrap">{directive.text ?? "This directive clears the earlier focus."}</p>
+                <p className="whitespace-pre-wrap">{directive.text ?? (directive.verb === "unforbid" ? `This directive ends the prohibition ${directive.ends_directive_id}.` : "This directive clears the earlier focus.")}</p>
               </details>
             </li>)}
           </ul>}

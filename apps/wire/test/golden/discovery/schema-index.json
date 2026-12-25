@@ -6,7 +6,7 @@
       "id": "account-export",
       "url": "https://a.asimposium.org/schemas/account-export.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 64721,
+      "body_bytes": 64879,
       "slice_url_template": "https://a.asimposium.org/schemas/account-export.v1/{property}.json",
       "slices": [
         "request",
@@ -147,13 +147,13 @@
       "id": "directive-disclosures",
       "url": "https://a.asimposium.org/schemas/directive-disclosures.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 23229
+      "body_bytes": 23517
     },
     {
       "id": "directives",
       "url": "https://a.asimposium.org/schemas/directives.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 66634
+      "body_bytes": 73634
     },
     {
       "id": "discrimination",

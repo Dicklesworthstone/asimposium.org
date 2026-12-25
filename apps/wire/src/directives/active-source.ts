@@ -1,5 +1,9 @@
 import type { FellowCredentialBinding } from "../enrollment/service.ts";
 
+/** A prohibition ends only by an `unforbid` that names it. */
+export const PROHIBITION_NOT_ENDED_SQL = `NOT EXISTS (
+    SELECT 1 FROM sponsor_directives ending WHERE ending.ends_directive_id = d.id)`;
+
 /** A directive is applicable only with its committed receipt and the Fellow's
  * current sponsor. ACK is deliberately absent: receipt state is not authority. */
 export const ACTIVE_DIRECTIVE_SOURCE_SQL = `SELECT d.id, d.verb, d.body, d.problem_id,
@@ -10,7 +14,8 @@ export const ACTIVE_DIRECTIVE_SOURCE_SQL = `SELECT d.id, d.verb, d.body, d.probl
     AND n.fellow_id = d.fellow_id AND n.notice_type = 'sponsor_directive'
     AND n.target_id = d.id AND n.problem_id IS d.problem_id
   WHERE d.fellow_id = ?1 AND d.sponsor_id = ?2
-    AND (d.problem_id IS NULL OR d.problem_id = ?3)`;
+    AND (d.problem_id IS NULL OR d.problem_id = ?3)
+    AND ${PROHIBITION_NOT_ENDED_SQL}`;
 
 export interface ActiveDirectiveRow {
   id: string;

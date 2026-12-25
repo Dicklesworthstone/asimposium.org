@@ -1987,6 +1987,83 @@ await runLocalWorkerJourney(
       ),
       "the first working pack independently includes instructions issued after hello",
     );
+
+    // The sponsor ends this prohibition (ejsx.94). The next pack no longer has it, and the
+    // log keeps the unchanged `forbid` beside its `unforbid`.
+    const directiveRoute = "/v1/sponsors/directives";
+    const endForbid = {
+      fellow_id: emptyHello.fellow.fellow_id,
+      verb: "unforbid",
+      directive_id: issuedForbid.directive_id,
+    };
+    const forbidRow = () =>
+      env.DB.prepare("SELECT rowid, * FROM sponsor_directives WHERE id = ?")
+        .bind(issuedForbid.directive_id)
+        .first();
+    const inForce = async (sponsor) =>
+      (
+        await sponsorCall(
+          sponsor,
+          "GET",
+          `${directiveRoute}/prohibitions`,
+          "list-directives",
+          undefined,
+          200,
+        )
+      ).directives.map(({ directive_id }) => directive_id);
+    const forbidBefore = await forbidRow();
+    assert.equal(forbidBefore.body, privateForbid);
+    assert.deepEqual(await inForce("usr_stoa_action_bound"), [issuedForbid.directive_id]);
+    assert.ok(!(await inForce("usr_stoa_author")).includes(issuedForbid.directive_id));
+    const foreignEnd = await sponsorCall(
+      "usr_stoa_author",
+      "POST",
+      directiveRoute,
+      "issue-directive",
+      endForbid,
+      404,
+    );
+    assert.equal(foreignEnd.code, "DIRECTIVE_TARGET_NOT_FOUND");
+    const stillForbidden = PackResponseSchema.parse(await call(firstWorking.url, undefined, bound));
+    assert.ok(JSON.stringify(stillForbidden.items).includes(privateForbid));
+    const ended = await sponsorCall(
+      "usr_stoa_action_bound",
+      "POST",
+      directiveRoute,
+      "issue-directive",
+      endForbid,
+      201,
+    );
+    assert.equal(ended.ends_directive_id, issuedForbid.directive_id);
+    assert.equal(ended.problem_id, problem);
+    const freePack = PackResponseSchema.parse(await call(firstWorking.url, undefined, bound));
+    assert.ok(!JSON.stringify(freePack).includes(privateForbid), "the next pack is free of it");
+    assert.ok(!JSON.stringify(freePack).includes(issuedForbid.directive_id));
+    const freePage = ActiveDirectiveResponseSchema.parse(await call(activePath, undefined, bound));
+    assert.deepEqual(freePage.forbids, []);
+    assert.deepEqual(await inForce("usr_stoa_action_bound"), []);
+    assert.deepEqual(await forbidRow(), forbidBefore, "the prohibition itself stays unchanged");
+    assert.deepEqual(
+      (
+        await env.DB.prepare(
+          "SELECT verb, ends_directive_id FROM sponsor_directives WHERE fellow_id = ? ORDER BY rowid",
+        )
+          .bind(emptyHello.fellow.fellow_id)
+          .all()
+      ).results,
+      [
+        { verb: "forbid", ends_directive_id: null },
+        { verb: "unforbid", ends_directive_id: issuedForbid.directive_id },
+      ],
+    );
+    await sponsorCall(
+      "usr_stoa_action_bound",
+      "POST",
+      directiveRoute,
+      "issue-directive",
+      endForbid,
+      404,
+    );
     const boundReturning = await call("/v1/hello", undefined, bound);
     assert.equal(boundReturning.protocol_acknowledged, true);
     assert.equal(startAction(boundReturning), undefined, "the bound problem already has a session");

@@ -427,7 +427,7 @@
     "sponsor_device_enrollment_attempts_immutable_delete": "efbf0cea7083cb74bbda1608795ac75221942e8af6a39f7d767a41f17ddebc92",
     "sponsor_device_enrollment_attempts_immutable_update": "82717bc5fc40111a04b13a14da883319cb695487dacf3593e229258c482660f2",
     "sponsor_directives_no_delete": "a0dd14491157d5f3706e6a446aacf0eee8f30216342e5526c5c20306c61b8012",
-    "sponsor_directives_no_update": "d66847a3804692748a0f8ef2e3fc2edc006dd4573616f0c6ff4d29837ff74435",
+    "sponsor_directives_no_update": "4026a4a71e67342d1b1af023bed065922e26f85da656592d05e044339bb550c7",
     "sponsor_enrollment_bootstrap_migration_witness_immutable_delete": "1c2b16e7130c7886d3651fc664f31340a8255db88d137027d8fe97b2cd13843e",
     "sponsor_enrollment_bootstrap_migration_witness_immutable_update": "8db1319739b03cd33ae0a46e91b80a46134f1e0d102e7936b8ac2d0c667de11b",
     "sponsor_fellow_cap_audit_events_immutable_delete": "ea15942ce9a62bb467d2aadbb256e12316df764fabe9e3f45cd692544f213009",

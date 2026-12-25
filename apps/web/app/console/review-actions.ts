@@ -156,7 +156,7 @@ export async function requestClaimReview(
     receipt.fellow_id !== request.data.fellow_id ||
     receipt.problem_id !== context.problemId ||
     receipt.verb !== "focus" ||
-    receipt.text !== request.data.text ||
+    receipt.text !== reviewDirectiveText(context) ||
     receipt.delivered !== true
   ) {
     return {

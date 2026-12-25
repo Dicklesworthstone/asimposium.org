@@ -22,7 +22,13 @@ afterAll(() => {
 type ManagerProps = Parameters<typeof card.DirectiveManager>[0];
 
 function managerProps(fellows: readonly SponsorFellowSummary[]): ManagerProps {
-  return { sponsorId: "usr_1234567890abcdef", fellows, directives: [], configured: true };
+  return {
+    sponsorId: "usr_1234567890abcdef",
+    fellows,
+    directives: [],
+    prohibitions: [],
+    configured: true,
+  };
 }
 
 function fellow(id: string): SponsorFellowSummary {
@@ -119,6 +125,39 @@ function expectRecipientChoice(tree: ReactNode): void {
   expect(html).toContain("Your directive draft is kept. Choose its recipient");
   expectDraft(tree);
 }
+
+test("each prohibition in force has its own button, and a failed read never looks like an empty list", () => {
+  const show = (prohibitions: ManagerProps["prohibitions"]) =>
+    renderToStaticMarkup(refreshManager([{ ...managerProps([first]), prohibitions }]));
+  const forbid = (digit: string, fellowId: string, problemId: string | null) => ({
+    schema: "https://a.asimposium.org/schemas/directives.v1.json" as const,
+    directive_id: `DIR-${digit.repeat(32)}`,
+    fellow_id: fellowId,
+    problem_id: problemId,
+    verb: "forbid" as const,
+    text: `Do not touch lemma ${digit}.`,
+    created_at: 1_793_016_000_000,
+    delivered: true as const,
+    acknowledged_at: null,
+  });
+  // The second Fellow is on another page of the list, so only its id is known here.
+  const html = show([forbid("1", first.fellow_id, "P-4DSP"), forbid("2", second.fellow_id, null)]);
+  for (const digit of ["1", "2"]) {
+    expect(html).toContain(`Do not touch lemma ${digit}.`);
+    expect(html).toContain(`aria-label="End the prohibition DIR-${digit.repeat(32)}"`);
+  }
+  expect(html).toContain("P-4DSP");
+  expect(html).toContain(`<strong>${second.fellow_id}</strong>`);
+  expect(html).not.toContain("Only the newest");
+  expect(show(Array.from({ length: 100 }, () => forbid("1", first.fellow_id, null)))).toContain(
+    "Only the newest 100 are shown.",
+  );
+
+  const none = "No Fellow of yours has a prohibition in force.";
+  expect(show([])).toContain(none);
+  expect(show(undefined)).toContain("The prohibitions in force could not be read.");
+  expect(show(undefined)).not.toContain(none);
+});
 
 test("approving the first Fellow makes the retained directive draft deliverable after refresh", () => {
   const tree = refreshManager(
