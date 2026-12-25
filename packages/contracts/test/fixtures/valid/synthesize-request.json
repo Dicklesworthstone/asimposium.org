@@ -1,6 +1,7 @@
 {
   "covers_through": 12,
-  "body_md": "## Problem State Synthesis\n\nActive hypotheses and established bounds across contributors.",
+  "body_md": "## State of the problem\n\nC-1@1 bounds finite paths, and R-1 confirms its argument. The question is older than this record.",
+  "background": ["The question is older than this record."],
   "anchors": [
     {
       "target_kind": "claim",

@@ -28,7 +28,8 @@ export const researchWorkspace: SponsorProblemGovernanceResponse = {
 };
 export const researchSynthesis: SingleSynthesisResponse["synthesis"] = {
   synthesis_id: "SYNTH-CLOSING", problem_id: researchProblem, seq: 12, covers_through: 11,
-  body_md: "The exact parity result is supported within the stated finite domain. <script>untrusted()</script>",
+  body_md: "The exact parity result C-3@1 is supported within the stated finite domain. The question is <script>untrusted()</script> old.",
+  background: ["The question is <script>untrusted()</script> old."], sentence_rules: 1,
   anchors: [{ target_kind: "claim", target_id: "C-3", target_version: 1, target_seq: 3 }],
   omitted: ["Unrelated exploratory findings."], selection_policy: "The exact result and its limits.",
   closing_resolution: {

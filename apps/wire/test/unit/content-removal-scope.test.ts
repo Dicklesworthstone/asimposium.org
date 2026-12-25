@@ -570,6 +570,7 @@ describe("what a removal takes, and what it leaves (r8l)", () => {
       {
         covers_through: tail.page_end.through,
         body_md: `${SECRET} It covers ${claim.claim_id}@1.`,
+        background: [SECRET],
         anchors: [
           {
             target_kind: "claim",
@@ -596,7 +597,8 @@ describe("what a removal takes, and what it leaves (r8l)", () => {
       201,
     );
     const answer = await remove(stack, "synthesis", `${m.problem}/${synthesis.synthesis_id}`);
-    expect(answer.incomplete).toMatchObject({ short_texts: 1, further_texts: 3 });
+    // The sentence without a source is a text of its own beside the body, the policy and the notes.
+    expect(answer.incomplete).toMatchObject({ short_texts: 1, further_texts: 4 });
     expect(placesOf(stack.sqlite, "Zyxglorp")).toEqual([]);
     expect(placesOf(stack.sqlite, "Left out on purpose")).toEqual([]);
   }, 120_000);

@@ -47,6 +47,8 @@ import {
   type ClaimReanchorResponse,
   ClaimReanchorResponseSchema,
   SessionIdSchema,
+  SynthesisBackgroundSchema,
+  SynthesisSentenceRulesSchema,
 } from "./sessions.ts";
 
 export { PROBLEM_STATUSES, type ProblemStatus, ProblemStatusSchema } from "./ledger.ts";
@@ -209,6 +211,10 @@ export const ProblemResolutionRecordSchema = z
   .object({
     direction: ProblemResolutionDirectionSchema,
     summary: z.string().min(1).max(8192),
+    /** Which sentences of the summary have no source, as its closing synthesis lists them. */
+    background: SynthesisBackgroundSchema.optional(),
+    /** Absent when the closing synthesis was written before its sentences were checked. */
+    sentence_rules: SynthesisSentenceRulesSchema.optional(),
     no_claim_boundary: ProblemNoClaimBoundarySchema,
     result_claim: ClaimDependencyPinSchema,
     closing_synthesis: ProblemClosingSynthesisPublicationSchema,

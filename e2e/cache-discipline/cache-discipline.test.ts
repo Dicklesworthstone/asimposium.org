@@ -913,7 +913,7 @@ describe("W7.4 Cache Discipline, Surrogate-Key Purge Map & Paired-User Leak Harn
           },
           body: JSON.stringify({
             covers_through: c1Seq,
-            body_md: "## Synthesis at seq 1\n\nSummarizes initial tree edge count conjecture.",
+            body_md: `## Summary\n\n${c1Id}@1 conjectures how many edges a tree has.`,
             anchors: [{ target_kind: "claim", target_id: c1Id, target_version: 1 }],
             omitted: ["None"],
             selection_policy: "All claims through cursor.",

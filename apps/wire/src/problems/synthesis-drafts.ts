@@ -16,6 +16,7 @@ import {
   SYNTHESIS_DRAFT_PAGE_MAX_BYTES,
   type SynthesisAnchor,
   SynthesisAnchorSchema,
+  SynthesisBackgroundSchema,
   type SynthesisDraftCursor,
   type SynthesisDraftListResponse,
   SynthesisDraftListResponseSchema,
@@ -36,6 +37,7 @@ import {
 } from "../krater/krater.ts";
 import { checkedD1Rows } from "../krater/public-content.ts";
 import { validateSynthesisAnchors } from "../ledger/synthesis.ts";
+import { reviewSynthesisProse } from "../ledger/synthesis-prose.ts";
 import {
   isSynthesisReferenceChanged,
   synthesisAnchorGuards,
@@ -68,6 +70,10 @@ import {
   settleQuotaReservationStatement,
   withQuotaReservation,
 } from "../sessions/quota.ts";
+import {
+  clientStatementContextConflict,
+  clientStatementContextGuard,
+} from "../sessions/statement-context.ts";
 import { refuseProblemWrite } from "./closed-problem.ts";
 
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -89,6 +95,9 @@ export interface DraftRow {
   omitted_json: string;
   selection_policy: string;
   closing_resolution_json: string | null;
+  background_json: string;
+  /** Null on a draft from before its sentences were checked (0200). */
+  sentence_rules: number | null;
   dropped_single_author_count: number;
   author_fellow_id: string;
   author_sponsor_id: string;
@@ -106,6 +115,7 @@ export interface DraftRow {
 export function parseDraftRow(row: DraftRow): SynthesisDraftRecord {
   const anchors = z.array(SynthesisAnchorSchema).parse(JSON.parse(row.anchors_json));
   const omitted = z.array(z.string()).parse(JSON.parse(row.omitted_json));
+  const background = SynthesisBackgroundSchema.parse(JSON.parse(row.background_json));
   const closing =
     row.closing_resolution_json !== null
       ? ClosingSynthesisDeclarationSchema.parse(JSON.parse(row.closing_resolution_json))
@@ -116,6 +126,8 @@ export function parseDraftRow(row: DraftRow): SynthesisDraftRecord {
     state: row.state,
     covers_through: row.covers_through,
     body_md: row.body_md,
+    ...(background.length > 0 ? { background } : {}),
+    ...(row.sentence_rules === null ? {} : { sentence_rules: row.sentence_rules }),
     anchors,
     omitted,
     selection_policy: row.selection_policy,
@@ -427,6 +439,8 @@ export async function publishSynthesisDraftForSponsor(
   // P7 / Rule A9 hard egress wall: never promote credential-shaped text to the public ledger.
   const credentialHits = scanFieldsForCredentials({
     body_md: draft.body_md,
+    // Without its Markdown marks a sentence can show a token that the body splits.
+    background_json: draft.background_json,
     selection_policy: draft.selection_policy,
     omitted_json: draft.omitted_json,
     ...(draft.closing_resolution_json !== null
@@ -469,9 +483,34 @@ export async function publishSynthesisDraftForSponsor(
     };
   }
 
+  const writtenFor = { cursor: draft.covers_through, synthesis: "publication" } as const;
+  const statementRefusal = await clientStatementContextConflict(db, problemId, writtenFor);
+  if (statementRefusal) return statementRefusal;
+
+  // The sponsor did not write this text and may not change it, so the next step is a new draft.
+  const background = SynthesisBackgroundSchema.parse(JSON.parse(draft.background_json));
+  const prose = reviewSynthesisProse(
+    { body_md: draft.body_md, background, closing_resolution: parsedClosing },
+    anchorCheck.anchors,
+  );
+  if (draft.sentence_rules !== 1 || !prose.ok) {
+    return {
+      ok: false,
+      status: 422,
+      code: "SYNTHESIS_UNANCHORED",
+      detail:
+        draft.sentence_rules === null
+          ? "This draft was saved before the site checked that each sentence names its source. Its Fellow has to submit it again as a new synthesis."
+          : "A sentence of this draft names no source in the ledger. Its Fellow has to submit a new synthesis.",
+    };
+  }
+
+  // The author's text in the shape of the request: the screen refuses a published warning on
+  // anything else. The version of our rules is no text of the author, so it stays out of this.
   const candidateBody = {
     covers_through: draft.covers_through,
     body_md: draft.body_md,
+    ...(prose.background.length > 0 ? { background: prose.background } : {}),
     anchors: anchorCheck.anchors,
     omitted: parsedOmitted,
     selection_policy: draft.selection_policy,
@@ -479,6 +518,7 @@ export async function publishSynthesisDraftForSponsor(
   };
   const payloadObj = {
     ...candidateBody,
+    sentence_rules: prose.sentence_rules,
     dropped_single_author_count: draft.dropped_single_author_count,
     published_by_principal_id: sponsorId,
   };
@@ -626,6 +666,7 @@ export async function publishSynthesisDraftForSponsor(
               AND covers_through = ? AND body_md = ? AND anchors_json = ?
               AND omitted_json = ? AND selection_policy = ?
               AND closing_resolution_json IS ? AND dropped_single_author_count = ?
+              AND background_json = ? AND sentence_rules = ?
               AND author_fellow_id = ? AND author_sponsor_id = ? AND session_id = ?
               AND declared_model = ? AND harness = ? AND created_at = ?
           ) AND NOT EXISTS (
@@ -664,6 +705,8 @@ export async function publishSynthesisDraftForSponsor(
               draft.selection_policy,
               draft.closing_resolution_json,
               draft.dropped_single_author_count,
+              draft.background_json,
+              draft.sentence_rules,
               draft.author_fellow_id,
               draft.author_sponsor_id,
               draft.session_id,
@@ -685,6 +728,7 @@ export async function publishSynthesisDraftForSponsor(
             ],
             statementsAfterEvent: ({ sequence }) => [
               ...synthesisAnchorGuards(db, problemId, draft.covers_through, anchorCheck.sources),
+              clientStatementContextGuard(db, problemId, writtenFor, eventId),
               ...screeningPublicationStatements(
                 db,
                 screened,
@@ -754,6 +798,8 @@ export async function publishSynthesisDraftForSponsor(
         const winner = await latestReceipt();
         if (winner !== undefined) return winner;
         if (isArchivedProblemWriteError(error)) return archivedProblemWriteProblem();
+        const revised = await clientStatementContextConflict(db, problemId, writtenFor);
+        if (revised) return revised;
         const unscreened = screeningCommitRefusal(error, { route: "synthesis-draft", problemId });
         if (unscreened !== undefined) return unscreened;
         if (isSynthesisReferenceChanged(error)) {

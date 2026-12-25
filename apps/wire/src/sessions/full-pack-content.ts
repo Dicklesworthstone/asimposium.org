@@ -33,6 +33,7 @@ import {
   ReviewRecordSchema,
   type ScreeningPublicationNotice,
   SynthesisIdSchema,
+  SynthesisItemSchema,
   SynthesisRecordSchema,
   SynthesizeResponseSchema,
 } from "@asimposium/contracts";
@@ -463,7 +464,12 @@ function decodeContent(
         return null;
       // This is a published ledger record. Historical command metadata such
       // as draft:false must not make its scientific content unreadable.
-      const decoded = requestFields(SynthesisRecordSchema, payload);
+      const decoded = requestFields(
+        SynthesisRecordSchema.extend({
+          sentence_rules: SynthesisItemSchema.shape.sentence_rules,
+        }),
+        payload,
+      );
       if (
         decoded === null ||
         !Number.isSafeInteger(decoded.covers_through) ||
@@ -591,13 +597,15 @@ export async function readFullPackContent(
         const {
           screening_notice: notice,
           current_result: _currentResult,
+          background: _background,
+          sentence_rules: _sentenceRules,
           ...committed
         } = available;
         // Publication notices are derived from the immutable screening receipt,
         // never authored fields of the governance event. Compare the committed
-        // declaration first, then retain its read-time scientific qualification
-        // and the closing source's notice. Neither derived field is authored
-        // resolution-event content.
+        // declaration first, then retain its read-time scientific qualification,
+        // the closing source's notice and that source's sentences without one.
+        // None of these derived fields is authored resolution-event content.
         if (JSON.stringify(committed) !== JSON.stringify(content))
           return absent("content_unavailable");
         return {

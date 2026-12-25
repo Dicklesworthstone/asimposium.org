@@ -212,7 +212,7 @@ await runLocalWorkerJourney(async (context) => {
     `/v1/sessions/${session}/synthesize`,
     {
       covers_through: synthesisCut,
-      body_md: `The proposed claim ${claimIds[0]} concerns one squared. Independent verification remains open.`,
+      body_md: `The proposed claim ${claimIds[0]} concerns one squared. Independent verification of ${claimIds[0]}@1 remains open.`,
       anchors: [{ target_kind: "claim", target_id: claimIds[0], target_version: 1 }],
       omitted: [
         "Other finite claims and the proposed parity route are outside this selected summary.",

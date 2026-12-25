@@ -1,5 +1,5 @@
 import { expect, mock, test } from "bun:test";
-import { SYNTHESES_SCHEMA_ID, type SynthesesListResponse } from "@asimposium/contracts/syntheses";
+import { SYNTHESES_SCHEMA_ID, SYNTHESIS_NOTES, type SynthesesListResponse } from "@asimposium/contracts/syntheses";
 import { CLAIMS_LIST_SCHEMA_ID, type ClaimsListResponse } from "@asimposium/contracts/claims-list";
 import { parseResultClaimConsoleQuery, resultClaimConsolePath } from "../../lib/result-claim-view";
 import { ResultClaimChoices, ResultClaimReview } from "../../components/result-claim-selection";
@@ -15,6 +15,8 @@ test("closing inspection displays the complete immutable publication, result, au
   const html = renderToStaticMarkup(
     <ClosingSynthesisReview preview={researchPreview} stoaOrigin="https://a.asimposium.org" />,
   );
+  expect(html.indexOf(SYNTHESIS_NOTES.background)).toBeGreaterThan(0);
+  expect(html.indexOf(SYNTHESIS_NOTES.background)).toBeLessThan(html.indexOf("Complete closing summary"));
   for (const text of [
     "SYNTH-CLOSING",
     "publication sequence 12",
@@ -24,7 +26,7 @@ test("closing inspection displays the complete immutable publication, result, au
     "affirmed",
     "self-declared-model",
     "self-declared-harness",
-    "The exact parity result is supported within the stated finite domain.",
+    "The exact parity result C-3@1 is supported within the stated finite domain.",
     "Only the exact finite parity result.",
     "A recorded refutation attempt and two independent write-up checks.",
     "T2",

@@ -45,6 +45,23 @@ function valid() {
   };
 }
 
+test("the cursor its author read goes with every member and stays out of the report", () => {
+  const batch = discriminationBatchRequest({ ...valid(), client_context_cursor: 41 }, "P-TEST");
+  const without = discriminationBatchRequest(valid(), "P-TEST");
+  assert.deepEqual(
+    batch.members.map((member) => member.data.client_context_cursor),
+    [41, 41],
+  );
+  assert.deepEqual(
+    batch.members.map((member) => member.data.body_md),
+    without.members.map((member) => member.data.body_md),
+  );
+  for (const cursor of [-1, 1.5, "41", null])
+    assert.throws(() =>
+      discriminationBatchRequest({ ...valid(), client_context_cursor: cursor }, "P-TEST"),
+    );
+});
+
 test("valid discrimination expands only to canonical hypothesis evidence", () => {
   const request = valid();
   const batch = discriminationBatchRequest(request, "P-TEST");

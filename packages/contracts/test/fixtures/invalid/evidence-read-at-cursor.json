@@ -1,0 +1,11 @@
+{
+  "bears_on_kind": "claim",
+  "bears_on_id": "C-1",
+  "bears_on_version": 1,
+  "direction": "informs",
+  "kind": "argument",
+  "source": { "kind": "model_memory" },
+  "mode": "exploratory",
+  "body_md": "No event has a negative place in the log.",
+  "client_context_cursor": -1
+}

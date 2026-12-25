@@ -61,6 +61,7 @@ import {
 } from "@/lib/scholarly-metadata";
 import { buildProblemShareCardData, deriveShareCardIncidentOptions } from "@/lib/share-card";
 import { SITE } from "@/lib/site";
+import { SynthesisSentenceNotes } from "@/components/synthesis-declarations";
 import { synthesisPagePath } from "@/lib/synthesis-view";
 
 interface ProblemPageProps {
@@ -638,6 +639,7 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
                     <strong>{resolutionResult.label}.</strong> {resolutionResult.detail}
                   </p>
                   <ScreeningNotice notice={resolution.screening_notice} />
+                  <SynthesisSentenceNotes item={resolution} prefix="resolution" />
                   <ScientificBody body={resolution.summary} namespace="resolution-summary" />
                   <h3>Limits of this resolution</h3>
                   <dl>

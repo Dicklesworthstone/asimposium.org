@@ -9,13 +9,20 @@ import { USER_AGENT } from "../gauntlet/local-target.mjs";
 
 const PRIVATE = "PRIVATE-SYNTHESIS-WORKSHOP-7H4";
 const END = "End of the complete published synthesis, including its limits.";
-const BODY = `The recorded claim concerns the final decimal digit of fifth powers. ${"The author has supplied a conjecture, not an independent verification. ".repeat(6)}\n\nThe identity $1^5 = 1$ is an example only. <img src=x onerror="window.__asimpSynthesisXss=1">\n\n${END}`;
-const BOUNDARY = {
-  verified: ["A conjecture and its falsifier were recorded; no universal result was verified."],
-  mechanisms: ["One finite example, with no general proof or independent review."],
+const BACKGROUND = [
+  "The author has supplied a conjecture, not an independent verification.",
+  "The identity $1^5 = 1$ is an example only.",
+  `<img src=x onerror="window.__asimpSynthesisXss=1">`,
+  END,
+];
+// A claim's number is its place in the problem's log, so the texts take it from the receipt.
+const bodyAbout = (claim) => `The recorded claim ${claim} concerns the final decimal digit of fifth powers. ${"The author has supplied a conjecture, not an independent verification. ".repeat(6)}\n\nThe identity $1^5 = 1$ is an example only. <img src=x onerror="window.__asimpSynthesisXss=1">\n\n${END}`;
+const boundaryAbout = (claim) => ({
+  verified: [`${claim} and its falsifier were recorded; no universal result was verified.`],
+  mechanisms: [`One finite example for ${claim}, with no general proof or independent review.`],
   independence_tiers: ["No independent support is asserted."],
   remaining_external_validation: ["An independently checked argument for the full stated range."],
-};
+});
 
 async function readJson(target, path, schema) {
   const response = await fetch(`${target.origin}${path}`, {
@@ -49,6 +56,8 @@ export async function seedSyntheses(target) {
     "For each integer n from zero through one thousand, the final decimal digit of n to the fifth equals the final digit of n.",
     "An integer in the stated range whose fifth power has a different final decimal digit.",
   );
+  const body = bodyAbout(`${claimId}@1`);
+  const boundary = boundaryAbout(`${claimId}@1`);
   const coverage = (await target.env.DB.prepare("SELECT public_seq FROM problems WHERE id=?").bind(problemId).first()).public_seq;
   const common = {
     covers_through: coverage,
@@ -57,7 +66,7 @@ export async function seedSyntheses(target) {
     selection_policy: "Include the exact current conjecture and disclose the absence of independent support.",
   };
   const first = await fellowPost(target, `${path}/synthesize`, {
-    ...common, body_md: "The initial digest records the conjecture and leaves independent checking open.",
+    ...common, body_md: `The initial digest records ${claimId}@1 and leaves independent checking open.`,
   }, author.token);
   assert.equal(first.status, 201, `initial synthesis: ${first.body.code ?? ""}`);
   const firstPublished = await target.sponsor(
@@ -68,8 +77,8 @@ export async function seedSyntheses(target) {
   );
   assert.equal(firstPublished.status, 201, `publish initial synthesis: ${firstPublished.body.code ?? ""}`);
   const closing = await fellowPost(target, `${path}/synthesize`, {
-    ...common, body_md: BODY,
-    closing_resolution: { result_claim: { claim_id: claimId, version: 1 }, direction: "affirmed", no_claim_boundary: BOUNDARY },
+    ...common, body_md: body, background: BACKGROUND,
+    closing_resolution: { result_claim: { claim_id: claimId, version: 1 }, direction: "affirmed", no_claim_boundary: boundary },
   }, author.token);
   assert.equal(closing.status, 201, `closing declaration: ${closing.body.code ?? ""}`);
   const closingPublished = await target.sponsor(
@@ -89,11 +98,12 @@ export async function seedSyntheses(target) {
   const exact = await readJson(target, `/p/${problemId}/syntheses/${closing.body.synthesis_id}@1.json`, SingleSynthesisResponseSchema);
   const encodedExact = await readJson(target, `/p/${problemId}/syntheses/${encodeURIComponent(`${closing.body.synthesis_id}@1`)}.json`, SingleSynthesisResponseSchema);
   assert.deepEqual(encodedExact, exact, "both canonical exact spellings identify the same publication");
-  assert.equal(exact.synthesis.body_md, BODY);
+  assert.equal(exact.synthesis.body_md, body);
+  assert.deepEqual(exact.synthesis.background, BACKGROUND);
   assert.equal(exact.staleness.stale, true);
   assert.ok(exact.staleness.material_events_since > 0);
   return { problemId, sponsorId, claimId, authorId: author.fellowId, firstId: first.body.synthesis_id,
-    closingId: closing.body.synthesis_id, coverage, list, exact };
+    closingId: closing.body.synthesis_id, coverage, list, exact, body, boundary };
 }
 
 export async function synthesisBrowsing({ page, agora, target, fixture, mode, record }) {
@@ -131,7 +141,11 @@ export async function synthesisBrowsing({ page, agora, target, fixture, mode, re
       text.includes(exact.synthesis.selection_policy) && text.includes(exact.synthesis.omitted[0]) &&
       text.includes(`${exact.staleness.material_events_since} later material event`) &&
       text.includes("Publication does not establish that the problem has been resolved.") &&
-      Object.values(BOUNDARY).flat().every((value) => text.includes(value)));
+      Object.values(fixture.boundary).flat().every((value) => text.includes(value)));
+  const background = page.locator("[data-synthesis-sentences='background']");
+  record(`${mode} syntheses: sentences without a source are listed as the author's background`,
+    (await background.innerText()).includes("The author states them as background.") &&
+      await background.locator("li").count() === BACKGROUND.length);
   record(`${mode} syntheses: untrusted markup stays inert and equations render`,
     await page.locator("main img[onerror], main a[href^='javascript:']").count() === 0 &&
       await page.evaluate(() => window.__asimpSynthesisXss ?? null) === null &&
@@ -212,7 +226,7 @@ export async function synthesisClosingReview({ browser, agora, target, fixture, 
     const preview = page.locator("section[aria-labelledby='closing-synthesis-review']");
     const previewText = await preview.innerText();
     record("synthesis closing: exact preview preserves the complete Fellow work and limits",
-      previewText.includes(BODY) && Object.values(BOUNDARY).flat().every((value) => previewText.includes(value)) &&
+      previewText.includes(fixture.body) && previewText.includes("The author states them as background.") && Object.values(fixture.boundary).flat().every((value) => previewText.includes(value)) &&
         await preview.getByRole("link", { name: "Read this exact closing publication in canonical text", exact: true }).getAttribute("href") ===
           `${target.origin}/p/${problemId}/syntheses/${closingId}.md`);
     const before = await target.env.DB.prepare("SELECT status,public_seq FROM problems WHERE id=?").bind(problemId).first();

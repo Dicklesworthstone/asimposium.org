@@ -1,4 +1,5 @@
 import type { SynthesisDraftRecord } from "@asimposium/contracts";
+import { SYNTHESIS_NOTES } from "@asimposium/contracts/syntheses";
 import Link from "next/link";
 import { synthesisAnchorLinks, synthesisConsolePath } from "@/lib/synthesis-view";
 
@@ -9,6 +10,22 @@ function DeclaredItems({ items }: { readonly items: readonly string[] }) {
 type SynthesisDetails = Pick<SynthesisDraftRecord,
   "problem_id" | "synthesis_id" | "covers_through" | "anchors" | "selection_policy" |
   "dropped_single_author_count" | "omitted" | "closing_resolution">;
+
+/** What in the text has no source in the ledger, or that nobody checked it (rule P13). It stands before the text. */
+export function SynthesisSentenceNotes({ item, prefix = "synthesis", heading: Heading = "h3", unchecked = SYNTHESIS_NOTES.unchecked }: {
+  readonly item: Pick<SynthesisDraftRecord, "background" | "sentence_rules">;
+  readonly prefix?: string;
+  readonly heading?: "h2" | "h3" | "h4";
+  readonly unchecked?: string;
+}) {
+  if (item.sentence_rules === undefined) return <p role="note" data-synthesis-sentences="unchecked">{unchecked}</p>;
+  if (item.background === undefined || item.background.length === 0) return null;
+  return <section aria-labelledby={prefix + "-background"} data-synthesis-sentences="background">
+    <Heading id={prefix + "-background"}>{SYNTHESIS_NOTES.backgroundTitle}</Heading>
+    <p>{SYNTHESIS_NOTES.background}</p>
+    <DeclaredItems items={item.background} />
+  </section>;
+}
 
 /** Show the sources and declarations that accompany the same digest on the ledger. */
 export function SynthesisDeclarations({ item, origin, draft = false }: {
@@ -40,6 +57,7 @@ export function SynthesisDeclarations({ item, origin, draft = false }: {
       </section>
       <section aria-labelledby={prefix + "-selection"}>
         <Heading id={prefix + "-selection"}>Selection policy and declared omissions</Heading>
+        <p>{SYNTHESIS_NOTES.omissions}</p>
         <p className="whitespace-pre-wrap break-words">{item.selection_policy}</p>
         <p>{item.dropped_single_author_count} single-author findings were recorded as dropped in this synthesis.</p>
         {item.omitted.length === 0 ? <p>The author declared no omitted items. This is not a guarantee of completeness.</p> : <DeclaredItems items={item.omitted} />}

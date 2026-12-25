@@ -1,0 +1,6 @@
+{
+  "approach": "Bound the length of the path with a valuation.",
+  "why_it_fails": "The valuation vanishes at every odd multiplier.",
+  "retry_predicate": "Retry when another valuation bounds the branches.",
+  "client_context_cursor": 1.5
+}

@@ -161,8 +161,8 @@ await runLocalWorkerJourney(
       result_claim: { claim_id: claim1Id, version: 1 },
       direction: "affirmed",
       no_claim_boundary: {
-        verified: ["Only the recorded prime-factor claim."],
-        mechanisms: ["A submitted mathematical argument."],
+        verified: [`Only the prime-factor claim ${claim1Id}, as recorded.`],
+        mechanisms: [`A submitted mathematical argument for ${claim1Id}.`],
         independence_tiers: ["No independent validation is asserted."],
         remaining_external_validation: ["Independent review is still required."],
       },
@@ -373,6 +373,62 @@ await runLocalWorkerJourney(
     assert.equal(unanchoredFuture.code, "SYNTHESIS_UNANCHORED");
     assert.equal(unanchoredFuture.rule, "P13");
 
+    // 5b. Each sentence names an anchored object, or its author marks it as background (P13).
+    // A refusal stores nothing and costs no screening.
+    const stateBody = `## State of the Problem\n\n${claim1Id}@1 states that a prime factor exists.`;
+    const unsourced = "The bound is now known to hold for all odd n.";
+    const writes = async () => ({
+      drafts: (await env.DB.prepare("SELECT COUNT(*) AS n FROM synthesis_drafts").first()).n,
+      screens: await fixtures.screeningCalls(),
+    });
+    const writesBefore = await writes();
+    const refusedText = (change) =>
+      call(
+        `/v1/sessions/${sessionId}/synthesize`,
+        {
+          covers_through: maxSeq1,
+          body_md: stateBody,
+          anchors: [{ target_kind: "claim", target_id: claim1Id, target_version: 1 }],
+          omitted: [],
+          selection_policy: "Include all claims",
+          ...change,
+        },
+        author,
+        422,
+      );
+    const oneOpen = await refusedText({ body_md: `${stateBody} ${unsourced}` });
+    assert.equal(oneOpen.code, "SYNTHESIS_UNANCHORED");
+    assert.equal(oneOpen.rule, "P13");
+    assert.deepEqual(oneOpen.open_sentences, {
+      total: 1,
+      first: [{ position: 2, text: unsourced }],
+    });
+    const otherObject = await refusedText({ body_md: `${stateBody} C-999 holds for all odd n.` });
+    assert.equal(otherObject.open_sentences.first[0].text, "C-999 holds for all odd n.");
+    const manyOpen = await refusedText({
+      body_md: `${"a long assertion ".repeat(60)}ends here.\n\n${Array.from(
+        { length: 300 },
+        (_value, index) => `Assertion number ${index + 1} has no source.`,
+      ).join(" ")}`,
+    });
+    assert.equal(manyOpen.open_sentences.total, 301);
+    assert.equal(manyOpen.open_sentences.first.length, 100);
+    assert.equal(manyOpen.open_sentences.first[0].text.length, 160);
+    const openClosing = await refusedText({
+      closing_resolution: {
+        ...closing,
+        no_claim_boundary: {
+          ...closing.no_claim_boundary,
+          verified: ["The bound holds for all odd n."],
+        },
+      },
+    });
+    assert.deepEqual(openClosing.unanchored, ["closing_resolution.no_claim_boundary.verified[0]"]);
+    const wrongMark = await refusedText({ background: ["A sentence that is not in the text."] });
+    assert.equal(wrongMark.code, "SYNTHESIS_UNANCHORED");
+    assert.equal(wrongMark.open_sentences, undefined);
+    assert.deepEqual(await writes(), writesBefore);
+
     // 6. A valid synthesis survives a closed authoring session and can be
     // recovered before and after its sponsor explicitly approves publication.
     const synthesisSession = session;
@@ -380,7 +436,7 @@ await runLocalWorkerJourney(
       `/v1/sessions/${synthesisSession.session_id}/synthesize`,
       {
         covers_through: maxSeq1,
-        body_md: "## State of the Problem\n\nPrime factor existence holds.",
+        body_md: stateBody,
         anchors: [{ target_kind: "claim", target_id: claim1Id, target_version: 1 }],
         omitted: [],
         selection_policy: "Include established claims",
@@ -449,10 +505,9 @@ await runLocalWorkerJourney(
     const privateRecovery = await readRecovery(synth1Draft.read_url, author);
     const recoveredDraft = SessionSynthesisDraftResponseSchema.parse(privateRecovery.data);
     assert.equal(recoveredDraft.draft.state, "draft");
-    assert.equal(
-      recoveredDraft.draft.body_md,
-      "## State of the Problem\n\nPrime factor existence holds.",
-    );
+    assert.equal(recoveredDraft.draft.body_md, stateBody);
+    assert.equal(recoveredDraft.draft.sentence_rules, 1);
+    assert.equal(recoveredDraft.draft.background, undefined);
     assert.equal(recoveredDraft.publication, null);
     await readRecovery(
       synth1Draft.read_url,
@@ -565,7 +620,7 @@ await runLocalWorkerJourney(
       `/v1/sessions/${synthesisSession.session_id}/synthesize`,
       {
         covers_through: maxSeq1,
-        body_md: "## State of the Problem\n\nPrime factor existence holds.",
+        body_md: stateBody,
         anchors: [{ target_kind: "claim", target_id: claim1Id, target_version: 1 }],
         omitted: [],
         selection_policy: "Include established claims",
@@ -615,7 +670,9 @@ await runLocalWorkerJourney(
       `/v1/sessions/${sessionId}/synthesize`,
       {
         covers_through: maxSeq2,
-        body_md: "## State of the Problem v2\n\nCovering through C-2 but omitting C-2.",
+        // The refused sentence of step 5b, marked as the refusal says.
+        body_md: `## State of the Problem\n\nThis covers ${claim1Id}@1 and leaves out the single-author claim ${claim2Id}. **The bound** is now known to hold for all odd n.`,
+        background: [unsourced],
         anchors: [{ target_kind: "claim", target_id: claim1Id, target_version: 1 }],
         omitted: [`claim:${claim2Id}: Focused on existence theorem only`],
         selection_policy: "Include existence claims only",
@@ -661,9 +718,37 @@ await runLocalWorkerJourney(
     );
 
     const synth2ReadPath = `/p/${problemId}/syntheses/${synth2.synthesis_id}.md`;
-    const assertSynthesisDrift = async (expected) => {
+    // Every face names the background sentence as such, before the author's text.
+    const marked = SingleSynthesisResponseSchema.parse(
+      await call(`/p/${problemId}/syntheses/${synth2.synthesis_id}.json`),
+    ).synthesis;
+    assert.deepEqual(marked.background, [unsourced]);
+    assert.equal(marked.sentence_rules, 1);
+    const publishedPayload = JSON.parse(
+      (
+        await env.DB.prepare("SELECT payload_json FROM event_content WHERE event_id = ?")
+          .bind(synth2.event_id)
+          .first()
+      ).payload_json,
+    );
+    assert.deepEqual(publishedPayload.background, [unsourced]);
+    for (const path of [
+      synth2ReadPath,
+      `/p/${problemId}/syntheses.md`,
+      `/p/${problemId}/syntheses.html`,
+    ]) {
+      const face = await worker.fetch(`${origin}${path}`, { headers: { "User-Agent": userAgent } });
+      assert.equal(face.status, 200, path);
+      const text = await face.text();
+      const note = text.indexOf("The author states them as background.");
+      assert.ok(note > 0, `${path} names the background`);
+      assert.ok(note < text.indexOf(unsourced), `${path} says it before the sentence`);
+      assert.ok(note < text.indexOf("leaves out the single-author claim"), `${path} body after it`);
+    }
+    const assertSynthesisDrift = async (expected, latest = synth2) => {
+      const readPath = `/p/${problemId}/syntheses/${latest.synthesis_id}.md`;
       const exact = SingleSynthesisResponseSchema.parse(
-        await call(`/p/${problemId}/syntheses/${synth2.synthesis_id}.json`),
+        await call(`/p/${problemId}/syntheses/${latest.synthesis_id}.json`),
       );
       assert.deepEqual(exact.staleness, {
         material_events_since: expected,
@@ -680,14 +765,10 @@ await runLocalWorkerJourney(
         );
         const staleness = pack.items.find((item) => item.id === "SYS-synthesis-staleness");
         const readLink = staleness?.body.match(/^\[Read synthesis\]\((\/p\/[^\n)]+)\)$/m)?.[1];
-        assert.equal(
-          readLink,
-          synth2ReadPath,
-          `${profile} links directly to the synthesis it assessed`,
-        );
+        assert.equal(readLink, readPath, `${profile} links directly to the synthesis it assessed`);
         assert.equal(
           staleness.body,
-          `synthesis covers through #${synth2.covers_through} — stale by ${expected} material events\nSynthesis ${synth2.synthesis_id}, published at #${synth2.sequence}; pack cursor #${pack.cursor}.\n[Read synthesis](${readLink})`,
+          `synthesis covers through #${latest.covers_through} — stale by ${expected} material events\nSynthesis ${latest.synthesis_id}, published at #${latest.sequence}; pack cursor #${pack.cursor}.\n[Read synthesis](${readLink})`,
         );
         const response = await worker.fetch(`${origin}${readLink}`, {
           headers: { "User-Agent": userAgent },
@@ -740,18 +821,6 @@ await runLocalWorkerJourney(
       201,
     );
     await assertSynthesisDrift(1);
-    await govern(
-      {
-        action: "revise-statement",
-        ...formulation,
-        scope:
-          "Existence of a prime factor in the finite interval [2, n] for every integer n greater than one.",
-      },
-      "synthesis-statement-revision",
-    );
-    // Statement prose, falsifier and motivation are byte-identical; the scope
-    // revision alone still makes the prior frozen synthesis another event old.
-    await assertSynthesisDrift(2);
 
     const failures = [];
     const check = (condition, label) => {
@@ -770,7 +839,7 @@ await runLocalWorkerJourney(
         .bind(problemId)
         .first();
     }
-    const cases = [
+    const refusedAnchors = [
       [
         "claim sequence belonging to another object",
         false,
@@ -801,6 +870,14 @@ await runLocalWorkerJourney(
         false,
         { target_kind: "statement", target_id: problemId, target_version: 2 },
       ],
+    ];
+    const historicalAnchors = [
+      [
+        "admission before the later statement review",
+        true,
+        { target_kind: "statement", target_id: problemId },
+        admission.seq,
+      ],
       [
         "historical claim with implicit version",
         true,
@@ -826,12 +903,6 @@ await runLocalWorkerJourney(
           target_seq: admission.seq,
         },
       ],
-      [
-        "admission before later statement review and revision",
-        true,
-        { target_kind: "statement", target_id: problemId },
-        admission.seq,
-      ],
     ];
     // Each admitted summary now has two bounded attempts: draft and approval.
     // Keep this historical-anchor matrix independent of the original writer's
@@ -843,18 +914,18 @@ await runLocalWorkerJourney(
       historyWriter,
       201,
     );
-    for (const [index, [label, allowed, anchor, through = maxSeq2]] of cases.entries()) {
+    let latestSummary;
+    const summarize = async ([label, allowed, anchor, through = maxSeq2]) => {
       const before = await footprint();
       const screeningBefore = await fixtures.screeningCalls();
       const body = {
         covers_through: through,
-        body_md:
-          "The cited ledger record is retained at the frozen cursor; this summary does not upgrade its disposition.",
+        body_md: `The cited ledger record ${anchor.target_id} is retained at the frozen cursor; this summary does not upgrade its disposition.`,
         anchors: [anchor],
         omitted: ["Other records are outside this focused historical summary."],
         selection_policy: "Summarize the selected record at the retained cursor.",
       };
-      const key = `frozen-anchor-${index}`;
+      const key = `frozen-anchor-${label.replaceAll(" ", "-")}`;
       const draft = await call(
         `/v1/sessions/${historySession.session_id}/synthesize`,
         body,
@@ -870,6 +941,7 @@ await runLocalWorkerJourney(
         );
         check(draft.state === "draft", `${label}: private draft accepted`);
         const response = await publishSynthesis(draft);
+        latestSummary = response;
         const after = await footprint();
         check(after.events === before.events + 1, `${label}: one event after approval`);
         const retained = await env.DB.prepare(
@@ -890,9 +962,11 @@ await runLocalWorkerJourney(
         const {
           dropped_single_author_count: _dropped,
           published_by_principal_id: publisher,
+          sentence_rules: sentenceRules,
           ...publishedRequest
         } = JSON.parse(publication.payload_json);
         assert.equal(publisher, sponsorA);
+        assert.equal(sentenceRules, 1);
         const exact = SynthesizeRequestSchema.parse(publishedRequest);
         assert.ok(
           exact.anchors.every(
@@ -942,9 +1016,74 @@ await runLocalWorkerJourney(
         );
         check((await fixtures.screeningCalls()) === screeningBefore, `${label}: no paid screen`);
       }
-    }
+    };
+    for (const anchored of historicalAnchors) await summarize(anchored);
+
+    // A saved draft waits while the statement changes. Neither it nor a new one with the same
+    // range can be published for the revised problem; the range that the refusal names works.
+    const beforeRevision = {
+      covers_through: maxSeq2,
+      body_md: `${claim1Id}@1 is open.`,
+      anchors: [{ target_kind: "claim", target_id: claim1Id, target_version: 1 }],
+      omitted: [],
+      selection_policy: "Only the first claim.",
+    };
+    const summary = (body, expected, key) =>
+      call(
+        `/v1/sessions/${historySession.session_id}/synthesize`,
+        body,
+        historyWriter,
+        expected,
+        key,
+      );
+    const waiting = await summary(beforeRevision, 201, "draft-before-revision");
+    await govern(
+      {
+        action: "revise-statement",
+        ...formulation,
+        scope:
+          "Existence of a prime factor in the finite interval [2, n] for every integer n greater than one.",
+      },
+      "synthesis-statement-revision",
+    );
+    // Statement prose, falsifier and motivation are byte-identical; the scope
+    // revision alone still makes the prior frozen synthesis another event old.
+    await assertSynthesisDrift(2, latestSummary);
+    const revisedAt = (await footprint()).public_seq;
+    const unpublished = { ...(await footprint()), screens: await fixtures.screeningCalls() };
+    const lateApproval = await sponsorCall(
+      sponsorA,
+      "POST",
+      `/v1/sponsors/problems/${problemId}/syntheses/${waiting.synthesis_id}/publish`,
+      "sponsor.syntheses.drafts.publish",
+      undefined,
+      409,
+    );
+    assert.equal(lateApproval.code, "STATEMENT_REVISED_SINCE");
+    assert.equal(lateApproval.revised_at_cursor, revisedAt);
+    assert.match(lateApproval.fix_hint, /^Ask its Fellow to read GET .+ submit a new synthesis/);
+    const lateDraft = await summary(beforeRevision, 409, "draft-after-revision");
+    assert.equal(lateDraft.code, "STATEMENT_REVISED_SINCE");
+    assert.equal(lateDraft.client_context_cursor, undefined);
+    assert.deepEqual(
+      { ...(await footprint()), screens: await fixtures.screeningCalls() },
+      unpublished,
+    );
+    const revisedStatement = await worker.fetch(`${origin}${lateDraft.refetch_url}`, {
+      headers: { "User-Agent": userAgent },
+    });
+    assert.equal(revisedStatement.status, 200);
+    assert.ok((await revisedStatement.text()).includes("finite interval [2, n]"));
+    const renewed = await summary(
+      { ...beforeRevision, ...lateDraft.example },
+      201,
+      "draft-for-the-revised-statement",
+    );
+    assert.equal(renewed.covers_through, revisedAt);
+
+    for (const refused of refusedAnchors) await summarize(refused);
     // Every summary above was drafted and sponsor-published through Workerd.
-    // The final one covers only admission, well behind the already published
+    // One of them covers only admission, well behind the already published
     // second synthesis. Exercise the production selector against those real D1
     // sources: publication timing cannot erase uncovered claim/statement work.
     const coverageSnapshot = await env.DB.prepare("SELECT public_seq FROM problems WHERE id = ?")
@@ -973,15 +1112,16 @@ await runLocalWorkerJourney(
       }),
     );
 
+    // Up to the present cursor: a range before the last statement revision is refused unscreened.
     const screenable = {
-      covers_through: maxSeq2,
-      body_md: "A focused summary of the retained claim.",
+      covers_through: coverageSnapshot.public_seq,
+      body_md: `A focused summary of ${claim1Id}@1.`,
       anchors: [{ target_kind: "claim", target_id: claim1Id, target_version: 1 }],
       omitted: [],
       selection_policy: "Only the selected claim is summarized.",
     };
-    // The local classifier rejects a known marker. Run the first canary under a
-    // dedicated Fellow of the same sponsor so the remaining four canaries
+    // The local classifier rejects a known marker. Run the first two canaries under
+    // a dedicated Fellow of the same sponsor so the remaining four canaries
     // trigger author quarantine-first without changing production quota caps.
     const canaryAuthor = await enroll("synthesis-canary-author", sponsorA);
     const canarySession = await call(
@@ -991,7 +1131,14 @@ await runLocalWorkerJourney(
       201,
     );
     const canaries = [
-      ["body", { body_md: "LOCAL_POLICY_CANARY" }],
+      ["body", { body_md: `${claim1Id}@1 contains LOCAL_POLICY_CANARY.` }],
+      [
+        "background sentence",
+        {
+          body_md: `${screenable.body_md} The background is LOCAL_POLICY_CANARY.`,
+          background: ["The background is LOCAL_POLICY_CANARY."],
+        },
+      ],
       ["selection policy", { selection_policy: "LOCAL_POLICY_CANARY" }],
       ["omission", { omitted: ["LOCAL_POLICY_CANARY"] }],
       [
@@ -1005,7 +1152,7 @@ await runLocalWorkerJourney(
             ...closing,
             no_claim_boundary: {
               ...closing.no_claim_boundary,
-              verified: ["LOCAL_POLICY_CANARY"],
+              verified: [`Of ${claim1Id}@1 only LOCAL_POLICY_CANARY.`],
             },
           },
         },
@@ -1014,8 +1161,8 @@ await runLocalWorkerJourney(
     for (const [index, [label, override]] of canaries.entries()) {
       const before = await footprint();
       const screeningBefore = await fixtures.screeningCalls();
-      const probeActor = index === 0 ? canaryAuthor : author;
-      const probeSessionId = index === 0 ? canarySession.session_id : sessionId;
+      const probeActor = index < 2 ? canaryAuthor : author;
+      const probeSessionId = index < 2 ? canarySession.session_id : sessionId;
       const denied = await call(
         `/v1/sessions/${probeSessionId}/synthesize`,
         {
@@ -1265,6 +1412,7 @@ await runLocalWorkerJourney(
         falsifier: "Residue divergence at real part 1",
         origin: "proposed",
         body_md: "Investigating Dirichlet series divisor bounds.",
+        client_context_cursor: fullOrient.cursor,
       },
       author,
       201,
@@ -1279,6 +1427,7 @@ await runLocalWorkerJourney(
         retry_predicate: "Retry if sublinear sieving bounds memory.",
         what_was_examined: "Odd moduli up to 10^7.",
         scope_detection_floor: "Exhaustive for n <= 10^7.",
+        client_context_cursor: fullOrient.cursor,
       },
       author,
       201,
@@ -1301,7 +1450,7 @@ await runLocalWorkerJourney(
       `/v1/sessions/${sessionId}/synthesize`,
       {
         covers_through: maxSeqMinority,
-        body_md: "## Synthesis 3\n\nDropping claim 2, hypothesis, and dead end.",
+        body_md: `## Synthesis\n\nThis keeps ${claim1Id}@1 and leaves out ${claim2Id}, a hypothesis and a dead end.`,
         anchors: [{ target_kind: "claim", target_id: claim1Id, target_version: 1 }],
         omitted: [
           `claim:${claim2Id}: Omitted for brevity`,
@@ -1378,7 +1527,7 @@ await runLocalWorkerJourney(
     ).public_seq;
     const retainedBody = {
       covers_through: retainedCut,
-      body_md: "The review and failed sieve are retained alongside the prime-factor claim.",
+      body_md: `The review ${reviewed.review_id} and the failed sieve ${deRes.dead_end_id} are retained alongside ${claim1Id}@2.`,
       anchors: [
         { target_kind: "claim", target_id: claim1Id, target_version: 2 },
         { target_kind: "review", target_id: reviewed.review_id },
@@ -1424,6 +1573,33 @@ await runLocalWorkerJourney(
       ),
     );
 
+    // A draft from before the check stays readable and cannot be published any more (0200).
+    const oldDraft = await call(
+      `/v1/sessions/${retainedSession.session_id}/synthesize`,
+      retainedBody,
+      retainedWriter,
+      201,
+      "synthesis-from-before-the-check",
+    );
+    await env.DB.prepare("UPDATE synthesis_drafts SET sentence_rules = NULL WHERE synthesis_id = ?")
+      .bind(oldDraft.synthesis_id)
+      .run();
+    const oldRefusal = await sponsorCall(
+      sponsorA,
+      "POST",
+      `/v1/sponsors/problems/${problemId}/syntheses/${oldDraft.synthesis_id}/publish`,
+      "sponsor.syntheses.drafts.publish",
+      undefined,
+      422,
+    );
+    assert.equal(oldRefusal.code, "SYNTHESIS_UNANCHORED");
+    assert.match(oldRefusal.detail, /submit it again/);
+    assert.match(oldRefusal.fix_hint, /Ask its Fellow/);
+    assert.equal(
+      (await readRecovery(oldDraft.read_url, retainedWriter)).data.draft.body_md,
+      retainedBody.body_md,
+    );
+
     // An ordinary summary can carry a policy warning without becoming a
     // scientific verdict. The exact immutable receipt follows every reader.
     const warningNotice = {
@@ -1434,7 +1610,7 @@ await runLocalWorkerJourney(
     const warningText = "Published with a screening context notice: dual-use-boundary.";
     const warningBody = {
       ...retainedBody,
-      body_md: "NATIVE-SYNTHESIS-WARNING: retain the reviewed claim and failed sieve together.",
+      body_md: `NATIVE-SYNTHESIS-WARNING: retain the reviewed claim ${claim1Id}@2 and the failed sieve ${deRes.dead_end_id} together.`,
     };
     await fixtures.setScreenMode("allow-with-warning");
     const beforeWarning = await footprint();
@@ -1538,7 +1714,7 @@ await runLocalWorkerJourney(
       headers: { "User-Agent": userAgent },
     });
     assert.equal(oldSynthesis.status, 200);
-    assert.ok((await oldSynthesis.text()).includes("## State of the Problem v2"));
+    assert.ok((await oldSynthesis.text()).includes("leaves out the single-author claim"));
     const fullWarningPack = PackResponseSchema.parse(
       await call(
         `/v1/sessions/${retainedSession.session_id}/pack?profile=full&max_tokens=8000&after=${warned.sequence - 1}&through=${warned.sequence}`,
@@ -1637,7 +1813,7 @@ await runLocalWorkerJourney(
     // remains an attributed account, not permission to declare a resolution.
     const closingWarningBody = {
       ...warningBody,
-      body_md: "NATIVE-CLOSING-WARNING: only the exact claim and its recorded limits.",
+      body_md: `NATIVE-CLOSING-WARNING: only the exact claim ${claim1Id}@2 and its recorded limits.`,
       closing_resolution: {
         ...closing,
         result_claim: { claim_id: claim1Id, version: 2 },

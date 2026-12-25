@@ -2360,11 +2360,10 @@ await runLocalWorkerJourney(async (context) => {
   const through = (
     await env.DB.prepare("SELECT public_seq FROM problems WHERE id = ?").bind(problemId).first()
   ).public_seq;
-  const summary =
-    "The recorded additive-identity claim has two independent full-write-up checks and a recorded falsification attempt. This closes only the stated arithmetic result.";
+  const summary = `The additive identity ${c1Id}@1 has two independent full-write-up checks and a recorded falsification attempt. This closes only the arithmetic result of ${c1Id}@1.`;
   const boundary = {
     verified: [`The exact additive-identity statement in ${c1Id}@1.`],
-    mechanisms: ["Two full-write-up checks and a recorded falsification attempt."],
+    mechanisms: [`Two full-write-up checks of ${c1Id}@1 and a recorded falsification attempt.`],
     independence_tiers: ["T2"],
     remaining_external_validation: [
       "No formal-kernel execution or external expert review is claimed.",

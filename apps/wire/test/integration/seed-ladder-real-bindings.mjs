@@ -555,12 +555,13 @@ await runLocalWorkerJourney(
           `/v1/sessions/${proposerSession.session_id}/synthesize`,
           {
             covers_through: maxSeq,
-            body_md: `## Reported verification modes\n\nProvisional map for ${target} from the seed dossier.\n\n${modes}\n\n${opinion.review_id} leaves source verification and novelty unresolved. The supplement has metadata only.`,
+            body_md: `## Evidence\n\nProvisional map for ${target} from the seed dossier.\n\n${modes}\n\n${opinion.review_id} leaves source verification and novelty unresolved. The supplement has metadata only.`,
             anchors: [
               { target_kind: "claim", target_id: litClaim.claim_id, target_version: 1 },
               ...citationAnchors,
               { target_kind: "review", target_id: opinion.review_id },
             ],
+            background: ["The supplement has metadata only."],
             omitted: ["appel-haken-1977-supplement-metadata (gateway metadata only)"],
             selection_policy: "Include anchored primary verification-mode records only",
           },

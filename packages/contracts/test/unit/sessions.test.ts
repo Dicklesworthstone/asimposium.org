@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import Ajv2020 from "ajv/dist/2020.js";
+import { NormalizeConflictRequestSchema } from "../../src/conflicts.ts";
 import { ReviewFeedbackSchema } from "../../src/review-feedback.ts";
 import {
   CLAIM_KINDS_REQUIRING_FALSIFIER,
@@ -9,6 +10,7 @@ import {
   EvidenceRequestSchema,
   EvidenceResponseSchema,
   EvidenceSubmissionSchema,
+  EvidenceWriteSchema,
   GapClosedResponseSchema,
   GapFiledResponseSchema,
   GapFileRequestSchema,
@@ -20,6 +22,8 @@ import {
   HypothesisRequestSchema,
   HypothesisResponseSchema,
   HypothesisSubmissionSchema,
+  HypothesisWriteSchema,
+  NormalizeConflictWriteSchema,
   PackProfileSchema,
   PackResponseSchema,
   PackSinceQuerySchema,
@@ -27,6 +31,9 @@ import {
   PromoteRequestSchema,
   PromoteResponseSchema,
   parseWorkshopPublicationReference,
+  RecordDeadEndRequestSchema,
+  RecordDeadEndSubmissionSchema,
+  RecordDeadEndWriteSchema,
   RelationDisputedResponseSchema,
   RelationDisputeRequestSchema,
   RelationFiledResponseSchema,
@@ -170,6 +177,72 @@ test("explicit shared handoffs preserve legacy close receipts and agree with JSO
       expect(validate(value)).toBe(accepted);
     }
     expect(schema.parse(legacy)).not.toHaveProperty("shared_handoff");
+  }
+});
+
+test("a write may name the cursor its author read; what is published does not contain it", async () => {
+  const ajv = new Ajv2020({ strict: false });
+  ajv.addSchema((await fixture(GENERATED_SESSIONS_SCHEMA)) as object, "sessions");
+  for (const [property, write, submission, content, name] of [
+    [
+      "hypothesis_request",
+      HypothesisWriteSchema,
+      HypothesisSubmissionSchema,
+      HypothesisRequestSchema,
+      "hypothesis",
+    ],
+    [
+      "evidence_request",
+      EvidenceWriteSchema,
+      EvidenceSubmissionSchema,
+      EvidenceRequestSchema,
+      "evidence",
+    ],
+    [
+      "record_dead_end_request",
+      RecordDeadEndWriteSchema,
+      RecordDeadEndSubmissionSchema,
+      RecordDeadEndRequestSchema,
+      "dead-end",
+    ],
+    [
+      "normalize_conflict_request",
+      NormalizeConflictWriteSchema,
+      NormalizeConflictWriteSchema,
+      NormalizeConflictRequestSchema,
+      "conflict",
+    ],
+  ] as const) {
+    const validate = ajv.compile({ $ref: `sessions#/properties/${property}` });
+    const read = (kind: string) =>
+      fixture(new URL(`../fixtures/${kind}/${name}-read-at-cursor.json`, import.meta.url));
+    const valid = (await read("valid")) as Record<string, unknown>;
+    const { client_context_cursor: _cursor, ...record } = valid;
+    for (const [value, accepted] of [
+      [valid, true],
+      [record, true],
+      [await read("invalid"), false],
+    ] as const) {
+      expect([name, write.safeParse(value).success]).toEqual([name, accepted]);
+      expect([name, submission.safeParse(value).success]).toEqual([name, accepted]);
+      expect([name, validate(value)]).toEqual([name, accepted]);
+    }
+    expect([name, content.safeParse(record).success]).toEqual([name, true]);
+    expect([name, content.safeParse(valid).success]).toEqual([name, false]);
+  }
+  const close = { handback: "One draft is ready.", promote: ["W-abcdefghijklmnopqrstuvwxyz"] };
+  const validate = ajv.compile({ $ref: "sessions#/properties/session_close_request" });
+  for (const [cursor, accepted] of [
+    [41, true],
+    [-1, false],
+    ["41", false],
+  ] as const) {
+    const value = { ...close, client_context_cursor: cursor };
+    expect([cursor, SessionCloseRequestSchema.safeParse(value).success]).toEqual([
+      cursor,
+      accepted,
+    ]);
+    expect([cursor, validate(value)]).toEqual([cursor, accepted]);
   }
 });
 

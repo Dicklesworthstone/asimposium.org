@@ -2999,6 +2999,20 @@
                   "minLength": 1,
                   "maxLength": 8192
                 },
+                "background": {
+                  "maxItems": 200,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 4096
+                  }
+                },
+                "sentence_rules": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1
+                },
                 "no_claim_boundary": {
                   "type": "object",
                   "properties": {
@@ -6110,6 +6124,20 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 8192
+            },
+            "background": {
+              "maxItems": 200,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              }
+            },
+            "sentence_rules": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1
             },
             "no_claim_boundary": {
               "type": "object",

@@ -38,6 +38,17 @@ test("friction serializes only deliberate work into the ordinary evidence contra
   assert.equal(result.falsification_check, undefined);
 });
 
+test("the cursor its author read goes with the evidence and stays out of the work", () => {
+  const { client_context_cursor, ...record } = frictionEvidenceRequest({
+    ...request(),
+    client_context_cursor: 41,
+  });
+  assert.equal(client_context_cursor, 41);
+  assert.deepEqual(record, frictionEvidenceRequest(request()));
+  for (const cursor of [-1, 1.5, "41", null])
+    assert.throws(() => frictionEvidenceRequest({ ...request(), client_context_cursor: cursor }));
+});
+
 test("all five blocker classes are accepted; only refutation seeds require a witness", () => {
   for (const blocker of [
     "statement-too-strong",

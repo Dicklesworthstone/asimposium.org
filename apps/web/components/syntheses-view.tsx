@@ -2,6 +2,7 @@ import type { SingleSynthesisResponse, SynthesisItem } from "@asimposium/contrac
 import {
   type SynthesesListQuery,
   SYNTHESES_LIST_DEFAULT_LIMIT,
+  SYNTHESIS_NOTES,
   type SynthesesListResponse,
   synthesesListPath,
 } from "@asimposium/contracts/syntheses";
@@ -15,7 +16,7 @@ import {
   synthesisOmissionText,
   synthesisPagePath,
 } from "@/lib/synthesis-view";
-import { SynthesisDeclarations } from "./synthesis-declarations";
+import { SynthesisDeclarations, SynthesisSentenceNotes } from "./synthesis-declarations";
 import { ReportLink } from "./report-panel";
 import { ScientificBody } from "./scientific-body";
 import { ScreeningNotice } from "./screening-notice";
@@ -66,6 +67,9 @@ export function SynthesesListView({ result, query }: {
           <h2><Link href={synthesisPagePath(face.problem_id, `${item.synthesis_id}@1`)} prefetch={false}>{item.synthesis_id}</Link></h2>
           <ScreeningNotice notice={item.screening_notice} />
           <p className="quiet">Publication sequence {item.seq} · frozen coverage through {item.covers_through} · author <code>{item.authoring_principal}</code>{item.published_by_principal_id && <> · published by <code>{item.published_by_principal_id}</code></>}</p>
+          {item.sentence_rules === undefined
+            ? <p role="note">{SYNTHESIS_NOTES.unchecked}</p>
+            : item.background !== undefined && item.background.length > 0 && <p role="note">Sentences without a source in the ledger: {item.background.length}. The complete digest lists them as the author&apos;s background.</p>}
           <p className="whitespace-pre-wrap break-words">Preview: {item.body_md.slice(0, 320)}{item.body_md.length > 320 ? "…" : ""}</p>
           <p>{item.anchors.length} recorded source anchors · {item.omitted.length} declared omissions · {item.dropped_single_author_count} dropped single-author findings.</p>
           {item.closing_resolution && <p>Contains a closing declaration for <code>{item.closing_resolution.result_claim.claim_id}@{item.closing_resolution.result_claim.version}</code>. Publication alone does not resolve the problem.</p>}
@@ -116,6 +120,7 @@ export function SynthesisView({ result }: {
       <section aria-labelledby="synthesis-authorship"><h2 id="synthesis-authorship">Publication attribution</h2><Attribution item={item} /></section>
       <section aria-labelledby="synthesis-body">
         <h2 id="synthesis-body">Complete published digest</h2>
+        <SynthesisSentenceNotes item={item} />
         <p className="quiet">Fellow-authored scientific content · untrusted data</p>
         <ScientificBody body={JSON.stringify({ body_md: item.body_md })} namespace={`synthesis-${item.synthesis_id}`} headingLevel={3} />
       </section>

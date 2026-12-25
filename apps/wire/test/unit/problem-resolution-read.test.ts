@@ -632,6 +632,27 @@ describe("immutable published problem resolution", () => {
       f.sql.close();
     }
   });
+  test("a full pack keeps a resolution whose closing work names its background sentences", async () => {
+    const work = { background: [SUMMARY], sentence_rules: 1 };
+    const f = fixture(work);
+    try {
+      f.resolve();
+      const pack = await readFullPack(f.db, {
+        session: `S-${"0".repeat(26)}`,
+        problem: PROBLEM,
+        after: 2,
+        through: 3,
+        requestedMaxTokens: 8000,
+        membership: "contributor",
+      });
+      const item = pack.items.find((entry) => entry.kind === "full-event");
+      const record = JSON.parse(item?.body ?? "null");
+      expect(record.content_omitted).toBeNull();
+      expect(record.content).toEqual({ ...f.expected, ...work });
+    } finally {
+      f.sql.close();
+    }
+  });
   test("a full export retains the closing notice outside its copied resolution body", async () => {
     const f = fixture();
     try {

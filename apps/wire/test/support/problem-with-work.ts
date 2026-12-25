@@ -1,5 +1,7 @@
 import { expect } from "bun:test";
+import { ProblemGovernanceEventSchema } from "@asimposium/contracts";
 import { sha256Hex, writeLedgerEvent } from "../../src/krater/krater.ts";
+import { normHash } from "../../src/split/policy.ts";
 import {
   addApprovedFellow,
   fixture,
@@ -80,29 +82,111 @@ export async function problemWithWork(
     `/v1/sessions/${(await post("/v1/sessions", { problem_id: PROBLEM, intent: "explore" }, by)).session_id}`;
   const mine = await open();
   const theirs = await open("peer");
-  const { newWork, stays } = await workOnProblem({
+  const { newWork, stays, claims } = await workOnProblem({
     problem: PROBLEM,
     db: f.db,
     mine,
     theirs,
     post,
   });
-  return { ...f, peer, send, newWork, stays, mine, theirs, screened: () => screened };
+  return { ...f, peer, send, newWork, stays, claims, mine, theirs, screened: () => screened };
+}
+
+type Work = Awaited<ReturnType<typeof problemWithWork>>;
+const statementAuthor = ({ binding }: Work, sessionId: string | null = null) => ({
+  fellow_id: binding.fellowId,
+  sponsor_id: binding.sponsorId,
+  session_id: sessionId,
+  model_self_declared: binding.model,
+  harness: binding.harness,
+});
+
+/** Publishes the second version of the statement, as its sponsor does, and returns its place in the log. */
+export async function reviseStatement(work: Work): Promise<number> {
+  const createdAt = new Date().toISOString();
+  const revised = {
+    ...SESSION_FIXTURE_STATEMENT,
+    statement: "For every even n, n squared is even.",
+  };
+  const hash = `sha256:${await normHash(revised.statement)}`;
+  const problem = await work.db
+    .prepare("SELECT title, status FROM problems WHERE id = ?")
+    .bind(PROBLEM)
+    .first<{ title: string; status: string }>();
+  const author = statementAuthor(work, work.mine.replace("/v1/sessions/", ""));
+  const payloadJson = JSON.stringify(
+    ProblemGovernanceEventSchema.parse({
+      action: "revise-statement",
+      acting_principal: { type: "sponsor", id: work.binding.sponsorId },
+      source_fellow_id: work.binding.fellowId,
+      scientific_author: author,
+      previous_statement_version: 1,
+      previous_status: problem?.status,
+      problem: {
+        id: PROBLEM,
+        title: problem?.title,
+        status: problem?.status,
+        current_statement_version: 2,
+        ...revised,
+        updated_at: createdAt,
+      },
+    }),
+  );
+  const { seq } = await writeLedgerEvent(
+    work.db,
+    {
+      problemId: PROBLEM,
+      eventId: "EV-STATEMENT-2",
+      idempotencyKey: "statement-2",
+      requestDigest: await sha256Hex(payloadJson),
+      eventType: "problem.statement-revised",
+      objectKind: "problem",
+      objectId: PROBLEM,
+      objectVersion: 2,
+      payloadJson,
+      createdAt,
+      attribution: {
+        principalType: "sponsor",
+        sponsorId: work.binding.sponsorId,
+        fellowId: null,
+        sessionId: null,
+        modelSelfDeclared: null,
+        harness: null,
+      },
+    },
+    {
+      statementsAfterEvent: () => [
+        work.db
+          .prepare(
+            `INSERT INTO problem_statement_versions
+               (problem_id, version, statement, norm_hash, falsifier, motivation, created_at, scientific_author_json)
+             VALUES (?, 2, ?, ?, ?, ?, ?, ?)`,
+          )
+          .bind(
+            PROBLEM,
+            revised.statement,
+            hash,
+            revised.falsifier,
+            revised.motivation,
+            createdAt,
+            JSON.stringify(author),
+          ),
+        work.db
+          .prepare("UPDATE problems SET current_statement_version = 2 WHERE id = ?")
+          .bind(PROBLEM),
+      ],
+    },
+  );
+  return seq;
 }
 
 /** Records in the log that the sponsor published the statement, written by its Fellow. */
-export async function admitStatement(work: Awaited<ReturnType<typeof problemWithWork>>) {
+export async function admitStatement(work: Work) {
   const admission = JSON.stringify({
     action: "publish",
     acting_principal: { type: "sponsor", id: work.binding.sponsorId },
     source_fellow_id: work.binding.fellowId,
-    scientific_author: {
-      fellow_id: work.binding.fellowId,
-      sponsor_id: work.binding.sponsorId,
-      session_id: null,
-      model_self_declared: work.binding.model,
-      harness: work.binding.harness,
-    },
+    scientific_author: statementAuthor(work),
     previous_status: "private-draft",
     previous_statement_version: 1,
     problem: {

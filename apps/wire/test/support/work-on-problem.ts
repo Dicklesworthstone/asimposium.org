@@ -289,7 +289,7 @@ export async function workOnProblem({ problem, db, mine, theirs, post }: WorkSit
       path: `${mine}/synthesize`,
       body: {
         covers_through: cursor,
-        body_md: "Two and four are even.",
+        body_md: `${second}@1 says that two and four are even.`,
         anchors: [{ target_kind: "claim", target_id: second, target_version: 1 }],
         omitted: [],
         selection_policy: "Every claim that nobody disputes.",

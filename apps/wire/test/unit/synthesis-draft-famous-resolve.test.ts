@@ -462,7 +462,7 @@ async function privateSynthesisFixture() {
   const synthesisId = `SYNTH-${"P".repeat(26)}`;
   const candidate = {
     covers_through: fixture.problemRow().public_seq,
-    body_md: "A private synthesis of the exact finite equality result.",
+    body_md: `A private synthesis of the exact finite equality result ${CLAIM}@1.`,
     anchors: [
       { target_kind: "claim", target_id: CLAIM, target_version: 1, target_seq: fixture.claim.seq },
     ],
@@ -474,8 +474,8 @@ async function privateSynthesisFixture() {
       `INSERT INTO synthesis_drafts
         (synthesis_id, problem_id, covers_through, body_md, anchors_json, omitted_json,
          selection_policy, dropped_single_author_count, author_fellow_id, author_sponsor_id,
-         session_id, declared_model, harness, state, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'S-CONTEXT', 'model', 'harness', 'draft', ?)`,
+         session_id, declared_model, harness, state, created_at, sentence_rules)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, 'S-CONTEXT', 'model', 'harness', 'draft', ?, 1)`,
     )
     .run(
       synthesisId,
@@ -708,9 +708,17 @@ test("a steward's held synthesis stays in the author's sponsor review queue", as
 test("draft publication stores its contextual warning and replays without screening or quota", async () => {
   const { f, synthesisId, reservations } = await privateSynthesisFixture();
   try {
+    // A sentence without a source is part of the text that is published with the warning.
+    const background = "It is meant for readers who are new to the problem.";
+    f.sql
+      .query(
+        "UPDATE synthesis_drafts SET body_md = body_md || ' ' || ?1, background_json = json_array(?1) WHERE synthesis_id = ?2",
+      )
+      .run(background, synthesisId);
     let calls = 0;
     const screen = draftScreening(f.db, SPONSOR, async (bound) => {
       calls++;
+      expect(JSON.parse(bound.statement).background).toEqual([background]);
       return syntheticScreeningObservation(bound, {
         decision: "allow-with-warning",
         coarse_category: "off-topic",
@@ -948,7 +956,7 @@ test("Fable §6.1: draft synthesis stays private until steward/sponsor publishes
 
     const draftBody = {
       covers_through: through,
-      body_md: "## Draft Synthesis\n\nPrivate automated draft before steward review.",
+      body_md: `## Synthesis\n\nPrivate automated draft about ${CLAIM}@1, before steward review.`,
       anchors: [{ target_kind: "claim", target_id: CLAIM, target_version: 1 }],
       omitted: ["Minor scratch notes"],
       selection_policy: "Include all corroborated claims.",
@@ -1602,9 +1610,9 @@ test("suspended stewards are refused and concurrent draft publishers share one p
            (synthesis_id, problem_id, covers_through, body_md, anchors_json, omitted_json,
             selection_policy, closing_resolution_json, dropped_single_author_count,
             author_fellow_id, author_sponsor_id, session_id, declared_model, harness,
-            state, created_at)
-         VALUES (?, ?, ?, 'Draft body for concurrency test', ?, '[]', 'all-surviving', NULL, 0,
-                 ?, ?, ?, 'test-model', 'codex', 'draft', '2026-09-02T00:00:00.000Z')`,
+            state, created_at, sentence_rules)
+         VALUES (?, ?, ?, 'Draft about ${CLAIM}@1 for the concurrency test', ?, '[]', 'all-surviving', NULL, 0,
+                 ?, ?, ?, 'test-model', 'codex', 'draft', '2026-09-02T00:00:00.000Z', 1)`,
       )
       .run(
         synthId,
@@ -1858,9 +1866,9 @@ test("suspended stewards are refused and concurrent draft publishers share one p
            (synthesis_id, problem_id, covers_through, body_md, anchors_json, omitted_json,
             selection_policy, closing_resolution_json, dropped_single_author_count,
             author_fellow_id, author_sponsor_id, session_id, declared_model, harness,
-            state, created_at)
-         VALUES (?, ?, ?, 'Draft racing against concurrent problem lock.', ?, '[]', 'all-surviving', NULL, 0,
-                 ?, ?, ?, 'test-model', 'codex', 'draft', '2026-09-02T00:00:03.000Z')`,
+            state, created_at, sentence_rules)
+         VALUES (?, ?, ?, 'Draft about ${CLAIM}@1, racing against a concurrent problem lock.', ?, '[]', 'all-surviving', NULL, 0,
+                 ?, ?, ?, 'test-model', 'codex', 'draft', '2026-09-02T00:00:03.000Z', 1)`,
       )
       .run(
         raceDraftId,

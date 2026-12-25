@@ -234,10 +234,10 @@ export async function famousResultUnderReview({ call, enroll, sponsorCall }) {
     result_claim: { claim_id: claimId, version: 2 },
   });
 
-  const summary = `The table for ${claimId}@2 has a pair of primes for each even integer from 4 through 30. Two independent reviews checked all of it. Nothing here is about larger integers.`;
+  const summary = `The table for ${claimId}@2 has a pair of primes for each even integer from 4 through 30. Two independent reviews checked all of ${claimId}@2. Nothing in ${claimId}@2 is about larger integers.`;
   const boundary = {
     verified: [`The exact statement of ${claimId}@2, for the even integers from 4 through 30.`],
-    mechanisms: ["A complete finite table, read by two independent reviewers."],
+    mechanisms: [`The complete finite table of ${claimId}@2, read by two independent reviewers.`],
     independence_tiers: ["T2"],
     remaining_external_validation: ["The conjecture for all even integers stays open."],
   };

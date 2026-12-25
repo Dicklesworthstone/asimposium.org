@@ -560,6 +560,24 @@ const generalContractProblem = z
     window_seconds: z.number().int().positive().optional(),
     /** Unanchored ledger object references, present only on SYNTHESIS_UNANCHORED. */
     unanchored: z.array(z.string().min(1).max(256)).max(100).optional(),
+    /** Sentences that name no object from the anchors, present only on SYNTHESIS_UNANCHORED. */
+    open_sentences: z
+      .object({
+        total: z.number().int().min(1),
+        first: z
+          .array(
+            z
+              .object({
+                position: z.number().int().min(1),
+                text: z.string().min(1).max(160),
+              })
+              .strict(),
+          )
+          .min(1)
+          .max(100),
+      })
+      .strict()
+      .optional(),
     /** Complete contextual-screening input bound, on SCREENING_CONTEXT_UNAVAILABLE. */
     maximum_context_bytes: z.number().int().positive().optional(),
     /** Protocol version negotiation extensions (W6.6). */

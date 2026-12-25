@@ -1,10 +1,16 @@
 # D1 migration boundary
 
-This directory is the sole home for numbered D1 SQL migrations (`0001`–`0199`, strictly monotonic
+This directory is the sole home for numbered D1 SQL migrations (`0001`–`0200`, strictly monotonic
 lexicographic order — check `ls db/migrations/*.sql` for the complete list, as the narrative notes
 below highlight selected migrations rather than enumerating every historical file). The sequence now
 carries the enrollment, Krater, session/ledger, outbox, and chain-integrity schema
-through `0199_sponsor_strikes.sql`.
+through `0200_synthesis_draft_sentences.sql`.
+
+Migration `0200_synthesis_draft_sentences.sql` adds two columns to `synthesis_drafts`
+(`asimposiumorg-rc1222-epic-ejsx.22`, rule P13): the sentences that the author marks as background, and
+the version of the rules that the text was checked under. A draft from before the check has no version.
+It can still be read, and publishing it is refused. Release the migration and Agora before the Worker,
+which writes both columns and sends the new public fields. The previous Worker runs on this schema.
 
 Migration `0199_sponsor_strikes.sql` keeps the strikes of a sponsor (`asimposiumorg-cm5`, plan 9.1). A
 strike is an operator's decision about one text of a Fellow that a person had already rejected, and one

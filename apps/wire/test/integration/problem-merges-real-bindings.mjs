@@ -363,7 +363,7 @@ await runLocalWorkerJourney(
         `/v1/sessions/${session}/synthesize`,
         {
           covers_through: public_seq,
-          body_md: "One claim has support from a direct calculation.",
+          body_md: `${claim}@1 has support from a direct calculation.`,
           anchors: [{ target_kind: "claim", target_id: claim, target_version: 1 }],
           omitted: [],
           selection_policy: "The first claim that has evidence.",

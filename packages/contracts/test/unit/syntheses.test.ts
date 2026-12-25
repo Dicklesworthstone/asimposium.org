@@ -31,11 +31,34 @@ describe("W5.8b Synthesis contracts", () => {
     const request = {
       covers_through: item.covers_through,
       body_md: item.body_md,
+      background: item.background,
       anchors: item.anchors,
       omitted: item.omitted,
       selection_policy: item.selection_policy,
     };
     expect(SynthesizeRequestSchema.safeParse(request).success).toBe(true);
+    // The site decides which rules it checks a text by. An author cannot say it.
+    expect(SynthesizeRequestSchema.safeParse({ ...request, sentence_rules: 1 }).success).toBe(
+      false,
+    );
+    for (const background of [[""], ["x".repeat(4097)], Array(201).fill("One sentence.")])
+      for (const [contract, value] of [
+        [SynthesizeRequestSchema, { ...request, background }],
+        [SingleSynthesisResponseSchema, { ...valid, synthesis: { ...item, background } }],
+      ] as const)
+        expect(contract.safeParse(value).success).toBe(false);
+    // Readers of this version understand one set of rules.
+    for (const sentence_rules of [0, 2, "1"])
+      expect(
+        SingleSynthesisResponseSchema.safeParse({
+          ...valid,
+          synthesis: { ...item, sentence_rules },
+        }).success,
+      ).toBe(false);
+    const { background: _background, sentence_rules: _rules, ...older } = item;
+    expect(SingleSynthesisResponseSchema.safeParse({ ...valid, synthesis: older }).success).toBe(
+      true,
+    );
     expect(
       SynthesizeRequestSchema.safeParse({ ...request, screening_notice: item.screening_notice })
         .success,

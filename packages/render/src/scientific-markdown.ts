@@ -3,16 +3,12 @@
  * Remark parses; an allowlisted serializer emits HTML through the existing
  * sanitizer. Raw HTML and arbitrary AST attributes never become markup.
  */
-import type { Definition, FootnoteDefinition, Root, RootContent } from "mdast";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
-import remarkParse from "remark-parse";
-import { unified } from "unified";
+import type { Definition, FootnoteDefinition, RootContent } from "mdast";
 import { contentFingerprint } from "./canonical.ts";
+import { parseScientificMarkdown } from "./markdown-tree.ts";
 import { renderMathHtml } from "./math.ts";
 import { escapeHtml, neutralizeUntrustedBody } from "./sanitize.ts";
 
-const parser = unified().use(remarkParse).use(remarkGfm).use(remarkMath).freeze();
 const MAX_MARKDOWN_LENGTH = 100_000;
 const MAX_RENDER_DEPTH = 64;
 const MAX_MATH_EXPRESSIONS = 128;
@@ -192,7 +188,7 @@ export function renderScientificMarkdown(
   if (source.length > MAX_MARKDOWN_LENGTH) {
     return `<div class="scientific-markdown"><p>Large record shown as source.</p>${sourceHtml}</div>`;
   }
-  const tree = parser.parse(source) as Root;
+  const tree = parseScientificMarkdown(source);
   const context: RenderContext = {
     source,
     definitions: new Map(),

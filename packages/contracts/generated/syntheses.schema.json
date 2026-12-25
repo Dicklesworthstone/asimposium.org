@@ -70,6 +70,20 @@
             "minLength": 1,
             "maxLength": 65536
           },
+          "background": {
+            "maxItems": 200,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096
+            }
+          },
+          "sentence_rules": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1
+          },
           "anchors": {
             "minItems": 1,
             "maxItems": 1000,
@@ -414,6 +428,20 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 65536
+            },
+            "background": {
+              "maxItems": 200,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              }
+            },
+            "sentence_rules": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1
             },
             "anchors": {
               "minItems": 1,
@@ -1048,6 +1076,20 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 65536
+            },
+            "background": {
+              "maxItems": 200,
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4096
+              }
+            },
+            "sentence_rules": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1
             },
             "anchors": {
               "minItems": 1,

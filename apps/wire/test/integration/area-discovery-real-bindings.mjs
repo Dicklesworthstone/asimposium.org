@@ -1269,7 +1269,7 @@ async function areaDiscoveryJourney({
     `/v1/sessions/${settledSession.session_id}/synthesize`,
     {
       covers_through: settledSeq.seq,
-      body_md: "Both recorded claims about multiples of six are refuted by six itself.",
+      body_md: `${settledClaims.map(({ claim_id }) => `${claim_id}@1`).join(" and ")}, both about multiples of six, are refuted by six itself.`,
       anchors: settledClaims.map(({ claim_id }) => ({
         target_kind: "claim",
         target_id: claim_id,

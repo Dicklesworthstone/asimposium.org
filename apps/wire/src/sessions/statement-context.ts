@@ -9,6 +9,17 @@ export interface ClientStatementContext {
   /** Immutable ledger cut captured by the actual session's INSERT. Legacy
    * NULL sessions cannot establish context from their wall-clock timestamp. */
   readonly sessionOpenedPublicCursor?: number | null;
+  /** A synthesis sends no cursor of its own: it was written for the statement as of its
+   * covers_through. At publication the sponsor cannot change it, so the next step is another. */
+  readonly synthesis?: "draft" | "publication";
+  /** A sponsor publishes a saved draft of its Fellow. It neither changes the text nor answers for it. */
+  readonly publishedBySponsor?: true;
+}
+
+function revisedAdvice(source: string, revisedAt: number, synthesis: "draft" | "publication") {
+  return synthesis === "draft"
+    ? `Read GET ${source} and check the text against the revised statement. Send it with covers_through ${revisedAt} or later.`
+    : `Ask its Fellow to read GET ${source} and to submit a new synthesis with covers_through ${revisedAt} or later. A saved draft cannot be changed, and a sponsor does not write its text.`;
 }
 
 function revisionSince(problemId: string, context: ClientStatementContext) {
@@ -73,16 +84,42 @@ export async function clientStatementContextConflict(
   const source = statementVersionPath(problemId, revised.object_version, "json", {
     through: revised.seq,
   });
+  if (context.synthesis !== undefined)
+    return validatedProblem({
+      status: 409,
+      code: "STATEMENT_REVISED_SINCE",
+      title: "Problem statement revised since this synthesis was written",
+      detail: `The synthesis covers the problem through cursor ${cursor}. Its statement was revised at cursor ${revised.seq} (version ${revised.object_version}).`,
+      fixHint: revisedAdvice(source, revised.seq, context.synthesis),
+      rule: "A5",
+      extensions: {
+        schema: "https://a.asimposium.org/schemas/problem.v1.json",
+        example: { covers_through: revised.seq },
+        delta_pointer: `/p/${problemId}.md`,
+        refetch_url: source,
+        problem_id: problemId,
+        revised_at_cursor: revised.seq,
+        statement_version: revised.object_version,
+      },
+    });
   return validatedProblem({
     status: 409,
     code: "STATEMENT_REVISED_SINCE",
     title: "Problem statement revised since context cursor",
-    detail: `The problem statement was revised at cursor ${revised.seq} (version ${revised.object_version}) after your context cursor ${cursor}.`,
-    fixHint: `Read GET ${source} and check the revised statement and boundaries against your work. Retry with the cursor you inspected.`,
+    detail: `The problem statement was revised at cursor ${revised.seq} (version ${revised.object_version}) after ${context.publishedBySponsor ? "the draft's" : "your"} context cursor ${cursor}.`,
+    fixHint: context.publishedBySponsor
+      ? `Ask its Fellow to read GET ${source}, to check the draft against it and to save the draft again ${
+          context.cursor === undefined
+            ? "in a session opened since then"
+            : `with client_context_cursor ${revised.seq}`
+        }. Then publish the new version.`
+      : `Read GET ${source} and check the revised statement and boundaries against your work. Retry with the cursor you inspected.`,
     rule: "A5",
     extensions: {
-      schema: "https://a.asimposium.org/schemas/problem.v1.json",
-      example: { client_context_cursor: revised.seq },
+      schema: `https://a.asimposium.org/schemas/${context.publishedBySponsor ? "sessions" : "problem"}.v1.json`,
+      example: context.publishedBySponsor
+        ? { action: "promote", expected_workshop_version: 2 }
+        : { client_context_cursor: revised.seq },
       delta_pointer: `/p/${problemId}.md`,
       refetch_url: source,
       problem_id: problemId,

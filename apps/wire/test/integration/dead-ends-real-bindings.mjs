@@ -1133,7 +1133,7 @@ await runLocalWorkerJourney(async (context) => {
     )
       .bind(problemId, id)
       .first();
-  const recordRetry = (label, retry_when) =>
+  const recordRetry = (label, retry_when, read = {}) =>
     call(
       `/v1/sessions/${triggerSessionId}/dead-ends`,
       {
@@ -1141,6 +1141,7 @@ await runLocalWorkerJourney(async (context) => {
         why_it_fails: "The unbounded residue family has no established induction invariant.",
         retry_predicate: "Retry after the recorded prerequisite changes on the public ledger.",
         retry_when,
+        ...read,
       },
       triggerAuthor,
       201,
@@ -1860,9 +1861,12 @@ await runLocalWorkerJourney(async (context) => {
   );
   assert.deepEqual(await retrySnapshot(), afterSuccess, "Replay appends no event or retry record");
 
-  const lateStatementRetry = await recordRetry("statement condition registered later", {
-    kind: "statement-revised",
-  });
+  // The session is older than the revision, so its author says up to where they have read.
+  const lateStatementRetry = await recordRetry(
+    "statement condition registered later",
+    { kind: "statement-revised" },
+    { client_context_cursor: (await call(`/p/${problemId}.json`)).cursor },
+  );
 
   const committedTrigger = await env.DB.prepare(
     `SELECT t.event_id, e.type, e.seq, e.payload_sha256 FROM dead_end_fired_triggers t
@@ -2004,15 +2008,22 @@ await runLocalWorkerJourney(async (context) => {
     assert.ok(!JSON.stringify(withdrawnPack).includes("AUTHOR-RETRY-CANARY"));
   }
 
-  // Author retries the dead end, superseding the old one
+  // Author retries the dead end, superseding the old one. The session is older than the
+  // revised statement, so the author first says that they have read it.
+  const retry = {
+    approach: "Revised algebraic reduction under the restricted odd modulus bound.",
+    why_it_fails: "Even with odd moduli >= 3, 2-adic valuation divergence persists at k=5.",
+    retry_predicate: "Worth retrying if p-adic invariants can bound 2-adic valuation towers.",
+    supersedes_dead_end_id: stmtRevDeadEnd.dead_end_id,
+  };
+  const retryPath = `/v1/sessions/${triggerSessionId}/dead-ends`;
+  const beforeRefusal = await retrySnapshot();
+  const unread = await call(retryPath, retry, triggerAuthor, 409);
+  assert.equal(unread.code, "STATEMENT_REVISED_SINCE");
+  assert.deepEqual(await retrySnapshot(), beforeRefusal);
   const retriedDeadEnd = await call(
-    `/v1/sessions/${triggerSessionId}/dead-ends`,
-    {
-      approach: "Revised algebraic reduction under the restricted odd modulus bound.",
-      why_it_fails: "Even with odd moduli >= 3, 2-adic valuation divergence persists at k=5.",
-      retry_predicate: "Worth retrying if p-adic invariants can bound 2-adic valuation towers.",
-      supersedes_dead_end_id: stmtRevDeadEnd.dead_end_id,
-    },
+    retryPath,
+    { ...retry, client_context_cursor: unread.revised_at_cursor },
     triggerAuthor,
     201,
   );
@@ -2270,6 +2281,7 @@ await runLocalWorkerJourney(async (context) => {
       why_it_fails: "The domain remains simple paths, so repeated walks still do not apply.",
       retry_predicate: "Revisit only if repeated walks enter the stated domain.",
       supersedes_dead_end_id: choiceDeadEnd.dead_end_id,
+      client_context_cursor: choicePack.cursor,
     },
     triggerAuthor,
     201,
@@ -2488,6 +2500,7 @@ await runLocalWorkerJourney(async (context) => {
     approach: "NATIVE-WARNING-NEGATIVE: enumerate finite path spectra using transfer matrices.",
     why_it_fails: "The transfer counts repeated vertices that the simple-path domain excludes.",
     retry_predicate: "Retry after a transfer rule enforces distinct vertices in every path.",
+    client_context_cursor: choicePack.cursor,
   };
   const warningResult = await call(
     `${choicePath}/dead-ends`,

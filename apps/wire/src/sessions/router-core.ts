@@ -25,6 +25,8 @@ import {
   EvidenceRequestSchema,
   EvidenceResponseSchema,
   EvidenceSubmissionSchema,
+  type EvidenceWrite,
+  EvidenceWriteSchema,
   FullPackQuerySchema,
   GapClosedResponseSchema,
   GapFiledResponseSchema,
@@ -36,10 +38,11 @@ import {
   HypothesisKillResponseSchema,
   HypothesisLifecycleRequestSchema,
   HypothesisLifecycleResponseSchema,
-  type HypothesisRequest,
   HypothesisRequestSchema,
   HypothesisResponseSchema,
   HypothesisSubmissionSchema,
+  type HypothesisWrite,
+  HypothesisWriteSchema,
   LeaseAcquireRequestSchema,
   LeaseAcquireResponseSchema,
   LeaseChallengeRequestSchema,
@@ -54,8 +57,8 @@ import {
   type LedgerIntent,
   LedgerIntentSchema,
   LOW_SUBSTANCE_DEAD_END,
-  NormalizeConflictRequestSchema,
   NormalizeConflictResponseSchema,
+  NormalizeConflictWriteSchema,
   type PackProfile,
   PackResponseSchema,
   PackSinceQuerySchema,
@@ -72,9 +75,10 @@ import {
   RecordCitationRequestSchema,
   RecordCitationResponseSchema,
   type RecordDeadEndRequest,
-  RecordDeadEndRequestSchema,
   RecordDeadEndResponseSchema,
   RecordDeadEndSubmissionSchema,
+  type RecordDeadEndWrite,
+  RecordDeadEndWriteSchema,
   RelationDisputedResponseSchema,
   RelationDisputeRequestSchema,
   RelationFiledResponseSchema,
@@ -309,6 +313,7 @@ import {
   validateSynthesisAnchors,
 } from "../ledger/synthesis";
 import { synthesisMaterialEventSql } from "../ledger/synthesis-events.ts";
+import { reviewSynthesisProse } from "../ledger/synthesis-prose.ts";
 import { isStatementReviewMove } from "../mega-commands/move-permissions.ts";
 import type { MegaCommandsMoveProvider } from "../mega-commands/provider";
 import { sponsorCaseActorId } from "../moderation/store.ts";
@@ -12112,9 +12117,9 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     readonly session: SessionRow;
     /** Internal reservation-derived identity; never accepted from request JSON. */
     readonly stableEventId?: string;
-    readonly data: HypothesisRequest;
+    readonly data: HypothesisWrite;
     readonly workshopPublication?: WorkshopPublicationSource;
-    readonly statementContext?: ClientStatementContext;
+    readonly statementContext: ClientStatementContext;
     readonly cleanupOnFailure?: () => Promise<void>;
   }
 
@@ -12165,7 +12170,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     /** Ids of the claims or hypotheses this write is about (session activity). */
     readonly about: readonly string[];
     readonly screeningInput: PromotionScreeningInput;
-    readonly statementContext?: ClientStatementContext;
+    readonly statementContext: ClientStatementContext;
     readonly command: KraterLedgerCommand & Pick<KraterLedgerBatchMember, "resolveForAttempt">;
     readonly responseFor: (
       settlement: {
@@ -12578,23 +12583,12 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         throw replayError;
       }
       await settleQuotaReservation(db, screened.reservation.reservationId, "settled_failed");
-      if (prepared.statementContext !== undefined) {
-        const contextRefusal = await clientStatementContextConflict(
-          db,
-          session.problem_id,
-          prepared.statementContext,
-        );
-        if (contextRefusal) return contextRefusal;
-      }
-      if (workshopSource !== undefined && "publicationContextCursor" in input) {
-        const contextRefusal = await verifyClientContextCursor(
-          db,
-          session.problem_id,
-          input.publicationContextCursor,
-          session.opened_public_cursor,
-        );
-        if (contextRefusal) return contextRefusal;
-      }
+      const contextRefusal = await clientStatementContextConflict(
+        db,
+        session.problem_id,
+        prepared.statementContext,
+      );
+      if (contextRefusal) return contextRefusal;
       if (isScreeningContextStaleError(error)) return screeningContextStaleProblem();
       if (isStaleRouteChanged(error) && prepared.claimData) {
         const current = await prepareClaimContent({
@@ -13145,7 +13139,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     input: HypothesisExecutionInput,
     hypothesisId = mintId("H"),
   ): Promise<PreparedSimpleCreate | Response> {
-    const { auth, db, digest, session, data } = input;
+    const { auth, db, digest, session, statementContext } = input;
+    const { client_context_cursor: _cursor, ...data } = input.data;
     const cleanupOnFailure = input.cleanupOnFailure ?? (async () => {});
 
     if (!(await simpleCreatePreflight(input, "hypotheses"))) {
@@ -13153,16 +13148,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       return writeRefusedProblem();
     }
 
-    if (input.statementContext !== undefined) {
-      const contextRefusal = await clientStatementContextConflict(
-        db,
-        session.problem_id,
-        input.statementContext,
-      );
-      if (contextRefusal) {
-        await cleanupOnFailure();
-        return contextRefusal;
-      }
+    const contextRefusal = await clientStatementContextConflict(
+      db,
+      session.problem_id,
+      statementContext,
+    );
+    if (contextRefusal) {
+      await cleanupOnFailure();
+      return contextRefusal;
     }
 
     // P7/A9 (bead asimposiumorg-b9y9): the hypothesis route, mechanism, and
@@ -13186,7 +13179,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       about: [],
       claimToken,
       screeningInput,
-      statementContext: input.statementContext,
+      statementContext,
       responseFor: () =>
         HypothesisResponseSchema.parse({ hypothesis_id: hypothesisId, status: "open" }),
       command: {
@@ -13333,6 +13326,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       digest,
       session,
       data: parsed.data,
+      statementContext: publicationStatementContext(c, parsed.data, session.opened_public_cursor),
     });
   });
 
@@ -13972,10 +13966,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     readonly session: SessionRow;
     /** Internal reservation-derived identity; never accepted from request JSON. */
     readonly stableEventId?: string;
-    readonly data: EvidenceRequest;
+    readonly data: EvidenceWrite;
     readonly workshopPublication?: WorkshopPublicationSource;
     readonly publishedReferenceIdentities?: readonly ScientificContentIdentity[];
-    readonly statementContext?: ClientStatementContext;
+    readonly statementContext: ClientStatementContext;
     readonly cleanupOnFailure?: () => Promise<void>;
   }
 
@@ -14073,7 +14067,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     pendingClaim?: PendingClaimCreate,
     evidenceId = mintId("E"),
   ): Promise<PreparedSimpleCreate | Response> {
-    const { auth, db, digest, session, data } = input;
+    const { auth, db, digest, session, statementContext } = input;
+    const { client_context_cursor: _cursor, ...data } = input.data;
     const cleanupOnFailure = input.cleanupOnFailure ?? (async () => {});
 
     if (!(await simpleCreatePreflight(input, "evidence"))) {
@@ -14081,16 +14076,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       return writeRefusedProblem();
     }
 
-    if (input.statementContext !== undefined) {
-      const contextRefusal = await clientStatementContextConflict(
-        db,
-        session.problem_id,
-        input.statementContext,
-      );
-      if (contextRefusal) {
-        await cleanupOnFailure();
-        return contextRefusal;
-      }
+    const contextRefusal = await clientStatementContextConflict(
+      db,
+      session.problem_id,
+      statementContext,
+    );
+    if (contextRefusal) {
+      await cleanupOnFailure();
+      return contextRefusal;
     }
 
     if (data.kind === "formalization-friction" && readFrictionWork(data.body_md) === null) {
@@ -14471,7 +14464,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       about: [data.bears_on_id],
       claimToken,
       screeningInput,
-      statementContext: input.statementContext,
+      statementContext,
       ...(targetGuard === undefined ? {} : { targetGuard, closedRoute }),
       responseFor: () =>
         EvidenceResponseSchema.parse({
@@ -14617,6 +14610,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       digest,
       session,
       data: parsed.data,
+      statementContext: publicationStatementContext(c, parsed.data, session.opened_public_cursor),
     });
   });
 
@@ -14644,7 +14638,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           schema: SESSIONS_SCHEMA_URI,
           example: {
             covers_through: 10,
-            body_md: "## Synthesis\n\nState of the problem.",
+            body_md: "## Current state\n\nC-1@1 is open: no recorded review tried to refute it.",
             anchors: [
               {
                 target_kind: "claim",
@@ -14736,11 +14730,39 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                     "The declared result claim is not anchored at its exact version.",
                 ],
           example: {
-            covers_through: parsed.data.covers_through,
-            body_md: parsed.data.body_md,
-            anchors: parsed.data.anchors,
-            omitted: parsed.data.omitted,
-            selection_policy: parsed.data.selection_policy,
+            body_md: "C-12@2 is open: no recorded review tried to refute it.",
+            anchors: [{ target_kind: "claim", target_id: "C-12", target_version: 2 }],
+          },
+        },
+      });
+    }
+
+    // Nothing is public yet, so a revision after this check is caught at publication.
+    const statementRefusal = await clientStatementContextConflict(db, session.problem_id, {
+      cursor: parsed.data.covers_through,
+      synthesis: "draft",
+    });
+    if (statementRefusal) return statementRefusal;
+
+    const prose = reviewSynthesisProse(parsed.data, anchorCheck.anchors);
+    if (!prose.ok) {
+      const { detail, fixHint, unanchored, open_sentences } = prose;
+      return validatedProblem({
+        status: 422,
+        code: "SYNTHESIS_UNANCHORED",
+        title: "Synthesis text without a source in the ledger",
+        detail,
+        fixHint,
+        rule: "P13",
+        extensions: {
+          schema: SESSIONS_SCHEMA_URI,
+          ...(unanchored === undefined ? {} : { unanchored: [...unanchored] }),
+          ...(open_sentences === undefined
+            ? {}
+            : { open_sentences: { ...open_sentences, first: [...open_sentences.first] } }),
+          example: {
+            body_md: "C-12@2 is open: no recorded review tried to refute it. The question is old.",
+            background: ["The question is old."],
           },
         },
       });
@@ -14748,7 +14770,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
 
     // Resolve once before screening. A later revision cannot retarget this
     // work product; the original request still defines its idempotency digest.
-    const publication = { ...draftRequest, anchors: anchorCheck.anchors };
+    const publication = {
+      ...draftRequest,
+      ...(prose.background.length > 0 ? { background: prose.background } : {}),
+      anchors: anchorCheck.anchors,
+    };
     const anchorTargetIds = new Set(publication.anchors.map((a) => a.target_id));
     const droppedSingleAuthorCount = await computeDroppedSingleAuthorCount(
       db,
@@ -14867,8 +14893,9 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                    (synthesis_id, problem_id, covers_through, body_md, anchors_json,
                     omitted_json, selection_policy, closing_resolution_json,
                     dropped_single_author_count, author_fellow_id, author_sponsor_id,
-                    session_id, declared_model, harness, state, created_at)
-                 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?
+                    session_id, declared_model, harness, state, created_at,
+                    background_json, sentence_rules)
+                 SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?
                  WHERE EXISTS (
                    SELECT 1 FROM session_write_replays
                    WHERE scope = 'synthesize' AND principal_scope = ?
@@ -14893,6 +14920,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 auth.binding.model,
                 auth.binding.harness,
                 createdAt,
+                JSON.stringify(prose.background),
+                prose.sentence_rules,
                 auth.binding.fellowId,
                 key,
                 digest,
@@ -14959,10 +14988,9 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     readonly session: SessionRow;
     /** Internal reservation-derived identity; never accepted from request JSON. */
     readonly stableEventId?: string;
-    readonly data: RecordDeadEndRequest;
+    readonly data: RecordDeadEndWrite;
     readonly workshopPublication?: WorkshopPublicationSource;
-    /** A selected draft also pins the caller's statement context through commit. */
-    readonly publicationContextCursor?: number | undefined;
+    readonly statementContext: ClientStatementContext;
     readonly cleanupOnFailure?: () => Promise<void>;
   }
 
@@ -14975,12 +15003,23 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     deadEndId = mintId("DE"),
     pendingClaim?: PendingClaimCreate,
   ): Promise<PreparedSimpleCreate | Response> {
-    const { auth, db, digest, session, data } = input;
+    const { auth, db, digest, session, statementContext } = input;
+    const { client_context_cursor: _cursor, ...data } = input.data;
     const cleanupOnFailure = input.cleanupOnFailure ?? (async () => {});
 
     if (!(await simpleCreatePreflight(input, "dead_end"))) {
       await cleanupOnFailure();
       return writeRefusedProblem();
+    }
+
+    const contextRefusal = await clientStatementContextConflict(
+      db,
+      session.problem_id,
+      statementContext,
+    );
+    if (contextRefusal) {
+      await cleanupOnFailure();
+      return contextRefusal;
     }
 
     // A typed reference to an earlier prepared claim is admitted by that
@@ -15033,17 +15072,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           : data.retry_when?.kind === "gap-closed"
             ? [session.problem_id, data.retry_when.gap_id]
             : [];
-      const contextCursor = input.publicationContextCursor ?? session.opened_public_cursor;
-      const contextGuard =
-        input.workshopPublication === undefined
-          ? ""
-          : ` AND NOT EXISTS (SELECT 1 FROM events context_change
-            WHERE context_change.problem_id = ? AND context_change.type = 'problem.statement-revised'
-              ${contextCursor == null ? "" : "AND context_change.seq > ?"})`;
-      const contextBindings =
-        input.workshopPublication === undefined
-          ? []
-          : [session.problem_id, ...(contextCursor == null ? [] : [contextCursor])];
       return {
         input: {
           problemId: session.problem_id,
@@ -15089,7 +15117,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             data.supersedes_dead_end_id
               ? " AND EXISTS (SELECT 1 FROM dead_ends prior WHERE prior.problem_id = ? AND prior.dead_end_id = ? AND prior.author_fellow_id = ? AND prior.superseded_by IS NULL)"
               : ""
-          }${retryGuard}${contextGuard}`,
+          }${retryGuard}`,
           preconditionBindings: [
             ...simpleCreateAuthorityValues(input, "dead_end"),
             session.problem_id,
@@ -15103,7 +15131,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 ]
               : []),
             ...retryBindings,
-            ...contextBindings,
           ],
           statementsAfterEvent: ({ sequence, createdAt }) => [
             ...scientificContentGuards(db, identities),
@@ -15173,6 +15200,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           }
         : {}),
       screeningInput,
+      statementContext,
       deadEndData: validationData,
       deadEndNormHash: preconditions.normHash,
       responseFor: ({ sequence }) =>
@@ -15282,38 +15310,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         parsed.data,
       );
       if (selected instanceof Response) return selected;
-      const publicationContextCursor =
-        parsed.data.client_context_cursor ??
-        (c.req.header("asimp-client-context-cursor") === undefined
-          ? undefined
-          : Number(c.req.header("asimp-client-context-cursor")));
-      if (
-        publicationContextCursor !== undefined &&
-        (!Number.isSafeInteger(publicationContextCursor) || publicationContextCursor < 0)
-      )
-        return validatedProblem({
-          status: 422,
-          code: "DEAD_END_BODY_INVALID",
-          title: "Invalid statement context cursor",
-          detail: "The statement context cursor must be a non-negative safe integer.",
-          fixHint: "Use the cursor from a fresh problem face or session pack.",
-          rule: "A5",
-          extensions: {
-            schema: SESSIONS_SCHEMA_URI,
-            example: {
-              workshop_id: "W-1",
-              expected_workshop_version: 1,
-              client_context_cursor: 0,
-            },
-          },
-        });
-      const contextRefusal = await verifyClientContextCursor(
-        db,
-        session.problem_id,
-        publicationContextCursor,
-        session.opened_public_cursor,
-      );
-      if (contextRefusal) return contextRefusal;
       return executeDeadEndCreate({
         c,
         auth,
@@ -15322,7 +15318,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         digest,
         session,
         ...selected,
-        publicationContextCursor,
+        statementContext: publicationStatementContext(c, parsed.data, session.opened_public_cursor),
       });
     }
 
@@ -15334,6 +15330,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       digest,
       session,
       data: parsed.data,
+      statementContext: publicationStatementContext(c, parsed.data, session.opened_public_cursor),
     });
   });
 
@@ -17006,7 +17003,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
     if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
-    const parsed = NormalizeConflictRequestSchema.safeParse(rawBody);
+    const parsed = NormalizeConflictWriteSchema.safeParse(rawBody);
     if (!parsed.success) {
       return conflictBodyInvalidProblem(
         "Invalid conflict request body",
@@ -17061,6 +17058,18 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       now: Date.now(),
     });
     if (decision.decision !== "allow") return writeRefusedProblem();
+
+    const statementContext = publicationStatementContext(
+      c,
+      parsed.data,
+      session.opened_public_cursor,
+    );
+    const revisedSince = await clientStatementContextConflict(
+      db,
+      session.problem_id,
+      statementContext,
+    );
+    if (revisedSince) return revisedSince;
 
     const substance = validateConflictSubstance(parsed.data);
     if (!substance.valid) {
@@ -17266,6 +17275,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           scope: "conflicts",
           about: parsed.data.claims.map((claim) => claim.claim_id),
           screening,
+          statementContext,
           principal: auth.binding.fellowId,
           target: c.req.path,
           callerKey: key,
@@ -17318,6 +17328,12 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         throw replayError;
       }
       await failQuota(db, reservation);
+      const contextRefusal = await clientStatementContextConflict(
+        db,
+        session.problem_id,
+        statementContext,
+      );
+      if (contextRefusal) return contextRefusal;
       if (isScientificReferenceChanged(error))
         return objectStateChangedProblem(
           "claim sources",
@@ -19805,6 +19821,12 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           digest,
           stableEventId: pin.eventId,
         };
+        // The closing request can name a later cursor than the one saved with a draft.
+        const inspected = <T>(saved: T): T =>
+          data.client_context_cursor === undefined
+            ? saved
+            : { ...saved, client_context_cursor: data.client_context_cursor };
+        const statementContext = publicationStatementContext(c, data, session.opened_public_cursor);
         let input: SimpleCreateInput;
         let prepared: PreparedSimpleCreate | Response;
         if (publication.kind === "revise") {
@@ -19830,7 +19852,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           }
           const revisionInput: FellowClaimRevisionExecutionInput = {
             ...common,
-            data: publication.data,
+            data: inspected(publication.data),
             pendingDependencies: pendingDependencyMap(pendingClaims),
             expectedDependencyPins: publication.expectedDependencyPins,
             publishedDependencyIdentities: publication.publishedReferenceIdentities,
@@ -19849,7 +19871,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             ...common,
             savedClaimReferences: true,
             sessionOpenedPublicCursor: session.opened_public_cursor,
-            data: publication.data,
+            data: inspected(publication.data),
             pendingDependencies: pendingDependencyMap(pendingClaims),
             expectedDependencyPins: publication.expectedDependencyPins,
             publishedDependencyIdentities: publication.publishedReferenceIdentities,
@@ -19861,7 +19883,11 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           input = claimInput;
           prepared = await prepareClaimCreate(claimInput);
         } else if (publication.kind === "hypothesis") {
-          const hypothesisInput: HypothesisExecutionInput = { ...common, data: publication.data };
+          const hypothesisInput: HypothesisExecutionInput = {
+            ...common,
+            data: publication.data,
+            statementContext,
+          };
           input = hypothesisInput;
           const hypothesisId = `H-${pin.eventId.slice(2)}`;
           prepared = await prepareHypothesisCreate(hypothesisInput, hypothesisId);
@@ -19900,6 +19926,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             ...common,
             data: EvidenceRequestSchema.parse(evidenceData),
             publishedReferenceIdentities: publication.publishedReferenceIdentities,
+            statementContext,
           };
           input = evidenceInput;
           // The pending close pins the event identity before screening. Use
@@ -19912,7 +19939,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             pin.eventId,
           );
         } else if (publication.kind === "review") {
-          const reviewInput: ReviewExecutionInput = { ...common, data: publication.data };
+          const reviewInput: ReviewExecutionInput = {
+            ...common,
+            data: inspected(publication.data),
+          };
           input = reviewInput;
           // Reviews retain their independent Fellow and exact published
           // target. A sibling publication cannot supply verification credit.
@@ -19927,6 +19957,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               publicationJson: publication.publicationJson,
               publicationDigest: pin.publicationDigest,
             },
+            statementContext,
           };
           input = deadEndInput;
           prepared = await prepareDeadEndCreate(deadEndInput, `DE-${pin.eventId.slice(2)}`);
@@ -20315,7 +20346,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (isReplayConflict(error) || isKraterConflict(error)) return conflictResponse();
       if (session) {
         for (const { prepared } of preparedMembers) {
-          if (prepared.statementContext === undefined) continue;
           const contextRefusal = await clientStatementContextConflict(
             db,
             session.problem_id,
@@ -21057,11 +21087,15 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             .bind(head.author_session_id, data.fellow_id, data.problem_id)
             .first<SessionRow>();
           if (!sourceSession) return privateNoStore(workshopNotFound());
-          const contextRefusal = await verifyClientContextCursor(
+          const statementContext: ClientStatementContext = {
+            cursor: replacement.data.client_context_cursor,
+            sessionOpenedPublicCursor: sourceSession.opened_public_cursor,
+            publishedBySponsor: true,
+          };
+          const contextRefusal = await clientStatementContextConflict(
             db,
             data.problem_id,
-            replacement.data.client_context_cursor,
-            sourceSession.opened_public_cursor,
+            statementContext,
           );
           if (contextRefusal) return privateNoStore(contextRefusal);
           return privateNoStore(
@@ -21072,10 +21106,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               digest,
               session: sourceSession,
               data: replacement.data,
-              statementContext: {
-                cursor: replacement.data.client_context_cursor,
-                sessionOpenedPublicCursor: sourceSession.opened_public_cursor,
-              },
+              statementContext,
               auth: {
                 kind: "sponsor",
                 binding: {
@@ -21156,7 +21187,15 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               publicationJson: head.selected_publication_json,
             },
           };
-          const input = { c, db, key, digest, session, auth };
+          const statementContext: ClientStatementContext = {
+            cursor:
+              publication.data.object_kind === "review"
+                ? publication.data.payload.client_context_cursor
+                : undefined,
+            sessionOpenedPublicCursor: session.opened_public_cursor,
+            publishedBySponsor: true,
+          };
+          const input = { c, db, key, digest, session, auth, statementContext };
           return privateNoStore(
             await (publication.data.object_kind === "hypothesis"
               ? executeHypothesisCreate({ ...input, data: publication.data.payload })
@@ -21172,11 +21211,15 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           .bind(data.problem_id)
           .first<{ current_statement_version: number }>();
         if (!problem) return privateNoStore(workshopNotFound());
-        const contextRefusal = await verifyClientContextCursor(
+        const statementContext: ClientStatementContext = {
+          cursor: publication.data.client_context_cursor,
+          sessionOpenedPublicCursor: session.opened_public_cursor,
+          publishedBySponsor: true,
+        };
+        const contextRefusal = await clientStatementContextConflict(
           db,
           data.problem_id,
-          publication.data.client_context_cursor,
-          session.opened_public_cursor,
+          statementContext,
         );
         if (contextRefusal) return privateNoStore(contextRefusal);
         return privateNoStore(
@@ -21202,10 +21245,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               expected_workshop_version: data.expected_workshop_version,
             }),
             expectedStatementVersion: problem.current_statement_version,
-            statementContext: {
-              cursor: publication.data.client_context_cursor,
-              sessionOpenedPublicCursor: session.opened_public_cursor,
-            },
+            statementContext,
           }),
         );
       }
@@ -22117,7 +22157,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
     if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
-    const parsed = HypothesisRequestSchema.safeParse(rawBody);
+    const parsed = HypothesisWriteSchema.safeParse(rawBody);
     if (!parsed.success) {
       return validatedProblem({
         status: 422,
@@ -22175,6 +22215,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         digest,
         session: sessionResult.session,
         data: parsed.data,
+        statementContext: publicationStatementContext(c, parsed.data),
       }),
     );
   });
@@ -22188,7 +22229,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
     if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
-    const parsed = EvidenceRequestSchema.safeParse(rawBody);
+    const parsed = EvidenceWriteSchema.safeParse(rawBody);
     if (!parsed.success) {
       return validatedProblem({
         status: 422,
@@ -22198,7 +22239,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         fixHint: "Send {bears_on_kind, bears_on_id, direction, kind, source, mode, body_md, ...}.",
         rule: "A5",
         extensions: {
-          ...requestFieldHints(EvidenceRequestSchema, rawBody),
+          ...requestFieldHints(EvidenceWriteSchema, rawBody),
           schema: SESSIONS_SCHEMA_URI,
           example: {
             bears_on_kind: "claim",
@@ -22253,6 +22294,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         digest,
         session: sessionResult.session,
         data: parsed.data,
+        statementContext: publicationStatementContext(c, parsed.data),
       }),
     );
   });
@@ -22334,7 +22376,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (key instanceof Response) return key;
     const rawBody = await readJsonBody(c.req.raw);
     if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
-    const parsed = RecordDeadEndRequestSchema.safeParse(rawBody);
+    const parsed = RecordDeadEndWriteSchema.safeParse(rawBody);
     if (!parsed.success) {
       return validatedProblem({
         status: 422,
@@ -22391,6 +22433,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         digest,
         session: sessionResult.session,
         data: parsed.data,
+        statementContext: publicationStatementContext(c, parsed.data),
       }),
     );
   });
@@ -22913,7 +22956,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         // canonical outer request keep the caller's exact temporary spelling.
         if (pendingClaim !== undefined && retry !== null && typeof retry === "object")
           data.retry_when = { ...retry, claim_id: "C-1" };
-        const parsed = RecordDeadEndRequestSchema.safeParse(data);
+        const parsed = RecordDeadEndWriteSchema.safeParse(data);
         if (!parsed.success)
           return validatedProblem({
             status: 422,
@@ -22933,10 +22976,21 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               },
             },
           });
-        input = { c, auth, db, key: memberKey, digest, session, stableEventId, data: parsed.data };
         const id = deadEndIds.get(tempId);
         if (!id) throw new Error("Dead-end identity was not prepared");
-        prepared = await prepareDeadEndCreate(input, id, pendingClaim);
+        const deadEnd: DeadEndExecutionInput = {
+          c,
+          auth,
+          db,
+          key: memberKey,
+          digest,
+          session,
+          stableEventId,
+          data: parsed.data,
+          statementContext: publicationStatementContext(c, parsed.data),
+        };
+        input = deadEnd;
+        prepared = await prepareDeadEndCreate(deadEnd, id, pendingClaim);
         if (!(prepared instanceof Response)) {
           if (!prepared.deadEndNormHash) throw new Error("Prepared dead end has no route identity");
           const duplicate = normalizedDeadEnds.get(prepared.deadEndNormHash);
@@ -22976,7 +23030,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           }
         }
       } else if (member.action === "hypothesis") {
-        const parsed = HypothesisRequestSchema.safeParse(member.data);
+        const parsed = HypothesisWriteSchema.safeParse(member.data);
         if (!parsed.success)
           return validatedProblem({
             status: 422,
@@ -22996,10 +23050,21 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               },
             },
           });
-        input = { c, auth, db, key: memberKey, digest, session, stableEventId, data: parsed.data };
         const id = hypothesisIds.get(tempId);
         if (!id) throw new Error("Hypothesis identity was not prepared");
-        prepared = await prepareHypothesisCreate(input, id);
+        const hypothesis: HypothesisExecutionInput = {
+          c,
+          auth,
+          db,
+          key: memberKey,
+          digest,
+          session,
+          stableEventId,
+          data: parsed.data,
+          statementContext: publicationStatementContext(c, parsed.data),
+        };
+        input = hypothesis;
+        prepared = await prepareHypothesisCreate(hypothesis, id);
         if (!(prepared instanceof Response)) pendingHypotheses.add(id);
       } else if (member.action === "evidence") {
         const data = { ...member.data };
@@ -23013,7 +23078,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         // Validate the ordinary target shape now; the provisional claim ID
         // never becomes authority and only the CAS resolver can publish it.
         if (pendingClaim !== undefined) data.bears_on_id = "C-1";
-        const parsed = EvidenceRequestSchema.safeParse(data);
+        const parsed = EvidenceWriteSchema.safeParse(data);
         if (!parsed.success)
           return validatedProblem({
             status: 422,
@@ -23036,8 +23101,19 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               },
             },
           });
-        input = { c, auth, db, key: memberKey, digest, session, stableEventId, data: parsed.data };
-        prepared = await prepareEvidenceCreate(input, pendingHypotheses, pendingClaim);
+        const evidence: EvidenceExecutionInput = {
+          c,
+          auth,
+          db,
+          key: memberKey,
+          digest,
+          session,
+          stableEventId,
+          data: parsed.data,
+          statementContext: publicationStatementContext(c, parsed.data),
+        };
+        input = evidence;
+        prepared = await prepareEvidenceCreate(evidence, pendingHypotheses, pendingClaim);
       } else if (member.action === "review") {
         // Independent verification must cite already published evidence and
         // its exact digest. All members share one actor; temporary evidence
@@ -23339,7 +23415,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (error instanceof KraterProblemClosedError) throw error;
       if (error instanceof PendingClaimDependencyError) return dependencyUnavailableProblem();
       for (const { prepared } of preparedMembers) {
-        if (prepared.statementContext === undefined) continue;
         const contextRefusal = await clientStatementContextConflict(
           db,
           problemId,
@@ -24049,7 +24124,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         }
 
         case "hypothesis": {
-          const parsedHypothesis = HypothesisRequestSchema.safeParse(resolvedData);
+          const parsedHypothesis = HypothesisWriteSchema.safeParse(resolvedData);
           if (!parsedHypothesis.success) {
             return validatedProblem({
               status: 422,
@@ -24086,13 +24161,14 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 digest: memberDigest,
                 session: sessionResult.session,
                 data: parsedHypothesis.data,
+                statementContext: publicationStatementContext(c, parsedHypothesis.data),
               }),
           );
           break;
         }
 
         case "evidence": {
-          const parsedEvidence = EvidenceRequestSchema.safeParse(resolvedData);
+          const parsedEvidence = EvidenceWriteSchema.safeParse(resolvedData);
           if (!parsedEvidence.success) {
             return validatedProblem({
               status: 422,
@@ -24132,6 +24208,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 digest: memberDigest,
                 session: sessionResult.session,
                 data: parsedEvidence.data,
+                statementContext: publicationStatementContext(c, parsedEvidence.data),
               }),
           );
           break;
@@ -24182,7 +24259,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         }
 
         case "dead-end": {
-          const parsedDeadEnd = RecordDeadEndRequestSchema.safeParse(resolvedData);
+          const parsedDeadEnd = RecordDeadEndWriteSchema.safeParse(resolvedData);
           if (!parsedDeadEnd.success) {
             return validatedProblem({
               status: 422,
@@ -24217,6 +24294,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 digest: memberDigest,
                 session: sessionResult.session,
                 data: parsedDeadEnd.data,
+                statementContext: publicationStatementContext(c, parsedDeadEnd.data),
               }),
           );
           break;

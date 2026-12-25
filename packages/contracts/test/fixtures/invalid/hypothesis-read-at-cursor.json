@@ -1,0 +1,8 @@
+{
+  "route": "Induct on the length of the path.",
+  "mechanism": "Each step keeps the count, so the length decides it.",
+  "falsifier": "A step that changes the count.",
+  "origin": "proposed",
+  "body_md": "A cursor is a whole number.",
+  "client_context_cursor": "41"
+}

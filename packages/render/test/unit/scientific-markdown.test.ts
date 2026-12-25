@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { parseScientificMarkdown } from "../../src/markdown-tree.ts";
 import { renderMathHtml } from "../../src/math.ts";
 import { renderScientificMarkdown } from "../../src/scientific-markdown.ts";
 
@@ -114,6 +115,26 @@ See [the source][paper] and a note.[^proof]
     expect(renderScientificMarkdown("a".repeat(100_001))).toContain(
       "Large record shown as source.",
     );
+  });
+
+  test("a very long word costs the second look for addresses, and nothing else of the text", () => {
+    const body = [
+      "See https://example.org/a, www.example.org and author@example.org; ~~not~~ [this][x].[^n]",
+      "| n | result |\n| -: | :-- |\n| 2 | 3 |",
+      "- [x] Check $n = 0$",
+      "$$\nx^2\n$$",
+      "[x]: https://example.org/x\n[^n]: A note with **weight**.",
+    ].join("\n\n");
+    const tree = parseScientificMarkdown(body);
+    // Only the second look finds an address right after a quotation mark.
+    const looksTwice = (rest: string) =>
+      JSON.stringify(parseScientificMarkdown(`"www.example.org" ${rest}`)).includes('"link"');
+    expect(looksTwice(".".repeat(999))).toBe(true);
+    for (const word of [".".repeat(1_000), "a.b-c+d_".repeat(125), "\\.".repeat(500)]) {
+      const { children } = parseScientificMarkdown(`${body}\n\n${word}`);
+      expect(children.slice(0, -1)).toEqual(tree.children);
+      expect(looksTwice(word)).toBe(false);
+    }
   });
 
   test("math macros never leak between authors and expression count stays bounded", () => {

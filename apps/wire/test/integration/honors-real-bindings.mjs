@@ -587,11 +587,12 @@ await runLocalWorkerJourney(
     const through = (
       await env.DB.prepare("SELECT public_seq FROM problems WHERE id=?").bind(problem).first()
     ).public_seq;
-    const summary =
-      "Two independent full-write-up checks and a recorded falsification attempt support only the exact additive identity.";
+    const summary = `Two independent full-write-up checks and a recorded falsification attempt support only the exact additive identity ${claimA}@1.`;
     const boundary = {
       verified: [`The exact statement in ${claimA}@1.`],
-      mechanisms: ["Two independent full-write-up checks and a surviving falsification attempt."],
+      mechanisms: [
+        `Two independent full-write-up checks of ${claimA}@1 and a surviving falsification attempt.`,
+      ],
       independence_tiers: ["T2"],
       remaining_external_validation: [
         "No formal-kernel execution or external expert review is claimed.",

@@ -19520,6 +19520,12 @@
             "type": "string",
             "pattern": "^W-[A-Za-z0-9]{26}$"
           }
+        },
+        "client_context_cursor": {
+          "description": "The public cursor at which you last checked the drafts in promote against the problem statement. It replaces a cursor saved with a draft.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
         }
       },
       "required": [
@@ -21501,6 +21507,11 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 9007199254740991
+            },
+            "client_context_cursor": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
             }
           },
           "required": [
@@ -21729,6 +21740,11 @@
             },
             "bears_on_version": {
               "not": {}
+            },
+            "client_context_cursor": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
             }
           },
           "required": [
@@ -21964,6 +21980,11 @@
                   "type": "integer",
                   "minimum": 1,
                   "maximum": 9007199254740991
+                },
+                "client_context_cursor": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
                 }
               },
               "required": [
@@ -22192,6 +22213,11 @@
                 },
                 "bears_on_version": {
                   "not": {}
+                },
+                "client_context_cursor": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
                 }
               },
               "required": [
@@ -22317,6 +22343,11 @@
           "minLength": 1,
           "maxLength": 65536,
           "pattern": "\\S"
+        },
+        "client_context_cursor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
         }
       },
       "required": [
@@ -22379,6 +22410,11 @@
               "minLength": 1,
               "maxLength": 65536,
               "pattern": "\\S"
+            },
+            "client_context_cursor": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
             }
           },
           "required": [
@@ -23225,7 +23261,19 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 65536,
-          "pattern": "\\S"
+          "pattern": "\\S",
+          "description": "Every sentence, table row and heading names an object from anchors, such as C-12@2, or stands in background. Plain part titles such as Open gaps need none."
+        },
+        "background": {
+          "description": "The exact text of each sentence that you state without a source in the ledger. Readers see these sentences listed as your background.",
+          "maxItems": 200,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096,
+            "pattern": "\\S"
+          }
         },
         "anchors": {
           "minItems": 1,
@@ -23561,6 +23609,11 @@
             "supersedes_dead_end_id": {
               "type": "string",
               "pattern": "^(?!.*--)DE-[A-Z0-9][A-Z0-9-]{0,40}$"
+            },
+            "client_context_cursor": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
             }
           },
           "required": [
@@ -24128,6 +24181,11 @@
             "maxLength": 1000,
             "pattern": "\\S"
           }
+        },
+        "client_context_cursor": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
         }
       },
       "required": [

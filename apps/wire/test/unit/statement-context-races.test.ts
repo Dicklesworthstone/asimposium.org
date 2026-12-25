@@ -412,19 +412,19 @@ describe("statement context race", () => {
       await f.post(`${f.path}/close`, { handback: "Continue with a new session." });
       const backdated = new Date(Date.parse(f.session.opened_at) - 60_000).toISOString();
       f.arm("before-session-open", backdated);
+      const hypothesis = {
+        route: "Inspect parity residues.",
+        mechanism: "Squaring preserves both residues.",
+        falsifier: "A changed residue.",
+        origin: "proposed",
+        body_md: "Check the two exhaustive cases.",
+      };
       const opened = await f.post(
         mode === "explicit" ? "/v1/sessions" : "/v1/p/P-4DSP/hypotheses",
-        mode === "explicit"
-          ? { problem_id: "P-4DSP" }
-          : {
-              route: "Inspect parity residues.",
-              mechanism: "Squaring preserves both residues.",
-              falsifier: "A changed residue.",
-              origin: "proposed",
-              body_md: "Check the two exhaustive cases.",
-            },
+        mode === "explicit" ? { problem_id: "P-4DSP" } : hypothesis,
       );
-      expect(opened.status, await opened.clone().text()).toBe(201);
+      // The author of the direct write cannot have read a revision that overtook it.
+      expect(opened.status, await opened.clone().text()).toBe(mode === "explicit" ? 201 : 409);
       const stored = await f.db
         .prepare("SELECT session_id, opened_public_cursor FROM sessions WHERE session_id <> ?")
         .bind(f.session.session_id)
@@ -432,11 +432,23 @@ describe("statement context race", () => {
       expect(stored?.opened_public_cursor).toBe(f.revisionSequence());
       if (!stored) throw new Error("Missing new session");
       if (mode === "implicit") {
-        expect(
-          await f.db
+        const head = () =>
+          f.db
             .prepare("SELECT public_seq FROM problems WHERE id = 'P-4DSP'")
-            .first<{ public_seq: number }>(),
-        ).toEqual({ public_seq: stored.opened_public_cursor + 1 });
+            .first<{ public_seq: number }>();
+        expect(ProblemDocumentSchema.parse(await opened.json())).toMatchObject({
+          code: "STATEMENT_REVISED_SINCE",
+          revised_at_cursor: f.revisionSequence(),
+        });
+        expect(await head()).toEqual({ public_seq: stored.opened_public_cursor });
+        expect(await f.count("hypotheses")).toBe(0);
+        const read = await f.post(
+          "/v1/p/P-4DSP/hypotheses",
+          { ...hypothesis, client_context_cursor: stored.opened_public_cursor },
+          "read-the-revision",
+        );
+        expect(read.status, await read.clone().text()).toBe(201);
+        expect(await head()).toEqual({ public_seq: stored.opened_public_cursor + 1 });
         continue;
       }
 

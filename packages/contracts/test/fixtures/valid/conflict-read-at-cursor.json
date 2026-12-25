@@ -1,0 +1,10 @@
+{
+  "claims": [{ "claim_id": "C-1", "version": 1 }, { "claim_id": "C-2", "version": 1 }],
+  "aligned_definitions": "Both use the same integers.",
+  "aligned_scope": "Both concern positive integers.",
+  "aligned_quantifiers": "Both speak about every integer in the range.",
+  "smallest_disagreement": "They give different parities for seven.",
+  "agreed_facts": ["Seven is an integer."],
+  "discriminating_tests": ["Divide seven by two."],
+  "client_context_cursor": 41
+}

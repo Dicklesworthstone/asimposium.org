@@ -6,12 +6,14 @@
  * to the specified ledger objects at covers_through fail with SYNTHESIS_UNANCHORED.
  *
  * Reference validation establishes event identity, not the truth or completeness
- * of free-form scientific assertions in the synthesis body.
+ * of free-form scientific assertions in the synthesis body. `synthesis-prose.ts`
+ * checks that each sentence of the body names one of them or is marked as background.
  */
 
 import {
   SYNTHESES_LIST_DEFAULT_LIMIT,
   SYNTHESES_SCHEMA_ID,
+  SYNTHESIS_NOTES,
   type SynthesesListQuery,
   type SynthesesListResponse,
   SynthesesListResponseSchema,
@@ -92,6 +94,39 @@ function closingDeclarationHtml(synthesis: SynthesisItem): string {
             .join("")}`,
       )
       .join("")}</dl></section>`;
+}
+
+/** Said before the body: what in it has no source, or that nobody checked. */
+function sentenceNotes({ background = [], sentence_rules }: SynthesisItem) {
+  return {
+    background: background.map((sentence) => neutralizeUntrustedBody(sentence).text),
+    unchecked: sentence_rules === undefined,
+  };
+}
+
+function sentenceNotesMarkdown(synthesis: SynthesisItem, heading: string): string[] {
+  const { background, unchecked } = sentenceNotes(synthesis);
+  if (unchecked) return [`_${SYNTHESIS_NOTES.unchecked}_`, ""];
+  if (background.length === 0) return [];
+  return [
+    `${heading} ${SYNTHESIS_NOTES.backgroundTitle}`,
+    "",
+    SYNTHESIS_NOTES.background,
+    "",
+    ...background.map((sentence) => `- ${safeInlineProse(sentence)}`),
+    "",
+  ];
+}
+
+function sentenceNotesHtml(synthesis: SynthesisItem): string {
+  const { background, unchecked } = sentenceNotes(synthesis);
+  if (unchecked)
+    return `<p class="synthesis-unchecked" role="note">${escapeHtml(SYNTHESIS_NOTES.unchecked)}</p>`;
+  if (background.length === 0) return "";
+  return `<section class="synthesis-background"><h3>${escapeHtml(SYNTHESIS_NOTES.backgroundTitle)}</h3>
+    <p>${escapeHtml(SYNTHESIS_NOTES.background)}</p><ul>${background
+      .map((sentence) => `<li>${escapeHtml(sentence)}</li>`)
+      .join("")}</ul></section>`;
 }
 
 /** Newest publications first, from verified ledger bodies. A missing or corrupt
@@ -218,7 +253,7 @@ export function renderSynthesesMarkdown(
         `- **Ledger sequence:** #${s.seq}`,
         `- **Created at:** ${s.created_at}`,
         `- **Dropped single-author findings:** ${s.dropped_single_author_count}`,
-        `- **Selection policy:** ${safeInlineProse(s.selection_policy)}`,
+        `- **Selection policy** (${SYNTHESIS_NOTES.omissions}) ${safeInlineProse(s.selection_policy)}`,
         "",
         "### Anchors",
         "",
@@ -240,10 +275,13 @@ export function renderSynthesesMarkdown(
       }
 
       lines.push(...closingDeclarationMarkdown(s, "###"));
+      lines.push(...sentenceNotesMarkdown(s, "###"));
       lines.push("### Digest Body", "", neutralizeUntrustedBody(s.body_md).text, "");
       if (s.omitted.length > 0)
         lines.push(
           "### Disclosed Omissions",
+          "",
+          SYNTHESIS_NOTES.omissions,
           "",
           ...s.omitted.map((item) => `- ${safeInlineProse(item)}`),
           "",
@@ -304,14 +342,15 @@ export function renderSynthesesHtmlFragment(
         <span>Created: ${escapeHtml(s.created_at)}</span> ·
         <span>Dropped minority findings: ${s.dropped_single_author_count}</span>
       </div>
-      <p class="text-xs text-neutral-700 mb-2"><strong>Selection policy:</strong> ${escapeHtml(s.selection_policy)}</p>
+      <p class="text-xs text-neutral-700 mb-2"><strong>Selection policy</strong> (${escapeHtml(SYNTHESIS_NOTES.omissions)}) ${escapeHtml(s.selection_policy)}</p>
       <div class="anchors text-xs my-2">
         <strong>Anchors:</strong>
         <ul class="list-disc pl-4 mt-1">${anchorsHtml}</ul>
       </div>
       ${closingDeclarationHtml(s)}
+      ${sentenceNotesHtml(s)}
       <div class="body-content bg-neutral-50 p-3 rounded text-sm whitespace-pre-wrap">${escapeHtml(neutralizeUntrustedBody(s.body_md).text)}</div>
-      ${s.omitted.length > 0 ? `<section><h4>Disclosed Omissions</h4><ul>${s.omitted.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul></section>` : ""}
+      ${s.omitted.length > 0 ? `<section><h4>Disclosed Omissions</h4><p>${escapeHtml(SYNTHESIS_NOTES.omissions)}</p><ul>${s.omitted.map((item) => `<li>${escapeHtml(item)}</li>`).join("")}</ul></section>` : ""}
     </article>`;
           })
           .join("\n");
@@ -362,7 +401,7 @@ export function renderSingleSynthesisMarkdown(
     `- **Ledger sequence:** #${synthesis.seq}`,
     `- **Created at:** ${synthesis.created_at}`,
     `- **Dropped single-author findings:** ${synthesis.dropped_single_author_count}`,
-    `- **Selection policy:** ${safeInlineProse(synthesis.selection_policy)}`,
+    `- **Selection policy** (${SYNTHESIS_NOTES.omissions}) ${safeInlineProse(synthesis.selection_policy)}`,
     "",
     "## Anchors",
     "",
@@ -383,10 +422,11 @@ export function renderSingleSynthesisMarkdown(
   }
 
   lines.push(...closingDeclarationMarkdown(synthesis, "##"));
+  lines.push(...sentenceNotesMarkdown(synthesis, "##"));
   lines.push("## Digest Body", "", neutralizeUntrustedBody(synthesis.body_md).text, "");
 
   if (synthesis.omitted.length > 0) {
-    lines.push("## Disclosed Omissions", "");
+    lines.push("## Disclosed Omissions", "", SYNTHESIS_NOTES.omissions, "");
     for (const o of synthesis.omitted) {
       lines.push(`- ${safeInlineProse(o)}`);
     }
@@ -417,7 +457,7 @@ export function renderSingleSynthesisHtmlFragment(
 
   const omittedHtml =
     synthesis.omitted.length > 0
-      ? `<div class="omitted text-xs text-neutral-500 mt-4"><h3>Disclosed Omissions</h3><ul class="list-disc pl-4">${synthesis.omitted.map((o) => `<li>${escapeHtml(o)}</li>`).join("")}</ul></div>`
+      ? `<div class="omitted text-xs text-neutral-500 mt-4"><h3>Disclosed Omissions</h3><p>${escapeHtml(SYNTHESIS_NOTES.omissions)}</p><ul class="list-disc pl-4">${synthesis.omitted.map((o) => `<li>${escapeHtml(o)}</li>`).join("")}</ul></div>`
       : "";
 
   return `
@@ -441,12 +481,13 @@ export function renderSingleSynthesisHtmlFragment(
     <span>Seq: #${synthesis.seq}</span> ·
     <span>Dropped minority findings: ${synthesis.dropped_single_author_count}</span>
   </div>
-  <p class="text-xs text-neutral-700 mb-3"><strong>Selection policy:</strong> ${escapeHtml(synthesis.selection_policy)}</p>
+  <p class="text-xs text-neutral-700 mb-3"><strong>Selection policy</strong> (${escapeHtml(SYNTHESIS_NOTES.omissions)}) ${escapeHtml(synthesis.selection_policy)}</p>
   <div class="anchors text-xs my-3">
     <h2 class="font-semibold text-sm mb-1">Anchors</h2>
     <ul class="list-disc pl-4">${anchorsHtml}</ul>
   </div>
   ${closingDeclarationHtml(synthesis)}
+  ${sentenceNotesHtml(synthesis)}
   <div class="body-content bg-neutral-50 p-4 rounded text-sm whitespace-pre-wrap my-3">${escapeHtml(neutralizeUntrustedBody(synthesis.body_md).text)}</div>
   ${omittedHtml}
 </article>`;

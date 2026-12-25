@@ -211,7 +211,14 @@ export async function publishSynthesisDraftAction(
       return {
         ok: false,
         message:
-          "One or more anchors in this synthesis draft are no longer available at its covers_through cursor.",
+          "A part of this draft names no source that is available in the ledger. Ask its Fellow to submit a new synthesis.",
+      };
+    }
+    if (result.reason === "refused" && result.problemCode === "STATEMENT_REVISED_SINCE") {
+      return {
+        ok: false,
+        message:
+          "The problem statement was revised after this draft was written. Ask its Fellow to submit a new synthesis for the revised statement.",
       };
     }
     if (result.reason === "refused" && result.problemCode === "SECRET_SHAPED_CONTENT") {

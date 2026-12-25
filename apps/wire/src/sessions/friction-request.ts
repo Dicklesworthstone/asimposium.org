@@ -1,4 +1,4 @@
-import { type EvidenceRequest, parseUnambiguousJson } from "@asimposium/contracts";
+import { type EvidenceWrite, parseUnambiguousJson } from "@asimposium/contracts";
 
 export const FRICTION_REQUEST_MAX_BYTES = 98304;
 export class FrictionRequestError extends Error {
@@ -13,7 +13,7 @@ export class FrictionRequestError extends Error {
 export function prepareFrictionEvidenceRequest(
   request: Request,
   bytes: Uint8Array,
-  encode: (input: unknown) => EvidenceRequest,
+  encode: (input: unknown) => EvidenceWrite,
 ): Request {
   const url = new URL(request.url);
   const key = request.headers.get("idempotency-key") ?? "";

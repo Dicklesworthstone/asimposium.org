@@ -301,7 +301,10 @@ export function createSynthesisDraftsAndExternalReviewsApp(
           code: result.code,
           title: "Cannot publish synthesis draft",
           detail: result.detail,
-          fixHint: "Check the problem state and draft anchors before retrying.",
+          fixHint:
+            result.code === "SYNTHESIS_UNANCHORED"
+              ? "Ask its Fellow to submit a new synthesis. A saved draft cannot be changed, and a sponsor does not write its text."
+              : "Check the problem state and draft anchors before retrying.",
           rule:
             result.code === "SYNTHESIS_UNANCHORED"
               ? "P13"

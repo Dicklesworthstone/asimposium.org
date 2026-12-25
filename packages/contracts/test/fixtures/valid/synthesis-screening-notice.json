@@ -5,7 +5,9 @@
     "problem_id": "P-SYNTHESIS",
     "seq": 3,
     "covers_through": 2,
-    "body_md": "The finite parity result remains limited to the recorded cases.",
+    "body_md": "The finite parity result C-1@1 remains limited to the recorded cases. The question is older than this record.",
+    "background": ["The question is older than this record."],
+    "sentence_rules": 1,
     "anchors": [
       { "target_kind": "claim", "target_id": "C-1", "target_version": 1, "target_seq": 2 }
     ],

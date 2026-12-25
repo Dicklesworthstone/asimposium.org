@@ -1141,7 +1141,12 @@ const PRIVATE_COPIES: Readonly<Record<string, PrivateCopy>> = {
     own: `author_fellow_id IN ${OWNERS} AND published_event_id IS NULL`,
     set: {
       text: ["body_md", "selection_policy"],
-      other: { anchors_json: "'[]'", omitted_json: "'[]'", closing_resolution_json: "NULL" },
+      other: {
+        anchors_json: "'[]'",
+        omitted_json: "'[]'",
+        background_json: "'[]'",
+        closing_resolution_json: "NULL",
+      },
     },
     version: "state",
   },

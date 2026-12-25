@@ -280,6 +280,10 @@ export async function readPublishedProblemResolution(
   return ProblemDetailSchema.shape.resolution.safeParse({
     direction: resolved.resolution_direction,
     summary: resolved.resolution_summary,
+    ...(item.synthesis.background === undefined ? {} : { background: item.synthesis.background }),
+    ...(item.synthesis.sentence_rules === undefined
+      ? {}
+      : { sentence_rules: item.synthesis.sentence_rules }),
     no_claim_boundary: resolved.resolution_no_claim_boundary,
     result_claim: resolved.result_claim,
     closing_synthesis: closing,

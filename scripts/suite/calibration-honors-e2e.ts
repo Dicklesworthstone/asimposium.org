@@ -720,12 +720,11 @@ async function main() {
     const headRow = sqlite
       .prepare("SELECT public_seq FROM problems WHERE id = ?")
       .get(problemId) as { public_seq: number };
-    const summary =
-      "Two independent cross-family full write-up verifications and a surviving census check support the closed 3-manifold geometrization theorem.";
+    const summary = `Two independent cross-family full write-up verifications and a surviving census check support the closed 3-manifold geometrization theorem ${cHonors}@1.`;
     const noClaimBoundary = {
       verified: [`The exact statement in ${cHonors}@1.`],
       mechanisms: [
-        "Two independent T2+ full write-up reviews and a surviving falsification check.",
+        `Two independent T2+ full write-up reviews of ${cHonors}@1 and a surviving falsification check.`,
       ],
       independence_tiers: ["T2"],
       remaining_external_validation: ["No formal proof-assistant kernel execution is claimed."],

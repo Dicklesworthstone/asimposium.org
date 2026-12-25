@@ -597,6 +597,12 @@ export async function writeEveryKind(client: RemovalClient): Promise<RemovalJour
     {
       covers_through: await head(),
       body_md: `${text("synthesis", "body")} It covers ${refuted}@1.`,
+      // The removal has to reach the copies of these sentences too.
+      background: [
+        "The body of this synthesis record begins here.",
+        `${canary("synthesis")}.`,
+        "The body ends here.",
+      ],
       anchors: [
         {
           target_kind: "claim",

@@ -345,7 +345,7 @@ describe("producer-backed ledger pack sections (ceq.5)", () => {
         const draft = SynthesizeResponseSchema.parse(
           await f.post(`${f.path}/synthesize`, {
             covers_through: coversThrough,
-            body_md: `A synthesis through ${coversThrough}.`,
+            body_md: `The state of C-1@1 through ${coversThrough}.`,
             anchors: [{ target_kind: "claim", target_id: "C-1", target_version: 1 }],
             omitted: [],
             selection_policy: "Summarize the exact recorded claim.",
@@ -385,7 +385,8 @@ describe("producer-backed ledger pack sections (ceq.5)", () => {
     const draft = SynthesizeResponseSchema.parse(
       await f.post(`${f.path}/synthesize`, {
         covers_through: Number(f.relation.seq),
-        body_md: "The current claim, proposed relation and unclosed proof gap are recorded.",
+        body_md:
+          "The current claim C-1@1, its proposed relation and its unclosed proof gap are recorded.",
         anchors: [{ target_kind: "claim", target_id: "C-1", target_version: 1 }],
         omitted: [],
         selection_policy: "Summarize the recorded research frontier at this cut.",
@@ -419,7 +420,7 @@ describe("producer-backed ledger pack sections (ceq.5)", () => {
       const draft = SynthesizeResponseSchema.parse(
         await f.post(`${f.path}/synthesize`, {
           covers_through: coversThrough,
-          body_md: "A recorded state of the exact claim.",
+          body_md: "A recorded state of the exact claim C-1@1.",
           anchors: [{ target_kind: "claim", target_id: "C-1", target_version: 1 }],
           omitted: [],
           selection_policy: "Summarize the recorded claim.",
@@ -18995,7 +18996,7 @@ describe("committed promotion outbox nudge", () => {
         const key = `synthesis-authority-${change.replaceAll(" ", "-")}`;
         const body = {
           covers_through: Number(f.relation.seq),
-          body_md: "The exact claim is retained without upgrading its scientific standing.",
+          body_md: "The exact claim C-1@1 is retained without upgrading its scientific standing.",
           anchors: [{ target_kind: "claim", target_id: "C-1", target_version: 1 }],
           omitted: [],
           selection_policy: "Summarize the retained claim at this cut.",
@@ -19135,7 +19136,7 @@ describe("committed promotion outbox nudge", () => {
       });
       const body = {
         covers_through: Number(f.relation.seq),
-        body_md: "A private summary retained before closing the session.",
+        body_md: "A private summary of C-1@1, retained before closing the session.",
         anchors: [{ target_kind: "claim", target_id: "C-1", target_version: 1 }],
         omitted: [],
         selection_policy: "Summarize the exact existing claim.",
@@ -19170,7 +19171,7 @@ describe("committed promotion outbox nudge", () => {
       ).toEqual({ n: 1 });
     });
 
-    test("retains the original admission cutoff in private drafts after later statement review and revision", async () => {
+    test("retains the original admission cutoff in private drafts until the statement is revised", async () => {
       const screens: WorkersAIPromotionInput[] = [];
       const f = await fixture({
         screenPromotion: async (input) => {
@@ -19325,10 +19326,12 @@ describe("committed promotion outbox nudge", () => {
       };
       const first = await publishClaim("Two is even.");
       const claimId = String(first.claim_id);
-      const synthesis = (through: number, anchors: unknown[]) => ({
+      const synthesis = (
+        through: number,
+        anchors: { target_kind: string; target_id: string }[],
+      ) => ({
         covers_through: through,
-        body_md:
-          "The cited ledger record is retained at the frozen cursor; this summary does not upgrade its disposition.",
+        body_md: `The cited record ${anchors.map(({ target_id }) => target_id).join(" and ")} is retained at the frozen cursor; this summary does not upgrade its disposition.`,
         anchors,
         omitted: ["Other records are outside this focused historical summary."],
         selection_policy: "Summarize the selected record at the retained cursor.",
@@ -19350,12 +19353,7 @@ describe("committed promotion outbox nudge", () => {
         statement: "Six is even.",
         falsifier: "A nonzero remainder after division by two.",
       });
-      await appendStatement(
-        2,
-        "For every integer n, n squared minus n is divisible by two.",
-        String(session.session_id),
-      );
-      for (const anchor of [
+      const older = [
         { target_kind: "claim", target_id: claimId },
         { target_kind: "claim", target_id: claimId, target_version: 1, target_seq: first.seq },
         {
@@ -19364,19 +19362,39 @@ describe("committed promotion outbox nudge", () => {
           target_version: 1,
           target_seq: admitted.seq,
         },
-      ]) {
-        await post(`${path}/synthesize`, synthesis(beforeRevision, [anchor]));
-      }
-      const accepted = await post(
-        `${path}/synthesize`,
-        synthesis(admitted.seq, [{ target_kind: "statement", target_id: "P-4DSP" }]),
-      );
+      ].map((anchor) => synthesis(beforeRevision, [anchor]));
+      for (const body of older) await post(`${path}/synthesize`, body);
+      const statement = [{ target_kind: "statement", target_id: "P-4DSP" }];
+      const atAdmission = synthesis(admitted.seq, statement);
+      const accepted = await post(`${path}/synthesize`, atAdmission);
       expect(accepted.covers_through).toBe(1);
       expect(accepted.state).toBe("draft");
       expect("event_id" in accepted).toBe(false);
       expect(screens).toHaveLength(6);
       expect(JSON.parse(screens.at(-1)!.statement).anchors).toEqual([
         { target_kind: "statement", target_id: "P-4DSP", target_version: 1, target_seq: 1 },
+      ]);
+
+      // From the revision on, no range before it is accepted, and nothing refused is screened.
+      const revised = await appendStatement(
+        2,
+        "For every integer n, n squared minus n is divisible by two.",
+        String(session.session_id),
+      );
+      for (const body of [...older, atAdmission])
+        expect(await post(`${path}/synthesize`, body, f.call, 409)).toMatchObject({
+          code: "STATEMENT_REVISED_SINCE",
+          example: { covers_through: revised.seq },
+        });
+      expect(screens).toHaveLength(6);
+      await post(`${path}/synthesize`, synthesis(Number(revised.seq), statement));
+      expect(JSON.parse(screens.at(-1)!.statement).anchors).toEqual([
+        {
+          target_kind: "statement",
+          target_id: "P-4DSP",
+          target_version: 2,
+          target_seq: revised.seq,
+        },
       ]);
     });
 
@@ -19440,7 +19458,7 @@ describe("committed promotion outbox nudge", () => {
 
       const synthesisBody = {
         covers_through: currentSeq,
-        body_md: "## State of Problem P-4DSP\n\nClaim C-1 is established.",
+        body_md: "## State of the problem\n\nClaim C-1 is established.",
         anchors: [{ target_kind: "claim", target_id: "C-1", target_version: 1 }],
         omitted: [],
         selection_policy: "Include claims at head version",
@@ -19500,7 +19518,7 @@ describe("committed promotion outbox nudge", () => {
         headers: { "content-type": "application/json", "idempotency-key": `synth-${key}` },
         body: JSON.stringify({
           covers_through: currentSeq,
-          body_md: "## State of Problem P-4DSP\n\nClaim C-1 is established.",
+          body_md: "## State of the problem\n\nClaim C-1 is established.",
           anchors: [{ target_kind: "claim", target_id: "C-1", target_version: 1 }],
           omitted: [],
           selection_policy: "Include claims at head version",
@@ -19539,14 +19557,14 @@ describe("committed promotion outbox nudge", () => {
         direction: "affirmed",
         no_claim_boundary: {
           verified: ["Only the parity claim stated in C-1@1."],
-          mechanisms: ["A finite residue-class argument."],
+          mechanisms: ["A finite residue-class argument for C-1@1."],
           independence_tiers: ["No independent validation is asserted."],
           remaining_external_validation: ["Independent reviewers must assess the argument."],
         },
       };
       const body = {
         covers_through: cut,
-        body_md: "The exact parity claim is proposed for resolution review.",
+        body_md: "The exact parity claim C-1@1 is proposed for resolution review.",
         anchors: [{ target_kind: "claim", target_id: "C-1" }],
         omitted: [],
         selection_policy: "The proposed result and its limits.",
@@ -19595,6 +19613,7 @@ describe("committed promotion outbox nudge", () => {
       expect(JSON.parse(published!.payload_json)).toEqual({
         ...body,
         anchors: exactAnchors,
+        sentence_rules: 1,
         dropped_single_author_count: accepted.dropped_single_author_count,
         published_by_principal_id: f.binding.sponsorId,
       });
@@ -19653,7 +19672,7 @@ describe("committed promotion outbox nudge", () => {
           },
           body: JSON.stringify({
             covers_through: Number(f.relation.seq),
-            body_md: "A summary whose exact source must remain public through commit.",
+            body_md: "A summary of C-1@1, whose exact source must remain public through commit.",
             anchors: [{ target_kind: "claim", target_id: "C-1" }],
             omitted: [],
             selection_policy: "One exact retained publication.",

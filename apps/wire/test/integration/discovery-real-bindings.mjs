@@ -1943,7 +1943,7 @@ async function runDiscovery() {
       author,
       {
         covers_through: synthesisCut.public_seq,
-        body_md: "The recorded conjecture proposes parity; its covering gap remains open.",
+        body_md: `The conjecture C-1@1 proposes parity; its covering gap ${gap.gap_id} remains open.`,
         anchors: synthesisAnchors,
         omitted: ["Other recorded work is outside this focused digest."],
         selection_policy: "The parity conjecture and its explicit covering obligation.",

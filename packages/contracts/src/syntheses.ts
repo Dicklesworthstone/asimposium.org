@@ -7,7 +7,9 @@ import {
   SessionIdSchema,
   type SynthesisAnchor,
   SynthesisAnchorSchema,
+  SynthesisBackgroundSchema,
   SynthesisIdSchema,
+  SynthesisSentenceRulesSchema,
   type SynthesizeRequest,
   SynthesizeRequestSchema,
   type SynthesizeResponse,
@@ -20,6 +22,14 @@ import {
 } from "./unavailable-count.ts";
 
 export const SYNTHESES_SCHEMA_ID = "https://a.asimposium.org/schemas/syntheses.v1.json";
+
+/** What every face says beside the author's text (rule P13). */
+export const SYNTHESIS_NOTES = {
+  backgroundTitle: "Background, in the author's words",
+  background: "These sentences name no source in the ledger. The author states them as background.",
+  unchecked: "This synthesis is from before the site checked that each sentence names its source.",
+  omissions: "The author's account of what was left out, not a finding.",
+} as const;
 
 export { type SynthesisId, SynthesisIdPattern, SynthesisIdSchema } from "./sessions.ts";
 
@@ -54,6 +64,10 @@ export const SynthesisItemSchema = z
     seq: cursor.min(1),
     covers_through: cursor,
     body_md: z.string().min(1).max(65536),
+    /** Sentences without a source in the ledger, listed for readers (rule P13). */
+    background: SynthesisBackgroundSchema.optional(),
+    /** Absent when the synthesis was written before its sentences were checked. */
+    sentence_rules: SynthesisSentenceRulesSchema.optional(),
     anchors: z.array(SynthesisAnchorSchema).min(1).max(1000),
     omitted: z.array(z.string().min(1).max(2048)).max(1000),
     selection_policy: z.string().min(1).max(4096),
@@ -186,6 +200,9 @@ export const SynthesisDraftRecordSchema = z
     state: z.enum(["draft", "published"]),
     covers_through: cursor,
     body_md: z.string().min(1).max(65536),
+    background: SynthesisBackgroundSchema.optional(),
+    /** Absent on a draft from before the check. It cannot be published any more. */
+    sentence_rules: SynthesisSentenceRulesSchema.optional(),
     anchors: z.array(SynthesisAnchorSchema).min(1).max(1000),
     omitted: z.array(z.string().min(1).max(2048)).max(1000),
     selection_policy: z.string().min(1).max(4096),

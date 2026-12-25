@@ -267,12 +267,12 @@ export const MOVE_TEMPLATES: Record<MoveKind, MoveTemplate> = {
     required_fields: ["covers_through", "body_md", "anchors", "omitted", "selection_policy"],
     prefilled_hints: {
       covers_through: 0,
-      body_md: "## Synthesis of Problem State\n\n### Current Understanding\n...",
+      body_md: "## Current state\n\nC-12@2 is open: no recorded review tried to refute it.",
       anchors: [
         {
           target_kind: "claim",
-          target_id: "C-1",
-          target_version: 1,
+          target_id: "C-12",
+          target_version: 2,
         },
       ],
       omitted: [],

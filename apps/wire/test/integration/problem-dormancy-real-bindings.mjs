@@ -136,8 +136,7 @@ await runLocalWorkerJourney(
         `${path}/synthesize`,
         {
           covers_through: beforeSynthesis.head.public_seq,
-          body_md:
-            "## Finite path frontier\n\nThe enumeration route remains deferred pending a boundary observation.",
+          body_md: `## Current state\n\nThe enumeration route ${hypothesis} remains deferred pending a boundary observation.`,
           anchors: [{ target_kind: "hypothesis", target_id: hypothesis, target_version: 1 }],
           omitted: [],
           selection_policy: "Summarize the current route and its unresolved empirical need.",

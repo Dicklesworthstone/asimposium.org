@@ -60,6 +60,10 @@ import type { Env } from "../../src/env.ts";
 import { heraldRoomFetch } from "../../src/herald/runtime.ts";
 import { artifactPublicationFetch } from "../../src/krater/artifact-publication-runtime.ts";
 import { artifactFetch } from "../../src/krater/artifact-runtime.ts";
+import {
+  REFUSES_A_REVISED_STATEMENT,
+  STATEMENT_CHECKED_ROUTES,
+} from "../support/statement-checked-writes.ts";
 import { ROUTER_ENV, type Routed, workerRouters } from "../support/worker-routers";
 
 // kqz5 / b9y9 (P7): a generated census of every write that the Worker SERVES,
@@ -1742,6 +1746,14 @@ describe("P7 public-write census (kqz5)", async () => {
     expect(Object.keys(PROBLEM_WRITE).filter((route) => !(route in CENSUS))).toEqual([]);
     const used = new Set(Object.values(PROBLEM_WRITE).flat());
     expect(PROBLEM_WRITE_KINDS.filter((kind) => !used.has(kind))).toEqual([]);
+  });
+
+  test("every write that records research refuses a revised statement (ejsx.22)", () => {
+    // statement-context-writes.test.ts sends research to each of these routes.
+    const research = Object.entries(PROBLEM_WRITE).filter(([, kinds]) =>
+      [kinds].flat().some((kind) => REFUSES_A_REVISED_STATEMENT[kind] === true),
+    );
+    expect(research.map(([route]) => route).sort()).toEqual([...STATEMENT_CHECKED_ROUTES]);
   });
 
   test("every screened route names an existing real-bindings proof", () => {

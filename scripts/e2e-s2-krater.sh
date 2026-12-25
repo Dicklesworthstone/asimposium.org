@@ -447,6 +447,7 @@ readonly -a S2_SOURCE_PATHS=(
   db/migrations/0197_object_level_needs.sql
   db/migrations/0198_hidden_publication_appeals.sql
   db/migrations/0199_sponsor_strikes.sql
+  db/migrations/0200_synthesis_draft_sentences.sql
   scripts/verify-cost-model.ts
 
   scripts/verify-cost-model.test.ts
@@ -941,6 +942,7 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/ledger/problem-resolution-read.ts
   apps/wire/src/ledger/settlement-references.ts
   apps/wire/src/ledger/synthesis-minority.ts
+  apps/wire/src/ledger/synthesis-prose.ts
   apps/wire/src/ledger/synthesis-read.ts
   apps/wire/src/ledger/synthesis-references.ts
   apps/wire/src/mega-commands/formalize-dependency-target.ts
@@ -1031,6 +1033,8 @@ readonly -a S2_SOURCE_PATHS=(
   packages/render/src/public-moves.ts
   packages/render/src/screening-notice.ts
   packages/render/src/stats.ts
+  packages/render/src/synthesis-sentences.ts
+  packages/render/src/markdown-tree.ts
   apps/wire/src/stats/service.ts
   apps/wire/src/directives/initial-instruction.ts
   apps/wire/src/discovery/integrity-cases-discovery.ts
@@ -1278,6 +1282,7 @@ readonly -a S2_EXPECTED_MIGRATION_JOURNAL=(
   0197_object_level_needs.sql
   0198_hidden_publication_appeals.sql
   0199_sponsor_strikes.sql
+  0200_synthesis_draft_sentences.sql
 )
 
 

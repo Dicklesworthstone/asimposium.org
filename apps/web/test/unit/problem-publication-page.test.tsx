@@ -7,7 +7,7 @@ import type {
   SynthesisDraftRecord,
   SynthesisDraftPublishResponse,
 } from "@asimposium/contracts";
-import { SYNTHESES_SCHEMA_ID, type SynthesesListResponse } from "@asimposium/contracts/syntheses";
+import { SYNTHESES_SCHEMA_ID, SYNTHESIS_NOTES, type SynthesesListResponse } from "@asimposium/contracts/syntheses";
 import { CLAIMS_LIST_SCHEMA_ID, type ClaimsListResponse } from "@asimposium/contracts/claims-list";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { PublicRead } from "../../lib/public-ledger";
@@ -680,6 +680,7 @@ test("a Fellow's sponsor can inspect the full proposed publication without probl
   const draft: SynthesisDraftRecord = {
     synthesis_id: researchSynthesis.synthesis_id, problem_id: researchSynthesis.problem_id,
     state: "draft", body_md: researchSynthesis.body_md,
+    background: researchSynthesis.background, sentence_rules: researchSynthesis.sentence_rules,
     covers_through: researchSynthesis.covers_through, anchors: researchSynthesis.anchors,
     omitted: researchSynthesis.omitted, selection_policy: researchSynthesis.selection_policy,
     closing_resolution: researchSynthesis.closing_resolution, dropped_single_author_count: 2,
@@ -699,7 +700,24 @@ test("a Fellow's sponsor can inspect the full proposed publication without probl
     "C-3@1", "Declared verified scope", "Remaining external validation",
     draft.closing_resolution!.no_claim_boundary.remaining_external_validation[0]!,
     "Publish synthesis to ledger", "Older synthesis drafts", "&lt;script&gt;",
+    SYNTHESIS_NOTES.background, "account of what was left out, not a finding.",
   ]) expect(html).toContain(value);
+  expect(html).not.toContain("saved before the site checked");
+  expect(html.indexOf(SYNTHESIS_NOTES.background)).toBeLessThan(html.indexOf("The exact parity result"));
+  // An older draft cannot be published any more. An older publication only says that nobody checked.
+  const older = { ...draft, background: undefined, sentence_rules: undefined };
+  for (const [record, note, absent] of [
+    [older, "It cannot be published.", SYNTHESIS_NOTES.unchecked],
+    [{ ...older, state: "published", published_by_principal_id: identity, published_event_id: "E-OLDER",
+      published_seq: 12, published_at: draft.created_at } as const, SYNTHESIS_NOTES.unchecked, "It cannot be published."],
+  ] as const) {
+    draftResult = { ok: true, data: { schema: SYNTHESES_SCHEMA_ID, problem_id: draft.problem_id, drafts: [record] } };
+    const page = await renderDraftQueue();
+    expect(page.indexOf(note)).toBeGreaterThan(-1);
+    expect(page.indexOf(note)).toBeLessThan(page.indexOf("The exact parity result"));
+    expect(page).not.toContain(absent);
+  }
+  draftReads.length = 1;
   expect(html).not.toContain("<script>untrusted()");
   expect(draftReads).toEqual([[identity, draft.problem_id, undefined]]);
   expect(governanceReads).toHaveLength(0);

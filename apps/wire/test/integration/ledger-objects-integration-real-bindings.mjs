@@ -420,8 +420,7 @@ await runLocalWorkerJourney(async (context) => {
   // Valid synthesis anchoring exact historical versions: Claim 1 @ 1
   const synthPayload = {
     covers_through: maxSeq,
-    body_md:
-      "## Synthesis of modular cycle bounds\n\nSynthesizing claim 1 with foundational literature L-1.",
+    body_md: `## Modular cycle bounds in ${claim1Id}@1\n\n${claim1Id}@1 bounds the prime factors of a modular cycle, as the older literature does.`,
     anchors: [
       {
         target_kind: "claim",

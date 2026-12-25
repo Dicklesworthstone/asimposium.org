@@ -11,7 +11,7 @@ import {
 import { PublicHypothesisIdSchema } from "./hypotheses.ts";
 import { PublicLedgerProblemIdSchema } from "./ledger.ts";
 import { publishedJsonSchema } from "./published-schema.ts";
-import { EvidenceRequestSchema } from "./sessions.ts";
+import { EvidenceRequestSchema, EvidenceWriteSchema } from "./sessions.ts";
 
 export * from "./discrimination-model.ts";
 
@@ -64,7 +64,10 @@ const RequestShape = hypothesisEvidence
 const check = (input: z.infer<typeof RequestShape>, context: z.RefinementCtx) => {
   for (const issue of discriminationIssues(input)) context.addIssue({ code: "custom", ...issue });
 };
-export const DiscriminationRequestSchema = RequestShape.superRefine(check);
+/** The cursor says which statement the author worked from; the published report does not repeat it. */
+export const DiscriminationRequestSchema = RequestShape.extend({
+  client_context_cursor: z.number().int().nonnegative().optional(),
+}).superRefine(check);
 export type DiscriminationRequest = z.infer<typeof DiscriminationRequestSchema>;
 export const DiscriminationReportSchema = RequestShape.extend({
   format: z.literal(DISCRIMINATION_FORMAT),
@@ -78,9 +81,13 @@ export type DiscriminationReport = z.infer<typeof DiscriminationReportSchema>;
 export function discriminationBatchRequest(input: unknown, problemId: string) {
   const problem = PublicLedgerProblemIdSchema.parse(problemId);
   const request = DiscriminationRequestSchema.parse(input);
+  const cursor = request.client_context_cursor;
   const members = discriminationMembers(problem, request).map((member) => ({
     ...member,
-    data: EvidenceRequestSchema.parse(member.data),
+    data: EvidenceWriteSchema.parse({
+      ...member.data,
+      ...(cursor === undefined ? {} : { client_context_cursor: cursor }),
+    }),
   }));
   const batch = EventBatchRequestSchema.parse({ members });
   if (new TextEncoder().encode(JSON.stringify(batch)).byteLength > DISCRIMINATION_BATCH_MAX_BYTES) {

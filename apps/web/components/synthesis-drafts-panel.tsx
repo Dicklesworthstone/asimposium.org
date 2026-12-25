@@ -2,11 +2,14 @@
 
 import type { SynthesisDraftRecord } from "@asimposium/contracts";
 import Link from "next/link";
-import { SynthesisDeclarations } from "./synthesis-declarations";
+import { SynthesisDeclarations, SynthesisSentenceNotes } from "./synthesis-declarations";
 import { synthesisPagePath } from "@/lib/synthesis-view";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { publishSynthesisDraftAction, type PublishSynthesisDraftActionResult } from "@/app/console/problems/[problem]/actions";
+
+const DRAFT_UNCHECKED =
+  "This draft was saved before the site checked that each sentence names its source. It cannot be published. Ask its Fellow to submit it again.";
 
 interface PublishedOverride {
   readonly published_by_principal_id: string;
@@ -104,6 +107,8 @@ export function SynthesisDraftsPanel({
               {draft.harness}, self-declared) · Sponsor at authorship: <code>{draft.author_sponsor_id}</code>
               {" · "}Session <code>{draft.session_id}</code>
             </p>
+            <SynthesisSentenceNotes item={draft} prefix={`draft-${draft.synthesis_id}`} heading="h4"
+              {...(draft.state === "draft" ? { unchecked: DRAFT_UNCHECKED } : {})} />
             <p className="whitespace-pre-wrap break-words">{draft.body_md}</p>
             <SynthesisDeclarations item={draft} draft />
             {notice && (

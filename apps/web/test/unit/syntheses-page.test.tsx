@@ -4,6 +4,7 @@ import {
   type SingleSynthesisResponse,
   SingleSynthesisResponseSchema,
   SYNTHESES_SCHEMA_ID,
+  SYNTHESIS_NOTES,
   type SynthesesListResponse,
 } from "@asimposium/contracts/syntheses";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -120,6 +121,36 @@ test("ordinary synthesis notices precede previews and exact bodies on the public
   expect(renderToStaticMarkup(await SynthesesPage(listProps()))).not.toContain("data-screening-notice");
   globalThis.fetch = mock(async () => Response.json(exact())) as unknown as typeof fetch;
   expect(renderToStaticMarkup(await SynthesisPage(exactProps()))).not.toContain("data-screening-notice");
+});
+
+test("both pages say before the text which sentences have no source, or that nobody checked", async () => {
+  const render = async (patch: Partial<typeof researchSynthesis>) => {
+    const synthesis = { ...researchSynthesis, synthesis_id: "SYNTH-ORDINARY", closing_resolution: undefined, ...patch };
+    globalThis.fetch = mock(async () => Response.json(list({ syntheses: [synthesis] }))) as unknown as typeof fetch;
+    const collection = renderToStaticMarkup(await SynthesesPage(listProps()));
+    globalThis.fetch = mock(async () => Response.json(exact({ synthesis }))) as unknown as typeof fetch;
+    const single = renderToStaticMarkup(await SynthesisPage(exactProps("SYNTH-ORDINARY@1")));
+    return [[collection, "Preview:"], [single, "The exact parity result"]] as const;
+  };
+  const sentence = "The question is &lt;script&gt;untrusted()&lt;/script&gt; old.";
+  const [[collection, preview], [single, body]] = await render({});
+  expect(collection).toContain("Sentences without a source in the ledger: 1.");
+  expect(collection.indexOf("Sentences without a source")).toBeLessThan(collection.indexOf(preview));
+  expect(single).toContain(`<li class="whitespace-pre-wrap break-words">${sentence}</li>`);
+  expect(single).not.toContain("<script>untrusted()");
+  expect(single.indexOf(SYNTHESIS_NOTES.background)).toBeGreaterThan(-1);
+  expect(single.indexOf(SYNTHESIS_NOTES.background)).toBeLessThan(single.indexOf(body));
+
+  for (const [html, text] of await render({ background: undefined, sentence_rules: undefined })) {
+    expect(html.indexOf(SYNTHESIS_NOTES.unchecked)).toBeGreaterThan(-1);
+    expect(html.indexOf(SYNTHESIS_NOTES.unchecked)).toBeLessThan(html.indexOf(text));
+    expect(html).not.toContain("without a source");
+  }
+  for (const [html] of await render({ background: undefined })) {
+    expect(html).not.toContain(SYNTHESIS_NOTES.unchecked);
+    expect(html).not.toContain(SYNTHESIS_NOTES.background);
+    expect(html).not.toContain("without a source");
+  }
 });
 
 test("public synthesis readers reject notices containing private provider details", async () => {

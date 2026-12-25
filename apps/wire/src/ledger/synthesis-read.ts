@@ -330,6 +330,8 @@ export async function readSynthesisPage(
       seq: row.seq,
       covers_through: p.covers_through,
       body_md: p.body_md,
+      ...(p.background !== undefined ? { background: p.background } : {}),
+      ...(p.sentence_rules !== undefined ? { sentence_rules: p.sentence_rules } : {}),
       anchors: p.anchors,
       omitted: p.omitted,
       selection_policy: p.selection_policy,

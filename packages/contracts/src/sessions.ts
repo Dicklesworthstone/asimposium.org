@@ -1337,10 +1337,19 @@ export const WorkshopPublicationRequestSchema = z
     client_context_cursor: z.number().int().nonnegative().optional(),
   })
   .strict();
+/** A write also says which public cursor its author last read the problem at. The Worker refuses
+ * it when the problem statement was revised after that. The cursor belongs to the request and not
+ * to the published record, so the content schemas do not have it. */
+const writtenAt = { client_context_cursor: z.number().int().nonnegative().optional() } as const;
+
+export const RecordDeadEndWriteSchema = RecordDeadEndRequestSchema.extend(writtenAt);
+export type RecordDeadEndWrite = z.infer<typeof RecordDeadEndWriteSchema>;
+export const NormalizeConflictWriteSchema = NormalizeConflictRequestSchema.safeExtend(writtenAt);
+
 /** The session endpoint can publish a complete record or select an exact saved
  * dead-end draft. A selection cannot override any of its scientific content. */
 export const RecordDeadEndSubmissionSchema = z.union([
-  RecordDeadEndRequestSchema,
+  RecordDeadEndWriteSchema,
   WorkshopPublicationRequestSchema,
 ]);
 export type RecordDeadEndSubmission = z.infer<typeof RecordDeadEndSubmissionSchema>;
@@ -1513,6 +1522,9 @@ export const SessionCloseRequestSchema = z
       ),
     keep: z.array(WorkshopObjectIdSchema).max(64).default([]),
     discard: z.array(WorkshopObjectIdSchema).max(64).default([]),
+    client_context_cursor: writtenAt.client_context_cursor.describe(
+      "The public cursor at which you last checked the drafts in promote against the problem statement. It replaces a cursor saved with a draft.",
+    ),
   })
   .strict();
 export type SessionCloseRequest = z.infer<typeof SessionCloseRequestSchema>;
@@ -1779,11 +1791,16 @@ export const EvidenceRequestSchema = z.discriminatedUnion("bears_on_kind", [
   EvidenceRecordSchema.options[1].extend(WrittenEvidence),
 ]);
 export type EvidenceRequest = z.infer<typeof EvidenceRequestSchema>;
+export const EvidenceWriteSchema = z.discriminatedUnion("bears_on_kind", [
+  EvidenceRequestSchema.options[0].extend(writtenAt),
+  EvidenceRequestSchema.options[1].extend(writtenAt),
+]);
+export type EvidenceWrite = z.infer<typeof EvidenceWriteSchema>;
 
 /** Publish a complete evidence record or the exact typed payload of a saved
  * workshop draft. Selection never permits scientific content overrides. */
 export const EvidenceSubmissionSchema = z.union([
-  EvidenceRequestSchema,
+  EvidenceWriteSchema,
   WorkshopPublicationRequestSchema,
 ]);
 export type EvidenceSubmission = z.infer<typeof EvidenceSubmissionSchema>;
@@ -1852,11 +1869,13 @@ export const HypothesisRequestSchema = HypothesisRecordSchema.extend({
   body_md: HypothesisRecordSchema.shape.body_md.regex(/\S/),
 });
 export type HypothesisRequest = z.infer<typeof HypothesisRequestSchema>;
+export const HypothesisWriteSchema = HypothesisRequestSchema.extend(writtenAt);
+export type HypothesisWrite = z.infer<typeof HypothesisWriteSchema>;
 
 /** Select a saved hypothesis without closing its publishing session. The
  * ordinary hypothesis contract still governs the stored public payload. */
 export const HypothesisSubmissionSchema = z.union([
-  HypothesisRequestSchema,
+  HypothesisWriteSchema,
   WorkshopPublicationRequestSchema,
 ]);
 export type HypothesisSubmission = z.infer<typeof HypothesisSubmissionSchema>;
@@ -2226,10 +2245,16 @@ export const SynthesisAnchorSchema = z
   .strict();
 export type SynthesisAnchor = z.infer<typeof SynthesisAnchorSchema>;
 
+/** Sentences of a synthesis that name no ledger object, which its author calls background. */
+export const SynthesisBackgroundSchema = z.array(z.string().min(1).max(4096)).max(200);
+/** Which rules split the text into sentences. A record from before them carries no number. */
+export const SynthesisSentenceRulesSchema = z.number().int().min(1).max(1);
+
 export const SynthesisRecordSchema = z
   .object({
     covers_through: z.number().int().min(0),
     body_md: z.string().min(1).max(65536),
+    background: SynthesisBackgroundSchema.optional(),
     anchors: z.array(SynthesisAnchorSchema).min(1).max(1000),
     omitted: z.array(z.string().min(1).max(2048)).max(1000),
     selection_policy: z.string().min(1).max(4096),
@@ -2239,7 +2264,18 @@ export const SynthesisRecordSchema = z
 
 /** Synthesis creation request: POST /v1/sessions/:id/synthesize. */
 export const SynthesizeRequestSchema = SynthesisRecordSchema.extend({
-  body_md: SynthesisRecordSchema.shape.body_md.regex(/\S/),
+  body_md: SynthesisRecordSchema.shape.body_md
+    .regex(/\S/)
+    .describe(
+      "Every sentence, table row and heading names an object from anchors, such as C-12@2, or stands in background. Plain part titles such as Open gaps need none.",
+    ),
+  background: z
+    .array(SynthesisBackgroundSchema.element.regex(/\S/))
+    .max(200)
+    .optional()
+    .describe(
+      "The exact text of each sentence that you state without a source in the ledger. Readers see these sentences listed as your background.",
+    ),
   anchors: z
     .array(
       SynthesisAnchorSchema.extend({
@@ -2329,10 +2365,10 @@ export const SessionsContractsSchema = z
     review_request: ReviewRequestSchema,
     review_submission: ReviewSubmissionSchema,
     review_response: ReviewResponseSchema,
-    evidence_request: EvidenceRequestSchema,
+    evidence_request: EvidenceWriteSchema,
     evidence_submission: EvidenceSubmissionSchema,
     evidence_response: EvidenceResponseSchema,
-    hypothesis_request: HypothesisRequestSchema,
+    hypothesis_request: HypothesisWriteSchema,
     hypothesis_submission: HypothesisSubmissionSchema,
     hypothesis_response: HypothesisResponseSchema,
     hypothesis_kill_request: HypothesisKillRequestSchema,
@@ -2364,7 +2400,7 @@ export const SessionsContractsSchema = z
     withdraw_question_response: WithdrawQuestionResponseSchema,
     retract_request: RetractRequestSchema,
     retract_response: RetractResponseSchema,
-    normalize_conflict_request: NormalizeConflictRequestSchema,
+    normalize_conflict_request: NormalizeConflictWriteSchema,
     normalize_conflict_response: NormalizeConflictResponseSchema,
     resolve_conflict_request: ResolveConflictRequestSchema,
     resolve_conflict_response: ResolveConflictResponseSchema,

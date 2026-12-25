@@ -461,11 +461,9 @@ await runLocalWorkerJourney(
           body: JSON.stringify(selection(ownerDraft)),
         },
       );
-      assert.equal(response.status, 422);
-      assert.equal(
-        ProblemDocumentSchema.parse(await response.json()).code,
-        "DEAD_END_BODY_INVALID",
-      );
+      // One check answers for every kind of write, so its code is the common one.
+      assert.equal(response.status, 400);
+      assert.equal(ProblemDocumentSchema.parse(await response.json()).code, "SCHEMA_INVALID");
     });
     await noPaidEffect(async () =>
       assert.equal(

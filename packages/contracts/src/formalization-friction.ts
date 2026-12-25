@@ -1,7 +1,12 @@
 import { z } from "zod";
 import { parseUnambiguousJson } from "./canonical-json.ts";
 import { publishedJsonSchema } from "./published-schema.ts";
-import { ClaimIdSchema, EvidenceRequestSchema, EvidenceResponseSchema } from "./sessions.ts";
+import {
+  ClaimIdSchema,
+  EvidenceRequestSchema,
+  EvidenceResponseSchema,
+  EvidenceWriteSchema,
+} from "./sessions.ts";
 
 export const FRICTION_SCHEMA_ID = "https://a.asimposium.org/schemas/formalization-friction.v1.json";
 export const FRICTION_WORK_FORMAT = "asimposium.formalization-friction.v1";
@@ -48,6 +53,7 @@ export const FrictionRequestSchema = EvidenceRequestSchema.options[0]
     bears_on_id: ClaimIdSchema.max(47),
     bears_on_version: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
     work: FrictionWorkSchema,
+    client_context_cursor: z.number().int().nonnegative().optional(),
   })
   .strict();
 export type FrictionRequest = z.infer<typeof FrictionRequestSchema>;
@@ -61,7 +67,7 @@ export function frictionEvidenceRequest(input: unknown) {
   const body = JSON.stringify(request.work);
   if (new TextEncoder().encode(body).byteLength > FRICTION_BODY_MAX_BYTES)
     throw new RangeError("FRICTION_WORK_TOO_LARGE");
-  return EvidenceRequestSchema.parse({
+  return EvidenceWriteSchema.parse({
     bears_on_kind: "claim",
     bears_on_id: request.bears_on_id,
     bears_on_version: request.bears_on_version,
@@ -71,6 +77,9 @@ export function frictionEvidenceRequest(input: unknown) {
     ...(request.reproduction === undefined ? {} : { reproduction: request.reproduction }),
     mode: "exploratory",
     body_md: body,
+    ...(request.client_context_cursor === undefined
+      ? {}
+      : { client_context_cursor: request.client_context_cursor }),
   });
 }
 

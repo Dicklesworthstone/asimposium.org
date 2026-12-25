@@ -1345,7 +1345,11 @@ const ONLY_THE_WORKER = {
     "revise: CYCLE_IN_DEPENDENCIES P10, A claim cannot depend on itself",
   ],
   "which version, session, protocol or cursor is the current one": [
+    "conflict-normalize: SCHEMA_INVALID A5, Statement context cursor is ahead of the problem",
+    "dead-end: SCHEMA_INVALID A5, Statement context cursor is ahead of the problem",
     "direct-claim: SCHEMA_INVALID A5, Statement context cursor is ahead of the problem",
+    "evidence: SCHEMA_INVALID A5, Statement context cursor is ahead of the problem",
+    "hypothesis: SCHEMA_INVALID A5, Statement context cursor is ahead of the problem",
     "promote: SCHEMA_INVALID A5, Statement context cursor is ahead of the problem",
     "reanchor: SCHEMA_INVALID A5, Statement context cursor is ahead of the problem",
     "review: SCHEMA_INVALID A5, Statement context cursor is ahead of the problem",
@@ -1431,6 +1435,13 @@ const DEAD_END = {
   approach: "Counting every leaf by hand.",
   why_it_fails: "There are too many cases for a count by hand.",
   retry_predicate: "When the claim stands with a uniform bound.",
+};
+const HYPOTHESIS = {
+  route: "Induction on the number of vertices.",
+  mechanism: "Removing one leaf leaves a smaller tree.",
+  falsifier: "A tree without a leaf.",
+  origin: "proposed",
+  body_md: "Start with the tree that has two vertices.",
 };
 const GAP = { gap_id: "G-1", outcome: "closed-by" };
 const NOTE = { type: "note", title: "On trees", body_md: "A thought.", relates_to: [] };
@@ -1705,13 +1716,19 @@ const SPECIAL: readonly {
     worker: "CONFLICT_BODY_INVALID ADR-21",
     because: "Only the Worker knows the problem of the session.",
   },
-  {
-    kind: "direct-claim",
-    body: json({ ...CLAIM, client_context_cursor: 5_000 }),
+  ...Object.entries({
+    "direct-claim": CLAIM,
+    hypothesis: HYPOTHESIS,
+    evidence: { ...EVIDENCE, bears_on_id: "C-1" },
+    "dead-end": DEAD_END,
+    "conflict-normalize": CONFLICT,
+  }).map(([kind, request]) => ({
+    kind,
+    body: json({ ...request, client_context_cursor: 5_000 }),
     client: "accepted",
     worker: "SCHEMA_INVALID A5",
     because: "Only the Worker knows how far the problem has come.",
-  },
+  })),
 ];
 
 interface Verdict {

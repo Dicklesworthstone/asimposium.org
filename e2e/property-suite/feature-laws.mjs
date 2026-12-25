@@ -883,9 +883,11 @@ export async function createWorld(
       const { public_seq } = await env.DB.prepare("SELECT public_seq FROM problems WHERE id = ?")
         .bind(problem.id)
         .first();
+      const note = secret();
       const answer = await inSession(who, "synthesize", {
         covers_through: public_seq,
-        body_md: `## Draft\n\n${secret()}`,
+        body_md: `${claim.id}@${claim.version} is open.\n\n${note}`,
+        background: [note],
         anchors: [{ target_kind: "claim", target_id: claim.id, target_version: claim.version }],
         omitted: [],
         selection_policy: "Every claim of the problem.",

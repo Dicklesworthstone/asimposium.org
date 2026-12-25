@@ -319,7 +319,7 @@ async function protocolRows(): Promise<readonly ProtocolFixtureResult[]> {
       ),
   );
 
-  // P13: a synthesis names records that exist.
+  // P13: every sentence of a synthesis names its source, and the source is on the record.
   const synthesis = written("synthesis", "/synthesize");
   await row(
     "PROTO-P13-SYNTHESIS-UNANCHORED",
@@ -328,10 +328,25 @@ async function protocolRows(): Promise<readonly ProtocolFixtureResult[]> {
     () =>
       send(`${mine}/synthesize`, {
         ...synthesis,
-        covers_through: 1,
-        anchors: [{ target_kind: "claim", target_id: "C-999", target_version: 1 }],
+        body_md: `${synthesis.body_md} Every other even number behaves in the same way.`,
       }),
     () => send(`${mine}/synthesize`, synthesis),
+    async (answer, status) => {
+      const missing = await send(`${mine}/synthesize`, {
+        ...synthesis,
+        anchors: [{ target_kind: "claim", target_id: "C-999", target_version: 1 }],
+      });
+      const other = ProblemDocumentSchema.parse(await missing.json());
+      return (
+        missing.status === status &&
+        other.code === answer.code &&
+        "rule" in other &&
+        "rule" in answer &&
+        other.rule === answer.rule &&
+        "unanchored" in other &&
+        isDeepStrictEqual(other.unanchored, ["C-999"])
+      );
+    },
   );
 
   return results;

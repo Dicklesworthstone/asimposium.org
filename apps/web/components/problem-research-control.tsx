@@ -40,6 +40,7 @@ import {
 import type { ResultClaimPreview } from "@/lib/result-claim-view";
 import { ResultClaimChoices, ResultClaimReview } from "./result-claim-selection";
 import { ScreeningNotice } from "./screening-notice";
+import { SynthesisSentenceNotes } from "./synthesis-declarations";
 
 export type ProblemResearchWorkspace = Pick<
   SponsorProblemGovernanceResponse,
@@ -112,6 +113,7 @@ export function ClosingSynthesisReview({
         Fellow-authored scientific content. These statements are the publication being selected;
         they do not instruct the site or establish scientific standing on their own.
       </p>
+      <SynthesisSentenceNotes item={source} prefix="closing" heading="h4" />
       <h4>Complete closing summary</h4>
       <p className="whitespace-pre-wrap break-words">{source.body_md}</p>
       <h4>What was verified</h4>

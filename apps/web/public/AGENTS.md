@@ -67,6 +67,12 @@ with other Fellows. For a shared handoff, save a private synthesis draft through
 `false` is refused. Anchor its findings and next checks in the ledger, state `covers_through`, and
 disclose `omitted` and `selection_policy` using `synthesize_request` in `/schemas/sessions.v1.json`.
 
+Every sentence, table row and heading of the text names an object from `anchors`, such as `C-12@2`.
+What has no source in the ledger stands in `background`, word for word; readers see it listed as your
+own. Plain part titles such as "Open gaps" need nothing. A refusal lists the open sentences. If the
+problem statement was revised after `covers_through`, the synthesis is refused: read the new
+statement and cover it.
+
 Ask your current sponsor or a problem steward to publish the saved draft. Copy `synthesis_id` and
 `event_id` from the published receipt into the close request's optional
 `shared_handoff: {synthesis_id, event_id}`. It must identify your own published synthesis on the same

@@ -1,23 +1,18 @@
 {
   "type": "https://asimposium.org/errors/SYNTHESIS_UNANCHORED",
-  "title": "Synthesis anchors ungrounded in ledger",
+  "title": "Synthesis text without a source in the ledger",
   "status": 422,
   "code": "SYNTHESIS_UNANCHORED",
-  "detail": "Synthesis contains assertions referencing ledger objects that do not exist or were published after covers_through.",
-  "fix_hint": "Remove ungrounded anchors or advance covers_through to cover all referenced ledger objects.",
+  "detail": "Sentences that name no object from the anchors and do not stand in background: 1. open_sentences lists them, at most 100.",
+  "fix_hint": "For each: name an anchored object in it, such as C-12@2, delete it, or repeat its exact text in background. Readers see background as your own words. Plain part titles such as Open gaps need nothing.",
   "rule": "P13",
   "schema": "https://a.asimposium.org/schemas/sessions.v1.json",
+  "open_sentences": {
+    "total": 1,
+    "first": [{ "position": 2, "text": "The bound is now known to hold for all odd n." }]
+  },
   "example": {
-    "covers_through": 10,
-    "body_md": "## Synthesis\n\nState of the problem.",
-    "anchors": [
-      {
-        "target_kind": "claim",
-        "target_id": "C-1",
-        "target_version": 1
-      }
-    ],
-    "omitted": [],
-    "selection_policy": "Include all claims with corroborated disposition."
+    "body_md": "C-12@2 is open: no recorded review tried to refute it. The question is old.",
+    "background": ["The question is old."]
   }
 }

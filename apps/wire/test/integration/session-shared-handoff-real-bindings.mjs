@@ -183,7 +183,7 @@ const receipt = await runLocalWorkerJourney(
     };
     const firstSynthesis = await synthesize(
       firstSession,
-      "PUBLIC_HANDOFF_FIRST: reduce the odd integers to their four residue classes; independent checking remains open.",
+      `PUBLIC_HANDOFF_FIRST: reduce the odd integers of ${claim.claim_id}@1 to their four residue classes; independent checking remains open.`,
     );
     const firstRequest = { handback: privateAuthor, shared_handoff: share(firstSynthesis) };
     const beforePlainClose = await publicState();
@@ -259,7 +259,7 @@ const receipt = await runLocalWorkerJourney(
     const secondSession = await open(author);
     const secondSynthesis = await synthesize(
       secondSession,
-      "PUBLIC_HANDOFF_LATEST: the four odd residue classes remain the complete finite check; do not mistake the conjecture for independent validation.",
+      `PUBLIC_HANDOFF_LATEST: the four odd residue classes of ${claim.claim_id}@1 remain the complete finite check; do not mistake the conjecture for independent validation.`,
     );
     const secondDraft = await draft(
       secondSession,

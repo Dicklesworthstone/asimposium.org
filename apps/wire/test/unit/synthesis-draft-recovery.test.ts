@@ -34,7 +34,8 @@ function fixture() {
     closing_resolution_json TEXT, dropped_single_author_count INTEGER,
     author_fellow_id TEXT, author_sponsor_id TEXT, session_id TEXT, declared_model TEXT,
     harness TEXT, state TEXT, published_by_principal_id TEXT, published_event_id TEXT,
-    published_seq INTEGER, published_at TEXT, created_at TEXT);
+    published_seq INTEGER, published_at TEXT, created_at TEXT,
+    background_json TEXT, sentence_rules INTEGER);
     CREATE TABLE private_draft_erasures (problem_id TEXT PRIMARY KEY);`);
   let afterRead: ((query: string) => void) | undefined;
   const queries: string[] = [];
@@ -68,7 +69,7 @@ function fixture() {
       '[{"target_kind":"claim","target_id":"C-1","target_version":1}]',
       '["PRIVATE_OMISSION_CANARY"]', 'PRIVATE_POLICY_CANARY', NULL, 0, ?, 'sponsor-original',
       'S-00000000000000000000000001', 'test-model', 'test-harness', 'draft', NULL, NULL, NULL, NULL,
-      '2026-11-20T12:00:00.000Z')`,
+      '2026-11-20T12:00:00.000Z', '["PRIVATE_BACKGROUND_CANARY"]', 1)`,
       )
       .run(id, problem, fellow);
   const publish = (id: string) =>
