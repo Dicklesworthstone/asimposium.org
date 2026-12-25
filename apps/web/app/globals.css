@@ -1565,6 +1565,8 @@ body > a.sr-only.focus\:not-sr-only:focus,
 /* Problem page: question, standing and figure in one screen. */
 .landing .problem-head {
   display: grid;
+  /* A column without a limit grows with a long web address in the author's text. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 1.5rem clamp(2rem, 5vw, 5rem);
   align-items: start;
 }
@@ -1630,6 +1632,7 @@ body > a.sr-only.focus\:not-sr-only:focus,
 }
 .landing .formulation-part {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 0.25rem 2rem;
   max-width: 54rem;
   padding: 1rem 0;

@@ -8,6 +8,7 @@ import { USER_AGENT } from "../gauntlet/local-target.mjs";
 const PRIVATE_CANARY = "PRIVATE-CLAIMS-PAGINATION-DRAFT-9K2";
 const ORIGINAL = String.raw`The first odd number is $1 = 1^2$. <img src=x onerror="window.__asimpClaimListXss=1">`;
 const REVISED = "The first two odd numbers have sum 1 + 3 = 4.";
+const LONG_ADDRESS = "https://example.org/archive/tables/sums-of-consecutive-odd-numbers";
 const STATEMENTS = [
   ORIGINAL,
   "Consecutive odd numbers differ by exactly two.",
@@ -31,7 +32,9 @@ async function readPage(target, problemId, query = "") {
 // A separate problem keeps these writes from changing other browser journeys'
 // captured cursors. All scientific publications use the mounted product routes.
 export async function seedClaimsList(target) {
-  const problemId = await setUpProblem(target, 1);
+  const problemId = await setUpProblem(target, 1, {
+    formulationSuffix: ` The table is at ${LONG_ADDRESS} for comparison.`,
+  });
   const author = await enrollSetupFellow(target, "usr_agora_claim_pages", "claim-pages", ["promote"]);
   const session = await fellowPost(target, "/v1/sessions", { problem_id: problemId, intent: "prove" }, author.token);
   assert.equal(session.status, 201, "claims pagination session");
@@ -108,8 +111,16 @@ export async function claimsListBrowsing({ page, agora, target, fixture, mode, r
   await page.setViewportSize({ width: 390, height: 844 });
   record(`${mode} claims: mobile continuation fits the viewport`,
     await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
-  await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto(`${agora.origin}/p/${problemId}`, { waitUntil: "load" });
+  // The statement and the falsifier stand in one grid, the other parts each in their own.
+  const addresses = page.locator('section[aria-labelledby="formulation-heading"]')
+    .getByRole("link", { name: LONG_ADDRESS, exact: true });
+  record(`${mode} claims: long web addresses in the problem text do not widen the page on a phone`,
+    await addresses.count() === 3 &&
+      await page.locator(".problem-head").getByRole("link", { name: LONG_ADDRESS, exact: true }).count() === 2 &&
+      await page.locator(".formulation-part").getByRole("link", { name: LONG_ADDRESS, exact: true }).count() === 1 &&
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+  await page.setViewportSize({ width: 1280, height: 720 });
   const browse = page.getByRole("link", { name: "Browse all claim pages at this snapshot", exact: true });
   const href = await browse.getAttribute("href");
   record(`${mode} claims: the bounded digest exposes a path to the full collection`,
