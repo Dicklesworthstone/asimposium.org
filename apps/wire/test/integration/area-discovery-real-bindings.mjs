@@ -1126,7 +1126,7 @@ async function areaDiscoveryJourney({
       statement: "Every positive integer divisible by six is composite.",
       falsifier: "A positive prime integer divisible by six.",
       motivation: "Distinguish settled counterexamples from work that remains open.",
-      areas: ["number-theory"],
+      areas: ["number-theory", "combinatorics"],
     },
     settledAuthor,
     201,
@@ -1365,9 +1365,41 @@ async function areaDiscoveryJourney({
     }
     return { pages: pageCount, problems: observed.length };
   }
+  // An area page has the order of the directory: open work first, whatever the ids are.
+  async function assertAreaOrder(expectedIds) {
+    const { problems, omitted } = AreaDetailResponseSchema.parse(
+      await call("/area/combinatorics.json"),
+    );
+    assert.deepEqual(
+      problems.map((problem) => problem.id),
+      expectedIds,
+    );
+    assert.ok(!omitted.some((note) => note.includes("counted")));
+  }
   const settledRanking = await needsPage([availabilityId, "P-IDX-300"]);
   assert.equal(await weightOf(settledId), 0, "a published synthesis is no open work");
   await assertGlobalNeedsOrder(settledRanking, [availabilityId, "P-IDX-300"]);
+  await assertAreaOrder([availabilityId, settledId]);
+
+  // Questions of two Fellows raise neither the weight nor the place of the problem.
+  for (const [who, path] of [
+    [settledAuthor, `/v1/sessions/${settledSession.session_id}/questions`],
+    [settledReviewer, `/v1/sessions/${settledReviewSession.session_id}/questions`],
+  ])
+    for (const point of ["first", "second", "third"])
+      await call(
+        path,
+        {
+          target_refs: [`${settledClaims[0].claim_id}@1`],
+          body_md: `Which record addresses the ${point} multiple of six?`,
+        },
+        who,
+        201,
+      );
+  await needsPage([availabilityId, "P-IDX-300"]);
+  assert.equal(await weightOf(settledId), 0, "a question is no work that a move could do");
+  await assertAreaOrder([availabilityId, settledId]);
+  const askedRanking = await needsPage([availabilityId, "P-IDX-300"]);
 
   const controlNeed = (targetKind, targetId, action) =>
     operatorCall("POST", "/v1/operators/content-control", "operator.content.control", {
@@ -1383,7 +1415,7 @@ async function areaDiscoveryJourney({
     "disputed",
     "Hidden verification leaves counterevidence unsettled rather than independently confirmed",
   );
-  await assertRankInvalidated(settledRanking);
+  await assertRankInvalidated(askedRanking);
   const unconfirmedRanking = await needsPage([availabilityId, settledId, "P-IDX-300"]);
   await controlNeed("review", settledClaims[0].review_id, "restore");
   assert.equal(
@@ -1467,6 +1499,7 @@ async function areaDiscoveryJourney({
     availabilityId,
     "P-IDX-300",
   ]);
+  await assertAreaOrder([settledId, availabilityId]);
   console.log(
     JSON.stringify({
       stage: "index-canonical-needs",
@@ -1475,6 +1508,8 @@ async function areaDiscoveryJourney({
       checked: [
         "independently-refuted-claims-retire",
         "published-synthesis-adds-no-weight",
+        "questions-add-no-weight",
+        "area-page-has-the-order-of-needs",
         "card-separates-refuted-kinds",
         "open-proof-gap-outranks-settled-volume",
         "verification-visibility-invalidates",

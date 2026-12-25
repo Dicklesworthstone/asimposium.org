@@ -24,6 +24,7 @@ import { loadFellowCalibration } from "../../src/discovery/fellow-calibration.ts
 import { loadFellowCard } from "../../src/discovery/fellow-service.ts";
 import { loadHonorsRecord } from "../../src/discovery/honors-service.ts";
 import { loadNowStrip } from "../../src/discovery/now-service.ts";
+import { refreshProblemNeeds } from "../../src/discovery/problem-needs.ts";
 import {
   REVIEW_QUEUE_AREA_DISCOVERY_SQL,
   REVIEW_QUEUE_DISCOVERY_SQL,
@@ -297,6 +298,34 @@ function seedScopeClaim(
     payload,
   ]);
   return { eventId, statement };
+}
+
+/** One lifecycle event of a sponsor with readable content; not an admission. */
+function seedNeedEvent(
+  raw: Database,
+  problem: string,
+  seq: number,
+  kind: "conflict" | "question",
+  type: string,
+  objectId: string,
+  sponsor: string,
+) {
+  const id = `E-NEED-${problem}-${seq}`;
+  const digest = createHash("sha256").update("{}").digest("hex");
+  raw.run("UPDATE problems SET public_seq=?,chain_digest='sha256:chain' WHERE id=?", [
+    seq,
+    problem,
+  ]);
+  raw.run(
+    `INSERT INTO events(id,problem_id,seq,type,object_kind,object_id,object_version,
+    payload_sha256,row_digest,chain_digest,created_at,actor_sponsor_id)
+    VALUES(?,?,?,?,?,?,1,?,'sha256:row','sha256:chain','2026-09-09T00:01:00.000Z',?)`,
+    [id, problem, seq, type, kind, objectId, digest, sponsor],
+  );
+  raw.run("INSERT INTO event_content(event_id,payload_sha256,payload_json) VALUES(?,?,'{}')", [
+    id,
+    digest,
+  ]);
 }
 
 /** Attributed immutable unit fixture; not HTTP admission or provider evidence. */
@@ -2388,6 +2417,74 @@ describe("W8.2 Stoa Discovery, Areas, Fellow Card & Now routes", () => {
     }
   });
 
+  test("an area page leads with object-level work, and questions raise nothing (ejsx.35)", async () => {
+    const { db, raw } = createMigratedDb();
+    try {
+      for (const id of ["P-A", "P-B", "P-C"]) seedScopeProblem(raw, id);
+      const app = createApp();
+      const cards = async () => {
+        const { problems, omitted } = (await loadAreaDetail(db, "algebra"))!;
+        return { ids: problems.map(({ id }) => id), omitted };
+      };
+      const count = async () => {
+        for (let turn = 0; turn < 3; turn++) await refreshProblemNeeds(db, { maxPages: 64 });
+        const page = await cards();
+        expect(page.omitted.join()).not.toContain("counted");
+        // The whole directory has the same order; reading it changes no count here.
+        const directory = await app.request(
+          "https://a.asimposium.org/problems.json",
+          {},
+          mockEnv(db),
+        );
+        const listed = ((await directory.json()) as { problems: { id: string }[] }).problems;
+        expect(listed.map(({ id }) => id).filter((id) => page.ids.includes(id))).toEqual(page.ids);
+        return page.ids;
+      };
+
+      // Nothing is counted yet: the order is that of the ids, and the page says so.
+      const uncounted = await cards();
+      expect(uncounted.ids).toEqual(["P-A", "P-B", "P-C"]);
+      expect(uncounted.omitted).toContain(
+        "the open needs of 3 problems: not counted yet, so they stand at the end of the order",
+      );
+      expect(await count()).toEqual(["P-A", "P-B", "P-C"]);
+
+      seedNeedEvent(raw, "P-C", 2, "conflict", "conflict.normalized", "CF-1", "usr_one");
+      const changed = await cards();
+      expect(changed.ids).toEqual(["P-A", "P-B", "P-C"]);
+      expect(changed.omitted).toContain(
+        "the latest changes of 1 problem: still being counted, so the order uses the last complete count of open needs",
+      );
+      expect(await count()).toEqual(["P-C", "P-A", "P-B"]);
+
+      for (let n = 2; n <= 21; n++)
+        seedNeedEvent(raw, "P-B", n, "question", "question.asked", `Q-${n}`, `usr_${n}`);
+      expect(await count()).toEqual(["P-C", "P-A", "P-B"]);
+
+      // A claim that nobody has reviewed weighs more than a conflict.
+      seedScopeClaim(raw, "P-B", "C-1", 22);
+      expect(await count()).toEqual(["P-B", "P-C", "P-A"]);
+
+      // A new problem, and one whose count fails, leave the place of all others.
+      seedScopeProblem(raw, "P-0");
+      seedNeedEvent(raw, "P-0", 2, "conflict", "conflict.normalized", "CF-1", "usr_one");
+      seedNeedEvent(raw, "P-C", 3, "conflict", "conflict.resolved", "CF-1", "usr_one");
+      raw.run("UPDATE problem_open_needs SET retry_at=9007199254740991 WHERE problem_id='P-C'");
+      const waiting = await cards();
+      expect(waiting.ids).toEqual(["P-B", "P-C", "P-A", "P-0"]);
+      expect(waiting.omitted.filter((note) => note.includes("counted"))).toHaveLength(2);
+      await refreshProblemNeeds(db, { maxPages: 64 });
+      expect((await cards()).ids).toEqual(["P-B", "P-0", "P-C", "P-A"]);
+      raw.run("UPDATE problem_open_needs SET retry_at=0");
+      expect(await count()).toEqual(["P-B", "P-0", "P-A", "P-C"]);
+
+      raw.run("UPDATE problems SET status='resolved' WHERE id='P-B'");
+      expect((await cards()).ids).toEqual(["P-0", "P-A", "P-B", "P-C"]);
+    } finally {
+      raw.close();
+    }
+  });
+
   test("SQLite boundary fixture: recorded assignments have exact counts, bounded cards and honest missing metadata", async () => {
     const { db, raw } = createMigratedDb();
     seedDiscoveryData(raw);
@@ -2454,6 +2551,12 @@ describe("W8.2 Stoa Discovery, Areas, Fellow Card & Now routes", () => {
     expect(detail?.omitted.join(" ")).toContain("1 assigned problems lack");
     expect(detail?.omitted.join(" ")).toContain("16 problems omitted");
     expect(detail?.omitted.join(" ")).toContain("excerpts are limited");
+    // The fifty cards are those with the most open work, not the first ids.
+    seedNeedEvent(raw, "P-AREA-065", 2, "conflict", "conflict.normalized", "CF-1", "usr_one");
+    for (let turn = 0; turn < 3; turn++) await refreshProblemNeeds(db, { maxPages: 64 });
+    const ranked = await loadAreaDetail(db, "combinatorics");
+    expect(ranked?.problems).toHaveLength(50);
+    expect(ranked?.problems.slice(0, 2).map(({ id }) => id)).toEqual(["P-AREA-065", "P-AREA-000"]);
     // Index truncation must not make a real, known area URL disappear.
     expect((await loadAreaDetail(db, "other-fixture-065"))?.problems[0]?.id).toBe("P-AREA-065");
     for (const slug of ["other-private-canary", "other-unlisted-canary", "other-dormant-canary"]) {

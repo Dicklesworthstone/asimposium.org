@@ -1187,8 +1187,8 @@ async function runDiscovery() {
   }
   const empty = await call("/now.json");
   assert.deepEqual(empty.events, []);
-  // Migrations 0167 and 0173 each invalidate ranking continuations without a public event.
-  assert.equal(empty.cursor, 2);
+  // Migrations 0167, 0173 and 0197 each invalidate ranking continuations without a public event.
+  assert.equal(empty.cursor, 3);
   if (screenMode === "science") {
     await scientificJourney({
       call,

@@ -444,6 +444,7 @@ readonly -a S2_SOURCE_PATHS=(
   db/migrations/0194_content_removal_passages.sql
   db/migrations/0195_expired_mail_text_indexes.sql
   db/migrations/0196_end_a_prohibition.sql
+  db/migrations/0197_object_level_needs.sql
   scripts/verify-cost-model.ts
 
   scripts/verify-cost-model.test.ts
@@ -1267,6 +1268,7 @@ readonly -a S2_EXPECTED_MIGRATION_JOURNAL=(
   0194_content_removal_passages.sql
   0195_expired_mail_text_indexes.sql
   0196_end_a_prohibition.sql
+  0197_object_level_needs.sql
 )
 
 

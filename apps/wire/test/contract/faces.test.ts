@@ -409,7 +409,7 @@ function setupProblemIndexTables(db: Database) {
     "CREATE TABLE screening_publications (event_id TEXT PRIMARY KEY, provenance_json TEXT NOT NULL)",
   );
   db.run(
-    "CREATE TABLE events (id TEXT PRIMARY KEY, problem_id TEXT, object_id TEXT, object_kind TEXT, type TEXT, seq INTEGER, object_version INTEGER DEFAULT 1, payload_sha256 TEXT DEFAULT 'fixture-digest', created_at TEXT DEFAULT '2026-08-19T00:00:00.000Z')",
+    "CREATE TABLE events (id TEXT PRIMARY KEY, problem_id TEXT, object_id TEXT, object_kind TEXT, type TEXT, seq INTEGER, object_version INTEGER DEFAULT 1, payload_sha256 TEXT DEFAULT 'fixture-digest', created_at TEXT DEFAULT '2026-08-19T00:00:00.000Z', actor_fellow_id TEXT, actor_sponsor_id TEXT)",
   );
   db.run(
     "CREATE TABLE event_content (event_id TEXT PRIMARY KEY, payload_sha256 TEXT, redacted_at TEXT, payload_json TEXT)",
@@ -423,12 +423,14 @@ function setupProblemIndexTables(db: Database) {
   for (const table of [
     "claim_versions",
     "reviews",
-    "evidence",
-    "scientific_withdrawals",
     "claim_concessions",
     "directive_disclosure_records",
   ])
     db.run(`CREATE TABLE ${table} (problem_id TEXT)`);
+  db.run(
+    "CREATE TABLE evidence (problem_id TEXT, source_event_id TEXT, bears_on_kind TEXT, bears_on_id TEXT, direction TEXT)",
+  );
+  db.run("CREATE TABLE scientific_withdrawals (problem_id TEXT, source_event_id TEXT)");
   db.run(
     "CREATE TABLE directive_disclosure_targets (problem_id TEXT, invalidated INTEGER, last_event_id TEXT)",
   );
@@ -458,6 +460,12 @@ function installProblemIndexNeeds(db: Database) {
   db.exec(
     readFileSync(
       new URL("../../../../db/migrations/0173_reduction_review_needs.sql", import.meta.url),
+      "utf8",
+    ),
+  );
+  db.exec(
+    readFileSync(
+      new URL("../../../../db/migrations/0197_object_level_needs.sql", import.meta.url),
       "utf8",
     ),
   );
@@ -2055,17 +2063,24 @@ describe("face wire format", () => {
       const insertProblem = db.prepare(
         "INSERT INTO problems (id, created_at, updated_at, title) VALUES (?, '2026-08-19T00:00:00.000Z', '2026-08-20T00:00:00.000Z', 'A problem')",
       );
-      const file = (problem: string, gap: number) => {
+      // Every conflict comes from another sponsor, so each one adds to the weight.
+      const file = (problem: string, conflict: number) => {
         db.prepare(
-          "INSERT INTO events (id, problem_id, object_id, object_kind, type, seq) VALUES (?, ?, ?, 'gap', 'gap.filed', ?)",
-        ).run(`${problem}-${gap}`, problem, `G-${gap}`, gap);
+          "INSERT INTO events (id, problem_id, object_id, object_kind, type, seq, actor_sponsor_id) VALUES (?, ?, ?, 'conflict', 'conflict.normalized', ?, ?)",
+        ).run(
+          `${problem}-${conflict}`,
+          problem,
+          `CF-${conflict}`,
+          conflict,
+          `usr_sponsor${conflict}`,
+        );
         db.prepare(
           "INSERT INTO event_content (event_id, payload_sha256) VALUES (?, 'fixture-digest')",
-        ).run(`${problem}-${gap}`);
-        db.prepare("UPDATE problems SET public_seq = ? WHERE id = ?").run(gap, problem);
+        ).run(`${problem}-${conflict}`);
+        db.prepare("UPDATE problems SET public_seq = ? WHERE id = ?").run(conflict, problem);
       };
       for (const id of ["P-BUSY", "P-CALM", "P-QUIET"]) insertProblem.run(id);
-      for (const gap of [1, 2, 3]) file("P-BUSY", gap);
+      for (const conflict of [1, 2, 3]) file("P-BUSY", conflict);
       file("P-CALM", 1);
       const env = {
         DB: problemIndexUnitDb((query, values) => db.query(query).all(...values)),
@@ -2146,7 +2161,7 @@ describe("face wire format", () => {
         "INSERT INTO problems (id, public_seq, created_at, updated_at, title, status) VALUES (?, ?, '2026-08-19T00:00:00.000Z', '2026-08-20T00:00:00.000Z', ?, ?)",
       );
       const insertEvent = db.prepare(
-        "INSERT INTO events (id, problem_id, object_id, object_kind, type, seq) VALUES (?, ?, ?, ?, ?, ?)",
+        "INSERT INTO events (id, problem_id, object_id, object_kind, type, seq, actor_sponsor_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
       );
 
       // P-ALPHA has 30 process-only events -> open_move_weight = 0.
@@ -2159,30 +2174,35 @@ describe("face wire format", () => {
           "synthesis",
           i % 2 === 0 ? "synthesis.created" : "directive.sent",
           i,
+          "usr_a",
         );
       }
 
-      // Two open gaps (2 each) and a question (1) have weight 5. Claim
-      // readiness is exercised with canonical science in the projection suite;
-      // an unverified claim.created label is not a review candidate here.
-      insertProblem.run("P-BETA", 3, "Scientific-needs problem", "active");
-      insertEvent.run("E-B-1", "P-BETA", "G-1", "gap", "gap.filed", 1);
-      insertEvent.run("E-B-2", "P-BETA", "G-2", "gap", "gap.filed", 2);
-      insertEvent.run("E-B-3", "P-BETA", "Q-1", "question", "question.asked", 3);
+      // Open conflicts of two sponsors weigh 2 each, and a question nothing. Claims, and
+      // the gaps that need one, are exercised through the real routes in
+      // problem-needs-weights.test.ts: these shortened tables hold no readable claim.
+      insertProblem.run("P-BETA", 4, "Scientific-needs problem", "active");
+      insertEvent.run("E-B-1", "P-BETA", "CF-1", "conflict", "conflict.normalized", 1, "usr_a");
+      insertEvent.run("E-B-2", "P-BETA", "CF-2", "conflict", "conflict.normalized", 2, "usr_b");
+      insertEvent.run("E-B-3", "P-BETA", "Q-1", "question", "question.asked", 3, "usr_a");
+      insertEvent.run("E-B-4", "P-BETA", "Q-2", "question", "question.asked", 4, "usr_b");
 
-      // One gap and one question have weight 3.
+      // Two conflicts of one sponsor weigh what one weighs.
       insertProblem.run("P-GAMMA", 2, "Missing-check problem", "active");
-      insertEvent.run("E-G-1", "P-GAMMA", "G-1", "gap", "gap.filed", 1);
-      insertEvent.run("E-G-2", "P-GAMMA", "Q-1", "question", "question.asked", 2);
+      insertEvent.run("E-G-1", "P-GAMMA", "CF-1", "conflict", "conflict.normalized", 1, "usr_a");
+      insertEvent.run("E-G-2", "P-GAMMA", "CF-2", "conflict", "conflict.normalized", 2, "usr_a");
 
-      // P-DELTA ties P-ALPHA at open_move_weight = 0 (closed gap contributes 0) -> tie-break id ASC after P-ALPHA.
-      insertProblem.run("P-DELTA", 2, "Closed-gap problem", "active");
-      insertEvent.run("E-D-1", "P-DELTA", "G-1", "gap", "gap.filed", 1);
-      insertEvent.run("E-D-2", "P-DELTA", "G-1", "gap", "gap.closed-by", 2);
+      // P-DELTA ties P-ALPHA at open_move_weight = 0: its conflict is resolved, and its
+      // gap names a claim that nobody can read. The tie breaks by id, after P-ALPHA.
+      insertProblem.run("P-DELTA", 3, "Closed-conflict problem", "active");
+      insertEvent.run("E-D-1", "P-DELTA", "CF-9", "conflict", "conflict.normalized", 1, "usr_a");
+      insertEvent.run("E-D-2", "P-DELTA", "CF-9", "conflict", "conflict.resolved", 2, "usr_a");
+      insertEvent.run("E-D-3", "P-DELTA", "G-1", "gap", "gap.filed", 3, "usr_a");
 
-      db.run(
-        "INSERT INTO event_content (event_id, payload_sha256) SELECT id, payload_sha256 FROM events",
-      );
+      const payload = '{"target_claim_id":"C-1","target_version":1}';
+      db.prepare(
+        "INSERT INTO event_content (event_id, payload_sha256, payload_json) SELECT id, payload_sha256, ? FROM events",
+      ).run(payload);
 
       const env = {
         DB: problemIndexUnitDb((query, values) => db.query(query).all(...values)),
@@ -2218,7 +2238,14 @@ describe("face wire format", () => {
       expect(afterAlpha.problems.map((p) => p.id)).toEqual(["P-DELTA"]);
 
       // Exercise the event identities emitted by the scientific writers.
-      const append = (problem: string, object: string, kind: string, type: string, version = 1) => {
+      const append = (
+        problem: string,
+        object: string,
+        kind: string,
+        type: string,
+        version = 1,
+        sponsor = "usr_a",
+      ) => {
         const seq = db
           .query<{ seq: number }, [string]>(
             "UPDATE problems SET public_seq = public_seq + 1 WHERE id = ? RETURNING public_seq AS seq",
@@ -2226,11 +2253,11 @@ describe("face wire format", () => {
           .get(problem)?.seq;
         if (seq === undefined) throw new Error("Unknown problem");
         const id = `${problem}-${seq}`;
-        insertEvent.run(id, problem, object, kind, type, seq);
+        insertEvent.run(id, problem, object, kind, type, seq, sponsor);
         db.prepare("UPDATE events SET object_version = ? WHERE id = ?").run(version, id);
         db.prepare(
-          "INSERT INTO event_content (event_id, payload_sha256) VALUES (?, 'fixture-digest')",
-        ).run(id);
+          "INSERT INTO event_content (event_id, payload_sha256, payload_json) VALUES (?, 'fixture-digest', ?)",
+        ).run(id, payload);
         return id;
       };
       const ranked = async () => {
@@ -2239,39 +2266,49 @@ describe("face wire format", () => {
           env,
         );
         expect(response.status).toBe(200);
+        const weight = db.query<{ open_move_weight: number }, [string]>(
+          "SELECT open_move_weight FROM problem_open_needs WHERE problem_id = ?",
+        );
         return ProblemsIndexResponseSchema.parse(await response.json()).problems.map(
-          ({ id }) => id,
+          ({ id }) => `${id} ${weight.get(id)?.open_move_weight}`,
         );
       };
-      append("P-BETA", "G-1", "gap", "gap.withdrawn");
-      append("P-BETA", "G-2", "gap", "gap.withdrawn");
+      expect(await ranked()).toEqual(["P-BETA 4", "P-GAMMA 2", "P-ALPHA 0", "P-DELTA 0"]);
+      append("P-BETA", "CF-1", "conflict", "conflict.resolved", 2);
+      append("P-BETA", "CF-2", "conflict", "conflict.resolved", 2);
       append("P-BETA", "Q-1", "question", "question.withdrawn");
-      expect(await ranked()).toEqual(["P-GAMMA", "P-ALPHA", "P-BETA", "P-DELTA"]);
+      expect(await ranked()).toEqual(["P-GAMMA 2", "P-ALPHA 0", "P-BETA 0", "P-DELTA 0"]);
       // New object-level work re-enters the ranking; unavailable sources and
       // completed lifecycle heads must remove its previous contribution.
-      const successor = append("P-BETA", "G-3", "gap", "gap.filed");
-      append("P-BETA", "CF-1", "conflict", "conflict.normalized");
-      expect((await ranked())[0]).toBe("P-BETA");
+      const successor = append("P-BETA", "CF-3", "conflict", "conflict.normalized", 1, "usr_b");
+      append("P-BETA", "CF-4", "conflict", "conflict.normalized");
+      expect((await ranked())[0]).toBe("P-BETA 4");
       db.prepare("UPDATE event_content SET redacted_at='now' WHERE event_id=?").run(successor);
-      expect((await ranked())[0]).toBe("P-GAMMA");
-      append("P-BETA", "CF-1", "conflict", "conflict.resolved", 2);
+      expect(await ranked()).toEqual(["P-BETA 2", "P-GAMMA 2", "P-ALPHA 0", "P-DELTA 0"]);
+      append("P-BETA", "CF-4", "conflict", "conflict.resolved", 2);
+      // One live hypothesis asks for nothing; two of them ask for a third.
       const origin = append("P-DELTA", "H-1", "hypothesis", "hypothesis.created");
       append("P-DELTA", "CF-1", "conflict", "conflict.normalized");
-      expect((await ranked())[0]).toBe("P-DELTA");
+      expect((await ranked()).slice(0, 2)).toEqual(["P-DELTA 2", "P-GAMMA 2"]);
+      append("P-DELTA", "H-2", "hypothesis", "hypothesis.created", 1, "usr_b");
+      expect((await ranked())[0]).toBe("P-DELTA 6");
       append("P-DELTA", "CF-1", "conflict", "conflict.resolved", 2);
       append("P-DELTA", "H-1", "hypothesis", "hypothesis.deferred");
       append("P-DELTA", "Q-1", "question", "question.asked");
+      expect(await ranked()).toEqual(["P-GAMMA 2", "P-ALPHA 0", "P-BETA 0", "P-DELTA 0"]);
       append("P-DELTA", "Q-1", "question", "question.withdrawn");
-      expect(await ranked()).toEqual(["P-GAMMA", "P-ALPHA", "P-BETA", "P-DELTA"]);
       append("P-DELTA", "H-1", "hypothesis", "hypothesis.resumed");
-      expect(await ranked()).toEqual(["P-GAMMA", "P-DELTA", "P-ALPHA", "P-BETA"]);
+      expect(await ranked()).toEqual(["P-DELTA 4", "P-GAMMA 2", "P-ALPHA 0", "P-BETA 0"]);
       db.prepare("UPDATE event_content SET redacted_at='now' WHERE event_id=?").run(origin);
-      expect(await ranked()).toEqual(["P-GAMMA", "P-ALPHA", "P-BETA", "P-DELTA"]);
+      expect(await ranked()).toEqual(["P-GAMMA 2", "P-ALPHA 0", "P-BETA 0", "P-DELTA 0"]);
       db.prepare("UPDATE event_content SET redacted_at=NULL WHERE event_id=?").run(origin);
-      db.run("UPDATE problems SET admission_mode='archived-read-only' WHERE id='P-GAMMA'");
-      expect((await ranked())[0]).toBe("P-DELTA");
+      expect((await ranked())[0]).toBe("P-DELTA 4");
+      // An ended problem counts as nothing at once, whatever was stored for it.
+      const order = async () => (await ranked()).map((entry) => entry.split(" ")[0]);
       db.run("UPDATE problems SET status='resolved' WHERE id='P-DELTA'");
-      expect(await ranked()).toEqual(["P-ALPHA", "P-BETA", "P-DELTA", "P-GAMMA"]);
+      expect(await order()).toEqual(["P-GAMMA", "P-ALPHA", "P-BETA", "P-DELTA"]);
+      db.run("UPDATE problems SET admission_mode='archived-read-only' WHERE id='P-GAMMA'");
+      expect(await order()).toEqual(["P-ALPHA", "P-BETA", "P-DELTA", "P-GAMMA"]);
     } finally {
       db.close();
     }

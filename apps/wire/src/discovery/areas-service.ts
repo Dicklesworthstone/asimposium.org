@@ -21,6 +21,7 @@ import {
 import type { D1Database } from "@cloudflare/workers-types";
 import { hiddenByContentControlSql } from "../krater/public-content";
 import { readPublishedProblemFormulations } from "../ledger/problem-formulation-read.ts";
+import { problemRankNotes, problemRankSql } from "./problem-needs-sql.ts";
 import { offScopeProblemSql } from "./public-scope.ts";
 import { loadReviewQueue } from "./review-queue-service.ts";
 
@@ -33,6 +34,7 @@ export const AREA_PROBLEM_VISIBILITY_SQL = `p.unlisted = 0 AND p.status NOT IN (
   AND NOT ${offScopeProblemSql("p.id", "p.public_seq")}
   AND NOT ${hiddenByContentControlSql("p.id", "'problem'")}`;
 const VISIBLE = AREA_PROBLEM_VISIBILITY_SQL;
+const RANK = problemRankSql("p");
 const SEEDS_SQL = SEED_AREA_SLUGS.map((slug) => `'${slug}'`).join(", ");
 const OMITTED = [
   "private, unlisted, dormant and off-scope problems are excluded from area discovery",
@@ -329,17 +331,21 @@ export async function loadAreaDetail(
     visibleCounts(db),
     db
       .prepare(`SELECT COUNT(*) AS total,
-      COALESCE(SUM(CASE WHEN ${metadata} THEN 0 ELSE 1 END), 0) AS missing
+      COALESCE(SUM(CASE WHEN ${metadata} THEN 0 ELSE 1 END), 0) AS missing,
+      COALESCE(SUM(${metadata} AND ${RANK.state} = 'changed'), 0) AS changed,
+      COALESCE(SUM(${metadata} AND ${RANK.state} = 'uncounted'), 0) AS uncounted
       FROM problems p LEFT JOIN problem_statement_versions v
         ON v.problem_id = p.id AND v.version = p.current_statement_version
+      LEFT JOIN problem_open_needs needs ON needs.problem_id = p.id
       WHERE ${membership}`)
       .bind(slug),
     db
       .prepare(`SELECT p.id, p.public_seq, p.current_statement_version, p.created_at
       FROM problems p JOIN problem_statement_versions v
         ON v.problem_id = p.id AND v.version = p.current_statement_version
+      LEFT JOIN problem_open_needs needs ON needs.problem_id = p.id
       WHERE ${membership} AND ${metadata}
-      ORDER BY p.id LIMIT ${PROBLEM_LIMIT}`)
+      ORDER BY ${RANK.weight} DESC, p.id LIMIT ${PROBLEM_LIMIT}`)
       .bind(slug),
     reviewMemberships(db, queue),
     db
@@ -364,7 +370,7 @@ export async function loadAreaDetail(
   );
   const visible = visibleResult?.results[0] as unknown as VisibleCounts | undefined;
   const count = countResult?.results[0] as unknown as
-    | { total: number; missing: number }
+    | { total: number; missing: number; changed: number; uncounted: number }
     | undefined;
   if (!visible || !count) throw new Error("Area count unavailable");
   // A private-only or arbitrary other-* URL must not reveal a taxonomy entry.
@@ -423,9 +429,10 @@ export async function loadAreaDetail(
             `${count.missing} assigned problems lack a published title or current statement and cannot be listed`,
           ]
         : []),
+      ...problemRankNotes(count.changed, count.uncounted),
       ...(remaining > 0
         ? [
-            `${remaining} problems omitted after the first ${PROBLEM_LIMIT} by ID; use /problems.json or known problem URLs for further reads`,
+            `${remaining} problems omitted after the first ${PROBLEM_LIMIT} by open needs, then id; use /problems.json or known problem URLs for further reads`,
           ]
         : []),
       ...(unavailable > 0

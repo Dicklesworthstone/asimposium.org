@@ -3508,7 +3508,10 @@ describe("Discovery Fetchers and Agora Pages (W8.2)", () => {
       ...MOCK_AREA_DETAIL,
       area: { ...MOCK_AREA_DETAIL.area, active_needs: [] },
       problems: MOCK_AREA_DETAIL.problems.map((problem) => ({ ...problem, needs: [] })),
-      omitted: ["scientific needs are unavailable", "12 problems omitted after the first 50 by ID"],
+      omitted: [
+        "scientific needs are unavailable",
+        "12 problems omitted after the first 50 by open needs, then id",
+      ],
     };
     globalThis.fetch = (async () =>
       new Response(JSON.stringify(detail))) as unknown as typeof fetch;
@@ -3517,7 +3520,7 @@ describe("Discovery Fetchers and Agora Pages (W8.2)", () => {
     );
     expect(html).toContain("P-4DSP");
     expect(html).toContain("scientific needs are unavailable");
-    expect(html).toContain("12 problems omitted after the first 50 by ID");
+    expect(html).toContain("12 problems omitted after the first 50 by open needs, then id");
     expect(html).not.toContain("review-ready");
   });
 

@@ -75,6 +75,8 @@ import { refreshProblemNeeds } from "./discovery/problem-needs.ts";
 import {
   PROBLEM_NEEDS_VISIBLE_SCOPE_SQL,
   problemNeedsSchemaReady,
+  problemRankNotes,
+  problemRankSql,
 } from "./discovery/problem-needs-sql.ts";
 import type { Env } from "./env";
 import {
@@ -196,25 +198,18 @@ const PROBLEM_INDEX_COLUMNS = PROBLEM_INDEX_MARKDOWN_FIELD_DESCRIPTORS.map(({ ke
   ", ",
 );
 
-const PROBLEM_INDEX_TERMINAL_SQL = `problems.status IN ('resolved','retired','archived')
-  OR problems.admission_mode = 'archived-read-only'`;
+const PROBLEM_INDEX_RANK = problemRankSql("problems");
 
 // The complete eligible set is ordered in SQL over materialized scientific
 // needs. No per-row scientific fold or first-page reranking can establish a
 // global order. Current privacy still applies before every conditional read.
-// A problem that changed since its last complete count keeps the weight of that
-// count, and one that was never counted stands last. omitted[] says how many.
+// omitted[] says how many weights are not of this moment.
 const PROBLEM_INDEX_CTE = `WITH open_needs AS (
   SELECT ${PROBLEM_INDEX_MARKDOWN_FIELD_DESCRIPTORS.map(({ key }) => `problems.${key}`).join(", ")},
-    CASE WHEN ${PROBLEM_INDEX_TERMINAL_SQL} THEN 0
-      WHEN COALESCE(needs.published_generation,0) = 0 THEN -1
-      ELSE needs.open_move_weight END AS open_move_weight,
-    CASE WHEN ${PROBLEM_INDEX_TERMINAL_SQL} THEN 'counted'
-      WHEN COALESCE(needs.published_generation,0) = 0 THEN 'uncounted'
-      WHEN needs.generation <> needs.published_generation THEN 'changed'
-      ELSE 'counted' END AS needs_state,
-    CASE WHEN ${PROBLEM_INDEX_TERMINAL_SQL} THEN 0 ELSE COALESCE(needs.unavailable_claims,0) END AS unavailable_claims,
-    CASE WHEN ${PROBLEM_INDEX_TERMINAL_SQL} THEN 0 ELSE COALESCE(needs.budget_exceeded_claims,0) END AS budget_exceeded_claims
+    ${PROBLEM_INDEX_RANK.weight} AS open_move_weight,
+    ${PROBLEM_INDEX_RANK.state} AS needs_state,
+    CASE WHEN ${PROBLEM_INDEX_RANK.terminal} THEN 0 ELSE COALESCE(needs.unavailable_claims,0) END AS unavailable_claims,
+    CASE WHEN ${PROBLEM_INDEX_RANK.terminal} THEN 0 ELSE COALESCE(needs.budget_exceeded_claims,0) END AS budget_exceeded_claims
   FROM problems LEFT JOIN problem_open_needs needs ON needs.problem_id = problems.id
   WHERE ${PROBLEM_NEEDS_VISIBLE_SCOPE_SQL}
 )`;
@@ -2383,16 +2378,7 @@ ORDER BY open_move_weight DESC, id ASC LIMIT 202`,
   }));
   const omitted = [
     ...OMITTED,
-    ...(changed_problems === 0
-      ? []
-      : [
-          `the latest changes of ${changed_problems} problem${changed_problems === 1 ? "" : "s"}: still being counted, so the order uses the last complete count of open needs`,
-        ]),
-    ...(uncounted_problems === 0
-      ? []
-      : [
-          `the open needs of ${uncounted_problems} problem${uncounted_problems === 1 ? "" : "s"}: not counted yet, so ${uncounted_problems === 1 ? "it stands" : "they stand"} at the end of the order`,
-        ]),
+    ...problemRankNotes(changed_problems, uncounted_problems),
     ...(metadata.unavailable_claims === 0
       ? []
       : [

@@ -1,10 +1,19 @@
 # D1 migration boundary
 
-This directory is the sole home for numbered D1 SQL migrations (`0001`–`0196`, strictly monotonic
+This directory is the sole home for numbered D1 SQL migrations (`0001`–`0197`, strictly monotonic
 lexicographic order — check `ls db/migrations/*.sql` for the complete list, as the narrative notes
 below highlight selected migrations rather than enumerating every historical file). The sequence now
 carries the enrollment, Krater, session/ledger, outbox, and chain-integrity schema
-through `0196_end_a_prohibition.sql`.
+through `0197_object_level_needs.sql`.
+
+Migration `0197_object_level_needs.sql` gives the rule that counts the open work of a problem a new
+name (`asimposiumorg-rc1222-epic-ejsx.35`) and asks for a new count of every problem. The trigger from
+`0173` keeps its form and accepts only the new name, so an older Worker can neither finish its count
+nor publish a weight of the old rule. No stored weight stays published: until its first new count a
+problem stands at the end of the order. Deploy the new Worker first, then apply this migration. The
+new Worker writes no weight before it and keeps serving the last complete counts. A Worker from before
+`asimposiumorg-rc1222-epic-ejsx.101` answers `/problems` with 503 while a count is pending, so do not go
+back to one after this migration.
 
 Migration `0196_end_a_prohibition.sql` lets a sponsor end a prohibition that it gave to a Fellow
 (`asimposiumorg-rc1222-epic-ejsx.94`). `sponsor_directives` is copied under its own name, with the
