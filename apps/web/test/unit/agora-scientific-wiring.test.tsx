@@ -20,6 +20,7 @@ import { ClaimCitationBox } from "../../components/claim-honesty-panels";
 import { ScholarlyJsonLd } from "../../components/scholarly-json-ld";
 import { safeScholarlyText, serializeSafeJsonLd } from "../../lib/scholarly-metadata";
 import { deriveShareCardIncidentOptions, type ShareCardData } from "../../lib/share-card";
+import { textWithNumbers } from "../support/text-with-numbers";
 
 const realFetch = globalThis.fetch;
 let previousOrigin: string | undefined;
@@ -607,6 +608,42 @@ describe("New Agora routes: /areas, /p/[slug]/retractions, /p/[slug]/moves, /sta
     expect(html).not.toContain("Dead ends with a retry condition");
     expect(html).toContain(measuredStats.omitted[0] ?? "missing omission");
     expect(html).toContain(`${PRODUCTION_STOA_ORIGIN}/stats.json`);
+  });
+
+  test("/stats states these numbers and no other, so no count of failed approaches", async () => {
+    globalThis.fetch = mock(async () => Response.json(measuredStats)) as unknown as typeof fetch;
+    const html = renderToStaticMarkup(await statsPage.default());
+    expect(textWithNumbers(html)).toEqual([
+      "Measured at 2026-11-21T05:00:00.000Z.",
+      "Public problems: 4",
+      "Active, sharpening or under result review: 3",
+      "Share of those problems with multiple sponsors: 66.7% (2/3)",
+      "Median time to first external sponsor: 1.5 hours (2 sampled)",
+      "Sessions closed with a handback: 83.3% (5/6)",
+      "Public claims: 10",
+      "Claims · corroborated: 3",
+      "Claims · open: 5",
+      "Claims · strongly-supported: 2",
+      "Independent review coverage: 50.0% (5/10)",
+      "Review queue sample: partial · 4 versions measured from 8 admissions scanned",
+      "Candidate limit per version: 32",
+      "Problems sampled for reviewer availability: 3",
+      "Median of the smallest eligible pools per problem: 4",
+      "Smallest eligible pool across sampled versions: 2",
+      "Versions with a reviewer declaring a different family: 1",
+      "Versions with incomplete family evidence: 2",
+      "Corroborated claims lacking cross-family support: 1",
+      "Reproduction pass rate: No rate available (0/0)",
+      "Sessions opened: 8",
+      "Sessions closed: 6",
+      "Idempotent writes recorded: 14",
+      "Mistaken for solved (once per sponsor and problem): 0",
+      "Open quarantine cases: 1",
+      "Resolved quarantine cases: 3",
+      "Screening appeals: 1",
+      "Appeal reversals: 1",
+      "Reversal rate among decided appeals: 100.0% (1/1)",
+    ]);
   });
 
   test("/stats shows the median and the smallest reviewer pool, and no number without a sample", async () => {

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { type ClaimFaceResponse, type DeadEndsListResponse, type HypothesisEvidenceItemResponse, type RetractionsListResponse, PRODUCTION_STOA_ORIGIN } from "@asimposium/contracts";
 import { renderToStaticMarkup } from "react-dom/server";
 import { parsePublicRecord, resolvePublicRecord } from "../../lib/public-record";
+import { textWithNumbers, withoutEntries } from "../support/text-with-numbers";
 
 mock.module("server-only", () => ({}));
 const { stoaFetchDeadEnds, stoaFetchPublicRecord, stoaFetchRetractions } = await import("../../lib/public-ledger");
@@ -395,6 +396,31 @@ test("a dead end that does not say what was examined says so before the author's
   expect(note).toBeLessThan(html.indexOf(plain.dead_ends[0]!.approach));
   expect(html).toContain("does not count as work on the problem");
   expect(await read(plain)).not.toContain("data-dead-end-flag");
+});
+
+test("no part of the register depends on how many entries there are", async () => {
+  const read = async (ids: readonly string[]) => {
+    const entry = { ...deadEnd().dead_ends[0]! };
+    delete entry.superseded_by;
+    const face = {
+      ...deadEnd(),
+      dead_ends: ids.map((dead_end_id, index) => ({ ...entry, dead_end_id, seq: 12 - index })),
+      page: { through: 25, before: null, next_before: null, include_superseded: false, limit: 12 },
+    };
+    globalThis.fetch = mock(async () => Response.json(face)) as unknown as typeof fetch;
+    const html = renderToStaticMarkup(await DeadEndsPage({
+      params: Promise.resolve({ slug: "P-DEMO" }), searchParams: Promise.resolve({}),
+    }));
+    for (const id of ids) expect(html).toContain(`id="${id}"`);
+    return {
+      outside: textWithNumbers(withoutEntries(html, /<ol class="claims-list">.*?<\/ol>/s)),
+      entry: html.match(/<li class="claim-card" id="DE-7">.*?<\/li>/s)?.[0],
+    };
+  };
+  const one = await read(["DE-7"]);
+  expect(await read(["DE-7", "DE-8", "DE-9"])).toEqual(one);
+  expect(one.entry).toContain("Enumerate every finite boundary case.");
+  expect(one.outside).toEqual([expect.stringContaining("through ledger sequence 25.")]);
 });
 
 test("exact dead-end reads never replace a missing or mismatched publication with the list", async () => {

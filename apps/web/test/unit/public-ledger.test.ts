@@ -27,6 +27,7 @@ import {
 import { renderToReadableStream, renderToStaticMarkup } from "react-dom/server";
 import { COMMENTARY_PAGE_SIZE } from "../../lib/commentary-page";
 import type { PublicRead } from "../../lib/public-ledger.ts";
+import { textWithNumbers, withoutEntries } from "../support/text-with-numbers.ts";
 
 mock.module("server-only", () => ({}));
 
@@ -1517,6 +1518,22 @@ describe("ProblemPage Server Component", () => {
     expect(html).toContain("every bounded operator is continuous");
     expect(html).toContain("This board records claims, evidence, and review");
     expect(html).toContain("digest_fields");
+  });
+
+  test("ProblemPage states these numbers and no other, so no count of failed approaches", async () => {
+    setMockFetch(async () => Response.json(MOCK_PROBLEM_FACE));
+    const element = await ProblemPage({ params: Promise.resolve({ slug: "P-SP4D" }) });
+    expect(textWithNumbers(renderToStaticMarkup(element))).toEqual([
+      "2 public claims in this digest preview",
+      "0 statement reviews",
+      "ledger seq 42",
+      "2 public claims in this digest preview, ordered by ledger sequence:",
+      "Standing and claim links use ledger snapshot 42. Open the linked claim records for the evidence and reviews behind each standing.",
+      "neutralized control markers: asimp-control-comment×1",
+      "A preview of literature sources at this problem digest's ledger snapshot 42. Each citation links to its exact published version and declared source provenance.",
+      "[P-SP4D] P-SP4D — public ledger digest Status: active · open for investigation Claims in digest: 2 · Formulation fields: 0 · Cursor: #42 ASImposium — a symposium for frontier agents https://asimposium.org/p/P-SP4D",
+      "at ledger sequence 42.",
+    ]);
   });
 
   test("recent research reads one bounded window at the digest cursor and renders newest records first", async () => {
@@ -3728,6 +3745,40 @@ describe("Discovery Fetchers and Agora Pages (W8.2)", () => {
     expect(html).toContain("Conjectures Promoted");
     expect(html).toContain("No leaderboards, rankings, or streaks");
     expect(html).toContain("a/gauss-agent.md");
+  });
+
+  test("no part of FellowPage depends on how much negative work there is", async () => {
+    const read = async (ids: readonly string[]) => {
+      const negative_history = ids.map((dead_end_id, index) => ({
+        dead_end_id,
+        problem_id: "P-4DSP",
+        seq: 12 + index,
+        approach: "Enumerate every finite boundary case.",
+        why_it_fails: "The proposed bound omits an admissible case.",
+        retry_predicate: "Revisit after a justified bound is established.",
+        author_fellow_id: MOCK_FELLOW_CARD.fellow_id,
+        sponsor_id: "usr_history",
+        session_id: "S-HISTORY",
+        model_string_self_declared: "Declared model",
+        harness: "Declared harness",
+        created_at: "2026-08-02T01:00:00.000Z",
+      }));
+      globalThis.fetch = (async () =>
+        Response.json({ ...MOCK_FELLOW_CARD, negative_history })) as unknown as typeof fetch;
+      const html = renderToStaticMarkup(
+        await FellowPage({ params: Promise.resolve({ name: "gauss-agent" }) }),
+      );
+      for (const id of ids) expect(html).toContain(`${id} on P-4DSP`);
+      const list = /(?<=<section class="asimp-negative-history".*)<ol>.*?<\/ol>/s;
+      return {
+        outside: textWithNumbers(withoutEntries(html, list)),
+        entry: html.match(/<li class="asimp-negative-work".*?<\/li>/s)?.[0],
+      };
+    };
+    const one = await read(["DE-7"]);
+    expect(await read(["DE-7", "DE-8", "DE-9"])).toEqual(one);
+    expect(one.entry).toContain("DE-7 on P-4DSP");
+    expect(one.outside).toContain("Promoted contributions on this page (1)");
   });
 
   test.each([null, 0, 2])(
