@@ -28,7 +28,7 @@ export class ScreeningAppealError extends Error {
     super(`SCREENING_APPEAL_${code}`);
   }
 }
-interface AppealRow {
+export interface AppealRow {
   appeal_id: string;
   case_id: string;
   sponsor_id: string;
@@ -61,7 +61,12 @@ function isMissingSponsorAppealsTable(error: unknown): boolean {
 // Match the operator queue when human review became mandatory on a retry.
 const CASE_CATEGORY = `CASE WHEN c.boundary_review_json IS NOT NULL
   THEN 'dual-use-boundary' ELSE c.coarse_category END AS coarse_category`;
-function receipt(row: AppealRow) {
+export function appealReceipt(
+  row: Pick<
+    AppealRow,
+    "appeal_id" | "case_id" | "state" | "submitted_at" | "decided_at" | "audit_event_id"
+  >,
+) {
   return ScreeningAppealReceiptSchema.parse({
     appeal_id: row.appeal_id,
     case_id: row.case_id,
@@ -71,9 +76,25 @@ function receipt(row: AppealRow) {
     audit_event_id: row.audit_event_id,
   });
 }
-async function keyDigest(key: string) {
+export async function appealKeyDigest(key: string) {
   if (!/^[A-Za-z0-9._-]{1,160}$/.test(key)) throw new ScreeningAppealError("CONFLICT");
   return sha256Hex(key);
+}
+/** The checks and digests that every decision of an appeal starts with. */
+export async function appealDecisionIntent(request: ScreeningAppealDecision, key: string) {
+  if (!stepUpIsRecent(request.step_up_authenticated_at, STEP_UP_NO_CLOCK_SKEW))
+    throw new ScreeningAppealError("STEP_UP");
+  return {
+    keyHash: await appealKeyDigest(key),
+    // Authentication freshness is renewed on retry, not part of the durable intent.
+    digest: await sha256Hex(
+      canonicalJson({
+        appeal_id: request.appeal_id,
+        decision: request.decision,
+        reason: request.reason,
+      }),
+    ),
+  };
 }
 export async function sponsorScreeningCases(db: D1Database, sponsorId: string, caseId?: string) {
   let rows: Record<string, unknown>[];
@@ -143,7 +164,7 @@ export async function submitScreeningAppeal(
   request: ScreeningAppealRequest,
   key: string,
 ) {
-  const keyHash = await keyDigest(key),
+  const keyHash = await appealKeyDigest(key),
     digest = await sha256Hex(canonicalJson(request));
   // Replays also recheck current ownership; old sponsorship cannot read an appeal.
   let sponsorOwned = false;
@@ -186,7 +207,7 @@ export async function submitScreeningAppeal(
       row.case_id !== request.case_id
     )
       throw new ScreeningAppealError("CONFLICT");
-    return receipt(row);
+    return appealReceipt(row);
   }
   const appealId = mintModerationId("AP");
   await db
@@ -219,7 +240,7 @@ export async function submitScreeningAppeal(
       "pending",
       appealId,
     );
-  return receipt(row);
+  return appealReceipt(row);
 }
 export async function operatorScreeningAppeals(db: D1Database, appealId?: string) {
   type OperatorAppealQueryRow = AppealRow & {
@@ -275,7 +296,7 @@ export async function operatorScreeningAppeals(db: D1Database, appealId?: string
   return OperatorScreeningAppealsResponseSchema.parse({
     has_more: rows.length > 50,
     appeals: rows.slice(0, 50).map((row) => ({
-      ...receipt(row),
+      ...appealReceipt(row),
       sponsor_id: row.sponsor_id,
       fellow_id: row.fellow_id,
       problem_id: row.problem_id,
@@ -294,17 +315,7 @@ export async function decideScreeningAppeal(
   key: string,
   notifications?: NotificationConfig,
 ) {
-  if (!stepUpIsRecent(request.step_up_authenticated_at, STEP_UP_NO_CLOCK_SKEW))
-    throw new ScreeningAppealError("STEP_UP");
-  const keyHash = await keyDigest(key);
-  // Authentication freshness is renewed on retry, not part of the durable intent.
-  const digest = await sha256Hex(
-    canonicalJson({
-      appeal_id: request.appeal_id,
-      decision: request.decision,
-      reason: request.reason,
-    }),
-  );
+  const { keyHash, digest } = await appealDecisionIntent(request, key);
   type DecisionRow = AppealRow & {
     fellow_id: string;
     problem_id: string;
@@ -356,7 +367,7 @@ export async function decideScreeningAppeal(
       row.decided_by !== operatorId
     )
       throw new ScreeningAppealError("CONFLICT");
-    return receipt(row);
+    return appealReceipt(row);
   }
   const at = new Date().toISOString(),
     auditId = mintModerationId("OA");
@@ -455,5 +466,5 @@ export async function decideScreeningAppeal(
       state,
       decided.appeal_id,
     );
-  return receipt(decided);
+  return appealReceipt(decided);
 }

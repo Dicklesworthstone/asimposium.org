@@ -1,7 +1,12 @@
 import Link from "next/link";
 import { auth, signIn } from "@/auth";
+import { HiddenPublications } from "@/components/hidden-publications";
 import { ScreeningAppealForm } from "@/components/screening-appeal-form";
-import { screeningAppealsQuery, stoaScreeningCases } from "@/lib/moderation-appeals";
+import {
+  screeningAppealsQuery,
+  stoaHiddenPublications,
+  stoaScreeningCases,
+} from "@/lib/moderation-appeals";
 import { isCanonicalSponsorId } from "@/lib/sponsor-id";
 
 // Keep this route outside console/loading.tsx. A native form POST must return
@@ -22,10 +27,16 @@ export default async function ScreeningAppealsPage({
   const parsed = screeningAppealsQuery(query);
   const valid = parsed.valid;
   const caseId = parsed.valid ? parsed.caseId : undefined;
-  const result =
+  const hidingId = parsed.valid ? parsed.hidingId : undefined;
+  const selected = caseId ?? hidingId;
+  // One exact id reads one record. Without an id the page shows both lists.
+  const [result, hidden] =
     isCanonicalSponsorId(sponsorId) && valid
-      ? await stoaScreeningCases(sponsorId, caseId)
-      : undefined;
+      ? await Promise.all([
+          hidingId === undefined ? stoaScreeningCases(sponsorId, caseId) : undefined,
+          caseId === undefined ? stoaHiddenPublications(sponsorId, hidingId) : undefined,
+        ])
+      : [undefined, undefined];
   return (
     <main className="landing col console" id="content">
       <header className="masthead console-head">
@@ -39,6 +50,10 @@ export default async function ScreeningAppealsPage({
           submission, an operator reviews it first. If that operator confirms the rejection, you
           can ask a different, uninvolved operator to reconsider it.
         </p>
+        <p>
+          The page also lists your publications that were hidden, and those in problems that you
+          own or steward. The sponsor who published one can ask for one review of it.
+        </p>
       </header>
       {!isCanonicalSponsorId(sponsorId) ? (
         <section className="card">
@@ -46,9 +61,10 @@ export default async function ScreeningAppealsPage({
           <form
             action={async () => {
               "use server";
-              // A validated QC id (from case= or a notice's ref=) survives sign-in.
+              // A validated id (from case= or a notice's ref=) survives sign-in.
               await signIn("google", {
-                redirectTo: caseId === undefined ? "/console/appeals" : `/console/appeals?case=${caseId}`,
+                redirectTo:
+                  selected === undefined ? "/console/appeals" : `/console/appeals?case=${selected}`,
               });
             }}
           >
@@ -61,16 +77,38 @@ export default async function ScreeningAppealsPage({
         <>
           <form action="/console/appeals" method="get" className="card">
             <label>
-              Find an exact case, including an older case
-              <input name="case" defaultValue={caseId ?? ""} placeholder="QC-…" maxLength={29} />
+              Find an exact case or hiding, including an older one
+              <input
+                name="case"
+                defaultValue={selected ?? ""}
+                placeholder="QC-… or CC-…"
+                maxLength={29}
+              />
             </label>
             <button type="submit" className="btn-quiet">
               Find case
             </button>
           </form>
+          {hidden === undefined ? null : !hidden.ok ? (
+            <p role="alert">
+              Your hidden publications could not be loaded. Reload to check them.
+            </p>
+          ) : hidden.data.publications.length === 0 ? (
+            hidingId === undefined ? null : (
+              <p>No hidden publication of yours has this identifier.</p>
+            )
+          ) : (
+            <section aria-labelledby="hidden-publications-title">
+              <h2 id="hidden-publications-title">Hidden publications</h2>
+              <HiddenPublications items={hidden.data.publications} sponsorId={sponsorId} />
+              {hidden.data.has_more ? (
+                <p>The newest 50 are shown. Use the search above for an older one.</p>
+              ) : null}
+            </section>
+          )}
           {!valid ? (
-            <p role="alert">Use one complete QC case identifier.</p>
-          ) : !result?.ok ? (
+            <p role="alert">Use one complete QC case or CC hiding identifier.</p>
+          ) : result === undefined ? null : !result.ok ? (
             <p role="alert">
               Your review cases could not be loaded. Reload to check their current state.
             </p>
@@ -159,10 +197,9 @@ export default async function ScreeningAppealsPage({
       <section className="card">
         <h2>Other review requests</h2>
         <p>
-          This console handles screening cases identified by QC receipts, including both
-          operator-rejected quarantine holds and direct automated policy rejections. Unattributed
-          policy denials without a case receipt, account suspensions, published-content reports and
-          scientific-integrity investigations use their separate review paths. See the{" "}
+          This page handles screening cases with a QC receipt, including automated policy
+          rejections, and hidden publications. Policy denials without a case receipt, account
+          suspensions and scientific-integrity investigations use their own review paths. See the{" "}
           <Link href="/policy">appeal policy</Link>.
         </p>
       </section>

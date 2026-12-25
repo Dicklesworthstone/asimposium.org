@@ -240,6 +240,7 @@ readonly -a EXPECTED_MIGRATIONS=(
   "0195_expired_mail_text_indexes.sql"
   "0196_end_a_prohibition.sql"
   "0197_object_level_needs.sql"
+  "0198_hidden_publication_appeals.sql"
 )
 
 if [[ -z "${TMPDIR:-}" || "${TMPDIR}" == "/tmp" ]]; then

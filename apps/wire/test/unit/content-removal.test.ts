@@ -230,7 +230,10 @@ describe("removing the text of a public object (r8l)", () => {
         .all(first.audit_event_id),
     ).toEqual([{ operator_id: OPERATOR, target_id: claim.id, reason: REASON }]);
     expect(count("SELECT COUNT(*) AS n FROM moderation_log WHERE action = 'text-removed'")).toBe(1);
+    // Before the removal the journey hid a dead end once and showed it again.
     expect((await readDeletionJournalRecords(stack.db)).map(({ action }) => action)).toEqual([
+      "content-control",
+      "content-control",
       "remove-content",
     ]);
 

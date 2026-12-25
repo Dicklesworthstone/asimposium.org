@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
-import { PRODUCTION_STOA_ORIGIN } from "@asimposium/contracts";
+import {
+  ADMIN_REPORT_SOURCE_MAX_BYTES,
+  AdminReportDetailSchema,
+  PRODUCTION_STOA_ORIGIN,
+} from "@asimposium/contracts";
 import {
   OperatorScreeningAppealsResponseSchema,
   SCREENING_APPEALS_MAX_RESPONSE_BYTES,
@@ -9,6 +13,7 @@ import { payloadDigest, SERVICE_ENVELOPE_HEADER } from "../../lib/service-envelo
 mock.module("server-only", () => ({}));
 const {
   screeningAppealsQuery,
+  stoaHiddenPublications,
   stoaScreeningCases,
   stoaScreeningAppeals,
   stoaSubmitScreeningAppeal,
@@ -17,6 +22,7 @@ const {
 const sponsor = "usr_appeal_sponsor",
   operator = "usr_appeal_operator",
   caseId = `QC-${"0".repeat(26)}`,
+  hidingId = `CC-${"0".repeat(26)}`,
   appealId = `AP-${"0".repeat(26)}`;
 const command = {
   case_id: caseId,
@@ -46,6 +52,18 @@ const ownCase = {
   state: "rejected",
   created_at: receipt.submitted_at,
   appeal: receipt,
+};
+const hiding = {
+  hiding_id: hidingId,
+  problem_id: "P-APPEAL",
+  object_kind: "claim" as const,
+  object_id: "C-1",
+  category: "spam",
+  hidden_at: receipt.submitted_at,
+  shown_at: null,
+  accountable: true,
+  can_appeal: false,
+  appeal: { ...receipt, case_id: hidingId },
 };
 const decision = {
   appeal_id: appealId,
@@ -148,6 +166,78 @@ test("operator decisions use independent human authority and preserve ambiguous 
   }
 });
 
+test("hidden publications are read by the signed sponsor, and a substituted hiding is refused", async () => {
+  const calls: { url: string; init: RequestInit }[] = [];
+  let publications: unknown[] = [hiding];
+  globalThis.fetch = mock(async (url: string | URL | Request, init?: RequestInit) => {
+    calls.push({ url: String(url), init: init ?? {} });
+    return Response.json({ publications, has_more: false });
+  }) as unknown as typeof fetch;
+  for (const id of [undefined, hidingId]) {
+    expect(await stoaHiddenPublications(sponsor, id)).toEqual({
+      ok: true,
+      data: { publications: [hiding], has_more: false },
+    });
+    const call = calls.at(-1);
+    expect(call?.url).toBe(
+      `${PRODUCTION_STOA_ORIGIN}/v1/sponsors/hidden-publications${id ? `/${id}` : ""}`,
+    );
+    expect(call?.init).toMatchObject({ method: "GET", cache: "no-store", redirect: "error" });
+    expect(
+      JSON.parse(new Headers(call?.init.headers).get(SERVICE_ENVELOPE_HEADER) ?? "{}").claims,
+    ).toMatchObject({
+      principal_id: sponsor,
+      principal_type: "sponsor",
+      route: `/v1/sponsors/hidden-publications${id ? "/:hidingId" : ""}`,
+      action: `sponsor.hidden-publications.${id ? "read" : "list"}`,
+      payload_sha256: await payloadDigest(""),
+    });
+  }
+  const other = `CC-${"1".repeat(26)}`;
+  publications = [{ ...hiding, hiding_id: other, appeal: { ...hiding.appeal, case_id: other } }];
+  expect((await stoaHiddenPublications(sponsor)).ok).toBe(true);
+  expect(await stoaHiddenPublications(sponsor, hidingId)).toEqual({
+    ok: false,
+    reason: "unreachable",
+  });
+  publications = [{ ...hiding, appeal: { ...hiding.appeal, case_id: other } }];
+  expect((await stoaHiddenPublications(sponsor)).ok).toBe(false);
+  const sent = calls.length;
+  for (const id of ["../private", caseId, "CC-short"])
+    expect((await stoaHiddenPublications(sponsor, id)).ok).toBe(false);
+  expect(calls).toHaveLength(sent);
+});
+
+test("one appeal may carry the exact hidden publication, the list may not be that large", async () => {
+  const fixture = "../../../../packages/contracts/test/fixtures/valid/admin-report-detail.json";
+  const { source } = AdminReportDetailSchema.parse(
+    await Bun.file(new URL(fixture, import.meta.url)).json(),
+  );
+  // Each quotation mark takes two bytes in the publication and four in the answer.
+  const quotes = Math.floor((ADMIN_REPORT_SOURCE_MAX_BYTES - 100) / 2);
+  const payload_json = JSON.stringify({ statement: '"'.repeat(quotes) });
+  const item = {
+    ...operatorItem,
+    case_id: hidingId,
+    fellow_id: null,
+    original_operator_id: null,
+    hiding: {
+      object_kind: "claim",
+      object_id: "C-1",
+      category: "spam",
+      hidden_at: receipt.submitted_at,
+      shown_at: null,
+      reason: "Hidden pending review.",
+      source: { ...source, payload_json },
+    },
+  };
+  const page = OperatorScreeningAppealsResponseSchema.parse({ appeals: [item], has_more: false });
+  expect(JSON.stringify(page).length).toBeGreaterThan(SCREENING_APPEALS_MAX_RESPONSE_BYTES);
+  globalThis.fetch = mock(async () => Response.json(page)) as unknown as typeof fetch;
+  expect((await stoaScreeningAppeals(operator, appealId)).ok).toBe(true);
+  expect((await stoaScreeningAppeals(operator)).ok).toBe(false);
+});
+
 test("a valid full page of maximum Unicode and escaped control statements remains reviewable", async () => {
   for (const statement of ["数".repeat(2000), "\u0001".repeat(2000)]) {
     const page = OperatorScreeningAppealsResponseSchema.parse({
@@ -215,6 +305,10 @@ test("the appeals page accepts the signed ref/sig of moderation notice links", (
   // Both notices now reference the case. Older AP links still reach the list.
   expect(screeningAppealsQuery({ ref: caseId, sig })).toEqual({ valid: true, caseId });
   expect(screeningAppealsQuery({ ref: appealId, sig })).toEqual({ valid: true });
+  // A mail about a hidden publication names the hiding.
+  expect(screeningAppealsQuery({ ref: hidingId, sig })).toEqual({ valid: true, hidingId });
+  expect(screeningAppealsQuery({ case: hidingId })).toEqual({ valid: true, hidingId });
+  expect(screeningAppealsQuery({ case: "CC-short" })).toEqual({ valid: false });
   expect(screeningAppealsQuery({})).toEqual({ valid: true });
   expect(screeningAppealsQuery({ case: "" })).toEqual({ valid: true });
   const other = `QC-${"1".repeat(26)}`;

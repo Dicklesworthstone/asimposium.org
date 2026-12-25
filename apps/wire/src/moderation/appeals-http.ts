@@ -1,10 +1,12 @@
 import {
+  HidingIdSchema,
   SCREENING_APPEALS_SCHEMA_ID,
   ScreeningAppealDecisionSchema,
   ScreeningAppealIdSchema,
   ScreeningAppealRequestSchema,
   ScreeningCaseIdSchema,
 } from "@asimposium/contracts/appeals";
+import type { D1Database } from "@cloudflare/workers-types";
 import { Hono } from "hono";
 import { cancelUnconsumedRequestBody, parseAuthenticatedJsonBytes } from "../auth/http";
 import type { EnrollmentRouterOptions } from "../enrollment/router";
@@ -19,6 +21,12 @@ import {
   sponsorScreeningCases,
   submitScreeningAppeal,
 } from "./appeals-store";
+import {
+  decideHidingAppeal,
+  hiddenPublications,
+  operatorHidingAppeals,
+  submitHidingAppeal,
+} from "./hidden-publications";
 
 function privateResponse(response: Response) {
   response.headers.set("cache-control", "private, no-store");
@@ -35,6 +43,21 @@ const DECISION_EXAMPLE = {
   reason: "The appeal names no error in the first decision.",
   step_up_authenticated_at: 1794380000,
 };
+/** Requests about held submissions and about hidden publications form one queue, oldest first. */
+async function operatorQueue(db: D1Database, appealId?: string) {
+  const [held, hidden] = await Promise.all([
+    operatorScreeningAppeals(db, appealId),
+    operatorHidingAppeals(db, appealId),
+  ]);
+  const order = (item: (typeof held.appeals)[number]) => `${item.submitted_at} ${item.appeal_id}`;
+  const appeals = [...held.appeals, ...hidden.appeals].sort((one, other) =>
+    order(one) < order(other) ? -1 : 1,
+  );
+  return {
+    appeals: appeals.slice(0, 50),
+    has_more: held.has_more || hidden.has_more || appeals.length > 50,
+  };
+}
 const exampleFor = (operator: boolean) => (operator ? DECISION_EXAMPLE : SUBMISSION_EXAMPLE);
 function invalidRequest(detail: string, operator: boolean) {
   return privateResponse(
@@ -45,7 +68,7 @@ function invalidRequest(detail: string, operator: boolean) {
       detail,
       fixHint: operator
         ? "Send the fields of the example. Give a reason of 20 to 1,000 characters and keep the same Idempotency-Key when retrying. Agora adds the sign-in time itself."
-        : "Select a reviewed rejection from your current sponsor account. Supply a brief private explanation and retain the same Idempotency-Key when retrying.",
+        : "Select a reviewed rejection or a hidden publication of your current sponsor account. Supply a brief private explanation and retain the same Idempotency-Key when retrying.",
       rule: "A5",
       extensions: { schema: SCREENING_APPEALS_SCHEMA_ID, example: exampleFor(operator) },
     }),
@@ -66,6 +89,18 @@ export function createScreeningAppealsApp(
       method: "GET",
       path: "/v1/sponsors/screening-cases/:caseId",
       action: "sponsor.screening-cases.read",
+      operator: false,
+    },
+    {
+      method: "GET",
+      path: "/v1/sponsors/hidden-publications",
+      action: "sponsor.hidden-publications.list",
+      operator: false,
+    },
+    {
+      method: "GET",
+      path: "/v1/sponsors/hidden-publications/:hidingId",
+      action: "sponsor.hidden-publications.read",
       operator: false,
     },
     {
@@ -136,17 +171,21 @@ export function createScreeningAppealsApp(
               : "";
         if (route.method === "GET") {
           const caseId = c.req.param("caseId"),
+            hidingId = c.req.param("hidingId"),
             appealId = c.req.param("appealId");
           if (
             (caseId && !ScreeningCaseIdSchema.safeParse(caseId).success) ||
+            (hidingId && !HidingIdSchema.safeParse(hidingId).success) ||
             (appealId && !ScreeningAppealIdSchema.safeParse(appealId).success)
           )
-            return invalid("Use a valid case or appeal identifier.");
+            return invalid("Use a valid case, hiding or appeal identifier.");
           return privateResponse(
             Response.json(
               route.operator
-                ? await operatorScreeningAppeals(options.db, appealId)
-                : await sponsorScreeningCases(options.db, principalId, caseId),
+                ? await operatorQueue(options.db, appealId)
+                : route.action.startsWith("sponsor.hidden-publications.")
+                  ? await hiddenPublications(options.db, principalId, hidingId)
+                  : await sponsorScreeningCases(options.db, principalId, caseId),
             ),
           );
         }
@@ -168,11 +207,22 @@ export function createScreeningAppealsApp(
         if (secrets.length) return privateResponse(secretShapedContentProblem(secrets));
         const key = c.req.header("idempotency-key");
         if (!key) return invalid("An Idempotency-Key is required.");
-        const result =
-          "statement" in parsed.data
-            ? await submitScreeningAppeal(options.db, principalId, parsed.data, key)
-            : await decideScreeningAppeal(options.db, principalId, parsed.data, key, c.env);
-        return privateResponse(Response.json(result));
+        if ("statement" in parsed.data) {
+          const submit = HidingIdSchema.safeParse(parsed.data.case_id).success
+            ? submitHidingAppeal
+            : submitScreeningAppeal;
+          return privateResponse(
+            Response.json(await submit(options.db, principalId, parsed.data, key)),
+          );
+        }
+        const about = await options.db
+          .prepare("SELECT 1 AS hiding FROM hidden_publication_appeals WHERE appeal_id = ?")
+          .bind(parsed.data.appeal_id)
+          .first();
+        const decide = about === null ? decideScreeningAppeal : decideHidingAppeal;
+        return privateResponse(
+          Response.json(await decide(options.db, principalId, parsed.data, key, c.env)),
+        );
       } catch (error) {
         if (error instanceof ScreeningAppealError)
           return privateResponse(
@@ -189,15 +239,15 @@ export function createScreeningAppealsApp(
                   : error.code === "STEP_UP"
                     ? "STEP_UP_REQUIRED"
                     : "MODERATION_STATE_CONFLICT",
-              title: "The screening appeal could not be applied",
+              title: "The appeal could not be applied",
               detail:
                 error.code === "REVIEWER"
                   ? "The appeal requires a different operator who is not the affected sponsor."
                   : error.code === "STEP_UP"
                     ? "The operator must authenticate again before deciding this appeal."
-                    : "The reviewed case, current ownership or retained command does not match this request.",
+                    : "The case or hiding, its current state or ownership, or the retained command does not match this request.",
               fixHint:
-                "Reload the review record. Retry an accepted command using its exact intent and original key; no content is published by an appeal.",
+                "Reload the review record. Retry an accepted command using its exact intent and original key.",
               ...(error.code === "STEP_UP"
                 ? {}
                 : {

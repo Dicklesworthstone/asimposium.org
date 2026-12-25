@@ -103,6 +103,7 @@ describe("G-14: P12 direct guard, unified isEnrollmentPath, hiddenFaceTarget, 30
   test("isEnrollmentPath handles malformed %ZZ in every dynamic slot identically to normal paths", () => {
     const dynamicPaths = [
       "/v1/sponsors/screening-cases/%ZZ",
+      "/v1/sponsors/hidden-publications/%ZZ",
       "/v1/operators/screening-appeals/%ZZ",
       "/v1/operators/problems/%ZZ/slow-mode",
       "/v1/sponsors/problems/%ZZ/slow-mode",
@@ -142,6 +143,7 @@ describe("G-14: P12 direct guard, unified isEnrollmentPath, hiddenFaceTarget, 30
       "/v1/sponsors/rebinds/a%2Fb/decision",
       "/v1/sponsors/rebinds/a%2f%ZZ/decision",
       "/v1/sponsors/screening-cases/a%2Fb",
+      "/v1/sponsors/hidden-publications/a%2Fb",
       "/v1/operators/quarantine/a%2Fb",
       "/v1/fellows/after/a%2Fb",
       "/v1/sponsors/problems/a%2Fb/syntheses/drafts",

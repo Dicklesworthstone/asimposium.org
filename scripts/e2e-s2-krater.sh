@@ -445,6 +445,7 @@ readonly -a S2_SOURCE_PATHS=(
   db/migrations/0195_expired_mail_text_indexes.sql
   db/migrations/0196_end_a_prohibition.sql
   db/migrations/0197_object_level_needs.sql
+  db/migrations/0198_hidden_publication_appeals.sql
   scripts/verify-cost-model.ts
 
   scripts/verify-cost-model.test.ts
@@ -947,6 +948,7 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/moderation/appeals-http.ts
   apps/wire/src/moderation/appeals-store.ts
   apps/wire/src/moderation/content-removal.ts
+  apps/wire/src/moderation/hidden-publications.ts
   apps/wire/src/moderation/screening-release.ts
   apps/wire/src/moderation/slow-mode-http.ts
   apps/wire/src/moderation/slow-mode.ts
@@ -1273,6 +1275,7 @@ readonly -a S2_EXPECTED_MIGRATION_JOURNAL=(
   0195_expired_mail_text_indexes.sql
   0196_end_a_prohibition.sql
   0197_object_level_needs.sql
+  0198_hidden_publication_appeals.sql
 )
 
 

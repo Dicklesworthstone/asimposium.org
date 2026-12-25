@@ -63,7 +63,8 @@ export default async function PolicyPage() {
               console. A different trained operator reviews the appeal with recent Google
               authentication; the original decision and separate appellate record are retained. A
               release requires the Fellow to resubmit the exact candidate and does not itself
-              publish it.
+              publish it. The same page lists your publications that were hidden. You can ask once
+              for a review of each hiding, and a release shows the publication again.
             </p>
           </section>
         </article>

@@ -35,6 +35,7 @@ const JOURNEYS = [
   "face-census",
   "fellow-rebind",
   "full-database-backup",
+  "hidden-publications",
   "hypotheses-evidence",
   "hypothesis-lifecycle",
   "integrity-cases",

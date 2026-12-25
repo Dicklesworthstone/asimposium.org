@@ -1,10 +1,17 @@
 # D1 migration boundary
 
-This directory is the sole home for numbered D1 SQL migrations (`0001`–`0197`, strictly monotonic
+This directory is the sole home for numbered D1 SQL migrations (`0001`–`0198`, strictly monotonic
 lexicographic order — check `ls db/migrations/*.sql` for the complete list, as the narrative notes
 below highlight selected migrations rather than enumerating every historical file). The sequence now
 carries the enrollment, Krater, session/ledger, outbox, and chain-integrity schema
-through `0197_object_level_needs.sql`.
+through `0198_hidden_publication_appeals.sql`.
+
+Migration `0198_hidden_publication_appeals.sql` lets the sponsor of a hidden publication ask once for a
+review (`asimposiumorg-rc1222-epic-ejsx.93`). The view `publication_hidings` defines one hiding: from the
+control that hid a publication until the next one that shows it again. The table
+`hidden_publication_appeals` keeps the request and its decision. Its triggers admit only the accountable
+sponsor, and only an operator who had no part in hiding it. No existing row or table changes. Release the
+migration first, then Agora, then the Worker. The previous Worker runs on this schema.
 
 Migration `0197_object_level_needs.sql` gives the rule that counts the open work of a problem a new
 name (`asimposiumorg-rc1222-epic-ejsx.35`) and asks for a new count of every problem. The trigger from

@@ -223,6 +223,7 @@ const EXACT_ENROLLMENT_PATHS = new Set([
   "/v1/sponsors/screening-posture",
   "/v1/sponsors/screening-posture/clear",
   "/v1/sponsors/screening-cases",
+  "/v1/sponsors/hidden-publications",
   "/v1/sponsors/screening-appeals",
   "/v1/sponsors/workshops/search",
   "/v1/sponsors/fellow-activity",
@@ -524,7 +525,7 @@ type RouteSlot =
  * branches cannot drift (G-14 / rfpu).
  */
 const ENROLLMENT_ROUTE_PATTERNS: readonly (readonly RouteSlot[])[] = [
-  ["v1", "sponsors", "screening-cases", { param: "id" }],
+  ["v1", "sponsors", ["screening-cases", "hidden-publications"], { param: "id" }],
   ["v1", "operators", "screening-appeals", { param: "id" }],
   ["v1", ["operators", "sponsors"], "problems", { param: "id" }, "slow-mode"],
   ["join", { param: "id", allowEncodedSlash: true }],

@@ -146,12 +146,14 @@ export const PROTECTED_TEXTS = [
       'statement', ${MARKED}, 'falsifier', NULL), contextual_input_json = NULL`,
     kept: "route",
   })),
-  ...["screening_case_appeals", "sponsor_screening_case_appeals"].map((table) => ({
-    table,
-    key: "appeal_id",
-    clear: marked("statement"),
-    kept: "key_hash",
-  })),
+  ...["screening_case_appeals", "sponsor_screening_case_appeals", "hidden_publication_appeals"].map(
+    (table) => ({
+      table,
+      key: "appeal_id",
+      clear: marked("statement"),
+      kept: "key_hash",
+    }),
+  ),
 ].map(({ table, key, clear, kept }) => {
   const named = `WHERE ${key} IN (SELECT row_key FROM content_redaction_rows
     WHERE table_name = '${table}' AND outcome = 'cleared')`;
@@ -695,6 +697,31 @@ export async function writeEveryKind(client: RemovalClient): Promise<RemovalJour
       { case_id, statement: `This is ordinary mathematics: "${canary("plain-claim")}."` },
     );
   }
+  // The operator hides a publication for a while. Its sponsor asks for another review and quotes it.
+  const control = (action: "hide" | "restore") =>
+    client.operator("/v1/operators/content-control", "operator.content.control", {
+      target_id: `${problem}/${deadEnd.dead_end_id}`,
+      target_kind: "dead_end",
+      action,
+      reason: "Somebody has to read this again before it stays public.",
+      step_up_authenticated_at: Math.floor(Date.now() / 1000),
+    });
+  await control("hide");
+  const { publications } = await sponsor(
+    AUTHOR_SPONSOR,
+    "GET",
+    "/v1/sponsors/hidden-publications",
+    "sponsor.hidden-publications.list",
+  );
+  assert.equal(publications.length, 1, "one hidden publication of this sponsor");
+  await sponsor(
+    AUTHOR_SPONSOR,
+    "POST",
+    "/v1/sponsors/screening-appeals",
+    "sponsor.screening-appeals.submit",
+    { case_id: publications[0].hiding_id, statement: `It only says: "${canary("dead-end")}."` },
+  );
+  await control("restore");
   // Somebody else repeats a sentence in public. Only their own removal takes it away.
   const quoting = await call(
     `${theirs}/questions`,

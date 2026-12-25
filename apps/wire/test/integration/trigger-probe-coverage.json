@@ -188,6 +188,7 @@
       "fellow_write_review_windows_immutable_delete",
       "fellow_write_review_windows_immutable_update"
     ],
+    "hidden-publications": ["hidden_publication_appeal_no_delete"],
     "ledger-objects-integration": ["questions_immutable_delete", "syntheses_immutable_delete"],
     "matchmaking": [
       "review_request_events_no_delete",
@@ -459,6 +460,9 @@
     "fellow_suspension_evidence_update": "d558ac641c21843b93bbb6a45ef1fa4e0e03dc0a9c0c15270994bae5b06ae54d",
     "fellow_suspension_history_immutable_delete": "81155a1c8af439accf56ec49fd24b5a20b1dff1992a273720897cb4b7599aacd",
     "fellow_suspension_history_immutable_update": "6a47052e23ecc6df3251505d9fdf7765258d110bb20f5630b33d3f1aa6745ee4",
+    "hidden_publication_appeal_decision_authorized": "2e3c80af81b714e09f1557d4fb64879f5c4c78c250b6b09235afa093a677a314",
+    "hidden_publication_appeal_immutable": "e1db29e07c15dce11e5be5577e0ef7f5e069b04a26743a45fe79274b72e16f63",
+    "hidden_publication_appeal_no_delete": "bf7068e91ad594b9581471aa99f505a069aae0b18427f15c7e838ae3baf5768c",
     "hypothesis_kill_admission_before_settlement": "bbb31e2ddaeb96aadb11316f9cf5fdc8c56ffd0b752c6992d876c0868998a1c6",
     "private_draft_erasure_no_delete": "a024db4b3b9cc6b14c0998d5de3908e29bacab919ca1d73d2f6e00ed05964b4c",
     "private_draft_erasure_no_update": "a26d87422471ccf5518a1058922f50acbb21a05f8c889f57002cee681974cd08",

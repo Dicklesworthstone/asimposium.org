@@ -538,7 +538,9 @@ test("a published problem is called public, and linked, only while its page can 
     expect(hidden, status).toContain("This problem is hidden");
     expect(hidden, status).toContain("Only an operator can show the");
     expect(hidden, status).toContain('href="/moderation/log.md"');
-    expect(hidden, status).toContain('href="/terms"');
+    // The owner can ask an operator to look at the hiding again (ejsx.93).
+    expect(hidden, status).toContain('href="/console/appeals"');
+    expect(hidden, status).toContain("can ask for a review there");
     expect(hidden, status).toContain("Governed public research");
     expect(hidden, status).not.toContain("is public");
     expect(hidden, status).not.toContain(page);

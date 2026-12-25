@@ -1,5 +1,8 @@
 import "server-only";
+import { ADMIN_REPORT_DETAIL_MAX_RESPONSE_BYTES } from "@asimposium/contracts";
 import {
+  HiddenPublicationsResponseSchema,
+  HidingIdSchema,
   OperatorScreeningAppealsResponseSchema,
   SCREENING_APPEALS_MAX_RESPONSE_BYTES,
   type ScreeningAppealDecision,
@@ -15,11 +18,17 @@ import { callStoa } from "./stoa";
 
 export type ScreeningAppealsQuery =
   | { readonly valid: false }
-  | { readonly valid: true; readonly caseId?: string };
+  | { readonly valid: true; readonly caseId?: string; readonly hidingId?: string };
+
+function selected(id: string): ScreeningAppealsQuery {
+  if (ScreeningCaseIdSchema.safeParse(id).success) return { valid: true, caseId: id };
+  if (HidingIdSchema.safeParse(id).success) return { valid: true, hidingId: id };
+  return { valid: false };
+}
 
 /** `/console/appeals` query. Moderation notice emails link here with Stoa's
- * signed `ref` and `sig`. Current links use the QC case. Earlier AP links
- * open the list. Only the sponsor session authorizes a read. */
+ * signed `ref` and `sig`. Current links use the QC case or the CC hiding.
+ * Earlier AP links open the list. Only the sponsor session authorizes a read. */
 export function screeningAppealsQuery(
   query: Readonly<Record<string, string | readonly string[] | undefined>>,
 ): ScreeningAppealsQuery {
@@ -31,15 +40,11 @@ export function screeningAppealsQuery(
   }
   const requested = query.case;
   if (requested !== undefined && requested !== "") {
-    return typeof requested === "string" && ScreeningCaseIdSchema.safeParse(requested).success
-      ? { valid: true, caseId: requested }
-      : { valid: false };
+    return typeof requested === "string" ? selected(requested) : { valid: false };
   }
   const ref = query.ref;
   if (ref === undefined || ScreeningAppealIdSchema.safeParse(ref).success) return { valid: true };
-  return typeof ref === "string" && ScreeningCaseIdSchema.safeParse(ref).success
-    ? { valid: true, caseId: ref }
-    : { valid: false };
+  return typeof ref === "string" ? selected(ref) : { valid: false };
 }
 
 export async function stoaScreeningCases(principalId: string, caseId?: string) {
@@ -64,6 +69,27 @@ export async function stoaScreeningCases(principalId: string, caseId?: string) {
           result.cases.some((item) => item.case_id !== caseId))
       )
         throw new Error("Appeal case mismatch");
+      return result;
+    },
+  });
+}
+export async function stoaHiddenPublications(principalId: string, hidingId?: string) {
+  if (hidingId !== undefined && !HidingIdSchema.safeParse(hidingId).success)
+    return { ok: false, reason: "refused", status: 404 } as const;
+  const path = `/v1/sponsors/hidden-publications${hidingId ? `/${hidingId}` : ""}`;
+  return callStoa({
+    method: "GET",
+    route: hidingId ? "/v1/sponsors/hidden-publications/:hidingId" : path,
+    path,
+    action: hidingId ? "sponsor.hidden-publications.read" : "sponsor.hidden-publications.list",
+    principalId,
+    body: "",
+    parse: (value) => {
+      const result = HiddenPublicationsResponseSchema.parse(value);
+      if (result.publications.some((item) => item.appeal && item.appeal.case_id !== item.hiding_id))
+        throw new Error("Appeal receipt belongs to a different hiding");
+      if (hidingId && result.publications.some((item) => item.hiding_id !== hidingId))
+        throw new Error("Hiding mismatch");
       return result;
     },
   });
@@ -104,7 +130,10 @@ export async function stoaScreeningAppeals(principalId: string, appealId?: strin
     principalId,
     principalType: "operator",
     body: "",
-    responseMaxBytes: SCREENING_APPEALS_MAX_RESPONSE_BYTES,
+    // One appeal can carry the exact hidden publication.
+    responseMaxBytes: appealId
+      ? ADMIN_REPORT_DETAIL_MAX_RESPONSE_BYTES
+      : SCREENING_APPEALS_MAX_RESPONSE_BYTES,
     parse: (value) => {
       const result = OperatorScreeningAppealsResponseSchema.parse(value);
       if (

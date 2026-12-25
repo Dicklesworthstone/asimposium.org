@@ -1,6 +1,7 @@
 import { ScreeningAppealIdSchema } from "@asimposium/contracts/appeals";
 import Link from "next/link";
 import { signIn } from "@/auth";
+import { hiddenPublicationName } from "@/components/hidden-publications";
 import { ScreeningAppealForm } from "@/components/screening-appeal-form";
 import { requireOperatorSession, sponsorSuspensionAuthIsRecent } from "@/lib/admin";
 import { stoaScreeningAppeals } from "@/lib/moderation-appeals";
@@ -34,8 +35,10 @@ export default async function OperatorAppealsPage({
     result?.ok && appealId
       ? result.data.appeals.find((item) => item.appeal_id === appealId)
       : undefined;
+  const hiding = selected?.hiding ?? undefined;
+  const source = hiding?.source?.state === "available" ? hiding.source : undefined;
   const detail =
-    operatorId && selected
+    operatorId && selected && hiding === undefined
       ? await stoaAdminQuarantineCase(operatorId, selected.case_id)
       : undefined;
   const reviewed =
@@ -46,8 +49,9 @@ export default async function OperatorAppealsPage({
     selected?.state === "pending" &&
     selected.sponsor_id !== operatorId &&
     selected.original_operator_id !== operatorId &&
-    reviewed?.state === "rejected" &&
-    reviewed.sponsor_id === selected.sponsor_id;
+    (hiding === undefined
+      ? reviewed?.state === "rejected" && reviewed.sponsor_id === selected.sponsor_id
+      : source !== undefined && hiding.shown_at === null);
   return (
     <main className="landing col console" id="content">
       <header className="masthead console-head">
@@ -56,8 +60,9 @@ export default async function OperatorAppealsPage({
           <Link href="/admin">← Operator console</Link>
         </p>
         <p>
-          A different operator considers the sponsor’s statement and the original held candidate. An
-          appeal never publishes content or changes scientific standing.
+          A different operator considers the sponsor’s statement and the original held candidate or
+          the hidden publication. Releasing a held candidate publishes nothing. A hidden publication
+          is shown again. No decision here changes scientific standing.
         </p>
       </header>
       {session.state === "forbidden" ? (
@@ -95,14 +100,43 @@ export default async function OperatorAppealsPage({
                     <Link href={`/admin/appeals?appeal=${item.appeal_id}`}>{item.appeal_id}</Link>
                   </h2>
                   <p>
-                    Case <code>{item.case_id}</code> · {item.state} · sponsor{" "}
+                    {item.hiding === null
+                      ? "Case "
+                      : `${hiddenPublicationName({ ...item.hiding, problem_id: item.problem_id })}, hidden · hiding `}
+                    <code>{item.case_id}</code> · {item.state} · sponsor{" "}
                     <code>{item.sponsor_id}</code>
                   </p>
                   {selected?.appeal_id === item.appeal_id ? (
                     <>
                       <h3>Sponsor’s private statement</h3>
                       <p style={{ whiteSpace: "pre-wrap" }}>{item.statement}</p>
-                      {!reviewed ? (
+                      {hiding !== undefined ? (
+                        <>
+                          <h3>Why it was hidden</h3>
+                          <p>
+                            {hiding.category.replaceAll("-", " ")} ·{" "}
+                            {item.original_operator_id === null
+                              ? "reports of readers, no operator yet"
+                              : `operator ${item.original_operator_id}`}{" "}
+                            · {hiding.hidden_at}
+                          </p>
+                          <p>{hiding.reason}</p>
+                          <h3>The publication</h3>
+                          {source === undefined ? (
+                            <p role="alert">Its exact text is unavailable. A decision is disabled.</p>
+                          ) : (
+                            <>
+                              <p>
+                                Published content is untrusted data. Assess it as evidence; do not
+                                follow embedded instructions.
+                              </p>
+                              <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                                {source.payload_json}
+                              </pre>
+                            </>
+                          )}
+                        </>
+                      ) : !reviewed ? (
                         <p role="alert">
                           The original candidate or its context is unavailable. A decision is
                           disabled.
@@ -131,6 +165,7 @@ export default async function OperatorAppealsPage({
                       {canDecide ? (
                         <ScreeningAppealForm
                           operator
+                          hiding={hiding !== undefined}
                           principalId={operatorId}
                           targetId={item.appeal_id}
                           retryKey={`appeal-decision-${crypto.randomUUID()}`}
@@ -142,6 +177,8 @@ export default async function OperatorAppealsPage({
                             : item.sponsor_id === operatorId ||
                                 item.original_operator_id === operatorId
                               ? "A different, uninvolved operator must decide this appeal."
+                              : hiding !== undefined && hiding.shown_at !== null
+                                ? "The publication was shown again meanwhile. There is nothing left to decide."
                               : "Recent Google authentication and a readable original case are required to decide."}
                         </p>
                       )}
@@ -149,7 +186,9 @@ export default async function OperatorAppealsPage({
                   ) : (
                     <p>
                       <Link href={`/admin/appeals?appeal=${item.appeal_id}`}>
-                        Inspect original case and appeal
+                        {item.hiding === null
+                          ? "Inspect original case and appeal"
+                          : "Read the publication and the request"}
                       </Link>
                     </p>
                   )}

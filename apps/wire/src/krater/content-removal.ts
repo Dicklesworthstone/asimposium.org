@@ -1169,6 +1169,18 @@ const PRIVATE_COPIES: Readonly<Record<string, PrivateCopy>> = {
     set: { optional: ["handback"] },
     version: "closed_at",
   },
+  // A sponsor asks for a review of a hidden publication and may quote it.
+  hidden_publication_appeals: {
+    key: "appeal_id",
+    linked: `EXISTS (SELECT 1 FROM content_controls hidden
+      JOIN events e ON e.problem_id = hidden.problem_id AND iif(hidden.target_kind = 'problem',
+        e.type IN ('problem.admitted', 'problem.statement-revised'),
+        e.object_kind = hidden.target_kind AND e.object_id = hidden.target_ref)
+      WHERE hidden.control_id = hidden_publication_appeals.case_id AND e.id IN ${REMOVED_EVENTS})`,
+    own: "0",
+    set: { text: ["statement"] },
+    version: "state",
+  },
 };
 
 const CASE_CANDIDATE = `candidate_json || char(10) ||

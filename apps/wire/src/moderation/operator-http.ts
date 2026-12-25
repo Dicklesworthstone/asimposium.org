@@ -302,6 +302,7 @@ export async function operatorReportResolution(
   operatorId: string,
   signed: AdminReportResolutionRequest,
   idempotencyKey: string,
+  notifications?: NotificationConfig,
 ): Promise<Response> {
   const { step_up_authenticated_at: signedInAt, ...request } = signed;
   const stale = operatorSignInRefusal(signedInAt);
@@ -343,6 +344,7 @@ export async function operatorReportResolution(
           reason: request.reason,
         },
         command,
+        notifications,
       );
       if (!result.ok) {
         return result.reason === "not-found"
@@ -377,6 +379,7 @@ export async function operatorContentControl(
   operatorId: string,
   signed: AdminContentControlRequest,
   idempotencyKey: string,
+  notifications?: NotificationConfig,
 ): Promise<Response> {
   const { step_up_authenticated_at: signedInAt, ...request } = signed;
   const stale = operatorSignInRefusal(signedInAt);
@@ -398,7 +401,7 @@ export async function operatorContentControl(
           applied_at: appliedAt,
         }),
     },
-    (command) => applyContentControlCommand(db, operatorId, request, command),
+    (command) => applyContentControlCommand(db, operatorId, request, command, notifications),
   );
 }
 
@@ -407,6 +410,7 @@ async function applyContentControlCommand(
   operatorId: string,
   request: Omit<AdminContentControlRequest, "step_up_authenticated_at">,
   command: OperatorCommand,
+  notifications?: NotificationConfig,
 ): Promise<Response> {
   if (request.action === "ban_sponsor")
     return validatedProblem({
@@ -449,6 +453,7 @@ async function applyContentControlCommand(
       reason: request.reason,
     },
     command,
+    notifications,
   );
   if (!result.ok) {
     return stateConflict(

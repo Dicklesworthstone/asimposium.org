@@ -1110,7 +1110,61 @@ export async function hiddenTargets(db: D1Database, problemId: string): Promise<
   return new Set(checkedD1Rows(rows, "Content control read failed").map((row) => row.target_ref));
 }
 
-async function contentControlStatements(
+/** The moderation mail to the sponsor of a publication that this batch hides or
+ * shows again. Not for what the sponsor did itself, and not when a later
+ * decision only keeps it hidden. */
+async function hidingNotificationStatements(
+  db: D1Database,
+  notifications: NotificationConfig | undefined,
+  control: {
+    readonly controlId: string;
+    readonly problemId: string;
+    readonly targetKind: string;
+    readonly targetRef: string;
+    readonly visibility: "hidden" | "visible";
+    readonly actor: string;
+    readonly createdAt: string;
+    readonly previous: ContentControlRow | undefined;
+  },
+): Promise<D1PreparedStatement[]> {
+  const hidden = control.visibility === "hidden";
+  if (notifications === undefined || hidden === (control.previous?.visibility === "hidden"))
+    return [];
+  const { problemId, targetKind, targetRef } = control;
+  const owner = await (targetKind === "problem"
+    ? db.prepare("SELECT sponsor_id FROM problems WHERE id = ?").bind(problemId)
+    : db
+        .prepare(`SELECT actor_sponsor_id AS sponsor_id FROM events
+          WHERE problem_id = ? AND object_id = ? AND object_kind = ? ORDER BY seq LIMIT 1`)
+        .bind(problemId, targetRef, targetKind)
+  ).first<{ sponsor_id: string | null }>();
+  const sponsorId = owner?.sponsor_id;
+  if (!sponsorId || sponsorId === control.actor) return [];
+  // The link names the hiding, which began with its first control.
+  const hiding = hidden
+    ? control.controlId
+    : (
+        await db
+          .prepare(`SELECT hiding_id FROM publication_hidings
+            WHERE problem_id = ? AND target_ref = ? AND shown_at IS NULL`)
+          .bind(problemId, targetRef)
+          .first<{ hiding_id: string }>()
+      )?.hiding_id;
+  if (hiding === undefined) return [];
+  return sponsorNotificationStatements(db, notifications, {
+    emailClass: "moderation_notice",
+    idempotencyKey: `ops7:moderation_notice:control:${control.controlId}`,
+    causalEventId: control.controlId,
+    sponsorId,
+    guard: "content-control",
+    actionPath: "/console/appeals",
+    summaryLabel: `Publication ${hidden ? "hidden" : "shown again"} (${targetKind === "problem" ? problemId : targetRef})`,
+    referenceId: hiding,
+    occurredAt: control.createdAt,
+  });
+}
+
+export async function contentControlStatements(
   db: D1Database,
   input: {
     readonly controlId: string;
@@ -1191,6 +1245,7 @@ export async function applyOperatorControl(
     readonly targetGuard?: ModerationTargetGuard;
   },
   command?: OperatorCommand,
+  notifications?: NotificationConfig,
 ): Promise<
   | { readonly ok: true; readonly auditEventId: string; readonly appliedAt: string }
   | { readonly ok: false; readonly reason: "unchanged" }
@@ -1261,6 +1316,13 @@ export async function applyOperatorControl(
       controlled,
     ),
     ...operatorReceiptStatements(db, command, auditEventId, appliedAt),
+    ...(await hidingNotificationStatements(db, notifications, {
+      ...input,
+      controlId,
+      actor: operatorId,
+      createdAt: appliedAt,
+      previous: current,
+    })),
   ];
   const [control] = await runModerationBatch(db, statements);
   if ((control?.meta.changes ?? 0) !== 1) return { ok: false, reason: "unchanged" };
@@ -1347,7 +1409,11 @@ export async function recordStatusFeedback(
 /** The same publication kinds are controllable through reports and operators. */
 export const HIDEABLE_TARGET_KINDS = MODERATION_CONTROL_KINDS;
 
-export async function fileReport(db: D1Database, input: ReportInput): Promise<FiledReport> {
+export async function fileReport(
+  db: D1Database,
+  input: ReportInput,
+  notifications?: NotificationConfig,
+): Promise<FiledReport> {
   const reportId = mintModerationId("RP");
   const createdAt = new Date().toISOString();
   const windowStart = new Date(Date.parse(createdAt) - REPORT_WINDOW_MS).toISOString();
@@ -1447,6 +1513,14 @@ export async function fileReport(db: D1Database, input: ReportInput): Promise<Fi
         bindings: [controlId],
       },
     ),
+    ...(await hidingNotificationStatements(db, notifications, {
+      ...input,
+      controlId,
+      visibility: "hidden",
+      actor: "platform:symposiarch",
+      createdAt,
+      previous: current,
+    })),
   ]);
   const hidden = (await currentContentControl(db, input.problemId, input.targetRef))?.visibility;
   if ((inserted?.results.length ?? 0) > 0) {
@@ -1539,6 +1613,7 @@ export async function resolveReport(
     readonly reason: string;
   },
   command?: OperatorCommand,
+  notifications?: NotificationConfig,
 ): Promise<
   | { readonly ok: true; readonly auditEventId: string; readonly resolvedAt: string }
   | {
@@ -1741,6 +1816,16 @@ export async function resolveReport(
           bindings: [controlId],
         },
       ),
+      ...(await hidingNotificationStatements(db, notifications, {
+        controlId,
+        problemId: report.problem_id,
+        targetKind: report.target_kind,
+        targetRef: report.target_ref,
+        visibility,
+        actor: operatorId,
+        createdAt: resolvedAt,
+        previous,
+      })),
     );
   }
   statements.push(...operatorReceiptStatements(db, command, auditEventId, resolvedAt));

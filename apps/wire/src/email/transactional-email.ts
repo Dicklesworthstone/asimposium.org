@@ -468,7 +468,7 @@ export async function renderTransactionalEmail(
   };
 }
 
-type NotificationGuard = "previous-write" | "operator-audit" | "suspension";
+type NotificationGuard = "previous-write" | "operator-audit" | "suspension" | "content-control";
 
 /**
  * Prepare D1 statements to enqueue a transactional email inside the SAME atomic
@@ -529,7 +529,9 @@ export async function prepareEnqueueTransactionalEmail(
       ? "EXISTS (SELECT 1 FROM operator_audit WHERE event_id = ?)"
       : guard === "suspension"
         ? "EXISTS (SELECT 1 FROM sponsor_suspension_events WHERE event_id = ?)"
-        : "changes() = 1";
+        : guard === "content-control"
+          ? "EXISTS (SELECT 1 FROM content_controls WHERE control_id = ?)"
+          : "changes() = 1";
   const condition = guard
     ? `AND ${effect} AND EXISTS (SELECT 1 FROM email_preferences
            WHERE sponsor_id = ? AND notification_email = ?)`

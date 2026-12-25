@@ -361,7 +361,7 @@ async function screeningAppealCase({ browser, agora, target, problemId, record, 
     const headers = await correction.request().allHeaders();
     record("screening appeal: the form sends the matching origin without the private case URL",
       headers.origin === agora.origin && (!headers.referer || headers.referer === `${agora.origin}/`));
-    await card.getByText("Use the selected case", { exact: false }).waitFor();
+    await card.getByText("Write 20 to 2,000 characters", { exact: false }).waitFor();
     record("screening appeal: the sponsor can correct an invalid explanation without recording an appeal",
       (await receipts()).results.length === 0 && await submit.isEnabled());
     const explanation = "The exact candidate records an ordinary finite arithmetic check that merits independent review.";
@@ -416,7 +416,7 @@ async function screeningAppealCase({ browser, agora, target, problemId, record, 
       await form.getByLabel("Private review reason").fill("Short".padEnd(24, " "));
       await form.getByLabel("I reviewed the original candidate, context, rejection and sponsor’s statement.").check();
       await form.getByRole("button", { name: "Record decision", exact: true }).click();
-      await form.getByText("Review the candidate and sponsor's statement", { exact: false }).waitFor();
+      await form.getByText("Read the text and the sponsor's statement", { exact: false }).waitFor();
       record("screening appeal: the native refusal leaves the appeal pending and editable",
         await form.getByRole("button", { name: "Record decision", exact: true }).isEnabled() &&
         (await target.env.DB.prepare("SELECT state FROM screening_case_appeals WHERE case_id = ?")
@@ -707,6 +707,10 @@ export async function operatorModerationJourney({
         (await page.getByText("403 Forbidden: Unauthorized Principal", { exact: true }).isVisible()) &&
         !(await page.content()).includes(held.body.case_id) && await page.locator("#admin-content-target").count() === 0);
     } finally { await context.close(); }
+    await hiddenPublicationReview({
+      browser, agora, target, record, signedInAs, privateToCaches, javaScriptEnabled, mode, sponsor, targetId,
+      claimStatus: () => publicStatus(claim),
+    });
     await integrityReview({
       browser, agora, target, problemId, record, signedInAs, privateToCaches,
       javaScriptEnabled, mode, sponsor, author, path, claim,
@@ -715,6 +719,110 @@ export async function operatorModerationJourney({
       browser, agora, target, problemId, record, signedInAs, privateToCaches, javaScriptEnabled, mode, claim,
     });
   }
+}
+
+/** A sponsor reads in the console that a claim was hidden and asks; another operator shows it again. */
+async function hiddenPublicationReview({
+  browser, agora, target, record, signedInAs, privateToCaches, javaScriptEnabled, mode, sponsor, targetId, claimStatus,
+}) {
+  const [problemId, claim] = targetId.split("/");
+  const name = `Claim ${claim} in ${problemId}`;
+  const hideReason = `BROWSER_PRIVATE_HIDE_REASON_${mode}: hold this claim while its topic is checked.`;
+  const statement = `BROWSER_PRIVATE_REQUEST_${mode}: the claim states its integers and is on topic.`;
+  const [hidingOperator, , reviewer] = ADMIN_OPERATORS;
+  const context = await browser.newContext({ javaScriptEnabled, userAgent: USER_AGENT });
+  const visit = async (page, path) => {
+    const response = await page.goto(`${agora.origin}${path}`, { waitUntil: "networkidle" });
+    assert.equal(response?.status(), 200, path);
+    assert.ok(privateToCaches(response.headers()), path);
+  };
+  try {
+    const page = await context.newPage();
+    await signedInAs(context, hidingOperator);
+    await visit(page, "/admin");
+    await page.locator("#admin-content-target").fill(targetId);
+    await page.locator("#admin-content-kind").selectOption("claim");
+    await page.locator("#admin-content-reason").fill(hideReason);
+    await page.locator("#admin-content-confirm").check();
+    await page.locator("#admin-content-target").locator("xpath=ancestor::form")
+      .getByRole("button", { name: "Record decision", exact: true }).click();
+    await page.getByText("Content hide recorded.", { exact: false }).waitFor();
+    assert.equal(await claimStatus(), 403);
+
+    // The console home says it, and its link opens this hiding with the form. Without JavaScript the home stays at its
+    // loading frame; the page with the form lists the hiding, and a notice by email links to it.
+    await signedInAs(context, sponsor);
+    const card = page.locator("section.card").filter({ has: page.getByRole("heading", { name, exact: true }) });
+    if (javaScriptEnabled) {
+      await visit(page, "/console");
+      const link = page.locator('section[aria-labelledby="hidden-title"]').getByRole("link", { name, exact: true });
+      record(`hidden publication ${mode}: the console home names it`, await link.isVisible());
+      await link.click();
+    } else {
+      await visit(page, "/console/appeals");
+      const current = card.filter({ hasText: "Hidden since" });
+      record(`hidden publication ${mode}: the page for requests names it`, await current.isVisible());
+      await visit(page, `/console/appeals?case=${await current.getAttribute("aria-labelledby")}`);
+    }
+    await page.getByRole("heading", { name: "Hidden publications", exact: true }).waitFor();
+    const text = await card.innerText();
+    record(`hidden publication ${mode}: the sponsor reads that and since when, not why or by whom`,
+      text.includes("Hidden since") && !(await page.content()).includes("BROWSER_PRIVATE_HIDE_REASON") &&
+      !(await page.content()).includes(hidingOperator), { text });
+    const hidingId = new URL(page.url()).searchParams.get("case");
+    await card.getByLabel("Why should it be shown again?").fill(statement);
+    await card.getByRole("button", { name: "Ask for a review", exact: true }).click();
+    await card.getByText(javaScriptEnabled ? "Your request is recorded." : "You asked for a review.", { exact: false }).waitFor();
+    const requests = async () => (await target.env.DB.prepare(
+      "SELECT appeal_id, state, sponsor_id, decided_by FROM hidden_publication_appeals WHERE case_id = ?",
+    ).bind(hidingId).all()).results;
+    const [request, ...more] = await requests();
+    await visit(page, `/console/appeals?case=${hidingId}`);
+    record(`hidden publication ${mode}: one request is stored, and the page offers no second one`,
+      request?.state === "pending" && request.sponsor_id === sponsor && more.length === 0 &&
+      await card.getByText("You asked for a review.", { exact: false }).isVisible() &&
+      await page.getByRole("button", { name: "Ask for a review", exact: true }).count() === 0);
+
+    // Nobody else reads it with the same address.
+    await signedInAs(context, "usr_non_operator_moderation_browser");
+    await visit(page, `/console/appeals?case=${hidingId}`);
+    record(`hidden publication ${mode}: another sponsor learns nothing from the address`,
+      await page.getByText("No hidden publication of yours has this identifier.").isVisible() &&
+      !(await page.content()).includes(request.appeal_id));
+
+    await signedInAs(context, hidingOperator);
+    await visit(page, `/admin/appeals?appeal=${request.appeal_id}`);
+    record(`hidden publication ${mode}: the operator who hid it cannot decide`,
+      await page.getByText("A different, uninvolved operator must decide this appeal.").isVisible() &&
+      await page.getByRole("button", { name: "Record decision", exact: true }).count() === 0);
+
+    await signedInAs(context, reviewer);
+    await visit(page, "/admin/appeals");
+    const item = page.locator("section.card, article, li").filter({ hasText: request.appeal_id }).last();
+    await item.getByRole("link", { name: "Read the publication and the request", exact: true }).click();
+    await page.getByRole("heading", { name: "The publication", exact: true }).waitFor();
+    const publication = (await page.locator("pre").allTextContents()).join("\n");
+    record(`hidden publication ${mode}: another operator reads the exact claim, the reason and the request`,
+      publication.includes(javaScriptEnabled ? "one and two is three" : "two and three is five") &&
+      await page.getByText(hideReason, { exact: true }).isVisible() &&
+      await page.getByText(statement, { exact: true }).isVisible(), { publication: publication.slice(0, 200) });
+    await page.getByLabel("Show the publication again").check();
+    await page.getByLabel("Private review reason").fill("Read the exact claim. It is ordinary arithmetic and on topic.");
+    await page.getByLabel("I read the publication, the reason it was hidden and the sponsor’s statement.").check();
+    await page.getByRole("button", { name: "Record decision", exact: true }).click();
+    await page.getByText(javaScriptEnabled ? "The publication is shown again, and the sponsor sees your decision." : "· released ·", { exact: false }).first().waitFor();
+    const [answered] = await requests();
+    record(`hidden publication ${mode}: the decision shows the claim to every reader again`,
+      answered.state === "released" && answered.decided_by === reviewer && await claimStatus() === 200);
+
+    await signedInAs(context, sponsor);
+    await visit(page, `/console/appeals?case=${hidingId}`);
+    const answer = await card.innerText();
+    await visit(page, "/console");
+    record(`hidden publication ${mode}: the sponsor reads the answer, and the console home is quiet again`,
+      answer.includes("Another operator reviewed it at your request and showed it again.") &&
+      await page.locator('section[aria-labelledby="hidden-title"]').count() === 0, { answer });
+  } finally { await context.close(); }
 }
 
 /** An operator finds a lost row and a lost index entry on the page and puts both back. */

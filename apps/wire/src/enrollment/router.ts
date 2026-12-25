@@ -3500,6 +3500,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
         authenticated.principal.operatorId,
         parsed.data,
         replay.idempotencyKey,
+        c.env,
       );
     } catch (err) {
       if (
@@ -3565,6 +3566,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
           authenticated.principal.operatorId,
           parsed.data,
           replay.idempotencyKey,
+          c.env,
         )) ?? operatorControlUnavailableResponse()
       );
     } catch (err) {
@@ -4636,6 +4638,7 @@ function mountSponsorRoutes(app: Hono<{ Bindings: Env }>, options: EnrollmentRou
           reporterSponsorId: authenticated.principal.sponsorId,
         },
         raw,
+        c.env,
       );
     } catch (error) {
       return enrollmentUnavailableResponse(error);

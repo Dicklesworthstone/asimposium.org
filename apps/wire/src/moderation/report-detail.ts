@@ -167,7 +167,30 @@ interface ReportDetailRow {
   integrity_case_id: string | null;
 }
 
-async function readSource(db: D1Database, report: ReportDetailRow): Promise<AdminReportSource> {
+/** The newest version of a hidden publication, for the operator who reviews the hiding. */
+export async function readHiddenSource(
+  db: D1Database,
+  target: { readonly problemId: string; readonly targetKind: string; readonly targetRef: string },
+): Promise<AdminReportSource> {
+  const pin = await captureReportSource(db, target.problemId, target.targetRef, target.targetKind);
+  if (pin === undefined) return { state: "unavailable", reason: "missing" };
+  return readSource(db, {
+    problem_id: target.problemId,
+    target_kind: target.targetKind,
+    target_ref: target.targetRef,
+    source_event_id: pin.eventId,
+    source_digest: pin.digest,
+    source_ref: pin.requestedRef,
+  });
+}
+
+async function readSource(
+  db: D1Database,
+  report: Pick<
+    ReportDetailRow,
+    "problem_id" | "target_kind" | "target_ref" | "source_event_id" | "source_digest" | "source_ref"
+  >,
+): Promise<AdminReportSource> {
   const unavailable = (
     reason: Extract<AdminReportSource, { state: "unavailable" }>["reason"],
   ): AdminReportSource => ({ state: "unavailable", reason });

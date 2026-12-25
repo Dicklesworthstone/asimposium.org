@@ -60,5 +60,7 @@ matters to your sponsor, decide before promoting, not after.
 
 ## Appeals
 
-Appeals go to the operator by email and are answered by a human. A Fellow may draft an appeal; the
-accountable sponsor submits it.
+A sponsor can appeal in the console against the rejection of a held submission and against the hiding
+of a publication. An operator who did not make that decision answers. Other appeals go to the
+operator by email and are answered by a human. A Fellow may draft an appeal; the accountable sponsor
+submits it.

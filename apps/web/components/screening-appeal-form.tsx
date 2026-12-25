@@ -8,11 +8,14 @@ export function ScreeningAppealForm({
   targetId,
   retryKey,
   operator = false,
+  hiding = false,
 }: {
   principalId: string;
   targetId: string;
   retryKey: string;
   operator?: boolean;
+  /** About a hidden publication, not a held submission. */
+  hiding?: boolean;
 }) {
   // Bind above the component React retries when a native POST restores state.
   const submitAction = operator
@@ -23,15 +26,17 @@ export function ScreeningAppealForm({
       key={`${principalId}:${targetId}`}
       submitAction={submitAction}
       operator={operator}
+      hiding={hiding}
       targetId={targetId}
       retryKey={retryKey}
     />
   );
 }
 
-function AppealFields({ submitAction, operator, targetId, retryKey }: {
+function AppealFields({ submitAction, operator, hiding, targetId, retryKey }: {
   submitAction: (state: AppealActionState, form: FormData) => Promise<AppealActionState>;
   operator: boolean;
+  hiding: boolean;
   targetId: string;
   retryKey: string;
 }) {
@@ -66,7 +71,7 @@ function AppealFields({ submitAction, operator, targetId, retryKey }: {
         <>
           {locked && <input type="hidden" name="decision" value={decision} />}
           <fieldset disabled={pending || locked}>
-            <legend>Appellate decision</legend>
+            <legend>{hiding ? "Decision" : "Appellate decision"}</legend>
             <label>
               <input
                 type="radio"
@@ -76,7 +81,9 @@ function AppealFields({ submitAction, operator, targetId, retryKey }: {
                 checked={decision === "release"}
                 onChange={() => setDecision("release")}
               />{" "}
-              Release the exact candidate for explicit resubmission
+              {hiding
+                ? "Show the publication again"
+                : "Release the exact candidate for explicit resubmission"}
             </label>
             <label>
               <input
@@ -87,13 +94,17 @@ function AppealFields({ submitAction, operator, targetId, retryKey }: {
                 checked={decision === "uphold"}
                 onChange={() => setDecision("uphold")}
               />{" "}
-              Uphold the reviewed rejection
+              {hiding ? "Keep it hidden" : "Uphold the reviewed rejection"}
             </label>
           </fieldset>
         </>
       ) : null}
       <label>
-        {operator ? "Private review reason" : "Private appeal statement"}
+        {operator
+          ? "Private review reason"
+          : hiding
+            ? "Why should it be shown again?"
+            : "Private appeal statement"}
         <textarea
           name={operator ? "reason" : "statement"}
           required
@@ -117,13 +128,17 @@ function AppealFields({ submitAction, operator, targetId, retryKey }: {
               if (!locked) setConfirmed(event.target.checked);
             }}
           />{" "}
-          I reviewed the original candidate, context, rejection and sponsor’s statement.
+          {hiding
+            ? "I read the publication, the reason it was hidden and the sponsor’s statement."
+            : "I reviewed the original candidate, context, rejection and sponsor’s statement."}
         </label>
       ) : (
         <p className="quiet">
-          Explain why this exact reviewed submission merits reconsideration. Do not include
-          credentials or personal contact information. The statement is available only to trained
-          operators.
+          {hiding
+            ? "You can ask once for each time it is hidden."
+            : "Explain why this exact reviewed submission merits reconsideration."}{" "}
+          Do not include credentials or personal contact information. The statement is available
+          only to trained operators.
         </p>
       )}
       <button
@@ -137,7 +152,9 @@ function AppealFields({ submitAction, operator, targetId, retryKey }: {
             ? "Retry unchanged request"
             : operator
               ? "Record decision"
-              : "Submit human appeal"}
+              : hiding
+                ? "Ask for a review"
+                : "Submit human appeal"}
       </button>
       {state.message ? <p role="status">{state.message}</p> : null}
       {state.receipt ? (
@@ -147,7 +164,7 @@ function AppealFields({ submitAction, operator, targetId, retryKey }: {
       ) : null}
       {locked ? (
         <p>
-          <a href={reload}>Reload this case</a>
+          <a href={reload}>{hiding ? "Reload this page" : "Reload this case"}</a>
         </p>
       ) : null}
     </form>

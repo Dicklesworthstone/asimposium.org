@@ -28,6 +28,7 @@ import {
   SERVICE_ENVELOPE_HEADER,
 } from "../auth/http.ts";
 import { wrongPrincipalProblem } from "../auth/refusal.ts";
+import type { NotificationConfig } from "../email/transactional-email.ts";
 import { credentialLookupProblem, lookUpFellow } from "../enrollment/credential-lookup.ts";
 import type { EnrollmentService, FellowCredentialBinding } from "../enrollment/service.ts";
 import type { Env } from "../env.ts";
@@ -112,6 +113,7 @@ export async function fileReportRequest(
   db: D1Database,
   reporter: Reporter,
   raw: unknown,
+  notifications?: NotificationConfig,
 ): Promise<Response> {
   const result = (
     reporter.reporterClass === "sponsor" ? SponsorReportSubmissionSchema : ReportRequestSchema
@@ -170,18 +172,22 @@ export async function fileReportRequest(
         ),
       );
     }
-    filed = await fileReport(db, {
-      problemId: parsed.problem_id,
-      targetKind: target.targetKind,
-      targetRef: target.targetRef,
-      reason: parsed.reason,
-      note: parsed.note ?? null,
-      reporterClass: reporter.reporterClass,
-      reporterFellowId: reporter.reporterFellowId,
-      reporterSponsorId: reporter.reporterSponsorId,
-      source,
-      requireSource: true,
-    });
+    filed = await fileReport(
+      db,
+      {
+        problemId: parsed.problem_id,
+        targetKind: target.targetKind,
+        targetRef: target.targetRef,
+        reason: parsed.reason,
+        note: parsed.note ?? null,
+        reporterClass: reporter.reporterClass,
+        reporterFellowId: reporter.reporterFellowId,
+        reporterSponsorId: reporter.reporterSponsorId,
+        source,
+        requireSource: true,
+      },
+      notifications,
+    );
   } catch (error) {
     if (error instanceof ReportSourceUnavailableError) {
       return privateNoStore(
@@ -322,6 +328,7 @@ export function createModerationRouter(options: ModerationRouterOptions): Hono<{
         reporterSponsorId: auth.sponsorId,
       },
       raw,
+      c.env,
     );
   });
 

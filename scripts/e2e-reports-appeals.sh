@@ -3,10 +3,11 @@
 # (bead asimposiumorg-cm5, Fable §9.1 L1/L2, §7.7, §10.2, §14.4).
 #
 # Modes:
-#   --target local            (default) Runs W9.3a unit tests plus ALL THREE
+#   --target local            (default) Runs W9.3a unit tests plus all four
 #                             mock-free local Workerd/D1 lanes:
 #                             - apps/wire/test/integration/moderation-real-bindings.mjs
 #                             - apps/wire/test/integration/screening-appeals-real-bindings.mjs
+#                             - apps/wire/test/integration/hidden-publications-real-bindings.mjs
 #                             - apps/wire/test/integration/slow-mode-real-bindings.mjs
 #                             Add --with-browser to also drive the real Chromium
 #                             Agora operator-moderation/report/appeals journey.
@@ -124,6 +125,7 @@ cd "$REPO_ROOT" || exit 1
 if ! bun test /dev/null --timeout=120000 \
   apps/wire/test/unit/moderation-notice-atomicity.test.ts \
   apps/wire/test/unit/moderation-targets.test.ts \
+  apps/wire/test/unit/hidden-publications.test.ts \
   apps/wire/test/unit/report-detail.test.ts \
   apps/wire/test/unit/report-resolution.test.ts \
   apps/wire/test/unit/screening-appeals.test.ts \
@@ -141,6 +143,12 @@ fi
 # 3. Mock-free real local Workerd/D1 human-only appeals lane (separate appellate authority & exact-case release).
 if ! "$node_binary" apps/wire/test/integration/screening-appeals-real-bindings.mjs; then
   e2e_emit_and_optionally_record "$WRITE_ARTIFACTS" "$RUN_ID" "$SUITE" "$STARTED_MS" "fail" "SCREENING_APPEALS_REAL_BINDINGS_FAILED" "$REPRODUCE"
+  exit 1
+fi
+
+# 3b. The same plane for a hidden publication: notice, one request, and the decision of another operator.
+if ! "$node_binary" apps/wire/test/integration/hidden-publications-real-bindings.mjs; then
+  e2e_emit_and_optionally_record "$WRITE_ARTIFACTS" "$RUN_ID" "$SUITE" "$STARTED_MS" "fail" "HIDDEN_PUBLICATIONS_REAL_BINDINGS_FAILED" "$REPRODUCE"
   exit 1
 fi
 

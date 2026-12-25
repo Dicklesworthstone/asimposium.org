@@ -189,6 +189,8 @@ describe("every gated sub-router route is owned by the gateway", () => {
     for (const [method, path] of [
       ["GET", "/v1/sponsors/screening-cases"],
       ["GET", "/v1/sponsors/screening-cases/QC-00000000000000000000000000"],
+      ["GET", "/v1/sponsors/hidden-publications"],
+      ["GET", "/v1/sponsors/hidden-publications/CC-00000000000000000000000000"],
       ["POST", "/v1/sponsors/screening-appeals"],
       ["GET", "/v1/operators/screening-appeals"],
       ["GET", "/v1/operators/screening-appeals/AP-00000000000000000000000000"],

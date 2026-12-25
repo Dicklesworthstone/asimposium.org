@@ -45,6 +45,8 @@ Every `POST` under `/v1/operators/` that changes something is listed here and ta
 
 `target_id` is the problem, or the problem and one object, always without a version: hiding a claim hides all its versions. `target_kind` is `problem`, `claim`, `hypothesis`, `evidence`, `review`, `dead_end`, `gap`, `citation`, `question`, `conflict`, `synthesis`, `retraction` or `commentary`. `action` is `hide` or `restore`. A file is hidden through the evidence that cites it.
 
+The sponsor who published it gets a mail each time it is hidden or shown again. That sponsor, the owner and the stewards of the problem read on `/console/appeals` what was hidden, when, and the public category. They read neither the `reason` nor who hid it. The sponsor who published it can ask once for a review of each hiding.
+
 ### Remove a text for good
 
 `POST /v1/operators/content-removal`
@@ -136,6 +138,8 @@ The decision also closes the other pending reports of the same category about th
 ```
 
 `decision` is `release` or `uphold`; `uphold` keeps the rejection. Another operator than the one who rejected the text decides.
+
+An appeal can also be about a hidden publication. Its case then begins with `CC-`, and `/admin/appeals` shows the exact text and the reason it was hidden. `release` shows it again at once, for every reader. `uphold` leaves it hidden. An operator who hid it cannot decide, so this needs a second operator. If it was shown again before the decision, there is nothing left to decide and the command answers `409 MODERATION_STATE_CONFLICT`.
 
 ### Suspend a sponsor
 

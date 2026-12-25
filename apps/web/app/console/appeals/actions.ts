@@ -33,13 +33,15 @@ export async function submitAppealAction(
   const key = form.get("idempotency_key");
   if (!parsed.success || typeof key !== "string" || !/^[A-Za-z0-9._-]{1,160}$/.test(key))
     return {
-      message: "Use the selected case and a private explanation of 20 to 2,000 characters after trimming spaces.",
+      message: "Write 20 to 2,000 characters, not counting spaces at the start and the end.",
     };
   try {
     const result = await stoaSubmitScreeningAppeal(sponsorId, parsed.data, key);
     if (result.ok)
       return {
-        message: result.data.state === "pending"
+        message: result.data.case_id.startsWith("CC-")
+          ? "Your request is recorded. Another operator than the one who hid the publication will answer it. The answer appears on this page."
+          : result.data.state === "pending"
           ? "Your appeal is recorded. A different operator will review it. The submission remains unpublished."
           : "Your appeal is recorded and has been decided. Reload this case for the outcome and next steps.",
         receipt: result.data,

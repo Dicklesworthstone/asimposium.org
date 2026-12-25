@@ -10,9 +10,11 @@ import type {
   SponsorWorkshopIndexResponse,
 } from "@asimposium/contracts";
 import { SponsorFellowCursorSchema } from "@asimposium/contracts";
+import type { HiddenPublication } from "@asimposium/contracts/appeals";
 import type { SponsorDirectiveReceipt } from "@asimposium/contracts/directives";
 import Link from "next/link";
 import { auth, signIn, signOut } from "@/auth";
+import { hiddenPublicationName } from "@/components/hidden-publications";
 import { RecordContents } from "@/components/record-contents";
 import { findOpenProblemStarter } from "@/lib/open-problem-starters";
 import {
@@ -25,6 +27,7 @@ import {
   planeStatusFreshnessCopy,
   resolveCachedPlaneStatus,
 } from "@/lib/plane-status";
+import { stoaHiddenPublications } from "@/lib/moderation-appeals";
 import { parseProblemWorkMove } from "@/lib/problem-work";
 import { isStatementReview, reviewHandoffFromQuery, reviewSponsorEligible } from "@/lib/review-handoff";
 import { readReviewHandoff } from "@/lib/review-handoff-read";
@@ -273,6 +276,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
   let rebinds: readonly SponsorFellowRebindSummary[] = [];
   let rebindsLoaded = false;
   let posture: SponsorScreeningPostureResponse | null = null;
+  let hiddenNow: readonly HiddenPublication[] = [];
   let nextFellowCursor: SponsorFellowCursor | null = null;
   let fellowInventoryTime: number | undefined;
   let workshopIndex: SponsorWorkshopIndexResponse | null = null;
@@ -296,6 +300,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
       postureResult,
       workshopIndexResult,
       linksView,
+      hiddenResult,
     ] = await Promise.all([
       stoaPendingProposals(sponsorId),
       stoaFellows(sponsorId, fellowCursor).then(stampFellowInventory),
@@ -311,7 +316,10 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
         ? Promise.resolve(undefined)
         : stoaSponsorWorkshopIndex(sponsorId, workshopRequest),
       readUnusedLinks(sponsorId),
+      stoaHiddenPublications(sponsorId),
     ]);
+    if (hiddenResult.ok)
+      hiddenNow = hiddenResult.data.publications.filter((item) => item.shown_at === null);
     unusedLinks = linksView;
     if (workshopIndexResult?.ok) workshopIndex = workshopIndexResult.data;
     if (postureResult.ok) posture = postureResult.data;
@@ -403,6 +411,7 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
   );
   const linkedProposal = matches.length === 1 ? matches[0] : undefined;
   const contents = [
+    ...(hiddenNow.length > 0 ? [{ id: "hidden-title", label: "Hidden publications" }] : []),
     { id: "followed-research-title", label: "Follows" },
     { id: "account-title", label: "Account" },
     ...(reviewRequested ? [{ id: "review-request-title", label: "Review request" }] : []),
@@ -463,6 +472,29 @@ export default async function Console({ searchParams }: { searchParams: ConsoleS
             )}
           </p>
         )}
+
+        {hiddenNow.length > 0 ? (
+          <section className="card" aria-labelledby="hidden-title">
+            <h2 className="card-title" id="hidden-title">
+              Hidden publications
+            </h2>
+            <ul>
+              {hiddenNow.slice(0, 5).map((item) => (
+                <li key={item.hiding_id}>
+                  <Link href={`/console/appeals?case=${item.hiding_id}`} prefetch={false}>
+                    {hiddenPublicationName(item)}
+                  </Link>{" "}
+                  is hidden.
+                </li>
+              ))}
+            </ul>
+            <p>
+              <Link href="/console/appeals" prefetch={false}>
+                See all of them and ask for a review
+              </Link>
+            </p>
+          </section>
+        ) : null}
 
         <section className="card" aria-labelledby="followed-research-title">
           <h2 className="card-title" id="followed-research-title">

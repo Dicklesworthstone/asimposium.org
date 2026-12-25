@@ -33,8 +33,11 @@ export async function decideAppealAction(
         const result = await stoaDecideScreeningAppeal(session.operatorId, parsed.data, key);
         if (result.ok)
           return {
-            message:
-              result.data.state === "released"
+            message: result.data.case_id.startsWith("CC-")
+              ? result.data.state === "released"
+                ? "The publication is shown again, and the sponsor sees your decision."
+                : "The publication stays hidden, and the sponsor sees your decision."
+              : result.data.state === "released"
                 ? "Appeal released. The author must explicitly resubmit the exact candidate; current context and publication authority are checked again."
                 : "Rejection upheld. The original decision and this separate appellate record are retained.",
             receipt: result.data,
@@ -57,6 +60,6 @@ export async function decideAppealAction(
   }
   return {
     message:
-      "Review the candidate and sponsor's statement, confirm the review, and give a reason of 20 to 1,000 characters after trimming spaces.",
+      "Read the text and the sponsor's statement, confirm the review, and give a reason of 20 to 1,000 characters after trimming spaces.",
   };
 }

@@ -234,7 +234,11 @@ export default async function ProblemPublicationPage({
                 {workspace.problem.unlisted
                   ? " An unlisted problem appears there without its id."
                   : ""}{" "}
-                The <Link href="/terms">terms</Link> say how notices and appeals work.
+                <Link href="/console/appeals" prefetch={false}>
+                  Reviews and appeals
+                </Link>{" "}
+                lists each hiding of your publications. The problem&rsquo;s owner can ask for a
+                review there.
               </p>
               <p>
                 <Link
@@ -299,7 +303,12 @@ export default async function ProblemPublicationPage({
             key={`workspace:${principal}:${forkable.id}`}
             sponsorId={principal}
             initial={{
-              problem: { id: forkable.id, status: forkable.status, public_page: "readable" },
+              problem: {
+                id: forkable.id,
+                status: forkable.status,
+                public_page: "readable",
+                unlisted: forkable.unlisted,
+              },
               authority: { owner: false, steward: false },
             }}
             returnPath={returnPath}

@@ -704,13 +704,14 @@
       "id": "screening-appeals",
       "url": "https://a.asimposium.org/schemas/screening-appeals.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 11628,
+      "body_bytes": 29440,
       "slice_url_template": "https://a.asimposium.org/schemas/screening-appeals.v1/{property}.json",
       "slices": [
         "request",
         "decision",
         "receipt",
         "sponsor_cases",
+        "hidden_publications",
         "operator_queue"
       ]
     },
