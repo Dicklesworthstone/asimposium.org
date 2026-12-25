@@ -162,12 +162,34 @@ export function opsRecords(logs, stage) {
 /** The allowlisted operator in the local harness; operatorCall signs as it. */
 export const LOCAL_OPERATOR_ID = "usr_local_operator";
 
+/** 1e7: every notice that a lane leaves behind was named in the log when it was written, whoever
+ * wrote it: a route, a scheduled job or a trigger. */
+async function assertNoticesWereLogged(db, logs) {
+  const named = new Set();
+  for (const stage of ["inbox-delivery-job", "disposition-change-job", "lease-expiry-warnings"])
+    for (const record of opsRecords(logs, stage))
+      for (const id of record.notice_ids ?? []) named.add(id);
+  for (const record of opsRecords(logs, "inbox-notice-created")) named.add(record.notice_id);
+  const { results } = await db
+    .prepare("SELECT id, notice_type, impact_kind FROM fellow_inbox_notices ORDER BY id")
+    .all();
+  assert.deepEqual(
+    results
+      .filter(({ id }) => !named.has(id))
+      .map(({ id, notice_type, impact_kind }) => `${notice_type} ${impact_kind ?? "-"} ${id}`),
+    [],
+    "every inbox notice is named in the log by its id",
+  );
+  console.log(JSON.stringify({ stage: "notice-log", notices: results.length }));
+}
+
 // Reuse this real binding/signed-request setup for related product journeys.
 // Importing it never starts a journey or certifies another product surface.
 export async function runLocalWorkerJourney(journey, options = {}) {
   const origin = options.stoaOrigin ?? "http://127.0.0.1:8787";
   const server = createLocalWorkerHarness(options);
   const releaseWranglerBuilder = retainWranglerBuilder();
+  const printInfo = console.info;
   try {
     const { url } = await server.listen();
     console.log(JSON.stringify({ stage: "workerd-started" }));
@@ -186,6 +208,12 @@ export async function runLocalWorkerJourney(journey, options = {}) {
     // credential check, as are the enrollment secrets this harness minted.
     const clearedLogs = [];
     const mintedSecrets = [];
+    // A lane that calls a product function itself gets that function's log lines in this process.
+    const laneLogs = [];
+    console.info = (...line) => {
+      laneLogs.push({ message: String(line[0]) });
+      printInfo(...line);
+    };
 
     async function call(path, body, token, expected = 200, idempotencyKey, extraHeaders) {
       const response = await worker.fetch(`${origin}${path}`, {
@@ -694,6 +722,7 @@ export async function runLocalWorkerJourney(journey, options = {}) {
     // No line may carry a Fellow bearer (asimp_ag_ prefix) or the secret
     // material of any enrollment this lane minted.
     const allLogs = [...clearedLogs, ...server.getLogs()];
+    await assertNoticesWereLogged(env.DB, [...allLogs, ...laneLogs]);
     const leaks = allLogs.filter(
       (log) =>
         log.message.includes("asimp_ag_") ||
@@ -717,6 +746,7 @@ export async function runLocalWorkerJourney(journey, options = {}) {
     );
     return result;
   } finally {
+    console.info = printInfo;
     try {
       await server.close();
     } finally {

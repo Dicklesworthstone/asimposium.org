@@ -12,9 +12,9 @@
 
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { inboxNoticeStatement } from "../inbox/notice-write.ts";
-import { checkedD1Batch, checkedD1Rows } from "../krater/public-content.ts";
+import { checkedD1Rows } from "../krater/public-content.ts";
 import { screeningCaseReleasedSql } from "./screening-release.ts";
-import { type BoundSql, mintModerationId } from "./store";
+import { type BoundSql, mintModerationId, runModerationBatch } from "./store";
 
 export const POSTURE_REFUSAL_THRESHOLD = 3;
 export const POSTURE_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
@@ -231,7 +231,7 @@ export async function recordRefusalStatements(
 export async function recordRefusal(db: D1Database, input: RefusalInput): Promise<void> {
   const statements = await recordRefusalStatements(db, input);
   if (statements.length === 0) return;
-  checkedD1Batch(await db.batch(statements), statements.length);
+  await runModerationBatch(db, statements);
 }
 
 export async function clearPosture(

@@ -21137,6 +21137,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           head.publication_json !== head.selected_publication_json ||
           head.ledger_intent_json !== head.selected_ledger_intent_json ||
           !publication.success ||
+          // A draft can be older than the request's present rules. Its Fellow reads it as it is.
+          !WorkshopPublicationDraftSchema.safeParse(publication.data).success ||
           !workshopPublicationTypes(publication.data).includes(head.type) ||
           (intent !== null &&
             (!intent.success ||

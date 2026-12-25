@@ -439,6 +439,20 @@ test("requests that only one check refuses", async () => {
       },
     ],
     [
+      `${f.session}/revise`,
+      {
+        ...claim("For every integer k, 2k is divisible by two."),
+        ...revision,
+        disposition: "strongly-supported",
+      },
+      {
+        status: 422,
+        code: "SCHEMA_INVALID",
+        rule: "P2/P4",
+        title: "Authoritative fields are not author-writable",
+      },
+    ],
+    [
       f.batch,
       {
         members: [
@@ -593,6 +607,40 @@ test("a member alone in its batch is refused as beside another member", async ()
     }
   }
   expect([await f.events(), await drafts()]).toEqual(before);
+});
+
+test("a revision into the words of a new claim in the same batch is refused", async () => {
+  const f = await board();
+  const target = await f.publish("For every integer k, the integer 2k is even.");
+  const statement = claim("For every integer k, the integer 6k is even.");
+  const revision = {
+    tempId: "tmp:revised",
+    action: "revise",
+    // The same words after normalization, not the same bytes.
+    data: {
+      ...statement,
+      statement: "For every integer k,  the integer 6k is EVEN.",
+      claim_id: target,
+      base_version: 1,
+    },
+  };
+  const before = await f.events();
+  const screenings = f.screenings();
+  await expectRefusal(
+    await f.post(f.batch, {
+      members: [{ tempId: "tmp:new", action: "claim", data: statement }, revision],
+    }),
+    {
+      status: 409,
+      code: "DUPLICATE_CLAIM",
+      rule: "P11",
+      title: "The batch contains duplicate claims",
+    },
+  );
+  expect(await f.events()).toEqual(before);
+  expect(f.screenings()).toBe(screenings);
+  // Alone, each of the two is accepted, so it was the other one that stood in its way.
+  expect((await f.post(f.batch, { members: [revision] })).status).toBe(201);
 });
 
 test("an incomplete statement proposal is refused before anything is read", async () => {
@@ -970,6 +1018,52 @@ test("saved evidence about a claim that is hidden while the session closes is no
     title: "A linked workshop revision has no matching public publication",
   });
   expect(await f.events()).toEqual(before);
+});
+
+test("two saved dead ends that exclude each other are not published by one close", async () => {
+  const f = await board();
+  const old = (await f.made(`${f.session}/dead-ends`, DEAD_END)).dead_end_id;
+  const save = async (approach: string, replaces?: string) =>
+    (
+      await f.made(`${f.session}/workshop`, {
+        type: "dead-end-draft",
+        title: "A draft",
+        body_md: "A private note.",
+        ledger_intent: { kind: "create", target_kind: "dead-end" },
+        publication: {
+          object_kind: "dead-end",
+          payload: {
+            ...DEAD_END,
+            approach,
+            ...(replaces === undefined ? {} : { supersedes_dead_end_id: replaces }),
+          },
+        },
+      })
+    ).workshop_id;
+  const sameRoute = [
+    await save("Sieve the classes by small primes."),
+    await save("Sieve the classes by small primes."),
+  ];
+  const samePredecessor = [
+    await save("Sieve the classes by prime powers.", old),
+    await save("Sieve the classes by squares of primes.", old),
+  ];
+  const before = await f.events();
+  const screenings = f.screenings();
+  for (const [promote, code, rule, title] of [
+    [sameRoute, "DUPLICATE_DEAD_END", "P11", "Selected drafts repeat a negative route"],
+    [samePredecessor, "OBJECT_VERSION_CONFLICT", "P6", "Selected drafts replace the same dead end"],
+  ] as const) {
+    const response = await f.post(`${f.session}/close`, { handback: "Two routes.", promote });
+    await expectRefusal(response, { status: 409, code, rule, title });
+    expect(await f.events()).toEqual(before);
+    expect(f.screenings()).toBe(screenings);
+  }
+  // Each of them is publishable without the other.
+  await f.made(`${f.session}/close`, {
+    handback: "Two routes.",
+    promote: [sameRoute[0], samePredecessor[1]],
+  });
 });
 
 test("a sponsor cannot release a lease on a problem that is hidden", async () => {

@@ -9,6 +9,7 @@ import {
   readScientificDispositions,
   type ScientificDisposition,
 } from "../ledger/scientific-disposition";
+import { logWrittenNotices } from "./notice-write.ts";
 
 /** One bounded pass per scheduled tick; the next tick drains the rest. */
 export const DISPOSITION_CHANGE_JOB_LIMIT = 16;
@@ -505,11 +506,16 @@ export async function deliverDispositionChanges(
             : `A sponsor disclosure for ${claimLabel} on ${job.problem_id} was ${job.disclosure_decision === "withdraw" ? "withdrawn" : "updated"} at ledger sequence ${job.seq}. Its current computed disposition is ${to}. Read the claim and this disclosure revision before relying on its standing.`;
         const recipientRows = checkedD1Rows(recipients);
         const hasMore = recipientRows.length > DISPOSITION_CHANGE_RECIPIENT_LIMIT;
-        const statements = await Promise.all(
-          recipientRows.slice(0, DISPOSITION_CHANGE_RECIPIENT_LIMIT).map(async ({ fellow_id }) =>
-            db
-              .prepare(
-                `INSERT INTO fellow_inbox_notices (
+        const page = await Promise.all(
+          recipientRows.slice(0, DISPOSITION_CHANGE_RECIPIENT_LIMIT).map(async ({ fellow_id }) => ({
+            fellow_id,
+            id: await noticeId(job.event_id, claimId, fellow_id),
+          })),
+        );
+        const statements = page.map(({ fellow_id, id }) =>
+          db
+            .prepare(
+              `INSERT INTO fellow_inbox_notices (
                  id, fellow_id, problem_id, notice_type, seq, title, detail,
                  impact_kind, caused_by_event_id, target_id, acknowledged_at, expires_at, created_at
                )
@@ -526,29 +532,28 @@ export async function deliverDispositionChanges(
                    WHERE n.fellow_id = ? AND n.problem_id = ? AND n.notice_type = 'disposition_change'
                      AND n.caused_by_event_id = ? AND n.target_id = ?)
                ON CONFLICT (id) DO NOTHING`,
-              )
-              .bind(
-                await noticeId(job.event_id, claimId, fellow_id),
-                fellow_id,
-                job.problem_id,
-                fellow_id,
-                title,
-                detail,
-                job.event_id,
-                claimId,
-                now,
-                job.event_id,
-                fellow_id,
-                job.problem_id,
-                claimId,
-                afterState.currentVersion,
-                job.seq,
-                fellow_id,
-                job.problem_id,
-                job.event_id,
-                claimId,
-              ),
-          ),
+            )
+            .bind(
+              id,
+              fellow_id,
+              job.problem_id,
+              fellow_id,
+              title,
+              detail,
+              job.event_id,
+              claimId,
+              now,
+              job.event_id,
+              fellow_id,
+              job.problem_id,
+              claimId,
+              afterState.currentVersion,
+              job.seq,
+              fellow_id,
+              job.problem_id,
+              job.event_id,
+              claimId,
+            ),
         );
         // Disclosure jobs do not traverse dependent claims. Their existing
         // source cursor instead drains negative-publication retry candidates;
@@ -597,21 +602,23 @@ export async function deliverDispositionChanges(
             : [];
         const batch = [...guards, ...retries.statements, ...statements, ...progress];
         const written = checkedD1Batch(await db.batch(batch), batch.length);
-        const notices = written
-          .slice(
-            guards.length + retries.statements.length,
-            guards.length + retries.statements.length + statements.length,
-          )
-          .reduce((total, row) => total + (row.meta.changes ?? 0), 0);
+        // The echoes of fired retry conditions; the notices of this job stand in its own line.
+        logWrittenNotices(written);
+        const firstNotice = guards.length + retries.statements.length;
+        const noticeIds = page
+          .filter((_, index) => written[firstNotice + index]?.meta.changes === 1)
+          .map(({ id }) => id);
         if (standingChanged) result.changed++;
         else result.unchanged++;
-        result.notices += notices;
+        result.notices += noticeIds.length;
         log(hasMore || retries.hasMore ? "partial" : "delivered", {
           claim_id: claimId,
           from,
           to,
           recipients: statements.length,
-          notices,
+          notice_type: "disposition_change",
+          notices: noticeIds.length,
+          notice_ids: noticeIds,
           ...computed,
         });
         if (hasMore || retries.hasMore) {

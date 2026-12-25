@@ -1,4 +1,5 @@
 import type { D1Database } from "@cloudflare/workers-types";
+import { logWrittenNotices, writtenNoticeSql } from "../inbox/notice-write.ts";
 
 /** At most this many echoes are attempted per served pack. */
 export const DEAD_END_SERVED_ECHO_LIMIT = 20;
@@ -25,7 +26,8 @@ export const DEAD_END_SERVED_NOTICE_SQL = `
   JOIN enrollment_fellows f ON f.fellow_id = d.author_fellow_id
   WHERE d.problem_id = ? AND d.dead_end_id = ?
     AND d.author_fellow_id <> ? AND d.superseded_by IS NULL
-  ON CONFLICT (id) DO NOTHING`;
+  ON CONFLICT (id) DO NOTHING
+  RETURNING ${writtenNoticeSql()}`;
 
 async function echoId(deadEndId: string, servedFellowId: string): Promise<string> {
   const digest = await crypto.subtle.digest(
@@ -73,9 +75,10 @@ export async function echoServedDeadEnds(
     ) {
       return { attempted: ids.length, written: 0, failed: true };
     }
+    logWrittenNotices(results);
     return {
       attempted: ids.length,
-      written: results.reduce((total, result) => total + (result.meta?.changes ?? 0), 0),
+      written: results.reduce((total, result) => total + (result.results?.length ?? 0), 0),
       failed: false,
     };
   } catch {

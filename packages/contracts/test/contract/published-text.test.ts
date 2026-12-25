@@ -43,14 +43,16 @@ function watched(schema: zod.z.ZodType, params: Params = {}) {
   });
 }
 
-/** Names of objects, of people and of catalog lines. A blank one names nothing: the route that
- * looks it up refuses it, or it is only compared. */
-const NAMES = new Set(
-  `assigned_fellow_id bears_on_id blocking brief_id case_id confirm_target_id credential_id
-  depends_on fellow_id hypothesis_id id killed_by_evidence_id notice_ids object problem_id
-  protocol_digest ref relates_to report_id resolved_by_object reviewer_id rubric
-  selected_hypothesis_id target_fellow_id target_id target_refs`.split(/\s+/),
-);
+/** The request texts that the schema takes blank, and why nothing blank is stored all the same. */
+const REFUSED_LATER = {
+  "the route looks the object or the person up and refuses one that it does not find": `
+    assigned_fellow_id bears_on_id brief_id case_id credential_id depends_on fellow_id hypothesis_id
+    id killed_by_evidence_id notice_ids object problem_id ref report_id resolved_by_object
+    reviewer_id selected_hypothesis_id target_fellow_id target_id`,
+  "the route compares it with the value that it knows and refuses another": `
+    confirm_target_id protocol_digest`,
+};
+const NAMES = new Set(Object.values(REFUSED_LATER).flatMap((names) => names.trim().split(/\s+/)));
 
 test("a text that a request needs is refused when it is only white space", async () => {
   const blank = new Set<string>();
@@ -109,7 +111,7 @@ test("a record from before that rule is still read, where a request with the sam
     falsifier: "A finite nonempty tree with a different edge count.",
     motivation: "Establish the invariant for a later argument.",
   };
-  const review = await valid("review-request");
+  const review = { ...(await valid("review-request")), rubric: ["counterexample"] };
   const cases = {
     Review: [contracts.ReviewRecordSchema, contracts.ReviewRequestSchema, review],
     Evidence: [
@@ -117,13 +119,23 @@ test("a record from before that rule is still read, where a request with the sam
       contracts.EvidenceRequestSchema,
       {
         ...(await valid("evidence-request")),
-        reproduction: { commands: ["bun run check"], environment: "" },
+        reproduction: { commands: ["bun run check"], environment: "Bun on Linux." },
       },
     ],
     Hypothesis: [
       contracts.HypothesisRecordSchema,
       contracts.HypothesisRequestSchema,
       (await valid("workshop-hypothesis-publication")).publication.payload,
+    ],
+    Claim: [
+      contracts.ClaimPublicationRecordSchema,
+      contracts.ClaimPublicationDraftSchema,
+      {
+        kind: "conjecture",
+        statement: formulation.statement,
+        falsifier: formulation.falsifier,
+        relates_to: ["C-1"],
+      },
     ],
     Draft: [
       contracts.WorkshopPublicationRecordSchema,
@@ -181,10 +193,11 @@ test("a record from before that rule is still read, where a request with the sam
       .sort();
   }
   expect(readOnly).toEqual({
-    Review: ["body_md"],
-    Evidence: ["body_md", "commands"],
+    Review: ["body_md", "rubric"],
+    Evidence: ["body_md", "commands", "environment"],
     Hypothesis: ["body_md", "discriminating_predictions"],
-    Draft: ["body_md"],
+    Claim: ["relates_to"],
+    Draft: ["body_md", "rubric"],
     Synthesis: [
       "assertion_summary",
       "background",

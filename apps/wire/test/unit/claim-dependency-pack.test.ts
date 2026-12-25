@@ -47,6 +47,8 @@ function fixture() {
     CREATE TABLE claim_versions (problem_id TEXT, claim_id TEXT, version INTEGER,
       content_digest TEXT, kind TEXT, statement TEXT, falsifier TEXT, PRIMARY KEY (problem_id, claim_id, version));
     CREATE TABLE content_controls (problem_id TEXT, target_ref TEXT, visibility TEXT, version INTEGER);
+    CREATE TABLE fellow_inbox_notices (id TEXT PRIMARY KEY, fellow_id TEXT, problem_id TEXT,
+      notice_type TEXT, seq INTEGER, impact_kind TEXT, caused_by_event_id TEXT, target_id TEXT);
     CREATE TABLE claims (id TEXT, problem_id TEXT, source_seq INTEGER);
     CREATE TABLE claim_deps (problem_id TEXT, claim_id TEXT, depends_on_claim_id TEXT);
     CREATE TABLE evidence (evidence_id TEXT, problem_id TEXT, source_event_id TEXT, source_seq INTEGER,

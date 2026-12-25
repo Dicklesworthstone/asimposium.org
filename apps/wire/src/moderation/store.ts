@@ -29,7 +29,7 @@ import {
   type NotificationConfig,
   sponsorNotificationStatements,
 } from "../email/transactional-email.ts";
-import { inboxNoticeStatement } from "../inbox/notice-write.ts";
+import { inboxNoticeStatement, logWrittenNotices } from "../inbox/notice-write.ts";
 import { removedTextNeedsPerson } from "../krater/content-removal.ts";
 import { checkedD1Batch, checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
 import { contentControlJournalStatements } from "../krater/retention.ts";
@@ -60,7 +60,9 @@ export async function runModerationBatch<T = unknown>(
   statements: D1PreparedStatement[],
   message?: string,
 ): Promise<readonly D1Result<T>[]> {
-  return checkedD1Batch(await db.batch<T>(statements), statements.length, message);
+  const results = checkedD1Batch(await db.batch<T>(statements), statements.length, message);
+  logWrittenNotices(results);
+  return results;
 }
 
 export class ReportRateLimitedError extends Error {

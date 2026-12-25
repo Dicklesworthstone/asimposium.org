@@ -1,7 +1,7 @@
 import {
   AnswerQuestionRequestSchema,
-  AskQuestionRequestSchema,
   QuestionLeaseRecordSchema,
+  QuestionPublicationRecordSchema,
   type QuestionStatus,
   QuestionWithdrawalRecordSchema,
 } from "@asimposium/contracts";
@@ -80,7 +80,7 @@ export async function findQuestionLeaseSource(
       original.question_id !== questionId ||
       original.problem_id !== problemId ||
       latest.question_id !== questionId ||
-      !AskQuestionRequestSchema.safeParse({
+      !QuestionPublicationRecordSchema.safeParse({
         body_md: original.body_md,
         target_refs: original.target_refs,
         blocking: original.blocking,

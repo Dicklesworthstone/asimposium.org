@@ -28,7 +28,11 @@ import {
 import { publicationScreeningNotice } from "../screening/publication-notice.ts";
 import { SESSIONS_SCHEMA_URL } from "../sessions/refusal-schema.ts";
 import { normalizeClaimStatement, sha256Hex } from "../split/policy";
-import { retryHistoryGuards, retryPremiseSources } from "./dead-end-disclosure-retries.ts";
+import {
+  firedRetryNoticeStatement,
+  retryHistoryGuards,
+  retryPremiseSources,
+} from "./dead-end-disclosure-retries.ts";
 import {
   decodeRetrySource,
   RETRY_MAX_BODY_BYTES,
@@ -1142,6 +1146,7 @@ export async function prepareDeadEndTriggers(
           row.payload_sha256,
           row.payload_json,
         ),
+      firedRetryNoticeStatement(db, problemId, row.dead_end_id, eventId),
     );
   }
   return statements;

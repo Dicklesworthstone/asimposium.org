@@ -1,6 +1,5 @@
 import {
   type ClaimDependencyPin,
-  ClaimPublicationDraftSchema,
   ClaimRevisionSchema,
   type EvidenceRequest,
   EvidenceRequestSchema,
@@ -169,7 +168,7 @@ async function readPublishedSource(
           unavailable();
         kind = "hypothesis";
       } else {
-        const expected = ClaimPublicationDraftSchema.parse(source);
+        const expected = source;
         if (
           row.type !== "claim-draft" ||
           row.event_type !== "claim.created" ||

@@ -383,6 +383,15 @@ describe("durable questions directed at published work", () => {
       expect((await getInboxNotices(f.db, "fellow-b", { limit: 50 }, NOW)).items).toEqual([]);
     }));
 
+  test("a question with blank references, asked before they were refused, still reaches the author", async () =>
+    withQuestionFixture(async (f) => {
+      askQuestion(f, ["C-1@1", "  "], "\t");
+      expect((await deliverInboxEvents(f.db, { now: NOW })).failed).toBe(0);
+      expect(f.notices().map((notice) => notice.fellow_id)).toEqual(["fellow-a"]);
+      const inbox = await getInboxNotices(f.db, "fellow-a", { limit: 50 }, NOW);
+      expect(inbox.items.map((item) => item.target_id)).toEqual(["Q-REQUEST"]);
+    }));
+
   test("does not route to self, unknown references, foreign objects or future versions", async () =>
     withQuestionFixture(async (f) => {
       f.append("E-foreign", "claim.created", "C-9", {}, "fellow-c", "P-OTHER");
@@ -648,7 +657,15 @@ describe("durable questions directed at published work", () => {
     }));
 });
 
-function questionAnswer(f: ReturnType<typeof fixture>, actor = "fellow-b", kind = "claim") {
+function questionAnswer(
+  f: ReturnType<typeof fixture>,
+  actor = "fellow-b",
+  kind = "claim",
+  asked: { target_refs: string[]; blocking: string | null } = {
+    target_refs: ["C-2"],
+    blocking: null,
+  },
+) {
   f.append("E-answer-claim", "claim.created", "C-2", {
     claim_id: "C-2",
     statement: "The answer's immutable claim statement.",
@@ -699,8 +716,7 @@ function questionAnswer(f: ReturnType<typeof fixture>, actor = "fellow-b", kind 
     {
       question_id: "Q-ANSWER",
       problem_id: "P-DEMO",
-      target_refs: ["C-2"],
-      blocking: null,
+      ...asked,
       body_md: "QUESTION-BODY-SENTINEL: where is the complete supporting argument?",
     },
     "fellow-a",
@@ -750,6 +766,15 @@ describe("durable private question-answer notices", () => {
         expect(again.items[0]?.acknowledged_at).not.toBeNull();
       }),
   );
+
+  test("an answer to a question with blank references, asked before they were refused, still arrives", async () =>
+    withFixture(async (f) => {
+      questionAnswer(f, "fellow-b", "claim", { target_refs: ["C-2", "  "], blocking: "\t" });
+      expect((await deliverInboxEvents(f.db, { now: NOW })).failed).toBe(0);
+      expect(f.notices().filter((item) => item.target_id === "Q-ANSWER")).toHaveLength(1);
+      const inbox = await getInboxNotices(f.db, "fellow-a", { limit: 50 }, NOW);
+      expect(inbox.items[0]?.target_id).toBe("Q-ANSWER");
+    }));
 
   test("self-answers consume their durable job without notifying anyone", async () =>
     withFixture(async (f) => {
@@ -1281,6 +1306,18 @@ describe("durable ledger-to-inbox delivery", () => {
       });
     },
   );
+  test.each([
+    ["suppressed", "UPDATE event_content SET redacted_at = 'removed' WHERE event_id = 'E-review'"],
+    ["quarantined", "UPDATE event_content SET payload_json = '{}' WHERE event_id = 'E-review'"],
+  ])("two passes over one %s job: the second says that it lost the race", async (state, change) => {
+    await withFixture(async (f) => {
+      f.review();
+      f.sql.exec(change);
+      const lines = await logged(f, () => Promise.all([drain(f), drain(f)]));
+      expect(lines.map((line) => line.state)).toEqual([state, "lost-race"]);
+      expect(f.jobs()[0]?.state).toBe(state);
+    });
+  });
   test("an acknowledgment is logged by id and count, without what the notice says", async () => {
     await withFixture(async (f) => {
       f.review();

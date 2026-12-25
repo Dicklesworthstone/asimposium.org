@@ -164,8 +164,14 @@ describe("G-14: P12 direct guard, unified isEnrollmentPath, hiddenFaceTarget, 30
     }
 
     // Encoded slash remains allowed on join/rebind/transfers/enrollments decision (matches Hono)
-    expect(isEnrollmentPath("/join/a%2Fb")).toBe(true);
-    expect(isEnrollmentPath("/v1/sponsors/transfers/a%2Fb")).toBe(true);
+    for (const p of [
+      "/join/a%2Fb",
+      "/rebind/a%2Fb",
+      "/v1/sponsors/transfers/a%2Fb",
+      "/v1/sponsors/transfers/a%2Fb/accept",
+      "/v1/enrollments/a%2Fb/decision",
+    ])
+      expect({ path: p, matched: isEnrollmentPath(p) }).toEqual({ path: p, matched: true });
   });
 
   test("hiddenFaceTarget strips .bib and .csl.json (including .csl.json before .json) and rejects %2F/%ZZ", () => {

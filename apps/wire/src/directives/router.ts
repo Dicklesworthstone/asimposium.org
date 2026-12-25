@@ -14,6 +14,7 @@ import type { D1PreparedStatement } from "@cloudflare/workers-types";
 import { Hono } from "hono";
 import type { Env } from "../env.ts";
 import { validatedProblem as problem } from "../http/envelope.ts";
+import { logWrittenNotices, writtenNoticeSql } from "../inbox/notice-write.ts";
 import {
   checkedD1Batch,
   checkedD1Rows,
@@ -288,7 +289,8 @@ export function createDirectiveRouter(options: DirectiveRouterOptions): Hono<{ B
         FROM enrollment_fellows f
         JOIN enrollment_grants g ON g.fellow_id = f.fellow_id AND g.sponsor_id = f.sponsor_id
         WHERE ${DIRECTIVE_AUTHORITY_SQL}
-        ON CONFLICT(id) DO NOTHING`).bind(
+        ON CONFLICT(id) DO NOTHING
+        RETURNING ${writtenNoticeSql()}`).bind(
           ...authority,
           noticeId,
           endedDirective === null ? text : `This ends the prohibition ${endedDirective}.`,
@@ -327,7 +329,7 @@ export function createDirectiveRouter(options: DirectiveRouterOptions): Hono<{ B
           requestDigest,
         ),
       ];
-      checkedD1Batch(await c.env.DB.batch(statements), statements.length);
+      logWrittenNotices(checkedD1Batch(await c.env.DB.batch(statements), statements.length));
     } catch (error: unknown) {
       // The guard aborts the batch when current ownership or problem routing
       // no longer permits delivery, or a concurrent request took the key:

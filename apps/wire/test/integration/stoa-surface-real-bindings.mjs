@@ -1056,6 +1056,20 @@ await runLocalWorkerJourney(
       Array.from({ length: seen.length }, (_, i) => i + 1),
       "no gaps",
     );
+    // Both spellings of a format are one page: the same bytes, the same validator, the same cut.
+    const spelled = async (path) => {
+      const response = await worker.fetch(`${origin}/p/${problem}/${path}`, {
+        headers: { "User-Agent": userAgent },
+      });
+      assert.equal(response.status, 200, path);
+      return { etag: response.headers.get("etag"), body: await response.text() };
+    };
+    for (const format of ["json", "ndjson", "toon", "md"]) {
+      const page = await spelled(`events.${format}?since=2&limit=2`);
+      assert.ok(page.etag, `events.${format} has a validator`);
+      assert.deepEqual(await spelled(`events?format=${format}&since=2&limit=2`), page);
+      assert.notEqual((await spelled(`events.${format}?since=0&limit=2`)).body, page.body);
+    }
     // No per-problem /p/:id/cursor route exists yet; the page's `through` is authoritative.
     assert.equal(seen.length, lastThrough, "the tail reaches the problem's public sequence");
 
@@ -1104,6 +1118,28 @@ await runLocalWorkerJourney(
       author,
       201,
     );
+    // Two public events that are not what a follower waits for: another Fellow's look at the
+    // statement, and a reservation. Only the tail has them.
+    await call(
+      `/v1/problems/${problem}/statement-review`,
+      {
+        session_id: secondSession,
+        statement_version: 1,
+        verdict: "statement-clear",
+        basis: "Parity is defined for every integer in the range.",
+      },
+      second,
+    );
+    await call(
+      `/v1/sessions/${secondSession}/leases`,
+      {
+        object: claim.claim_id,
+        objective: "Check the parity claim for the follower.",
+        deliverable: "A review.",
+      },
+      second,
+      201,
+    );
     await sponsorCall(WATCHER, "POST", "/v1/sponsors/bootstrap", "sponsor.bootstrap", {}, 201);
     assert.deepEqual(await follows(), []);
     const unfollowedRecord = await researchRecord();
@@ -1113,16 +1149,35 @@ await runLocalWorkerJourney(
     const [watched, ...others] = await follows();
     assert.deepEqual(others, []);
     assert.equal(watched.problem_id, problem);
-    assert.equal(watched.cursor, lastThrough);
     const tail = await call(`/p/${problem}/events.json?since=0&limit=200`);
+    // The reservation keeps its place in the tail without its type, which the log itself knows.
+    assert.deepEqual(
+      tail.events.slice(lastThrough).map((event) => event.event?.type ?? event.body_omitted),
+      ["problem.statement-reviewed", "undisclosed_event"],
+    );
+    const { results: logged } = await env.DB.prepare(
+      "SELECT type FROM events WHERE problem_id = ? AND seq > ? ORDER BY seq",
+    )
+      .bind(problem, lastThrough)
+      .all();
+    assert.deepEqual(
+      logged.map((event) => event.type),
+      ["problem.statement-reviewed", "lease.acquired"],
+    );
+    assert.equal(watched.cursor, tail.events.at(-1).seq);
+    const research = tail.events.filter(
+      (event) =>
+        event.body_omitted === "separate_object_face" &&
+        event.event.type !== "problem.statement-reviewed",
+    );
+    assert.ok(research.length > 5, "more research than the list has places");
     assert.deepEqual(
       watched.events.map((event) => event.seq),
-      tail.events
-        .filter((event) => event.body_omitted === "separate_object_face")
+      research
         .map((event) => event.seq)
         .reverse()
         .slice(0, 5),
-      "the newest material events, newest first",
+      "the newest research, newest first, and nothing else",
     );
     const queue = await call(`/reviews.json?problem=${problem}`);
     assert.ok(watched.reviews.length > 0, "the list names claims that need a review");

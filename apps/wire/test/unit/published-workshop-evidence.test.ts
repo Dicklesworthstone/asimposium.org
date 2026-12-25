@@ -22,7 +22,11 @@ const fellowId = "fellow-author";
 
 /** SQLite exercises the production resolver SQL and content guards; this is
  * a unit test, not a substitute for the genuine Workerd/D1 journey. */
-async function fixture(kind: "claim" | "revision" | "hypothesis" = "claim", sponsor = false) {
+async function fixture(
+  kind: "claim" | "revision" | "hypothesis" = "claim",
+  sponsor = false,
+  old: { claim?: object; hypothesis?: object } = {},
+) {
   const sql = new Database(":memory:");
   sql.exec(`CREATE TABLE sessions(session_id TEXT PRIMARY KEY,problem_id TEXT,fellow_id TEXT);
     CREATE TABLE workshop_objects(workshop_id TEXT PRIMARY KEY,problem_id TEXT,fellow_id TEXT,session_id TEXT,current_version INTEGER);
@@ -58,6 +62,8 @@ async function fixture(kind: "claim" | "revision" | "hypothesis" = "claim", spon
     origin: "proposed",
     body_md: "Check both classes.",
   });
+  Object.assign(claim, old.claim);
+  Object.assign(hypothesis, old.hypothesis);
   const publication =
     kind === "hypothesis" ? { object_kind: "hypothesis", payload: hypothesis } : claim;
   const sourceJson = kind === "revision" ? null : JSON.stringify(publication);
@@ -203,6 +209,20 @@ async function fixture(kind: "claim" | "revision" | "hypothesis" = "claim", spon
       }),
   };
 }
+
+test("work that was published with a blank text, before that was refused, can still be cited", async () => {
+  for (const [kind, id, old] of [
+    ["claim", "C-7", { claim: { relates_to: [" "] } }],
+    ["hypothesis", "H-7", { hypothesis: { body_md: " \t", discriminating_predictions: ["  "] } }],
+  ] as const) {
+    const f = await fixture(kind, false, old);
+    try {
+      expect((await f.resolve()).data.bears_on_id).toBe(id);
+    } finally {
+      f.sql.close();
+    }
+  }
+});
 
 for (const kind of ["claim", "revision", "hypothesis"] as const) {
   for (const sponsor of [false, true]) {

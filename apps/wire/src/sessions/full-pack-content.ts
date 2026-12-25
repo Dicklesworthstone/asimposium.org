@@ -2,7 +2,7 @@ import {
   AnswerQuestionRequestSchema,
   AuthorConcessionPublicationSchema,
   ClaimDependencyPinsSchema,
-  ClaimPublicationDraftSchema,
+  ClaimPublicationRecordSchema,
   ClaimReanchorRequestSchema,
   ClaimReanchorResponseSchema,
   ClaimRevisionSchema,
@@ -20,6 +20,7 @@ import {
   ProblemStatementReviewEventSchema,
   QuestionIdSchema,
   QuestionLeaseRecordSchema,
+  QuestionPublicationRecordSchema,
   QuestionWithdrawalRecordSchema,
   RecordCitationRequestSchema,
   RecordDeadEndRequestSchema,
@@ -46,7 +47,6 @@ import type { z } from "zod";
 import { checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
 import { verifiedCitationContent } from "../ledger/citation-read-integrity.ts";
 import { readPublishedProblemResolution } from "../ledger/problem-resolution-read.ts";
-import { QuestionPublicationSchema } from "../ledger/questions.ts";
 
 export const FULL_PACK_SOURCE_BYTES = 65_536;
 const TOTAL_SOURCE_BYTES = 262_144;
@@ -293,7 +293,7 @@ function decodeContent(
         return null;
       const decoded =
         event.type === "claim.created"
-          ? requestFields(ClaimPublicationDraftSchema, payload)
+          ? requestFields(ClaimPublicationRecordSchema, payload)
           : requestFields(ClaimRevisionSchema, payload);
       if (decoded === null) return null;
       if (payload.dependency_pins !== undefined) {
@@ -372,7 +372,7 @@ function decodeContent(
         return null;
       if (event.type === "question.asked")
         return payload.problem_id === scope.problem
-          ? requestFields(QuestionPublicationSchema, payload)
+          ? requestFields(QuestionPublicationRecordSchema, payload)
           : null;
       if (event.type === "question.answered")
         return requestFields(AnswerQuestionRequestSchema, payload);

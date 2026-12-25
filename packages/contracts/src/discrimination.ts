@@ -11,7 +11,7 @@ import {
 import { PublicHypothesisIdSchema } from "./hypotheses.ts";
 import { PublicLedgerProblemIdSchema } from "./ledger.ts";
 import { publishedJsonSchema } from "./published-schema.ts";
-import { EvidenceRequestSchema, EvidenceWriteSchema } from "./sessions.ts";
+import { EvidenceRecordSchema, EvidenceRequestSchema, EvidenceWriteSchema } from "./sessions.ts";
 
 export * from "./discrimination-model.ts";
 
@@ -69,7 +69,9 @@ export const DiscriminationRequestSchema = RequestShape.extend({
   client_context_cursor: z.number().int().nonnegative().optional(),
 }).superRefine(check);
 export type DiscriminationRequest = z.infer<typeof DiscriminationRequestSchema>;
+/** The published report. It can be older than the request's rule on blank commands. */
 export const DiscriminationReportSchema = RequestShape.extend({
+  reproduction: EvidenceRecordSchema.options[1].shape.reproduction,
   format: z.literal(DISCRIMINATION_FORMAT),
   problem_id: PublicLedgerProblemIdSchema,
 }).superRefine(check);

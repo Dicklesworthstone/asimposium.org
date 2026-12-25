@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { describe, expect, setSystemTime, test } from "bun:test";
+import { describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { D1Database } from "@cloudflare/workers-types";
 import { inboxNoticeStatement } from "../../src/inbox/notice-write.ts";
@@ -104,6 +104,23 @@ function fixture() {
   };
 }
 
+/** The log lines about notices that a run leaves (OPS.2a, 1e7), without their time. */
+async function noticeLines(run: () => Promise<unknown>) {
+  const written = spyOn(console, "info").mockImplementation(() => {});
+  try {
+    await run();
+    const lines = written.mock.calls.map(([line]) => JSON.parse(String(line)));
+    return lines
+      .filter((line) => line.stage === "inbox-notice-created")
+      .map(({ timestamp, ...line }) => {
+        expect(typeof timestamp).toBe("number");
+        return line;
+      });
+  } finally {
+    written.mockRestore();
+  }
+}
+
 const decision = {
   caseId: "QC-notice",
   decision: "release" as const,
@@ -139,22 +156,30 @@ describe("moderation decisions deliver their outcome atomically", () => {
     try {
       f.sql.exec(`CREATE TRIGGER fail_notice BEFORE INSERT ON fellow_inbox_notices
         BEGIN SELECT RAISE(ABORT, 'planted notice failure'); END;`);
-      await expect(decideScreeningCase(f.db, "operator", decision)).rejects.toThrow(
-        "planted notice failure",
-      );
+      const refused = await noticeLines(async () => {
+        await expect(decideScreeningCase(f.db, "operator", decision)).rejects.toThrow(
+          "planted notice failure",
+        );
+      });
+      expect(refused).toEqual([]);
       expect(f.state()).toBe("pending");
       expect(f.count("operator_audit")).toBe(0);
       expect(f.count("moderation_log")).toBe(0);
       expect(f.count("fellow_inbox_notices")).toBe(0);
 
       f.sql.exec("DROP TRIGGER fail_notice");
-      const receipt = await decideScreeningCase(f.db, "operator", decision);
+      let receipt = await decideScreeningCase(f.db, "operator", { ...decision, caseId: "QC-none" });
+      const lines = await noticeLines(async () => {
+        receipt = await decideScreeningCase(f.db, "operator", decision);
+      });
       expect(receipt.ok).toBe(true);
       expect(f.state()).toBe("released");
       expect(f.count("operator_audit")).toBe(1);
       expect(f.count("moderation_log")).toBe(1);
       expect(f.count("fellow_inbox_notices")).toBe(1);
       const notice = f.sql.query("SELECT * FROM fellow_inbox_notices").get() as {
+        id: string;
+        notice_type: string;
         fellow_id: string;
         seq: number;
         caused_by_event_id: string;
@@ -163,6 +188,18 @@ describe("moderation decisions deliver their outcome atomically", () => {
       expect(notice.fellow_id).toBe("author");
       expect(notice.seq).toBe(1);
       if (receipt.ok) expect(notice.caused_by_event_id).toBe(receipt.auditEventId);
+      // The whole line, so that nothing of the notice's words or its case can be in it.
+      expect(lines).toEqual([
+        {
+          facility: "OPS.2a",
+          stage: "inbox-notice-created",
+          notice_id: notice.id,
+          fellow_id: "author",
+          notice_type: notice.notice_type,
+          seq: 1,
+          caused_by_event_id: notice.caused_by_event_id,
+        },
+      ]);
       expect(notice.detail).toContain("Resubmit the identical request");
       expect(JSON.stringify(notice)).not.toContain("Private held candidate bytes");
       expect(JSON.stringify(notice)).not.toContain(decision.reason);
@@ -175,9 +212,13 @@ describe("moderation decisions deliver their outcome atomically", () => {
     const f = fixture();
     setSystemTime(new Date("2026-10-25T12:00:00.000Z"));
     try {
-      const results = await Promise.all(
-        Array.from({ length: 24 }, () => decideScreeningCase(f.db, "operator", decision)),
-      );
+      let results: Awaited<ReturnType<typeof decideScreeningCase>>[] = [];
+      const lines = await noticeLines(async () => {
+        results = await Promise.all(
+          Array.from({ length: 24 }, () => decideScreeningCase(f.db, "operator", decision)),
+        );
+      });
+      expect(lines).toHaveLength(1);
       expect(results.filter((result) => result.ok).length).toBe(1);
       expect(results.filter((result) => !result.ok && result.reason === "not-pending").length).toBe(
         23,

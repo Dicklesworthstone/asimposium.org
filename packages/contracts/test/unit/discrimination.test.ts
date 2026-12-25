@@ -62,6 +62,14 @@ test("the cursor its author read goes with every member and stays out of the rep
     );
 });
 
+test("a report from before blank commands were refused is still read", () => {
+  const reproduction = { commands: [" \t"], environment: "" };
+  assert.throws(() => discriminationBatchRequest({ ...valid(), reproduction }, "P-TEST"));
+  const [member] = discriminationBatchRequest(valid(), "P-TEST").members;
+  const old = { ...JSON.parse(String(member?.data.body_md)), reproduction };
+  assert.deepEqual(readDiscriminationReport(JSON.stringify(old)), old);
+});
+
 test("valid discrimination expands only to canonical hypothesis evidence", () => {
   const request = valid();
   const batch = discriminationBatchRequest(request, "P-TEST");

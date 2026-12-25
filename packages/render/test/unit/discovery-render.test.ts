@@ -1008,7 +1008,11 @@ describe("Discovery Face Renderers (@asimposium/render)", () => {
         results: [{ ...base, kind: "problem", status: "resolved", result_id: "P-4DSP" }],
       };
       expect(renderHonorsMarkdown(problem)).toContain("[Trisection twist bound](/p/P-4DSP.md)");
-      expect(renderHonorsHtmlFragment(problem)).toContain('href="/p/P-4DSP.html"');
+      // Both links of the entry, its title and its problem: this origin has no /p/<id>.html.
+      expect(renderHonorsHtmlFragment(problem).match(/href="\/p\/P-4DSP\.[a-z]+"/g)).toEqual([
+        'href="/p/P-4DSP.md"',
+        'href="/p/P-4DSP.md"',
+      ]);
       expect(renderHonorsMarkdown(problem)).not.toContain("Recognized publication");
     });
 

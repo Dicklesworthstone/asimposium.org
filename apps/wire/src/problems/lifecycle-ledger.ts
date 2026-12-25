@@ -61,7 +61,13 @@ import {
   problemAccessActionReceipt,
   writerSlotRefusal,
 } from "./access-actions.ts";
-import { problemBoundariesRequired, problemBoundaryFields, sameFormulation } from "./boundaries.ts";
+import {
+  formulationHasBlankPart,
+  hasBlankPart,
+  problemBoundariesRequired,
+  problemBoundaryFields,
+  sameFormulation,
+} from "./boundaries.ts";
 import { refuseWhileHidden } from "./closed-problem.ts";
 import {
   getProblemCreationBudget,
@@ -550,6 +556,7 @@ export async function applyPublicProblemGovernance(
         "Read the signed publication preview, review its complete formulation and visibility, and submit its statement version and review digest with a new key.",
       );
     }
+    if (hasBlankPart(reviewedPublication.row)) return formulationHasBlankPart();
     if (await forkOriginHidden(db, problem.id))
       return refusal(
         "OBJECT_VERSION_CONFLICT",

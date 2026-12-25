@@ -1,4 +1,4 @@
-import { AskQuestionRequestSchema, QuestionIdSchema } from "@asimposium/contracts/questions";
+import { QuestionIdSchema, QuestionPublicationRecordSchema } from "@asimposium/contracts/questions";
 import type { D1Database } from "@cloudflare/workers-types";
 import { checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
 import {
@@ -153,7 +153,7 @@ export async function questionAnswerWitnesses(
     if (
       payload.question_id !== questionId ||
       payload.problem_id !== problemId ||
-      !AskQuestionRequestSchema.safeParse({
+      !QuestionPublicationRecordSchema.safeParse({
         target_refs: payload.target_refs,
         blocking: payload.blocking,
         body_md: payload.body_md,

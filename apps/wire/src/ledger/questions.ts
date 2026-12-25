@@ -1,12 +1,12 @@
 import {
   AnswerQuestionRequestSchema,
   type AskQuestionRequest,
-  AskQuestionRequestSchema,
   QUESTIONS_LIST_DEFAULT_LIMIT,
   QUESTIONS_LIST_MAX_LIMIT,
   type QuestionItem,
   QuestionItemSchema,
   QuestionLeaseRecordSchema,
+  QuestionPublicationRecordSchema,
   type QuestionStatus,
   type QuestionsListQuery,
   QuestionsListQuerySchema,
@@ -46,11 +46,6 @@ const LOW_SUBSTANCE_PLACEHOLDERS = new Set([
   "anyone know",
   "idk",
 ]);
-
-/** A question from before the request cut the blanks around it is shown as it was written. */
-export const QuestionPublicationSchema = AskQuestionRequestSchema.extend({
-  body_md: QuestionItemSchema.shape.body_md,
-});
 
 export function validateQuestionSubstance(
   input: AskQuestionRequest,
@@ -345,7 +340,7 @@ async function readProblemQuestionPage(
       unavailable++;
       continue;
     }
-    const source = QuestionPublicationSchema.safeParse({
+    const source = QuestionPublicationRecordSchema.safeParse({
       problem_id: publication.problem_id,
       body_md: publication.body_md,
       target_refs: publication.target_refs,

@@ -81,13 +81,21 @@ export type QuestionItem = z.infer<typeof QuestionItemSchema>;
 export const AskQuestionRequestSchema = z
   .object({
     problem_id: QuestionProblemIdSchema.optional(),
-    target_refs: z.array(z.string().min(1).max(128)).max(32).optional().default([]),
-    blocking: z.string().min(1).max(128).nullable().optional(),
+    target_refs: z.array(z.string().min(1).max(128).regex(/\S/)).max(32).optional().default([]),
+    blocking: z.string().min(1).max(128).regex(/\S/).nullable().optional(),
     body_md: z.string().trim().min(10).max(4000),
   })
   .strict();
 
 export type AskQuestionRequest = z.infer<typeof AskQuestionRequestSchema>;
+
+/** What the record of a published question holds. A question from before the request cut the blanks
+ * around it, or refused a blank reference, is read as it was written. */
+export const QuestionPublicationRecordSchema = AskQuestionRequestSchema.extend({
+  target_refs: QuestionItemSchema.shape.target_refs.optional().default([]),
+  blocking: QuestionItemSchema.shape.blocking,
+  body_md: QuestionItemSchema.shape.body_md,
+});
 
 /** Response to asking a question. */
 export const AskQuestionResponseSchema = z

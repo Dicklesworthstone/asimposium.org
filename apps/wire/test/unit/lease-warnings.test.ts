@@ -248,10 +248,18 @@ describe("lease expiry warning eligibility", () => {
   test("a sweep logs the ids of the notices it wrote, without the object or the text", async () => {
     await withFixture(async (f) => {
       f.add("L-warned", { deadline: LEASE_WARNING_WINDOW_MS });
+      // Selected with the other one, and released before the notices are written.
+      f.add("L-released");
+      f.before(() =>
+        f.sql.exec("UPDATE leases SET status = 'released' WHERE lease_id = 'L-released'"),
+      );
       const written = spyOn(console, "info").mockImplementation(() => {});
       try {
         await warnExpiringLeases(f.db, { now: NOW });
-        const [notice] = f.notices() as { id: string; title: string }[];
+        expect(f.batches).toEqual([2]);
+        const notices = f.notices() as { id: string; target_id: string }[];
+        expect(notices.map((row) => row.target_id)).toEqual(["L-warned"]);
+        const [notice] = notices;
         expect(written.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([
           {
             facility: "OPS.2a",

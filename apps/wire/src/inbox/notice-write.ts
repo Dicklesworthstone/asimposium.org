@@ -1,6 +1,37 @@
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import type { NoticeCreateInput } from "./store.ts";
 
+/** What a statement hands back about a notice that it wrote, or that a trigger wrote for it.
+ * `logWrittenNotices` names each such row in the log; nothing here says what the notice is about. */
+export function writtenNoticeSql(row = ""): string {
+  return `${row}id AS notice_id, ${row}fellow_id, ${row}notice_type, ${row}seq, ${row}caused_by_event_id`;
+}
+
+/** OPS.2a (1e7): one line for each notice that a committed batch wrote together with its cause.
+ * IDs, type and cursor only, never a title, a detail or the target. Call it with the results of
+ * the batch, so that a write that was rolled back or that found its notice stored says nothing. */
+export function logWrittenNotices(
+  results: readonly { readonly results?: readonly unknown[] }[],
+): void {
+  for (const { results: rows } of results) {
+    for (const row of (rows ?? []) as (Record<string, unknown> | null)[]) {
+      if (typeof row?.notice_id !== "string" || typeof row.notice_type !== "string") continue;
+      console.info(
+        JSON.stringify({
+          facility: "OPS.2a",
+          stage: "inbox-notice-created",
+          notice_id: row.notice_id,
+          fellow_id: row.fellow_id,
+          notice_type: row.notice_type,
+          seq: row.seq,
+          caused_by_event_id: row.caused_by_event_id ?? null,
+          timestamp: Date.now(),
+        }),
+      );
+    }
+  }
+}
+
 /** Allocate the recipient's cursor in the INSERT itself. A separate MAX(seq)
  * preflight lets concurrent producers choose the same cursor and causes a
  * polling client to skip notices. The existing (fellow_id, seq) index supports
@@ -38,7 +69,7 @@ export function inboxNoticeInsertSql(guardSql = "1"): string {
   ))
     AND (${guardSql})
   ON CONFLICT (id) DO NOTHING
-  RETURNING id`;
+  RETURNING ${writtenNoticeSql()}`;
 }
 
 export const INSERT_INBOX_NOTICE_ONCE_SQL = inboxNoticeInsertSql();

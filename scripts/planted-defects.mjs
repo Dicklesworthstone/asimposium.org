@@ -708,8 +708,8 @@ export const PLANTS = [
     id: "idle-close-notice-dropped",
     bead: "lu59",
     file: "apps/wire/src/sessions/idle.ts",
-    find: "  FROM sessions s WHERE ${STILL_IDLE}\n  ON CONFLICT (id) DO NOTHING`;",
-    replace: "  FROM sessions s WHERE 0 AND ${STILL_IDLE}\n  ON CONFLICT (id) DO NOTHING`;",
+    find: "  FROM sessions s WHERE ${STILL_IDLE}\n  ON CONFLICT (id) DO NOTHING\n",
+    replace: "  FROM sessions s WHERE 0 AND ${STILL_IDLE}\n  ON CONFLICT (id) DO NOTHING\n",
     command: LANE("stoa-surface"),
   },
   {

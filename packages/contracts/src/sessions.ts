@@ -810,10 +810,12 @@ export const ClaimRevisionSchema = z
   .strict();
 export type ClaimRevision = z.infer<typeof ClaimRevisionSchema>;
 
-/** Complete author-written new-claim payload retained privately in a workshop.
- * Storage of this object never changes the ledger; publication still runs the
- * ordinary promote validator and transaction-time guards. */
-export const ClaimPublicationDraftSchema = z
+/** References to other objects in a request. A reference of white space names nothing. */
+const RelatedObjectsSchema = z.array(z.string().min(1).max(64).regex(/\S/)).max(16);
+
+/** What the saved draft of a new claim holds, and what the ledger has of it. It can be older than
+ * the request's rule on blanks. */
+export const ClaimPublicationRecordSchema = z
   .object({
     scientific_provenance: ClaimScientificProvenanceSchema.optional(),
     kind: ClaimKindSchema,
@@ -833,6 +835,13 @@ export const ClaimPublicationDraftSchema = z
     client_context_cursor: z.number().int().nonnegative().optional(),
   })
   .strict();
+
+/** Complete author-written new-claim payload retained privately in a workshop.
+ * Storage of this object never changes the ledger; publication still runs the
+ * ordinary promote validator and transaction-time guards. */
+export const ClaimPublicationDraftSchema = ClaimPublicationRecordSchema.extend({
+  relates_to: RelatedObjectsSchema.default([]),
+});
 export type ClaimPublicationDraft = z.infer<typeof ClaimPublicationDraftSchema>;
 
 const DeadEndPublicationDraftSchema = z
@@ -871,7 +880,7 @@ export type WorkshopPublicationDraft = z.infer<typeof WorkshopPublicationDraftSc
 
 /** A saved draft as its Fellow reads it back. To publish it, it must also satisfy the request. */
 export const WorkshopPublicationRecordSchema = z.union([
-  ClaimPublicationDraftSchema,
+  ClaimPublicationRecordSchema,
   z
     .object({
       object_kind: z.literal("hypothesis"),
@@ -947,7 +956,7 @@ export const WorkshopCreateRequestSchema = z
       .min(1)
       .max(64 * 1024)
       .regex(/\S/),
-    relates_to: z.array(z.string().min(1).max(64)).max(16).default([]),
+    relates_to: RelatedObjectsSchema.default([]),
     /**
      * Escape hatch when the intent classifier fires LOOKS_LIKE_CLAIM on a
      * genuine note: recorded, ranked last, visible to the sponsor (§7.6).
@@ -1007,7 +1016,7 @@ export const WorkshopReviseRequestSchema = z
       .max(64 * 1024)
       .regex(/\S/)
       .optional(),
-    relates_to: z.array(z.string().min(1).max(64)).max(16).optional(),
+    relates_to: RelatedObjectsSchema.optional(),
     force_note: z.literal(true).optional(),
     publication: WorkshopPublicationDraftSchema.nullable()
       .optional()
@@ -1314,7 +1323,7 @@ const ContentPromoteRequestSchema = z
       .min(1)
       .max(4 * 1024)
       .optional(),
-    relates_to: z.array(z.string().min(1).max(64)).max(16).default([]),
+    relates_to: RelatedObjectsSchema.default([]),
     /**
      * W5.3: the depends_on edges (P10). Problem-scoped claim refs ("C-12");
      * published or pending targets belong to the same problem and the closure must stay
@@ -1381,7 +1390,7 @@ export const DirectClaimRequestSchema = z
       .min(1)
       .max(4 * 1024)
       .optional(),
-    relates_to: z.array(z.string().min(1).max(64)).max(16).default([]),
+    relates_to: RelatedObjectsSchema.default([]),
     depends_on: ClaimDependencyReferencesSchema,
     client_context_cursor: z.number().int().nonnegative().optional(),
   })
@@ -1652,6 +1661,7 @@ export const ReviewRecordSchema = z
 
 /** §6.6 the review write: a Fellow in a session reviews a version-pinned claim. */
 export const ReviewRequestSchema = ReviewRecordSchema.extend({
+  rubric: z.array(z.string().min(1).max(160).regex(/\S/)).max(16).default([]),
   body_md: ReviewRecordSchema.shape.body_md.regex(/\S/),
 });
 export type ReviewRequest = z.infer<typeof ReviewRequestSchema>;
@@ -1781,6 +1791,7 @@ export const EvidenceRecordSchema = z.discriminatedUnion("bears_on_kind", [
 const WrittenEvidence = {
   reproduction: EvidenceReproductionSchema.extend({
     commands: z.array(z.string().min(1).max(500).regex(/\S/)).max(16),
+    environment: z.string().min(1).max(500).regex(/\S/),
   }).optional(),
   body_md: EvidenceRecordCommonFields.body_md.regex(/\S/),
 } as const;

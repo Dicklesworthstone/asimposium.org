@@ -60,7 +60,21 @@ function localD1(sqlite: Database): Env["DB"] {
               meta: { changes: 0, rows_read: rows.length, rows_written: 0, duration: 0 },
             };
           }
-          const result = sqlite.prepare<unknown, LocalBinding[]>(query).run(...values);
+          const statement = sqlite.prepare<unknown, LocalBinding[]>(query);
+          if (statement.columnNames.length > 0) {
+            // A write with RETURNING: D1 hands back its rows and counts its changes.
+            const total = () =>
+              sqlite.prepare<{ n: number }, []>("SELECT total_changes() AS n").get()?.n ?? 0;
+            const before = total();
+            const rows = statement.all(...values);
+            const changes = total() - before;
+            return {
+              success: true,
+              results: rows,
+              meta: { changes, rows_read: rows.length, rows_written: changes, duration: 0 },
+            };
+          }
+          const result = statement.run(...values);
           return {
             success: true,
             results: [],
@@ -585,7 +599,7 @@ async function runInboxFollowsE2E() {
 
   console.info = print;
   const logged = operations.filter((line) => line.includes('"facility":"OPS.2a"'));
-  for (const stage of ["inbox-ack", "problem-follow", "problem-unfollow"])
+  for (const stage of ["inbox-notice-created", "inbox-ack", "problem-follow", "problem-unfollow"])
     assert(
       logged.some((line) => line.includes(`"stage":"${stage}"`)),
       `The ${stage} operation must leave a log line`,

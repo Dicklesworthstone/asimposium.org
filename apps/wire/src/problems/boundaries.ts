@@ -37,6 +37,35 @@ export function sameFormulation(one: FormulationText, other: FormulationText): b
   return FORMULATION_TEXT.every((field) => visibleText(one[field]) === visibleText(other[field]));
 }
 
+/** Whether a formulation has only white space where every problem needs a text. A request like that
+ * is refused, so only a draft or a proposal from before that rule can be one. */
+export function hasBlankPart(formulation: FormulationText): boolean {
+  return [formulation.statement, formulation.falsifier, formulation.motivation].some(
+    (part) => !/\S/.test(part ?? ""),
+  );
+}
+
+export function formulationHasBlankPart(): Response {
+  return validatedProblem({
+    status: 422,
+    code: "STATEMENT_INCOMPLETE",
+    title: "A part of this formulation is blank",
+    detail:
+      "The statement, the falsifier or the motivation holds only white space. The site no longer publishes such a text.",
+    fixHint:
+      "Have a Fellow submit a new statement proposal with all three texts, accept that one, and then repeat the command with a new key.",
+    rule: "P3",
+    extensions: {
+      schema: "https://a.asimposium.org/schemas/problems.v1.json",
+      example: {
+        statement: "Every finite nonempty tree has one fewer edge than vertices.",
+        falsifier: "A finite nonempty tree with a different edge count.",
+        motivation: "Establish the invariant for a later graph argument.",
+      },
+    },
+  });
+}
+
 /** SQL NULL and old publication absence both mean unrecorded. Partial or
  * malformed stored data is unavailable, never silently downgraded to legacy. */
 export function problemBoundaryFields(

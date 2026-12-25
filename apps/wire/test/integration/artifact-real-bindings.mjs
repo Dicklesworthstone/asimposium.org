@@ -149,14 +149,14 @@ try {
     return { status: response.status, data, headers: response.headers, raw };
   }
 
-  async function uploadPart(path, bytes, token, expected = 200) {
+  async function uploadPart(path, bytes, token, expected = 200, idempotencyKey) {
     const response = await worker.fetch(`${origin}${path}`, {
       method: "PUT",
       headers: {
         "User-Agent": userAgent,
         authorization: `Bearer ${token}`,
         "content-type": "application/octet-stream",
-        "idempotency-key": `private-part-${++key}`,
+        "idempotency-key": idempotencyKey ?? `private-part-${++key}`,
       },
       body: new Uint8Array(bytes),
     });
@@ -898,8 +898,9 @@ try {
   // A body that never ends is refused after ten seconds, although every byte of it is there.
   // It leaves no row, and its key still works for the whole request. Neither request announces a
   // length: the runtime would end the body there.
-  const unfinished = (method, path, bytes, headers) =>
-    worker.fetch(`${origin}${path}`, {
+  const unfinished = async (method, path, bytes, headers) => {
+    const startedAt = Date.now();
+    const response = await worker.fetch(`${origin}${path}`, {
       method,
       headers: { "User-Agent": userAgent, authorization: `Bearer ${authorTokenA}`, ...headers },
       duplex: "half",
@@ -909,6 +910,9 @@ try {
         },
       }),
     });
+    const { code } = await response.json();
+    return { status: response.status, code, waited: Date.now() - startedAt >= 9_000 };
+  };
   const uploadRows = async () =>
     JSON.stringify([
       await fixtures.snapshotRows("artifact_upload_parts", "upload_id", resumeDecl.upload_id),
@@ -921,12 +925,11 @@ try {
     encoding: "text",
   };
   const rowsBeforeStall = await uploadRows();
-  const stalledAt = Date.now();
   const [stalledManifest, stalledPart] = await Promise.all([
     unfinished("POST", "/v1/artifacts", Buffer.from(JSON.stringify(stalledDeclaration)), {
       "content-type": "application/json",
       "idempotency-key": "stalled-manifest",
-    }).then(async (response) => [response.status, (await response.json()).code]),
+    }),
     unfinished(
       "PUT",
       remaining.path,
@@ -935,17 +938,21 @@ try {
         "content-type": "application/octet-stream",
         "idempotency-key": "stalled-part",
       },
-    ).then(async (response) => [response.status, (await response.json()).code]),
+    ),
   ]);
-  assert.deepEqual([stalledManifest[0], stalledPart[0]], [400, 422]);
-  assert.ok(Date.now() - stalledAt >= 9_000, "both waited for the rest of the body");
+  assert.deepEqual([stalledManifest.status, stalledPart.status], [400, 422]);
+  assert.ok(stalledManifest.waited, "the declaration waited for the rest of its body");
+  assert.ok(stalledPart.waited, "the part waited for the rest of its body");
   assert.equal(await uploadRows(), rowsBeforeStall);
   console.log(JSON.stringify({ stage: "artifact-unfinished-body", stalledManifest, stalledPart }));
-  await uploadPart(
+  const sentAgain = await uploadPart(
     remaining.path,
     resumableBytes.subarray(remaining.offset, remaining.offset + remaining.size_bytes),
     authorTokenA,
+    200,
+    "stalled-part",
   );
+  assert.equal(sentAgain.part_number, remaining.part_number, "the key of the stalled part works");
   // Lose bytes after their durable acknowledgement. An exact authorized
   // replay must repair this same manifest, not merely repeat a stale receipt.
   const partRecoveryEnv = await worker.getEnv();
@@ -998,6 +1005,15 @@ try {
   assert.equal(reservationAfterParts.manifests, reservationBeforeParts.manifests);
   assert.equal(reservationAfterParts.bytes, reservationBeforeParts.bytes);
   assert.equal(reservationAfterParts.renewals, reservationBeforeParts.renewals);
+  const declaredAgain = ArtifactDeclareResponseSchema.parse(
+    (await call("/v1/artifacts", stalledDeclaration, authorTokenA, 201, "stalled-manifest")).data,
+  );
+  assert.equal(declaredAgain.sha256, stalledDeclaration.sha256);
+  assert.equal(
+    (await fixtures.artifactReservationSummary(fellowIdA)).manifests,
+    reservationAfterParts.manifests + 1,
+    "the key of the stalled declaration works, once",
+  );
   assert.equal(
     await fixtures.readPublicCas(resumeDigest),
     null,

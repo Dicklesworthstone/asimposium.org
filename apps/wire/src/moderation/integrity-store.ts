@@ -8,7 +8,7 @@ import {
   type IntegrityCaseRespondRequest,
 } from "@asimposium/contracts/integrity-cases";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
-import { inboxNoticeStatement } from "../inbox/notice-write.ts";
+import { inboxNoticeStatement, logWrittenNotices } from "../inbox/notice-write.ts";
 import { checkedD1Batch } from "../krater/public-content.ts";
 import { IntegrityWriteRateLimitedError, integrityWriteBudget } from "./integrity-quota.ts";
 import {
@@ -406,7 +406,7 @@ export async function openIntegrityCase(
           ),
         ...(await completionStatements(db, command, row, action, receipt)),
       ];
-      checkedD1Batch(await db.batch(statements), statements.length);
+      logWrittenNotices(checkedD1Batch(await db.batch(statements), statements.length));
     },
   );
 }
@@ -483,7 +483,7 @@ export async function respondToIntegrityCase(
           ),
         ...(await completionStatements(db, command, row, action, receipt)),
       ];
-      checkedD1Batch(await db.batch(statements), statements.length);
+      logWrittenNotices(checkedD1Batch(await db.batch(statements), statements.length));
     },
   );
 }
@@ -588,7 +588,7 @@ export async function resolveIntegrityCase(
           ),
         ...(await completionStatements(db, command, row, action, receipt)),
       ];
-      checkedD1Batch(await db.batch(statements), statements.length);
+      logWrittenNotices(checkedD1Batch(await db.batch(statements), statements.length));
     },
   );
 }

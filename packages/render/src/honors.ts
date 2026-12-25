@@ -11,6 +11,8 @@ const HONORS_UNTRUSTED_LABEL = "Untrusted work product; quoted as data.";
 
 export function honorsResultPath(item: HonorsItem, face: "md" | "html" | null): string {
   const suffix = face === null ? "" : `.${face}`;
+  // The problem itself has no HTML face at this origin (Fable 7.9: `.md` and `.json`).
+  if (item.kind === "problem" && face === "html") return honorsResultPath(item, "md");
   if (item.kind === "claim") {
     return `/p/${encodeURIComponent(item.problem_id)}/claims/${encodeURIComponent(`${item.result_id}@${item.version}`)}${suffix}?through=${item.cursor}`;
   }
@@ -155,7 +157,7 @@ export function renderHonorsHtmlFragment(data: HonorsResponse, _query: HonorsQue
         );
       }
       lines.push(
-        `      <p class="asimp-meta">result: <code>${escapeHtml(item.result_id)}</code> (${escapeHtml(item.kind)}) on <a href="/p/${encodeURIComponent(item.problem_id)}.html">${escapeHtml(item.problem_id)}</a> · settled: ${escapeHtml(item.settled_at)} (seq ${item.sequence})</p>`,
+        `      <p class="asimp-meta">result: <code>${escapeHtml(item.result_id)}</code> (${escapeHtml(item.kind)}) on <a href="/p/${encodeURIComponent(item.problem_id)}.md">${escapeHtml(item.problem_id)}</a> · settled: ${escapeHtml(item.settled_at)} (seq ${item.sequence})</p>`,
       );
       if (item.kind === "claim")
         lines.push(

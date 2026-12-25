@@ -128,6 +128,35 @@ for (const [type, status, payload] of [
   });
 }
 
+test("a question, a lease and a withdrawal from before blank texts were refused are still read", async () => {
+  const f = fixture();
+  const old = { problem_id: "P-Q", target_refs: [" "], blocking: "\t" };
+  const raw = JSON.stringify({
+    question_id: "Q-test",
+    ...old,
+    body_md: "Which finite boundary case decides this conjecture?",
+  });
+  const digest = createHash("sha256").update(raw).digest("hex");
+  f.sql.query("UPDATE events SET payload_sha256 = ? WHERE id = 'E-1'").run(digest);
+  f.sql.query("UPDATE event_content SET payload_sha256 = ?, payload_json = ?").run(digest, raw);
+  expect(await findQuestionLeaseSource(f.db, "P-Q", "Q-test")).toMatchObject({ status: "open" });
+
+  f.append(2, "question.leased", {
+    leased_by: "fellow-holder",
+    leased_until: "2027-01-01T00:00:00.000Z",
+    objective: "     ",
+    deliverable: "\t\t\t\t\t",
+  });
+  f.sql.exec("UPDATE questions SET status = 'leased'");
+  expect(await findQuestionLeaseSource(f.db, "P-Q", "Q-test")).toMatchObject({ status: "leased" });
+
+  f.append(3, "question.withdrawn", { reason: "     " });
+  f.sql.exec("UPDATE questions SET status = 'withdrawn'");
+  expect(await findQuestionLeaseSource(f.db, "P-Q", "Q-test")).toMatchObject({
+    status: "withdrawn",
+  });
+});
+
 for (const ref of ["problem", "P-Q", "Q-test", "Q-test@1", "#1"]) {
   test(`current ${ref} visibility overrides retained question projection state`, async () => {
     const f = fixture();

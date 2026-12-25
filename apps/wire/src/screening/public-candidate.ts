@@ -25,7 +25,6 @@ import {
   ScreeningPromotionHoldResponseSchema,
   ScreeningProviderStatusSchema,
   ScreeningPublicActionSchema,
-  SynthesisRecordSchema,
   SynthesizeRequestSchema,
 } from "@asimposium/contracts";
 import type { Env } from "../env";
@@ -134,12 +133,6 @@ export interface ScreeningHoldContext {
 
 const HEX64 = /^[a-f0-9]{64}$/;
 
-/** A synthesis as its two writers send it here: a new one still says that it is a draft, and a
- * saved one is the stored record, which may be older than the present rules for a request. */
-const ScreenedSynthesisSchema = SynthesisRecordSchema.extend({
-  draft: SynthesizeRequestSchema.shape.draft,
-});
-
 /** Other ingress kinds retain their review hold until every reading face can
  * carry the context notice. This is a producer allowlist, never caller authority. */
 function supportsPublishedWarning(
@@ -150,7 +143,9 @@ function supportsPublishedWarning(
   if (kind === "synthesis") {
     if (holdContext.route !== "synthesize") return false;
     try {
-      const publication = ScreenedSynthesisSchema.safeParse(JSON.parse(statement));
+      // A saved draft arrives in the shape of the request as well, and one from before the
+      // request's present rules is refused before it is screened.
+      const publication = SynthesizeRequestSchema.safeParse(JSON.parse(statement));
       // Canonical faces and packs retain the exact publication notice.
       // Closing declarations also carry it into resolution summaries, honors
       // and share cards without replacing their separate claim/formulation notices.

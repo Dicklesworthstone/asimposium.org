@@ -264,27 +264,87 @@ for (const published of [false, true])
     expect(stored()).toEqual({ n: Object.keys(changes).length });
   });
 
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+/** Changes a stored row that no request can change, as an older Worker could have written it. */
+function withoutGuards(f: Fixture, table: string, change: () => void) {
+  const triggers = f.sql
+    .query("SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name=?")
+    .all(table) as { name: string; sql: string }[];
+  for (const { name } of triggers) f.sql.run(`DROP TRIGGER ${name}`);
+  change();
+  for (const { sql } of triggers) f.sql.run(sql);
+}
+async function storeOldProposal(f: Fixture, proposal: string, old: object) {
+  const payload = canonicalJson(old);
+  const digest = await sha256Hex(payload);
+  const request = await sha256Hex(canonicalJson({ problem_id: f.id, request: old }));
+  withoutGuards(f, "problem_statement_proposals", () => {
+    f.sql
+      .query(
+        "UPDATE problem_statement_proposals SET payload_json=?,payload_digest=? WHERE proposal_id=?",
+      )
+      .run(payload, digest, proposal);
+  });
+  f.sql
+    .query("UPDATE problem_statement_proposal_receipts SET request_digest=? WHERE proposal_id=?")
+    .run(request, proposal);
+}
+async function expectBlankPart(response: Response, cache = "private, no-store") {
+  expect(response.status, await response.clone().text()).toBe(422);
+  expect(response.headers.get("cache-control")).toBe(cache);
+  expect(ProblemDocumentSchema.parse(await response.json())).toMatchObject({
+    code: "STATEMENT_INCOMPLETE",
+    rule: "P3",
+    title: "A part of this formulation is blank",
+  });
+}
+
+for (const published of [false, true])
+  test(`a blank ${published ? "public" : "private"} proposal from before that rule is read and never accepted (ejsx.110)`, async () => {
+    const f = await fixture(published);
+    for (const [index, field] of (["statement", "falsifier", "motivation"] as const).entries()) {
+      const submitted = (await (await f.submit(f.body, `blank-${index}`)).json()) as {
+        proposal: { proposal_id: string };
+      };
+      const proposal = submitted.proposal.proposal_id;
+      await storeOldProposal(f, proposal, { ...f.body, [field]: " \t\n" });
+      const snapshot = await loadStatementRevisionSnapshot(
+        f.db,
+        f.id,
+        proposal,
+        f.principal.sponsorId,
+      );
+      expect(snapshot?.preview.proposal[field]).toBe(" \t\n");
+      expect(snapshot?.preview.can_accept).toBe(false);
+      const before = f.head();
+      await expectBlankPart(await f.accept(await f.review(proposal), `accept-${index}`));
+      expect(f.head()).toEqual(before);
+    }
+  });
+
+test("a private problem from before that rule is not published with a blank part (ejsx.110)", async () => {
+  const f = await fixture();
+  const write = (falsifier: string) =>
+    withoutGuards(f, "problem_statement_versions", () => {
+      f.sql
+        .query("UPDATE problem_statement_versions SET falsifier=? WHERE problem_id=?")
+        .run(falsifier, f.id);
+    });
+  write("  ");
+  const before = f.head();
+  await expectBlankPart(await f.publish("blank"), "no-store");
+  expect(f.head()).toEqual(before);
+  write(initial.falsifier);
+  expect((await f.publish("complete")).status).toBe(200);
+});
+
 for (const published of [false, true])
   test(`an unchanged ${published ? "public" : "private"} proposal from before the rule cannot be accepted, and its receipt stays (ejsx.91)`, async () => {
     const f = await fixture(published);
     const proposal = await f.propose();
     // What the Worker stored before it compared the texts.
     const old = { ...f.body, ...SAME };
-    const payload = canonicalJson(old);
-    const request = await sha256Hex(canonicalJson({ problem_id: f.id, request: old }));
-    const triggers = f.sql
-      .query("SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name=?")
-      .all("problem_statement_proposals") as { name: string; sql: string }[];
-    for (const { name } of triggers) f.sql.run(`DROP TRIGGER ${name}`);
-    f.sql
-      .query(
-        "UPDATE problem_statement_proposals SET payload_json=?,payload_digest=? WHERE proposal_id=?",
-      )
-      .run(payload, await sha256Hex(payload), proposal);
-    for (const { sql } of triggers) f.sql.run(sql);
-    f.sql
-      .query("UPDATE problem_statement_proposal_receipts SET request_digest=? WHERE proposal_id=?")
-      .run(request, proposal);
+    await storeOldProposal(f, proposal, old);
 
     const repeated = await f.submit(old);
     expect(repeated.status, await repeated.clone().text()).toBe(201);

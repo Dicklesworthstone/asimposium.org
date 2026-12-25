@@ -161,6 +161,42 @@ test("governance publication retains a contextual sponsor receipt and exact repl
     );
   }));
 
+test("a publication that is sent again while the first is screened waits for it", () =>
+  using(async (f) => {
+    const { command, sourceFellowId } = await reviewedRevision(f, "revision-in-progress");
+    const calls = { calls: 0 };
+    const candidate = {
+      ...f.input(`${snapshot(f).title}\n\n${revise.statement}\n\n${revise.motivation}`),
+      fellowId: sourceFellowId,
+      kind: "problem-statement-revision",
+      falsifier: revise.falsifier,
+    };
+    const send = (during?: () => Promise<void>) =>
+      applyPublicProblemGovernance(
+        f.db,
+        snapshot(f),
+        SPONSOR,
+        command,
+        request("revision-in-progress"),
+        screening(f, candidate, calls, during),
+      );
+    let again: Response | undefined;
+    const first = await send(async () => {
+      again = await send();
+    });
+    assert.equal(first.status, 200, await first.clone().text());
+    assert.equal(again?.status, 429);
+    const body = ProblemDocumentSchema.parse(await again?.json());
+    assert.equal(body.code, "WRITE_REFUSED");
+    assert.equal(body.detail, "An identical publication attempt is still in progress.");
+    assert.match(again?.headers.get("retry-after") ?? "", /^[1-9][0-9]*$/);
+    assert.equal(calls.calls, 1, "the second attempt is not screened");
+    assert.equal(snapshot(f).current_statement_version, 2);
+    // Afterwards the same request gets the answer of the first.
+    assert.deepEqual(await (await send()).json(), await first.json());
+    assert.equal(calls.calls, 1);
+  }));
+
 test("a public statement revision screens its prior statement and commits the exact version transition", () =>
   using(async (f) => {
     const { command, sourceFellowId } = await reviewedRevision(f, "revision-proposal");

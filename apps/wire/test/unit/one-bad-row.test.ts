@@ -163,6 +163,7 @@ async function board() {
       kind: "formalization-friction",
       mode: "exploratory",
       source: { kind: "model_memory" },
+      reproduction: { commands: ["lake build"], environment: "Lean fixture" },
       body_md: JSON.stringify({
         format: "asimposium.formalization-friction.v1",
         blocker: "tactic-only",
@@ -475,6 +476,35 @@ describe("one stored record that cannot be shown", () => {
     const asked = { target_refs: ["C-1@1"], body_md: "Does the definition cover zero?" };
     const { question_id } = await send(`${work.theirs}/questions`, asked);
     await send(`${work.theirs}/questions/${question_id}/withdraw`, { reason: "It does." });
+    // The list of formal records also reads a review that checked a whole argument.
+    const argument = await work.db
+      .prepare(
+        `SELECT e.object_id, e.payload_sha256, v.claim_id, v.content_digest
+         FROM events e JOIN evidence own ON own.evidence_id = e.object_id
+         JOIN claim_versions v ON v.problem_id = e.problem_id AND v.claim_id = own.bears_on_id
+         WHERE e.problem_id = ? AND e.type = 'evidence.created' AND own.direction = 'supports'`,
+      )
+      .bind(PROBLEM)
+      .first<Record<"object_id" | "payload_sha256" | "claim_id" | "content_digest", string>>();
+    await send(`${work.theirs}/review`, {
+      target_claim_id: argument!.claim_id,
+      target_version: 1,
+      verdict: "inform",
+      basis: "Checked every step of the written argument.",
+      capable_of_failure: "A step that does not follow.",
+      rubric: ["counterexample"],
+      body_md: "Every step follows from the definition.",
+      verification: {
+        kind: "full-write-up",
+        target_digest: argument!.content_digest,
+        evidence: {
+          evidence_id: argument!.object_id,
+          digest: `sha256:${argument!.payload_sha256}`,
+        },
+        coverage: ["The whole argument."],
+        result: "verified",
+      },
+    });
     const { events, content } = await storedRows(site);
     const faces = async () => {
       const seen: Record<string, unknown> = {};
@@ -512,24 +542,32 @@ describe("one stored record that cannot be shown", () => {
       return seen;
     };
     const before = await faces();
-    const blank = (value: unknown): unknown => (Array.isArray(value) ? value.map(blank) : "     ");
+    const blank = (value: unknown): unknown => {
+      if (Array.isArray(value)) return value.map(blank);
+      if (value === null || typeof value !== "object") return "     ";
+      return Object.fromEntries(Object.entries(value).map(([name, part]) => [name, blank(part)]));
+    };
     const changed: string[] = [];
     for (const event of events) {
       const payload = JSON.parse(event.payload_json) as Face;
       const texts = {
-        "evidence.created": payload.kind === "formalization-friction" ? [] : ["body_md"],
+        // The text of this kind is a small document of its own, with its own reader.
+        "evidence.created":
+          payload.kind === "formalization-friction" ? ["reproduction"] : ["body_md"],
         "hypothesis.created": ["body_md"],
+        "question.asked": ["target_refs"],
         "question.leased": ["objective", "deliverable"],
         "question.withdrawn": ["reason"],
-        "review.created": ["body_md"],
+        "review.created": ["body_md", "rubric"],
         "synthesis.created": ["body_md", "selection_policy"],
       }[event.type];
-      if (texts === undefined || texts.length === 0) continue;
+      // The review names the argument that it checked by its exact content.
+      if (texts === undefined || event.object_id === argument!.object_id) continue;
       const old = Object.fromEntries(texts.map((name) => [name, blank(payload[name])]));
       await content(event, JSON.stringify({ ...payload, ...old }));
       changed.push(event.type);
     }
-    expect(new Set(changed).size).toBe(6);
+    expect(new Set(changed).size).toBe(7);
     expect(await faces()).toEqual(before);
   }, 60_000);
 

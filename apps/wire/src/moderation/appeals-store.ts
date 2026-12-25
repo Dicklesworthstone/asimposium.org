@@ -11,7 +11,7 @@ import {
   type NotificationConfig,
   sponsorNotificationStatements,
 } from "../email/transactional-email.ts";
-import { inboxNoticeStatement } from "../inbox/notice-write";
+import { inboxNoticeStatement, logWrittenNotices } from "../inbox/notice-write";
 import { canonicalJson, sha256Hex } from "../krater/krater";
 import { checkedD1Batch, checkedD1Rows } from "../krater/public-content";
 import {
@@ -446,7 +446,7 @@ export async function decideScreeningAppeal(
       occurredAt: at,
     })),
   ];
-  checkedD1Batch(await db.batch(appealStatements), appealStatements.length);
+  logWrittenNotices(checkedD1Batch(await db.batch(appealStatements), appealStatements.length));
   const decided = await db
     .prepare(`SELECT * FROM ${appealTable} WHERE appeal_id = ?`)
     .bind(row.appeal_id)

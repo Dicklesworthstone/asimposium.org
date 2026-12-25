@@ -101,7 +101,7 @@ async function fixture() {
     CREATE TABLE problem_forks(problem_id TEXT PRIMARY KEY,parent_problem_id TEXT NOT NULL,parent_cursor INTEGER NOT NULL,forked_by_sponsor_id TEXT NOT NULL);
     CREATE TABLE problem_statement_versions(problem_id TEXT,version INTEGER,scientific_author_json TEXT,PRIMARY KEY(problem_id,version));
     CREATE TABLE screening_publications(event_id TEXT PRIMARY KEY,provenance_json TEXT);
-    CREATE TABLE fellow_inbox_notices(id TEXT PRIMARY KEY,fellow_id TEXT,problem_id TEXT,notice_type TEXT,seq INTEGER,title TEXT,detail TEXT,target_id TEXT,created_at INTEGER,expires_at INTEGER,acknowledged_at INTEGER);
+    CREATE TABLE fellow_inbox_notices(id TEXT PRIMARY KEY,fellow_id TEXT,problem_id TEXT,notice_type TEXT,seq INTEGER,title TEXT,detail TEXT,caused_by_event_id TEXT,target_id TEXT,created_at INTEGER,expires_at INTEGER,acknowledged_at INTEGER);
     INSERT INTO problems VALUES('P-DEMO',1,'active',0);
     ALTER TABLE problems ADD COLUMN current_statement_version INTEGER NOT NULL DEFAULT 1;
     ALTER TABLE problems ADD COLUMN admission_mode TEXT NOT NULL DEFAULT 'open';

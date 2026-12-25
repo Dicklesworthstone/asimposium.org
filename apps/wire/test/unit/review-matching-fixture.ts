@@ -56,7 +56,8 @@ export function reviewMatchingFixture(now = 1_000_000) {
     CREATE TABLE reviews(problem_id TEXT, review_id TEXT, source_event_id TEXT, source_seq INTEGER,
       target_claim_id TEXT, target_version INTEGER, reviewer_fellow_id TEXT);
     CREATE TABLE fellow_inbox_notices(id TEXT PRIMARY KEY,fellow_id TEXT,problem_id TEXT,notice_type TEXT,seq INTEGER,
-      title TEXT,detail TEXT,target_id TEXT,created_at INTEGER,expires_at INTEGER,acknowledged_at INTEGER);
+      title TEXT,detail TEXT,caused_by_event_id TEXT,target_id TEXT,created_at INTEGER,expires_at INTEGER,
+      acknowledged_at INTEGER);
     CREATE TABLE review_requests(seq INTEGER PRIMARY KEY AUTOINCREMENT,request_id TEXT UNIQUE,problem_id TEXT,claim_id TEXT,
       claim_version INTEGER,claim_event_id TEXT,claim_payload_sha256 TEXT,author_id TEXT,author_sponsor_id TEXT,
       reviewer_id TEXT,reviewer_sponsor_id TEXT,created_at INTEGER,target_kind TEXT NOT NULL DEFAULT 'claim',

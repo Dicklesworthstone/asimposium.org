@@ -4,6 +4,7 @@ import {
 } from "@asimposium/contracts/review-requests";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import type { EncryptedEnrollmentReplay, FellowCredentialBinding } from "../enrollment/service.ts";
+import { logWrittenNotices, writtenNoticeSql } from "../inbox/notice-write.ts";
 import {
   checkedD1Batch,
   checkedD1Rows,
@@ -475,7 +476,8 @@ export async function commitRequest(
     db
       .prepare(`INSERT INTO fellow_inbox_notices
     (id,fellow_id,problem_id,notice_type,seq,title,detail,target_id,created_at,expires_at)
-    SELECT ?,?,?, ?, COALESCE(MAX(seq),0)+1,?,?,?, ?,? FROM fellow_inbox_notices WHERE fellow_id = ?`)
+    SELECT ?,?,?, ?, COALESCE(MAX(seq),0)+1,?,?,?, ?,? FROM fellow_inbox_notices WHERE fellow_id = ?
+    RETURNING ${writtenNoticeSql()}`)
       .bind(
         `IN-${c.eventId}`,
         recipient,
@@ -514,7 +516,7 @@ export async function commitRequest(
       ),
   );
   try {
-    checkedD1Batch(await db.batch(statements), statements.length);
+    logWrittenNotices(checkedD1Batch(await db.batch(statements), statements.length));
     return r;
   } catch (error) {
     const raced = await requestReplay(

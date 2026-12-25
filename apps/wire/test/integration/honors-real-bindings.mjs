@@ -443,6 +443,22 @@ await runLocalWorkerJourney(
     assert.ok(html.includes("For all natural n, n + 0 = n."), "HTML face lists the honored claim");
     assert.ok(!html.includes("0 + n = n"), "HTML face omits the gamed claim");
     assert.ok(html.includes("screening context notice: dual-use-boundary"));
+    // Each link of the page opens as it stands, without a redirect to somewhere else.
+    const openEveryLink = async (page) => {
+      const links = new Set(
+        [...page.matchAll(/href="(\/[^"]*)"/g)].map(([, href]) => href.replaceAll("&amp;", "&")),
+      );
+      assert.ok(links.has(`/p/${problem}.md`), "the page links to the problem of its result");
+      for (const link of links) {
+        const opened = await worker.fetch(`${origin}${link}`, {
+          headers: { "User-Agent": userAgent },
+          redirect: "manual",
+        });
+        await opened.arrayBuffer();
+        assert.equal(opened.status, 200, `the results page links to ${link}`);
+      }
+    };
+    await openEveryLink(html);
     const markdownResponse = await worker.fetch(`${origin}/results.md`, {
       headers: { "User-Agent": userAgent },
     });
@@ -760,6 +776,8 @@ await runLocalWorkerJourney(
           rendered.includes(`<strong>Closing synthesis:</strong> ${closingNoticeText}`),
           path,
         );
+        // The title of a resolved problem is a link of its own kind.
+        await openEveryLink(rendered);
       }
     }
 

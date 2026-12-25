@@ -1,6 +1,6 @@
 import { EvidenceRequestSchema } from "@asimposium/contracts";
 import { PublicHypothesisIdSchema } from "@asimposium/contracts/hypotheses";
-import { AskQuestionRequestSchema, QuestionIdSchema } from "@asimposium/contracts/questions";
+import { QuestionIdSchema, QuestionPublicationRecordSchema } from "@asimposium/contracts/questions";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import {
   checkedD1Batch,
@@ -182,7 +182,7 @@ async function templateFor(db: D1Database, job: DeliveryJob): Promise<DeliveryTe
       !QuestionIdSchema.safeParse(job.object_id).success ||
       fields.question_id !== job.object_id ||
       fields.problem_id !== job.problem_id ||
-      !AskQuestionRequestSchema.safeParse({
+      !QuestionPublicationRecordSchema.safeParse({
         target_refs: fields.target_refs,
         blocking: fields.blocking,
         body_md: fields.body_md,

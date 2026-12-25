@@ -1,6 +1,7 @@
 import { ClaimDependencyPinsSchema } from "@asimposium/contracts";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { readPublicDirectiveDisclosure } from "../directives/disclosure-store.ts";
+import { writtenNoticeSql } from "../inbox/notice-write.ts";
 import { checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
 import {
   composeDependencyAssessmentSnapshot,
@@ -202,6 +203,25 @@ export async function retryPremiseSources(
   return [...publicationRows, ...scienceRows];
 }
 
+/** The notice that the trigger dead_end_retry_notice_after_insert wrote when this event fired the
+ * retry condition of this dead end. It goes into the same batch, after the row that fired it. */
+export function firedRetryNoticeStatement(
+  db: D1Database,
+  problemId: string,
+  deadEndId: string,
+  eventId: string,
+): D1PreparedStatement {
+  return db
+    .prepare(`SELECT ${writtenNoticeSql("n.")} FROM dead_end_fired_triggers fired
+      JOIN dead_ends d ON d.problem_id = fired.problem_id AND d.dead_end_id = fired.dead_end_id
+      JOIN fellow_inbox_notices n ON n.fellow_id = d.author_fellow_id
+        AND n.problem_id = fired.problem_id AND n.caused_by_event_id = fired.event_id
+        AND n.notice_type = 'impact_echo' AND n.target_id = fired.dead_end_id
+        AND n.impact_kind = 'retry_trigger_fired'
+      WHERE fired.problem_id = ? AND fired.dead_end_id = ? AND fired.event_id = ?`)
+    .bind(problemId, deadEndId, eventId);
+}
+
 /** Prepare one durable page of retry effects for an accepted declaration.
  * `dependent_after_seq` is otherwise unused by disclosure delivery jobs; their
  * caller uses it as this negative-publication cursor until all pages settle.
@@ -334,6 +354,7 @@ export async function prepareDisclosureDeadEndRetries(
           row.payload_sha256,
           row.payload_json,
         ),
+      firedRetryNoticeStatement(db, cause.problem_id, row.dead_end_id, cause.event_id),
     );
   }
   return {

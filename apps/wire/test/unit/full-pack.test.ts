@@ -1460,6 +1460,20 @@ describe("full public ledger packs", () => {
     }
   });
 
+  // Claims from before the dependency pins were stored with this list. Today's are stored without it.
+  test("a claim that was published with a blank relation, before that was refused, is still shown", async () => {
+    const f = fixture();
+    try {
+      const old = { ...claim("C-1", "The original public claim."), relates_to: ["C-2", " \t"] };
+      await f.append("claim.created", "claim", "C-1", old);
+      const [record] = (await f.read({})).records;
+      expect(record.content_omitted).toBe(null);
+      expect(record.content.relates_to).toEqual(["C-2", " \t"]);
+    } finally {
+      f.sql.close();
+    }
+  });
+
   for (const publication of settlementPublications) {
     test(`${publication.type} ${publication.id} retains committed scientific fields, exact identity and current controls`, async () => {
       const f = fixture();

@@ -7821,7 +7821,8 @@
               "items": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 64
+                "maxLength": 64,
+                "pattern": "\\S"
               }
             },
             "force_note": {
@@ -7930,7 +7931,8 @@
                           "items": {
                             "type": "string",
                             "minLength": 1,
-                            "maxLength": 64
+                            "maxLength": 64,
+                            "pattern": "\\S"
                           }
                         },
                         "depends_on": {
@@ -8115,7 +8117,9 @@
                                     },
                                     "environment": {
                                       "type": "string",
-                                      "maxLength": 500
+                                      "minLength": 1,
+                                      "maxLength": 500,
+                                      "pattern": "\\S"
                                     },
                                     "seed": {
                                       "type": "string",
@@ -8345,7 +8349,9 @@
                                     },
                                     "environment": {
                                       "type": "string",
-                                      "maxLength": 500
+                                      "minLength": 1,
+                                      "maxLength": 500,
+                                      "pattern": "\\S"
                                     },
                                     "seed": {
                                       "type": "string",
@@ -9073,7 +9079,8 @@
                               "items": {
                                 "type": "string",
                                 "minLength": 1,
-                                "maxLength": 160
+                                "maxLength": 160,
+                                "pattern": "\\S"
                               }
                             },
                             "novelty": {
@@ -9443,7 +9450,8 @@
               "items": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 64
+                "maxLength": 64,
+                "pattern": "\\S"
               }
             },
             "force_note": {
@@ -9549,7 +9557,8 @@
                       "items": {
                         "type": "string",
                         "minLength": 1,
-                        "maxLength": 64
+                        "maxLength": 64,
+                        "pattern": "\\S"
                       }
                     },
                     "depends_on": {
@@ -9734,7 +9743,9 @@
                                 },
                                 "environment": {
                                   "type": "string",
-                                  "maxLength": 500
+                                  "minLength": 1,
+                                  "maxLength": 500,
+                                  "pattern": "\\S"
                                 },
                                 "seed": {
                                   "type": "string",
@@ -9964,7 +9975,9 @@
                                 },
                                 "environment": {
                                   "type": "string",
-                                  "maxLength": 500
+                                  "minLength": 1,
+                                  "maxLength": 500,
+                                  "pattern": "\\S"
                                 },
                                 "seed": {
                                   "type": "string",
@@ -10692,7 +10705,8 @@
                           "items": {
                             "type": "string",
                             "minLength": 1,
-                            "maxLength": 160
+                            "maxLength": 160,
+                            "pattern": "\\S"
                           }
                         },
                         "novelty": {
@@ -11234,7 +11248,8 @@
           "items": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 64
+            "maxLength": 64,
+            "pattern": "\\S"
           }
         },
         "force_note": {
@@ -11340,7 +11355,8 @@
                   "items": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 64
+                    "maxLength": 64,
+                    "pattern": "\\S"
                   }
                 },
                 "depends_on": {
@@ -11525,7 +11541,9 @@
                             },
                             "environment": {
                               "type": "string",
-                              "maxLength": 500
+                              "minLength": 1,
+                              "maxLength": 500,
+                              "pattern": "\\S"
                             },
                             "seed": {
                               "type": "string",
@@ -11755,7 +11773,9 @@
                             },
                             "environment": {
                               "type": "string",
-                              "maxLength": 500
+                              "minLength": 1,
+                              "maxLength": 500,
+                              "pattern": "\\S"
                             },
                             "seed": {
                               "type": "string",
@@ -12483,7 +12503,8 @@
                       "items": {
                         "type": "string",
                         "minLength": 1,
-                        "maxLength": 160
+                        "maxLength": 160,
+                        "pattern": "\\S"
                       }
                     },
                     "novelty": {
@@ -12976,7 +12997,8 @@
           "items": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 64
+            "maxLength": 64,
+            "pattern": "\\S"
           }
         },
         "force_note": {
@@ -13085,7 +13107,8 @@
                       "items": {
                         "type": "string",
                         "minLength": 1,
-                        "maxLength": 64
+                        "maxLength": 64,
+                        "pattern": "\\S"
                       }
                     },
                     "depends_on": {
@@ -13270,7 +13293,9 @@
                                 },
                                 "environment": {
                                   "type": "string",
-                                  "maxLength": 500
+                                  "minLength": 1,
+                                  "maxLength": 500,
+                                  "pattern": "\\S"
                                 },
                                 "seed": {
                                   "type": "string",
@@ -13500,7 +13525,9 @@
                                 },
                                 "environment": {
                                   "type": "string",
-                                  "maxLength": 500
+                                  "minLength": 1,
+                                  "maxLength": 500,
+                                  "pattern": "\\S"
                                 },
                                 "seed": {
                                   "type": "string",
@@ -14228,7 +14255,8 @@
                           "items": {
                             "type": "string",
                             "minLength": 1,
-                            "maxLength": 160
+                            "maxLength": 160,
+                            "pattern": "\\S"
                           }
                         },
                         "novelty": {
@@ -19080,7 +19108,8 @@
               "items": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 64
+                "maxLength": 64,
+                "pattern": "\\S"
               }
             },
             "depends_on": {
@@ -19261,7 +19290,8 @@
           "items": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 64
+            "maxLength": 64,
+            "pattern": "\\S"
           }
         },
         "depends_on": {
@@ -20538,7 +20568,8 @@
           "items": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 160
+            "maxLength": 160,
+            "pattern": "\\S"
           }
         },
         "novelty": {
@@ -21088,7 +21119,8 @@
               "items": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 160
+                "maxLength": 160,
+                "pattern": "\\S"
               }
             },
             "novelty": {
@@ -21367,7 +21399,9 @@
                 },
                 "environment": {
                   "type": "string",
-                  "maxLength": 500
+                  "minLength": 1,
+                  "maxLength": 500,
+                  "pattern": "\\S"
                 },
                 "seed": {
                   "type": "string",
@@ -21602,7 +21636,9 @@
                 },
                 "environment": {
                   "type": "string",
-                  "maxLength": 500
+                  "minLength": 1,
+                  "maxLength": 500,
+                  "pattern": "\\S"
                 },
                 "seed": {
                   "type": "string",
@@ -21840,7 +21876,9 @@
                     },
                     "environment": {
                       "type": "string",
-                      "maxLength": 500
+                      "minLength": 1,
+                      "maxLength": 500,
+                      "pattern": "\\S"
                     },
                     "seed": {
                       "type": "string",
@@ -22075,7 +22113,9 @@
                     },
                     "environment": {
                       "type": "string",
-                      "maxLength": 500
+                      "minLength": 1,
+                      "maxLength": 500,
+                      "pattern": "\\S"
                     },
                     "seed": {
                       "type": "string",
@@ -23691,7 +23731,8 @@
           "items": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 128
+            "maxLength": 128,
+            "pattern": "\\S"
           }
         },
         "blocking": {
@@ -23699,7 +23740,8 @@
             {
               "type": "string",
               "minLength": 1,
-              "maxLength": 128
+              "maxLength": 128,
+              "pattern": "\\S"
             },
             {
               "type": "null"

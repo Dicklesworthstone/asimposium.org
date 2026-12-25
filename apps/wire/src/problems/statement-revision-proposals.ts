@@ -26,7 +26,13 @@ import { checkedD1Batch, checkedD1Rows } from "../krater/public-content.ts";
 import { sessionActivityStatements } from "../sessions/activity.ts";
 import { closedSessionRefusal } from "../sessions/closed-session.ts";
 import { normHash } from "../split/policy.ts";
-import { problemBoundariesRequired, problemBoundaryFields, sameFormulation } from "./boundaries.ts";
+import {
+  formulationHasBlankPart,
+  hasBlankPart,
+  problemBoundariesRequired,
+  problemBoundaryFields,
+  sameFormulation,
+} from "./boundaries.ts";
 import { refuseProblemWrite } from "./closed-problem.ts";
 
 const SCHEMA = "https://a.asimposium.org/schemas/problems.v1.json";
@@ -563,6 +569,7 @@ export async function loadStatementRevisionSnapshot(
     acting_sponsor_id: sponsorId,
     can_accept:
       !repeatsCurrent &&
+      !hasBlankPart(proposal) &&
       row.accepted_at === null &&
       row.source_live === 1 &&
       row.admission_mode !== "archived-read-only" &&
@@ -617,8 +624,12 @@ export function statementRevisionGuard(snapshot: StatementRevisionSnapshot) {
   };
 }
 /** Why this snapshot cannot be accepted. */
-export const statementRevisionRefusal = (snapshot: StatementRevisionSnapshot | undefined) =>
-  snapshot?.repeatsCurrent ? unchanged() : stale();
+export const statementRevisionRefusal = (snapshot: StatementRevisionSnapshot | undefined) => {
+  if (snapshot?.repeatsCurrent) return unchanged();
+  return snapshot?.row.accepted_at === null && hasBlankPart(snapshot.preview.proposal)
+    ? privateStatementResponse(formulationHasBlankPart())
+    : stale();
+};
 export function statementProposalAcceptanceStatement(
   db: D1Database,
   snapshot: StatementRevisionSnapshot,

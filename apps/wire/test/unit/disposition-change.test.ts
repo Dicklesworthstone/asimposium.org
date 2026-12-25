@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { ClaimDependencyPin } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
@@ -687,16 +687,38 @@ test("recipient bounds continue until every prior reviewer is informed without d
     }
     f.sql.exec("UPDATE disposition_change_deliveries SET state='unchanged'");
     retractClaim(f);
-    expect(await deliverDispositionChanges(f.db)).toMatchObject({
-      notices: DISPOSITION_CHANGE_RECIPIENT_LIMIT,
-      failed: 0,
-    });
-    expect(
-      f.sql
-        .query("SELECT state FROM disposition_change_deliveries WHERE event_id='claim-correction'")
-        .get(),
-    ).toEqual({ state: "pending" });
-    expect(await deliverDispositionChanges(f.db)).toMatchObject({ notices: 3, failed: 0 });
+    const written = spyOn(console, "info").mockImplementation(() => {});
+    try {
+      expect(await deliverDispositionChanges(f.db)).toMatchObject({
+        notices: DISPOSITION_CHANGE_RECIPIENT_LIMIT,
+        failed: 0,
+      });
+      expect(
+        f.sql
+          .query(
+            "SELECT state FROM disposition_change_deliveries WHERE event_id='claim-correction'",
+          )
+          .get(),
+      ).toEqual({ state: "pending" });
+      expect(await deliverDispositionChanges(f.db)).toMatchObject({ notices: 3, failed: 0 });
+      // Each page names the notices it wrote, by id and type and never by their text (1e7).
+      const pages = written.mock.calls
+        .map(([line]) => JSON.parse(String(line)))
+        .filter((line) => line.notice_type !== undefined);
+      expect(pages.map((page) => [page.stage, page.notice_type, page.notices])).toEqual([
+        ["disposition-change-job", "disposition_change", DISPOSITION_CHANGE_RECIPIENT_LIMIT],
+        ["disposition-change-job", "disposition_change", 3],
+      ]);
+      const stored = f.sql
+        .query("SELECT id FROM fellow_inbox_notices WHERE notice_type='disposition_change'")
+        .all() as { id: string }[];
+      expect(pages.flatMap((page) => page.notice_ids).sort()).toEqual(
+        stored.map((row) => row.id).sort(),
+      );
+      expect(JSON.stringify(pages)).not.toContain(notices(f)[0]?.title);
+    } finally {
+      written.mockRestore();
+    }
     expect(notices(f)).toHaveLength(reviewers);
     expect(new Set(notices(f).map((notice) => notice.fellow_id)).size).toBe(reviewers);
     expect(await deliverDispositionChanges(f.db)).toMatchObject({ examined: 0, notices: 0 });

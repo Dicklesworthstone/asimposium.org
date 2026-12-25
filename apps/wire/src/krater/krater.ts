@@ -14,6 +14,7 @@ import {
   isClosedProblem,
 } from "@asimposium/contracts/closed-problems";
 import type { D1Database, D1PreparedStatement, D1Result } from "@cloudflare/workers-types";
+import { logWrittenNotices, writtenNoticeSql } from "../inbox/notice-write.ts";
 import { claimContentDigest } from "./claim-version.ts";
 import type { OutboxJobKind } from "./outbox-consumers.ts";
 import {
@@ -48,6 +49,7 @@ async function runKraterBatch<T = unknown>(
 ): Promise<D1Result<T>[]> {
   const results = await db.batch<T>(statements);
   checkedD1Batch(results, statements.length);
+  logWrittenNotices(results);
   return results;
 }
 
@@ -3052,6 +3054,17 @@ async function prepareLedgerEventStatements(
       input.idempotencyKey,
       input.requestDigest,
     ),
+    // The trigger citation_reuse_notice_after_source tells who cited the same source first.
+    ...(input.eventType === "citation.recorded"
+      ? [
+          statement(
+            db,
+            `SELECT ${writtenNoticeSql("n.")} FROM citation_reuse_notice_sources source
+      JOIN fellow_inbox_notices n ON n.id = source.notice_id WHERE source.reuse_event_id = ?`,
+            input.eventId,
+          ),
+        ]
+      : []),
   ];
   return {
     statements,
@@ -3757,6 +3770,16 @@ export async function writeGapEvent(
             sponsorId: input.attribution?.sponsorId ?? null,
           },
         })) ?? []),
+        // The trigger gap_closed_impact_echo_after_insert tells the gap's author.
+        ...(input.mode === "closed-by"
+          ? [
+              statement(
+                db,
+                `SELECT ${writtenNoticeSql()} FROM fellow_inbox_notices WHERE id = 'N-gap-closed-' || ?`,
+                input.eventId,
+              ),
+            ]
+          : []),
       ]);
     } catch (error) {
       await throwIfClosed(db, error, input);

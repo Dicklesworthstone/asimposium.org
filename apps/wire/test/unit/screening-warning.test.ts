@@ -406,8 +406,6 @@ describe("published screening warnings", () => {
           },
         },
       });
-      // A sponsor can still publish one that was saved before a request needed more than spaces.
-      const older = { ...ordinary, selection_policy: " " };
       const input = (publication: unknown): WorkersAIPromotionInput => ({
         ...candidate(f, "synthesis"),
         statement: JSON.stringify(publication),
@@ -420,7 +418,7 @@ describe("published screening warnings", () => {
         },
         { category: "off-topic", action: "published-with-warning", notice: "off-scope" },
       ] as const) {
-        for (const publication of [ordinary, closing, { ...closing, draft: true }, older]) {
+        for (const publication of [ordinary, closing, { ...closing, draft: true }]) {
           const receipt = published(
             await screen(f, input(publication), { coarse_category: notice.category }, "synthesize"),
           );
@@ -462,6 +460,7 @@ describe("published screening warnings", () => {
         {},
         { ...ordinary, closing_resolution: null },
         { ...ordinary, draft: false },
+        { ...ordinary, selection_policy: " " },
         { ...ordinary, screening_notice: { notice: "screening-warning" } },
       ]) {
         const held = await screen(f, input(publication), {}, "synthesize");

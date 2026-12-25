@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { SPONSOR_FOLLOW_LIMIT, SponsorFollowListResponseSchema } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
@@ -15,6 +15,7 @@ import {
 const SPONSOR = "usr_alice";
 const OTHER = "usr_bob";
 const NOW = 1_800_000_000_000;
+const HIDDEN = { problem_id: "P-HIDDEN", following: true };
 
 // Production SQL on actual SQLite transactions. This is unit proof, not a
 // Workerd/D1 deployment claim. Nothing supplies canned query result rows.
@@ -91,6 +92,59 @@ function count(sql: Database, table: string) {
 }
 
 describe("private sponsor follow preference transactions", () => {
+  test("a follow and an unfollow leave a log line that does not name the sponsor", async () => {
+    const f = fixture();
+    const written = spyOn(console, "info").mockImplementation(() => {});
+    try {
+      const set = (following: boolean, key: string) =>
+        setSponsorFollow(f.db, SPONSOR, { problem_id: "P-DEMO", following }, key, NOW);
+      await set(true, "follow");
+      await set(true, "follow");
+      await set(false, "unfollow");
+      // Two requests with one key: both read "no receipt yet" before either of them writes.
+      let arrived = 0;
+      const both = Promise.withResolvers<void>();
+      const together = {
+        prepare: f.db.prepare.bind(f.db),
+        batch: async (statements: Parameters<D1Database["batch"]>[0]) => {
+          if (++arrived === 2) both.resolve();
+          await both.promise;
+          return f.db.batch(statements);
+        },
+      } as unknown as D1Database;
+      const again = () =>
+        setSponsorFollow(
+          together,
+          SPONSOR,
+          { problem_id: "P-DEMO", following: true },
+          "again",
+          NOW,
+        );
+      await Promise.all([again(), again()]);
+      await refusal(() => setSponsorFollow(f.db, SPONSOR, HIDDEN, "hidden", NOW), "missing");
+      const text = written.mock.calls.map(([line]) => String(line));
+      const line = (stage: string, state: string) => ({
+        facility: "OPS.2a",
+        stage,
+        sponsor_hash: new Bun.CryptoHasher("sha256").update(SPONSOR).digest("hex").slice(0, 16),
+        problem_id: "P-DEMO",
+        following: stage === "problem-follow",
+        state,
+        timestamp: NOW,
+      });
+      expect(text.map((entry) => JSON.parse(entry))).toEqual([
+        line("problem-follow", "recorded"),
+        line("problem-follow", "replayed"),
+        line("problem-unfollow", "recorded"),
+        line("problem-follow", "recorded"),
+        line("problem-follow", "replayed"),
+      ]);
+      expect(text.join("\n")).not.toContain(SPONSOR);
+    } finally {
+      written.mockRestore();
+      f.sql.close();
+    }
+  });
   test("public and known unlisted problems follow without membership or public events", async () => {
     const f = fixture();
     try {

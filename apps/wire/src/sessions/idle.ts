@@ -1,4 +1,5 @@
 import type { D1Database } from "@cloudflare/workers-types";
+import { logWrittenNotices, writtenNoticeSql } from "../inbox/notice-write.ts";
 import { checkedD1Batch, checkedD1Rows } from "../krater/public-content.ts";
 
 export const IDLE_SESSION_SWEEP_LIMIT = 32;
@@ -32,7 +33,8 @@ export const IDLE_SESSION_NOTICE_SQL = `
     'The session closed after its idle deadline. Workshop drafts are preserved; nothing was promoted. Open a new session to continue.',
     NULL, NULL, s.session_id, NULL, NULL, ?
   FROM sessions s WHERE ${STILL_IDLE}
-  ON CONFLICT (id) DO NOTHING`;
+  ON CONFLICT (id) DO NOTHING
+  RETURNING ${writtenNoticeSql()}`;
 
 export const IDLE_SESSION_LEASES_SQL = `
   UPDATE leases SET status = 'expired', updated_at = ?
@@ -124,6 +126,7 @@ export async function expireIdleSessions(
       3,
       "Idle session sweep produced an invalid closure receipt.",
     );
+    logWrittenNotices(results);
     const receipt = results[2]?.results;
     if (
       !receipt ||

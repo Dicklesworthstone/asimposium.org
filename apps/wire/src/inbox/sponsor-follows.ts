@@ -97,6 +97,32 @@ export const SPONSOR_FOLLOW_ASSERT_SQL = `
         OR (receipt.following = 1 AND f.created_at = receipt.followed_at))
   ) THEN 1 ELSE json_extract('[]', '$[SPONSOR_FOLLOW_NOT_COMMITTED') END`;
 
+async function sha256(text: string): Promise<string> {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** OPS.2a (1e7): what a sponsor follows is its private preference, so the line names the sponsor
+ * by the same short digest as the quota log, not by its account id. */
+async function logSponsorFollow(
+  sponsor: string,
+  row: ReceiptRow,
+  state: "recorded" | "replayed",
+  now: number,
+): Promise<void> {
+  console.info(
+    JSON.stringify({
+      facility: "OPS.2a",
+      stage: row.following === 1 ? "problem-follow" : "problem-unfollow",
+      sponsor_hash: (await sha256(sponsor)).slice(0, 16),
+      problem_id: row.problem_id,
+      following: row.following === 1,
+      state,
+      timestamp: now,
+    }),
+  );
+}
+
 /** Receipt ownership, preference mutation and validation share one D1 batch.
  * A different request with the same key never owns mutation statements. A
  * completed replay returns its receipt before consulting today's preference. */
@@ -107,20 +133,17 @@ export async function setSponsorFollow(
   key: string,
   now = Date.now(),
 ) {
-  const bytes = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(JSON.stringify(command)),
-  );
-  const digest = Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
+  const digest = await sha256(JSON.stringify(command));
   const previous = await receipt(db, sponsor, key, now);
   if (previous) {
     if (previous.request_digest !== digest) throw new SponsorFollowError("conflict");
+    await logSponsorFollow(sponsor, previous, "replayed", now);
     return sponsorFollowReceipt(previous);
   }
   const token = crypto.randomUUID();
   const owns = [sponsor, key, digest, token] as const;
   const following = command.following ? 1 : 0;
-  checkedD1Batch(
+  const results = checkedD1Batch(
     await db.batch([
       db
         .prepare("DELETE FROM sponsor_follow_replays WHERE sponsor_id = ? AND expires_at <= ?")
@@ -157,6 +180,9 @@ export async function setSponsorFollow(
   const saved = await receipt(db, sponsor, key, now);
   if (saved) {
     if (saved.request_digest !== digest) throw new SponsorFollowError("conflict");
+    // Another request with this key may have claimed the receipt first.
+    const claimed = results[1]?.meta.changes === 1;
+    await logSponsorFollow(sponsor, saved, claimed ? "recorded" : "replayed", now);
     return sponsorFollowReceipt(saved);
   }
   // Unfollow is always permitted for one's own preference, even after a
