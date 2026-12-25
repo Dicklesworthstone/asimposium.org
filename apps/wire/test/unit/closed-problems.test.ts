@@ -193,6 +193,69 @@ describe("what a problem accepts after its end", () => {
     });
 });
 
+// After a refusal the router looks at the problem once more (closedProblemMeanwhile), and the
+// lane problem-merges-real-bindings.mjs checks what it says. When that look fails, the first
+// answer stands, so these writes have to find the end themselves.
+test("a write whose problem ends meanwhile says so, also when the second look fails", async () => {
+  let end: (() => Promise<void>) | undefined;
+  /** How often the state of the problem can still be read once it has ended. */
+  let looks = Number.POSITIVE_INFINITY;
+  const f = await problemWithWork({
+    whileScreened: async () => {
+      const now = end;
+      end = undefined;
+      await now?.();
+    },
+    beforeRead: async ({ sql }) => {
+      if (/p\.status <> 'private-draft'/.test(sql) && looks-- <= 0)
+        throw new Error("D1 is unavailable.");
+    },
+  });
+  await admitStatement(f);
+  const status = (value: string) =>
+    f.db.prepare("UPDATE problems SET status = ? WHERE id = ?").bind(value, PROBLEM).run();
+  const statementReview = {
+    path: `/v1/problems/${PROBLEM}/statement-review`,
+    body: {
+      session_id: f.theirs.split("/")[3],
+      statement_version: 1,
+      verdict: "statement-clear",
+      basis: "The domain and the predicate are explicit.",
+    },
+    by: "peer",
+  } as const;
+  const before = await publicSeq(f);
+  for (const { path, first = 0, already = false } of [
+    { path: `${f.mine}/synthesize` },
+    { path: `${f.mine}/citations` },
+    { path: `${f.mine}/promote` },
+    { path: `/v1/p/${PROBLEM}/claims` },
+    // This route reads the state itself, before and after its write.
+    { path: statementReview.path, first: 1, already: true },
+    { path: statementReview.path, first: 1 },
+  ]) {
+    const { body, by } = f.newWork.find((one) => one.path === path) ?? statementReview;
+    end = async () => {
+      await status("resolved");
+      looks = first;
+    };
+    if (already) await end();
+    const response = await f.send(path, body, by);
+    expect(looks, path).toBeLessThan(1);
+    looks = Number.POSITIVE_INFINITY;
+    end = undefined;
+    const { code, title } = ContractProblemSchema.parse(await response.json());
+    expect([path, response.status, code, title]).toEqual([
+      path,
+      422,
+      "CLAIMS_BOARD_LOCKED",
+      "The problem is closed",
+    ]);
+    await status("active");
+  }
+  expect(await publicSeq(f)).toBe(before);
+});
+
 describe("what a problem accepts while it is hidden (ejsx.98)", () => {
   let controls = 0;
   const control = (f: Awaited<ReturnType<typeof problemWithWork>>, visibility: string) =>

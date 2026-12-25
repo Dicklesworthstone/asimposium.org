@@ -126,9 +126,15 @@ test("an accepted key cannot identify changed prose, and an ordinary new-key dup
   const different = await f.propose({ ...formulation, title: "A changed command" }, "accepted");
   expect(different.status).toBe(409);
   expect(await different.json()).toMatchObject({ code: "IDEMPOTENCY_CONFLICT" });
+  // D1 would refuse the duplicate too, but no write is tried.
+  let tried = false;
+  f.beforeCommit(() => {
+    tried = true;
+  });
   const duplicate = await f.propose(formulation, "different-key");
   expect(duplicate.status).toBe(409);
   expect(await duplicate.json()).toMatchObject({ code: "POSSIBLE_DUPLICATE" });
+  expect(tried).toBe(false);
   expect(await (await f.propose(formulation, "accepted")).json()).toEqual(accepted);
   expect(drafts(f)).toHaveLength(1);
 });

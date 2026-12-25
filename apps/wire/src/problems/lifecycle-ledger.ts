@@ -952,14 +952,6 @@ export async function applyPublicProblemGovernance(
       );
   }
 
-  if (revising && reviewedRevision?.preview.proposal.scope === undefined) {
-    const previousBoundaries = await db
-      .prepare("SELECT scope FROM problem_statement_versions WHERE problem_id = ? AND version = ?")
-      .bind(problem.id, problem.current_statement_version)
-      .first<{ scope: string | null }>();
-    if (previousBoundaries?.scope != null) return problemBoundariesRequired();
-  }
-
   // Ordinary governance records carry the whole current formulation. Read its
   // verified publication, never retained projections that may contain lawfully
   // withdrawn bytes. Replay above remains the exact already committed outcome.
