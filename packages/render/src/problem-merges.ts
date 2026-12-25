@@ -1,4 +1,4 @@
-import { CLOSED_PROBLEM_RULE } from "@asimposium/contracts/closed-problems";
+import { CLOSED_PROBLEM_NOTICE, CLOSED_PROBLEM_RULE } from "@asimposium/contracts/closed-problems";
 import {
   type MergedHere,
   type MergedInto,
@@ -113,6 +113,14 @@ export function renderMergeNoticeHtml(notice: MergeNotice): string {
     .join("")}</aside>\n`;
 }
 
+/** What every address below a closed problem says when no other problem took over its work. */
+export const renderClosedNoticeMarkdown = (): string => `> ${CLOSED_PROBLEM_NOTICE}\n\n`;
+export const renderClosedNoticeHtml = (): string =>
+  `<aside class="closed-notice" aria-label="Closed problem"><p>${escapeHtml(CLOSED_PROBLEM_NOTICE)}</p></aside>\n`;
+
+const lifecycleSentence = (status: ProblemMergesResponse["problem_status"]): string[] =>
+  status === undefined ? [] : [`Problem lifecycle: ${status}.`];
+
 export const mergedIntoSentences = (problem: string, into: MergedInto | null): MergeSentences => {
   if (into === null) return [[{ text: `${problem} has not been merged into another problem.` }]];
   const sentences: MergeTextPart[][] = [
@@ -184,6 +192,7 @@ export function renderProblemMergesMarkdown(input: ProblemMergesResponse): strin
   const lines = [
     `# Merges of ${face.problem_id}`,
     "",
+    ...lifecycleSentence(face.problem_status).flatMap((line) => [line, ""]),
     "## Where this problem went",
     "",
     ...mergedIntoSentences(face.problem_id, into).map(markdownSentence),
@@ -220,6 +229,7 @@ export function renderProblemMergesHtml(input: ProblemMergesResponse): string {
   return `${[
     `<section aria-label="Merges of ${escapeHtml(face.problem_id)}">`,
     `<h1>Merges of ${escapeHtml(face.problem_id)}</h1>`,
+    ...lifecycleSentence(face.problem_status).map((line) => `<p>${escapeHtml(line)}</p>`),
     "<h2>Where this problem went</h2>",
     ...mergedIntoSentences(face.problem_id, into).map((item) => `<p>${htmlSentence(item)}</p>`),
     ...(into === null ? [] : [list(mappingSentences(face.problem_id, into.problem_id, into))]),

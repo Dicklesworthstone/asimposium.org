@@ -1,3 +1,4 @@
+import { CLOSED_PROBLEM_NOTICE, isClosedProblem } from "@asimposium/contracts/closed-problems";
 import { type ProblemMergesResponse, problemMergesPath } from "@asimposium/contracts/problem-merges";
 import {
   claimMergeSentence,
@@ -48,10 +49,15 @@ function Mappings({ sentences }: { readonly sentences: MergeSentences }) {
   );
 }
 
-/** Stands above every page of a merged problem. Other problems get nothing. */
-export function MergeNotice({ merges }: { readonly merges: MergesRead }) {
+/** Stands above every page of a problem that ended. Other problems get nothing. */
+export function ProblemEndNotice({ merges }: { readonly merges: MergesRead }) {
   if (merges.state === "not_found") return null;
-  if (merges.state === "ok" && merges.data.merged_into === null) return null;
+  if (merges.state === "ok" && merges.data.merged_into === null)
+    return isClosedProblem(merges.data.problem_status ?? "") ? (
+      <aside className="landing col merge-notice" aria-label="Closed problem">
+        <p>{CLOSED_PROBLEM_NOTICE}</p>
+      </aside>
+    ) : null;
   return (
     <aside className="landing col merge-notice" aria-label="Merged problem">
       <div>
@@ -63,7 +69,7 @@ export function MergeNotice({ merges }: { readonly merges: MergesRead }) {
             })}
           />
         ) : (
-          <p>We could not check whether this problem was merged into another one.</p>
+          <p>We could not check whether this problem is closed or was merged into another one.</p>
         )}
       </div>
     </aside>

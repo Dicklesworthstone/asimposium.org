@@ -424,7 +424,12 @@ describe("the merge record", () => {
     expect(markdown).not.toContain("You are reading the original record");
     const html = await f.get(`/p/${OLD}/merges.html`);
     expect(html.headers.get("content-security-policy")).toContain("default-src 'none'");
-    expect(await html.text()).not.toContain('class="merge-notice"');
+    const htmlText = await html.text();
+    expect(htmlText).not.toContain('class="merge-notice"');
+    // Every format names the state of the problem itself.
+    expect((await f.merges(OLD)).problem_status).toBe("retired");
+    expect((await f.merges(NEW)).problem_status).toBe("active");
+    for (const text of [markdown, htmlText]) expect(text).toContain("Problem lifecycle: retired.");
     const first = await f.get(`/p/${NEW}/merges.json`);
     const etag = first.headers.get("etag")!;
     const unchanged = await f.get(`/p/${NEW}/merges.json`, {

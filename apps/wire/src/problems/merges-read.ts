@@ -92,6 +92,20 @@ export async function readMergeDestination(
   );
 }
 
+/** Whether a public problem ended without a merge, so that no other one took over its work. */
+export async function closedWithoutMerge(db: D1Database, problemId: string): Promise<boolean> {
+  const rows = checkedD1Rows(
+    await db
+      .prepare(
+        "SELECT status FROM problems WHERE id = ? AND canonical_problem_id IS NULL AND status <> 'private-draft'",
+      )
+      .bind(problemId)
+      .all<{ status: string }>(),
+    "PROBLEM_MERGES_UNAVAILABLE",
+  );
+  return rows[0] !== undefined && isClosedProblem(rows[0].status);
+}
+
 /** Whether a reader may be told this problem's id. The destination of a merge
  * and the source of a fork follow this one rule. */
 export async function canNameProblem(db: D1Database, problemId: string): Promise<boolean> {
@@ -215,6 +229,7 @@ export async function readMergeNotice(
 
 interface HeadRow {
   id: string;
+  status: string;
   unlisted: number;
   target: string | null;
   merged_at: string | null;
@@ -231,7 +246,7 @@ export async function readProblemMerges(
   const statements = [
     db
       .prepare(
-        `SELECT problem.id, problem.unlisted, merged.canonical_problem_id AS target,
+        `SELECT problem.id, problem.status, problem.unlisted, merged.canonical_problem_id AS target,
            merged.created_at AS merged_at,
            (SELECT ${nameableSql("target_problem")} FROM problems target_problem
             WHERE target_problem.id = merged.canonical_problem_id) AS target_nameable,
@@ -280,6 +295,7 @@ export async function readProblemMerges(
     face: ProblemMergesResponseSchema.parse({
       schema: PROBLEM_MERGES_SCHEMA_ID,
       problem_id: problemId,
+      problem_status: head.status as ProblemMergesResponse["problem_status"],
       merged_into:
         head.target === null
           ? null

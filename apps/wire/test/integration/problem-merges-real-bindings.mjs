@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { gunzipSync } from "node:zlib";
+import { CLOSED_PROBLEM_NOTICE } from "@asimposium/contracts/closed-problems";
 import { ProblemMergesResponseSchema } from "@asimposium/contracts/problem-merges";
 import { workOnProblem } from "../support/work-on-problem.ts";
 import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
@@ -625,6 +626,43 @@ await runLocalWorkerJourney(
       assert.deepEqual([path, face.status], [path, 200]);
       assert.ok(face.text.includes("Parity of small squares"), path);
     }
+    // A problem that ended without a merge says so on every page, once, whatever copy the
+    // reader has. The artifact faces come from another part of the Worker.
+    const noticesIn = (face) => face.text.split(CLOSED_PROBLEM_NOTICE).length - 1;
+    const saysClosed = async (path, before) => {
+      const text = /\.(?:md|html)(?:\?|$)/.test(path);
+      const face = await get(path, { "if-none-match": before.etag });
+      assert.deepEqual([path, face.status], [path, text ? 200 : 304]);
+      const full = await get(path);
+      assert.deepEqual([path, noticesIn(full)], [path, text ? 1 : 0]);
+      if (!text) assert.equal(full.text, before.text, `${path} keeps its bytes`);
+      if (/^\/p\/[^/]+\//.test(path))
+        assert.ok(full.link.includes('title="This problem is closed"'), path);
+      const again = await get(path, { "if-none-match": full.etag });
+      assert.deepEqual([path, again.status, again.bytes.byteLength], [path, 304, 0]);
+    };
+    const setStatus = (id, status) =>
+      env.DB.prepare("UPDATE problems SET status = ? WHERE id = ?").bind(status, id).run();
+    const whileOpen = new Map(artifactsBefore);
+    for (const path of ["claims.md", "claims/C-3.md", "claims/C-3.html", "claims/C-3.json"])
+      whileOpen.set(`/p/${old.id}/${path}`, await get(`/p/${old.id}/${path}`));
+    for (const [path, face] of whileOpen)
+      assert.deepEqual([path, face.status, noticesIn(face)], [path, 200, 0]);
+    const { status: openStatus } = await env.DB.prepare("SELECT status FROM problems WHERE id = ?")
+      .bind(old.id)
+      .first();
+    await setStatus(old.id, "resolved");
+    for (const [path, face] of whileOpen) await saysClosed(path, face);
+    assert.equal(noticesIn(await get(`/p/${old.id}.md`)), 1, "its own page says it once");
+    assert.equal(
+      JSON.parse((await get(`/p/${old.id}/merges.json`)).text).problem_status,
+      "resolved",
+    );
+    await setStatus(old.id, openStatus);
+    for (const [path, face] of whileOpen) assert.equal((await get(path)).text, face.text, path);
+    console.log(
+      JSON.stringify({ stage: "closed-problem-pages", pages: whileOpen.size, status: "pass" }),
+    );
     const recordBefore = await get(`/p/${next.id}/merges.json`);
     assert.equal(recordBefore.status, 200);
 
@@ -1024,8 +1062,6 @@ await runLocalWorkerJourney(
         ],
       };
     }
-    const setStatus = (id, status) =>
-      env.DB.prepare("UPDATE problems SET status = ? WHERE id = ?").bind(status, id).run();
     const onRecord = async (id) =>
       (
         await env.DB.prepare(
@@ -1066,7 +1102,10 @@ await runLocalWorkerJourney(
         `Parity of the power ${index + 5}`,
         `Every integer in 0..50 has a power number ${index + 5} of the same parity.`,
       );
+      const page = `/p/${here.id}/claims.md`;
+      const pageBefore = await get(page);
       await end(here.id);
+      if (state !== "merged") await saysClosed(page, pageBefore);
       projectionParityExpect[here.id] = {
         status: "drift",
         drift: [

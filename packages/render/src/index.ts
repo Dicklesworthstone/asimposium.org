@@ -119,6 +119,8 @@ export {
 } from "./prepare.ts";
 export {
   type MergeNotice,
+  renderClosedNoticeHtml,
+  renderClosedNoticeMarkdown,
   renderMergeNoticeHtml,
   renderMergeNoticeMarkdown,
   renderProblemMergesHtml,

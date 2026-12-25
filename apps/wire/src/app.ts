@@ -13,6 +13,7 @@ import {
   SponsorIdSchema,
   unavailableReadiness,
 } from "@asimposium/contracts";
+import { isClosedProblem } from "@asimposium/contracts/closed-problems";
 import {
   findPublicSchemaSliceOwners,
   getPublicSchemaSlice,
@@ -93,8 +94,14 @@ import { createIntegrityNoticeRoutes } from "./moderation/integrity-notices-http
 import { createModerationLogRoutes, createModerationRouter } from "./moderation/router";
 import { createSponsorReportsRouter } from "./moderation/sponsor-reports";
 import { sponsorMutationRefusal } from "./moderation/sponsor-suspension";
-import { createProblemMergesRoutes, mergeLinks, withMergeNotice } from "./problems/merges-http.ts";
-import { readMergeNotice } from "./problems/merges-read.ts";
+import {
+  closedPageNotice,
+  createProblemMergesRoutes,
+  mergedPageNotice,
+  type PageNotice,
+  withPageNotice,
+} from "./problems/merges-http.ts";
+import { type MergeDestination, readMergeNotice } from "./problems/merges-read.ts";
 import { createSynthesisDraftsAndExternalReviewsApp } from "./problems/nkz2-router";
 import { createProblemRouter } from "./problems/router";
 import { loadReadiness } from "./readiness";
@@ -1127,11 +1134,12 @@ async function inspectFaceControl(
   db: Env["DB"],
   problemId: string,
   claimId: string | undefined,
-): Promise<{ readonly hidden: boolean; readonly merged: boolean }> {
+): Promise<{ readonly hidden: boolean; readonly merged: boolean; readonly closed: boolean }> {
   type FaceControlRow = {
     problem_hidden: number;
     claim_hidden: number;
     canonical_problem_id?: string | null;
+    problem_status?: string | null;
   };
   let result: { success?: boolean; results?: FaceControlRow[] };
   try {
@@ -1140,7 +1148,8 @@ async function inspectFaceControl(
         `SELECT
            ${hiddenByContentControlSql("?1", "'problem'")} AS problem_hidden,
            CASE WHEN ?2 IS NULL THEN 0 ELSE ${hiddenByContentControlSql("?1", "?2")} END AS claim_hidden,
-           (SELECT p.canonical_problem_id FROM problems p WHERE p.id = ?1 AND p.status <> 'private-draft') AS canonical_problem_id`,
+           (SELECT p.canonical_problem_id FROM problems p WHERE p.id = ?1 AND p.status <> 'private-draft') AS canonical_problem_id,
+           (SELECT p.status FROM problems p WHERE p.id = ?1 AND p.status <> 'private-draft') AS problem_status`,
       )
       .bind(problemId, claimId ?? null)
       .all<FaceControlRow>();
@@ -1175,6 +1184,7 @@ async function inspectFaceControl(
   return {
     hidden: row.problem_hidden === 1 || row.claim_hidden === 1,
     merged: typeof row.canonical_problem_id === "string" && row.canonical_problem_id.length > 0,
+    closed: typeof row.problem_status === "string" && isClosedProblem(row.problem_status),
   };
 }
 
@@ -1361,16 +1371,26 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env 
           refusal = hiddenPublicFaceProblem();
         } else {
           const url = new URL(c.req.url);
-          if (!control.merged || !url.pathname.startsWith("/p/")) return;
-          // The merge record says all of this itself.
-          if (decodePathSegmentsSafe(url.pathname)?.[2]?.decoded?.startsWith("merges")) return;
-          const merge = await readMergeNotice(db, target.problemId, target.claimId);
-          if (merge === null) return;
-          const { destination, notice } = merge;
-          const moving = movingProblemFaceSuffix(url, target.problemId);
-          if (moving !== undefined && destination.hidden) {
+          if (!url.pathname.startsWith("/p/")) return;
+          const below = decodePathSegmentsSafe(url.pathname)?.[2]?.decoded;
+          let notice: PageNotice;
+          let destination: MergeDestination | undefined;
+          if (control.merged) {
+            // The merge record says all of this itself.
+            if (below?.startsWith("merges")) return;
+            const merge = await readMergeNotice(db, target.problemId, target.claimId);
+            if (merge === null) return;
+            destination = merge.destination;
+            notice = mergedPageNotice(merge.notice);
+          } else {
+            // A closed problem's own address says it itself.
+            if (!control.closed || below === undefined) return;
+            notice = closedPageNotice(target.problemId);
+          }
+          const moving = destination && movingProblemFaceSuffix(url, target.problemId);
+          if (moving !== undefined && destination?.hidden) {
             refusal = hiddenPublicFaceProblem();
-          } else if (moving !== undefined && destination.problem_id !== null) {
+          } else if (moving !== undefined && destination && destination.problem_id !== null) {
             const survivor = encodeURIComponent(destination.problem_id);
             refusal = new Response(null, {
               status: 308,
@@ -1380,9 +1400,9 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env 
               },
             });
           } else {
-            // Every other redirect here stays inside the merged problem.
+            // Every other redirect here stays inside the problem.
             if (c.res.status === 308) return;
-            const noticed = await withMergeNotice(c.req.raw, c.res, notice, (read) => {
+            const noticed = await withPageNotice(c.req.raw, c.res, notice, (read) => {
               originalReads.add(read);
               return app.fetch(read, c.env, optionalExecutionContext(c));
             });
@@ -1394,7 +1414,7 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env 
             // The survivor can be hidden later without a new event here.
             if (!/\b(?:private|no-store)\b/.test(c.res.headers.get("cache-control") ?? ""))
               c.header("cache-control", "public, max-age=0, must-revalidate");
-            for (const link of mergeLinks(notice)) c.header("link", link, { append: true });
+            for (const link of notice.links) c.header("link", link, { append: true });
             return;
           }
         }

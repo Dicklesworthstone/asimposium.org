@@ -19,8 +19,8 @@ import {
   refuseProblemWrite,
   refuseSessionWhileHidden,
 } from "../problems/closed-problem.ts";
-import { mergeLinks, withMergeNotice } from "../problems/merges-http.ts";
-import { readMergeNotice } from "../problems/merges-read.ts";
+import { closedPageNotice, mergedPageNotice, withPageNotice } from "../problems/merges-http.ts";
+import { closedWithoutMerge, readMergeNotice } from "../problems/merges-read.ts";
 import {
   WORKERS_AI_MODEL_VERSION,
   WORKERS_AI_POLICY_VERSION,
@@ -249,8 +249,8 @@ export function artifactPublicationOperations(env: ArtifactRuntimeEnv): Publicat
 }
 
 /** The public artifact faces are answered before the application sees them, so
- * they say here that their problem was merged. No cache stores these answers. */
-async function withArtifactMergeNotice(
+ * they say here that their problem ended. No cache stores these answers. */
+async function withArtifactPageNotice(
   request: Request,
   response: Response,
   problemId: string,
@@ -258,14 +258,15 @@ async function withArtifactMergeNotice(
 ): Promise<Response> {
   if (response.status !== 200 && response.status !== 304) return response;
   const merge = await readMergeNotice(env.DB, problemId);
-  if (merge === null) return response;
-  const noticed = await withMergeNotice(request, response, merge.notice, async (read) => {
+  if (merge === null && !(await closedWithoutMerge(env.DB, problemId))) return response;
+  const notice = merge === null ? closedPageNotice(problemId) : mergedPageNotice(merge.notice);
+  const noticed = await withPageNotice(request, response, notice, async (read) => {
     const original = await handleArtifactPublicationHttp(read, artifactPublicationOperations(env));
-    if (original === undefined) throw new Error("MERGED_ORIGINAL_UNAVAILABLE");
+    if (original === undefined) throw new Error("NOTICED_ORIGINAL_UNAVAILABLE");
     return original;
   });
   const headers = new Headers(noticed.headers);
-  for (const link of mergeLinks(merge.notice)) headers.append("link", link);
+  for (const link of notice.links) headers.append("link", link);
   return new Response(noticed.body, { status: noticed.status, headers });
 }
 
@@ -283,7 +284,7 @@ export async function artifactPublicationFetch(
       artifactPublicationOperations(env),
     );
     if (response && (route.kind === "manifest" || route.kind === "evidence"))
-      return await withArtifactMergeNotice(request, response, route.problem, env);
+      return await withArtifactPageNotice(request, response, route.problem, env);
     if (response) return response;
   } catch (error) {
     // Dependency failures never expose a private exception or binding.

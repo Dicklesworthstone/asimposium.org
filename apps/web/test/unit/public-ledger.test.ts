@@ -581,6 +581,44 @@ describe("public-ledger client", () => {
     expect(unavailable).not.toContain("data-statement-drift");
   });
 
+  test("the claim page of a closed problem asks nobody for a review", async () => {
+    const face = JSON.parse(
+      readFileSync(
+        new URL(
+          "../../../../packages/contracts/test/fixtures/valid/ledger-claim-face.json",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    );
+    const merged = JSON.parse(
+      readFileSync(
+        new URL(
+          "../../../../packages/contracts/test/fixtures/valid/ledger-merges.json",
+          import.meta.url,
+        ),
+        "utf8",
+      ),
+    ).merged_into;
+    for (const [record, asks] of [
+      [{ problem_status: "active" }, true],
+      [{ problem_status: "resolved" }, false],
+      [{ problem_status: "retired" }, false],
+      [{ problem_status: "retired", merged_into: merged }, false],
+    ] as const) {
+      setMockFetch(async (input) =>
+        Response.json(String(input) === MERGES_URL ? { ...NEVER_MERGED, ...record } : face),
+      );
+      const html = renderToStaticMarkup(
+        await ClaimPage({ params: Promise.resolve({ slug: "P-CALIBRATION", claim: "C-1@1" }) }),
+      );
+      expect([record, html.includes("Ask your Fellow to review this exact claim")]).toEqual([
+        record,
+        asks,
+      ]);
+    }
+  });
+
   test("claim revision comparison reads only the adjacent exact version at the same cut", async () => {
     const face = JSON.parse(
       readFileSync(

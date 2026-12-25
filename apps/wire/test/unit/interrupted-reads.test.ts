@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { encodeOperatorFellowCapAuditCursor, ProblemDocumentSchema } from "@asimposium/contracts";
+import { CLOSED_PROBLEM_NOTICE } from "@asimposium/contracts/closed-problems";
 import type { ExecutionContext } from "@cloudflare/workers-types";
 import {
   DISCLOSED_OPERATIONS,
@@ -174,6 +175,8 @@ async function site() {
       retryAfter: response.headers.get("retry-after"),
       cache: response.headers.get("cache-control") ?? "",
       etag: response.headers.get("etag") ?? undefined,
+      type: response.headers.get("content-type") ?? "",
+      link: response.headers.get("link") ?? "",
       calls: storage.calls(),
       logged: logged.join("\n"),
     };
@@ -389,6 +392,41 @@ test("every public read has an ETag, and a reader who sends it gets 304 without 
   expect(read).toBeGreaterThan(90);
 }, 60_000);
 
+// The same list again (asimposiumorg-rc1222-epic-ejsx.109).
+test("every page of a closed problem says so once, also to a reader with an older copy", async () => {
+  const f = await site();
+  // The event tail and the feed carry the end of the problem as an entry of their own.
+  const tails = /^\/p\/[^/]+\/(?:events|feed)(?:\.|$)/;
+  const own = new RegExp(`^/p/${PROBLEM}(?:\\.|$)`);
+  const notices = (text: string) => text.split(CLOSED_PROBLEM_NOTICE).length - 1;
+  const open = new Map<string, Awaited<ReturnType<typeof f.ask>>>();
+  for (const [route, path] of await addresses(f)) {
+    if (!path.startsWith(`/p/${PROBLEM}`) || route in NOT_ASKED || tails.test(path)) continue;
+    const answer = await f.ask(path);
+    if (answer.status !== 200) continue;
+    expect([path, notices(answer.text), answer.link.includes("is closed")]).toEqual([
+      path,
+      0,
+      false,
+    ]);
+    open.set(path, answer);
+  }
+  await f.db.prepare("UPDATE problems SET status = 'resolved' WHERE id = ?").bind(PROBLEM).run();
+  const wrong: string[] = [];
+  let texts = 0;
+  for (const [path, before] of open) {
+    const text = /^text\/(?:markdown|html)\b/.test(before.type);
+    const after = await f.ask(path, text ? { etag: before.etag } : {});
+    const says = text ? notices(after.text) === 1 : notices(after.text) === 0;
+    const linked = after.link.includes('title="This problem is closed"');
+    if (after.status !== 200 || !says || linked === own.test(path))
+      wrong.push(`${path}: ${after.status}, ${notices(after.text)} notices, link ${linked}`);
+    texts += Number(text);
+  }
+  expect(wrong).toEqual([]);
+  expect([texts > 40, open.size > texts]).toEqual([true, true]);
+}, 60_000);
+
 test("follow and unfollow say so when a storage call fails, and work when repeated", async () => {
   const f = await site();
   const path = `/v1/p/${PROBLEM}/follow`;
@@ -467,6 +505,8 @@ test("every signed read says so when its first storage call fails", async () => 
         retryAfter: response.headers.get("retry-after"),
         cache: response.headers.get("cache-control") ?? "",
         etag: response.headers.get("etag") ?? undefined,
+        type: response.headers.get("content-type") ?? "",
+        link: response.headers.get("link") ?? "",
         calls: [],
         logged: logged.join("\n"),
       };

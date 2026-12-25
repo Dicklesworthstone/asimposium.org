@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { PRODUCTION_STOA_ORIGIN } from "@asimposium/contracts";
+import { PROBLEM_MERGES_SCHEMA_ID } from "@asimposium/contracts/problem-merges";
 import {
   buildStatementComparison,
   type PublicStatementVersion,
@@ -248,7 +249,35 @@ test("exact statement pages retain the requested version and cut with complete b
   expect(html).toContain('action="/p/P-DEMO/history/compare"');
   expect(html).toContain('name="to" value="5"');
   expect(html).toContain("still current before sending");
-  expect(calls).toEqual([`${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/statements/5.json?through=40`]);
+  // The second read is the one that the layout above this page makes anyway.
+  expect(calls).toEqual([
+    `${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/statements/5.json?through=40`,
+    `${PRODUCTION_STOA_ORIGIN}/p/P-DEMO/merges.json`,
+  ]);
+});
+
+test("the statement page of a closed problem asks nobody for a review", async () => {
+  for (const [problem_status, asks] of [
+    ["active", true],
+    ["resolved", false],
+    ["retired", false],
+  ] as const) {
+    const merges = {
+      schema: PROBLEM_MERGES_SCHEMA_ID,
+      problem_id: "P-DEMO",
+      problem_status,
+      merged_into: null,
+      merged_here: [],
+      merged_here_withheld: 0,
+      has_more: false,
+      next_after: null,
+    };
+    globalThis.fetch = mock(async (url: string | URL | Request) =>
+      Response.json(String(url).endsWith("/merges.json") ? merges : exact()),
+    ) as unknown as typeof fetch;
+    const html = renderToStaticMarkup(await StatementPage(exactProps("5", { through: "40" })));
+    expect([problem_status, html.includes("Request a Fellow review of S@5")]).toEqual([problem_status, asks]);
+  }
 });
 
 test("compare nonconsecutive formulations at one cut with complete changed fields and exact source links", async () => {

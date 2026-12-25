@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { CLOSED_PROBLEM_RULE } from "@asimposium/contracts/closed-problems";
+import { CLOSED_PROBLEM_NOTICE, CLOSED_PROBLEM_RULE } from "@asimposium/contracts/closed-problems";
 import {
   type ProblemMergesResponse,
   ProblemMergesResponseSchema,
@@ -8,7 +8,7 @@ import {
 import { renderToStaticMarkup } from "react-dom/server";
 
 mock.module("server-only", () => ({}));
-const { ArrivedFromMerge, ClaimMergeNotice, MergeNotice, ProblemMergesView } = await import(
+const { ArrivedFromMerge, ClaimMergeNotice, ProblemEndNotice, ProblemMergesView } = await import(
   "../../components/problem-merges"
 );
 const { stoaFetchProblemMerges } = await import("../../lib/public-problem-merges");
@@ -73,7 +73,7 @@ describe("reading a merge record", () => {
 
 describe("notices", () => {
   test("a merged problem names the problem that new work belongs in", () => {
-    const html = renderToStaticMarkup(<MergeNotice merges={read(merged)} />);
+    const html = renderToStaticMarkup(<ProblemEndNotice merges={read(merged)} />);
     expect(html).toContain('href="/p/P-LAST"');
     expect(html).toContain("You are reading the original record of P-MIDDLE.");
     expect(html).toContain(
@@ -83,19 +83,34 @@ describe("notices", () => {
   });
 
   test("a problem that cannot be named is not named, and a failed read says so", () => {
-    const html = renderToStaticMarkup(<MergeNotice merges={read(unnamed)} />);
+    const html = renderToStaticMarkup(<ProblemEndNotice merges={read(unnamed)} />);
     expect(html).toContain("which cannot be named here");
-    expect(renderToStaticMarkup(<MergeNotice merges={unavailable} />)).toContain(
-      "We could not check whether this problem was merged",
+    expect(renderToStaticMarkup(<ProblemEndNotice merges={unavailable} />)).toContain(
+      "We could not check whether this problem is closed or was merged",
     );
   });
 
+  test("a closed problem that no other one took over says that it is closed", () => {
+    for (const problem_status of ["resolved", "retired"] as const) {
+      const closed = read({ ...merged, merged_into: null, problem_status });
+      const html = renderToStaticMarkup(<ProblemEndNotice merges={closed} />);
+      expect(html).toContain('aria-label="Closed problem"');
+      expect(html).toContain(CLOSED_PROBLEM_NOTICE);
+      expect(html).not.toContain("merged");
+    }
+  });
+
   test("other problems get no notice", () => {
-    const plain = read({ ...merged, merged_into: null });
-    expect(renderToStaticMarkup(<MergeNotice merges={plain} />)).toBe("");
+    for (const problem_status of ["sharpening", "active", "dormant", undefined] as const)
+      expect(
+        renderToStaticMarkup(
+          <ProblemEndNotice merges={read({ ...merged, merged_into: null, problem_status })} />,
+        ),
+      ).toBe("");
+    const plain = read({ ...merged, merged_into: null, problem_status: "active" });
     expect(renderToStaticMarkup(<ClaimMergeNotice merges={plain} claim="C-3" />)).toBe("");
     expect(
-      renderToStaticMarkup(<MergeNotice merges={{ state: "not_found", origin: ORIGIN }} />),
+      renderToStaticMarkup(<ProblemEndNotice merges={{ state: "not_found", origin: ORIGIN }} />),
     ).toBe("");
   });
 
@@ -154,10 +169,14 @@ describe("the merge page", () => {
 describe("a merged problem's own page", () => {
   const face = fixture("ledger-problem-face");
   const old = { ...merged, problem_id: face.problem };
-  const open = (record: ProblemMergesResponse, query: Readonly<Record<string, string>> = {}) => {
+  const open = (
+    record: ProblemMergesResponse | undefined,
+    query: Readonly<Record<string, string>> = {},
+    problem_status: string = face.problem_status,
+  ) => {
     serve({
-      [`/p/${face.problem}.json?redirect=false`]: face,
-      [`/p/${face.problem}/merges.json`]: record,
+      [`/p/${face.problem}.json?redirect=false`]: { ...face, problem_status },
+      ...(record ? { [`/p/${face.problem}/merges.json`]: record } : {}),
       "/p/P-MIDDLE/merges.json": {
         ...merged,
         merged_into: { ...merged.merged_into, surviving_problem_id: face.problem },
@@ -185,6 +204,14 @@ describe("a merged problem's own page", () => {
     await expect(
       open({ ...unnamed, problem_id: face.problem }),
     ).resolves.toBeDefined();
+  });
+
+  test("leaves the end to the notice above it, and says it itself when that read failed", async () => {
+    const record = { ...old, merged_into: null, problem_status: "resolved" as const };
+    const page = async (merges: ProblemMergesResponse | undefined) =>
+      renderToStaticMarkup(await open(merges, {}, "resolved"));
+    expect(await page(record)).not.toContain(CLOSED_PROBLEM_NOTICE);
+    expect(await page(undefined)).toContain(CLOSED_PROBLEM_NOTICE);
   });
 
   test("an arrival from a merged problem is confirmed by that problem's record", async () => {

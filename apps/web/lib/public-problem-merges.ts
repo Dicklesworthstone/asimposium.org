@@ -1,6 +1,7 @@
 import "server-only";
 
 import { PublicLedgerProblemIdSchema } from "@asimposium/contracts";
+import { isClosedProblem } from "@asimposium/contracts/closed-problems";
 import {
   ProblemMergesQuerySchema,
   type ProblemMergesResponse,
@@ -35,6 +36,11 @@ export async function stoaFetchProblemMerges(
     ? result
     : { state: "unavailable", reason: "invalid_response" };
 }
+
+/** Whether the record says that the problem takes no new work. A failed read says nothing. */
+export const saysClosed = (merges: PublicRead<ProblemMergesResponse>): boolean =>
+  merges.state === "ok" &&
+  (merges.data.merged_into !== null || isClosedProblem(merges.data.problem_status ?? ""));
 
 /** The notice and the page below it use one read per request. */
 export const readProblemMerges = cache((problem: string) => stoaFetchProblemMerges(problem));

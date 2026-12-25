@@ -6,6 +6,8 @@ import {
 } from "@asimposium/contracts/problem-merges";
 import {
   type MergeNotice,
+  renderClosedNoticeHtml,
+  renderClosedNoticeMarkdown,
   renderMergeNoticeHtml,
   renderMergeNoticeMarkdown,
   renderProblemMergesHtml,
@@ -140,8 +142,28 @@ export function mergeRecordLink(problemId: string): string {
   return relatedLink(problemMergesPath(problemId, "json"), "This problem was merged");
 }
 
-/** The notice as headers, for the formats that cannot carry a sentence. */
-export function mergeLinks(notice: MergeNotice): string[] {
+/** What stands in front of a text below a problem that ended, and the same as headers, for the
+ * formats that cannot carry a sentence. */
+export interface PageNotice {
+  readonly md: string;
+  readonly html: string;
+  readonly links: readonly string[];
+}
+
+export const mergedPageNotice = (notice: MergeNotice): PageNotice => ({
+  md: renderMergeNoticeMarkdown(notice),
+  html: renderMergeNoticeHtml(notice),
+  links: mergeLinks(notice),
+});
+
+/** For a resolved or retired problem that was not merged into another one. */
+export const closedPageNotice = (problemId: string): PageNotice => ({
+  md: renderClosedNoticeMarkdown(),
+  html: renderClosedNoticeHtml(),
+  links: [relatedLink(`/p/${encodeURIComponent(problemId)}.json`, "This problem is closed")],
+});
+
+function mergeLinks(notice: MergeNotice): string[] {
   const survivor = notice.surviving_problem_id;
   const mapped = notice.claim?.mapped_to;
   return [
@@ -160,33 +182,33 @@ export function mergeLinks(notice: MergeNotice): string[] {
   ];
 }
 
-/** Whether this representation is text that can say that it was merged. */
-function mergeNoticeFormat(contentType: string | null): "md" | "html" | undefined {
+/** Whether this representation is text that can carry the notice. */
+function noticeFormat(contentType: string | null): "md" | "html" | undefined {
   const media = contentType?.split(";", 1)[0]?.trim().toLowerCase();
   return media === "text/markdown" ? "md" : media === "text/html" ? "html" : undefined;
 }
 
 /** Site text comes before the record. Leading front matter must stay first. */
-function insertMergeNotice(body: string, format: "md" | "html", notice: MergeNotice): string {
-  if (format === "html") {
-    const start = /^\s*<(?:!doctype|html)\b[\s\S]*?<body\b[^>]*>/i.exec(body)?.[0].length ?? 0;
-    return `${body.slice(0, start)}${renderMergeNoticeHtml(notice)}${body.slice(start)}`;
-  }
-  const start = /^---\n[\s\S]*?\n---\n+/.exec(body)?.[0].length ?? 0;
-  return `${body.slice(0, start)}${renderMergeNoticeMarkdown(notice)}${body.slice(start)}`;
+function insertNotice(body: string, format: "md" | "html", notice: PageNotice): string {
+  const lead =
+    format === "html"
+      ? /^\s*<(?:!doctype|html)\b[\s\S]*?<body\b[^>]*>/i.exec(body)
+      : /^---\n[\s\S]*?\n---\n+/.exec(body);
+  const start = lead?.[0].length ?? 0;
+  return `${body.slice(0, start)}${notice[format]}${body.slice(start)}`;
 }
 
 /** The original representation with its notice, for the reader's own method
  * and validator. `original` must be the full, unconditional GET response. */
-async function mergedTextResponse(
+async function noticedTextResponse(
   request: Request,
   original: Response,
   format: "md" | "html",
-  notice: MergeNotice,
+  notice: PageNotice,
 ): Promise<Response> {
-  const bytes = new TextEncoder().encode(insertMergeNotice(await original.text(), format, notice));
+  const bytes = new TextEncoder().encode(insertNotice(await original.text(), format, notice));
   const headers = new Headers(original.headers);
-  const etag = await etagFor(`merged-${format}`, bytes);
+  const etag = await etagFor(`ended-${format}`, bytes);
   headers.set("etag", etag);
   headers.delete("content-length");
   if (ifNoneMatchMatches(request.headers.get("if-none-match") ?? undefined, etag))
@@ -195,12 +217,12 @@ async function mergedTextResponse(
   return new Response(request.method === "HEAD" ? null : bytes, { status: 200, headers });
 }
 
-/** One answer from below a merged problem, with the notice in front of its
- * text. Other formats come back as they are: they carry `mergeLinks`. */
-export async function withMergeNotice(
+/** One answer from below a problem that ended, with the notice in front of its
+ * text. Other formats come back as they are: they carry the notice's links. */
+export async function withPageNotice(
   request: Request,
   response: Response,
-  notice: MergeNotice,
+  notice: PageNotice,
   readOriginal: (request: Request) => Response | Promise<Response>,
 ): Promise<Response> {
   let original = response;
@@ -209,13 +231,13 @@ export async function withMergeNotice(
   // text that the notice belongs in front of.
   if (
     (response.status === 304 || request.method === "HEAD") &&
-    (type === null || mergeNoticeFormat(type) !== undefined)
+    (type === null || noticeFormat(type) !== undefined)
   ) {
     const headers = new Headers(request.headers);
     headers.delete("if-none-match");
     original = await readOriginal(new Request(request.url, { headers }));
-    if (original.status !== 200) throw new Error("MERGED_ORIGINAL_UNAVAILABLE");
+    if (original.status !== 200) throw new Error("NOTICED_ORIGINAL_UNAVAILABLE");
   }
-  const format = mergeNoticeFormat(original.headers.get("content-type"));
-  return format === undefined ? response : mergedTextResponse(request, original, format, notice);
+  const format = noticeFormat(original.headers.get("content-type"));
+  return format === undefined ? response : noticedTextResponse(request, original, format, notice);
 }

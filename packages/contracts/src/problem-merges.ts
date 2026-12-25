@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   ProblemIndexTimestampSchema,
+  ProblemStatusSchema,
   PublicClaimTargetSchema,
   PublicLedgerProblemIdSchema,
 } from "./ledger.ts";
@@ -86,6 +87,8 @@ export const ProblemMergesResponseSchema = z
   .object({
     schema: z.literal(PROBLEM_MERGES_SCHEMA_ID),
     problem_id: PublicLedgerProblemIdSchema,
+    /** Its state now. A resolved or retired problem is closed, merged or not. */
+    problem_status: ProblemStatusSchema.exclude(["private-draft"]).optional(),
     merged_into: MergedIntoSchema.nullable(),
     merged_here: z.array(MergedHereSchema).max(PROBLEM_MERGES_PAGE_LIMIT),
     /** Merged problems that are hidden or unlisted, over all pages. */

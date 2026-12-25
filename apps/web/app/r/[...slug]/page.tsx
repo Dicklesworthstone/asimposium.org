@@ -11,7 +11,7 @@ import { notFound, redirect } from "next/navigation";
 import { cache } from "react";
 import { ClaimRecordView } from "@/components/claim-record-view";
 import { EventHistoryEntry, EventHistoryOmissions } from "@/components/event-history";
-import { MergeNotice } from "@/components/problem-merges";
+import { ProblemEndNotice } from "@/components/problem-merges";
 import { PublicLedgerLive } from "@/components/public-ledger-live";
 import { PublicReadUnavailable } from "@/components/public-read-unavailable";
 import { ReportLink } from "@/components/report-panel";
@@ -174,7 +174,7 @@ export default async function GenericDiptychFallbackPage(props: GenericDiptychPa
 
   return (
     <>
-      <MergeNotice merges={merges} />
+      <ProblemEndNotice merges={merges} />
       <main className="landing col problem-page generic-diptych-page" id="content">
         <header className="masthead">
           <div className="flex items-center justify-between gap-4">

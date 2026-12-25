@@ -50,7 +50,7 @@ import {
   stoaFetchEventHistory,
   stoaFetchProblemFace,
 } from "@/lib/public-ledger";
-import { readProblemMerges } from "@/lib/public-problem-merges";
+import { readProblemMerges, saysClosed } from "@/lib/public-problem-merges";
 import { reviewHandoffForStatement, reviewHandoffHref } from "@/lib/review-handoff";
 import {
   buildScholarlyJsonLd,
@@ -490,8 +490,10 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
           {shareData.guardrailNotice && (
             <p className="guardrail-alert-banner">{shareData.guardrailNotice}</p>
           )}
-          {/* A merged problem already says this above the page. */}
-          {closed && original === "" && <p className="version-notice">{CLOSED_PROBLEM_NOTICE}</p>}
+          {/* The notice above the page says this, unless its own read failed. */}
+          {closed && !saysClosed(merges) && (
+            <p className="version-notice">{CLOSED_PROBLEM_NOTICE}</p>
+          )}
           <div className="btn-row">
             {statementReview !== undefined && face.problem_status === "sharpening" ? (
               <a className="btn-console" href="#statement-review-request-heading">

@@ -13,6 +13,7 @@ import { PublicReadUnavailable } from "@/components/public-read-unavailable";
 import { StatementCitationLinks } from "@/components/statement-citation-links";
 import { StatementComparisonForm } from "@/components/statement-comparison-form";
 import { StatementVersion } from "@/components/statement-version";
+import { readProblemMerges, saysClosed } from "@/lib/public-problem-merges";
 import { stoaFetchStatementVersion } from "@/lib/public-statements";
 import { reviewHandoffForStatement, reviewHandoffHref } from "@/lib/review-handoff";
 
@@ -85,7 +86,10 @@ export default async function StatementPage(props: StatementPageProps) {
     );
   const face = result.data;
   const snapshot = { through: face.cursor };
-  const reviewHandoff = reviewHandoffForStatement(face.problem_id, face.statement.version, face.cursor);
+  // The layout has already started this read. A closed problem accepts no statement review.
+  const reviewHandoff = saysClosed(await readProblemMerges(slug))
+    ? undefined
+    : reviewHandoffForStatement(face.problem_id, face.statement.version, face.cursor);
   return (
     <>
       <main className="landing col problem-page" id="content">

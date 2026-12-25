@@ -1,6 +1,7 @@
 {
   "schema": "https://a.asimposium.org/schemas/problem-merges.v1.json",
   "problem_id": "P-MIDDLE",
+  "problem_status": "retired",
   "merged_into": {
     "problem_id": "P-TARGET",
     "surviving_problem_id": "P-LAST",

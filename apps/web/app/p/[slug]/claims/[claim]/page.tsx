@@ -32,7 +32,7 @@ import {
 } from "@/lib/claim-page-view";
 import { directiveDisclosureHref } from "@/lib/directive-disclosure-target";
 import { stoaFetchClaimFace } from "@/lib/public-ledger";
-import { readProblemMerges } from "@/lib/public-problem-merges";
+import { readProblemMerges, saysClosed } from "@/lib/public-problem-merges";
 import { publicViewWatchTargets } from "@/lib/public-watch-view";
 import { resultClaimConsolePath } from "@/lib/result-claim-view";
 import { reviewHandoffForClaim, reviewHandoffHref } from "@/lib/review-handoff";
@@ -388,7 +388,7 @@ export default async function ClaimPage(props: ClaimPageProps) {
                   </>
                 )}
               </li>
-              {(!viewModel.statementContext?.drifted || viewModel.isSuperseded) && (
+              {!saysClosed(merges) && (!viewModel.statementContext?.drifted || viewModel.isSuperseded) && (
                 <li>
                   <Link
                     href={reviewHandoffHref(
