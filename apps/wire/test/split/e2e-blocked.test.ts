@@ -13,6 +13,7 @@ import {
   readFileSync,
   readSync,
   realpathSync,
+  rmSync,
   symlinkSync,
   unlinkSync,
   writeSync,
@@ -5236,6 +5237,68 @@ test(
   },
   { timeout: 120_000 },
 );
+
+test("a payload counts as started only by its own group or its supervisor's record (ejsx.113)", () => {
+  const script = readFileSync(resolve(root, "scripts/e2e-s3-split.sh"), "utf8");
+  const functionText = (name: string) => {
+    const start = script.indexOf(`\n${name}() {\n`) + 1;
+    expect(start, name).toBeGreaterThan(0);
+    return script.slice(start, script.indexOf("\n}\n", start) + 3);
+  };
+  // No process has this id: Linux gives none above 4194304.
+  const gone = "4199999";
+  const start = (files: string, options: { proven?: boolean; group?: string; wait?: string }) => {
+    const folder = mkdtempSync(join(tmpdir(), "s3-resume-"));
+    try {
+      const program = `
+        set -u
+        ${functionText("payload_exit_is_recorded")}
+        ${functionText("process_group_of")}
+        ${functionText("resume_pinned_supervisor")}
+        own_group="$(process_group_of "$$")"
+        checker_exit_one_mode=0
+        CHECKER_SUPERVISOR_PID=1 CHECKER_SUPERVISOR_STARTED_AT=then CHECKER_SUPERVISOR_TOKEN=token
+        CHECKER_PGID=${options.group ?? '"$own_group"'} CHECKER_PAYLOAD_PID=""
+        CHECKER_PAYLOAD_PID_FILE="$1/pid" CHECKER_PAYLOAD_STATUS_FILE="$1/status"
+        plant_startup_window_signal() { :; }
+        supervisor_identity_is_exact() { return ${options.proven === false ? 1 : 0}; }
+        # The supervisor writes its files when it may go on.
+        signal_exact_group_supervisor() { ${files}; }
+        # Waiting costs no time here: every turn moves the clock on by two seconds.
+        sleep() { SECONDS=$((SECONDS + 2)); ${options.wait ?? ":"}; }
+        resume_pinned_supervisor checker
+        printf '%s %s' "$?" "$CHECKER_PAYLOAD_PID"
+      `;
+      const run = Bun.spawnSync(["bash", "-c", program, "bash", folder]);
+      expect(run.stderr.toString()).toBe("");
+      return run.stdout.toString();
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  };
+  const pid = (value: string) => `printf '%s\\n' ${value} >"$CHECKER_PAYLOAD_PID_FILE"`;
+  const record = (value: string) =>
+    `printf 'payload_exited:%s:1\\n' ${value} >"$CHECKER_PAYLOAD_STATUS_FILE"`;
+
+  // It runs in the supervisor's group.
+  expect(start(pid("$$"), {})).toMatch(/^0 \d+$/);
+  // It ended before anybody looked, and the supervisor recorded that.
+  expect(start(`${pid(gone)}; ${record(gone)}`, {})).toBe(`0 ${gone}`);
+  // The record comes a moment after the process is gone.
+  expect(start(pid(gone), { wait: record(gone) })).toBe(`0 ${gone}`);
+  // The file with its id exists for a moment without its line.
+  const emptyFile = ': >"$CHECKER_PAYLOAD_PID_FILE"';
+  expect(start(emptyFile, { wait: `${pid(gone)}; ${record(gone)}` })).toBe(`0 ${gone}`);
+  // It never started: no id, or an id without a process and without a record of its own.
+  expect(start(":", {})).toBe("1 ");
+  expect(start(pid(gone), {})).toBe("1 ");
+  expect(start(`${pid(gone)}; ${record("4199998")}`, {})).toBe("1 ");
+  // A process of another group is not ours.
+  expect(start(pid("$$"), { group: "1" })).toBe("1 ");
+  // Without a proven supervisor nothing counts, not even a complete record.
+  expect(start(`${pid(gone)}; ${record(gone)}`, { proven: false })).toBe("1 ");
+  expect(start(pid("$$"), { proven: false })).toBe("1 ");
+});
 
 test(
   "PLANTED: simulated PID reuse with a different marker and lstart sends no signal",

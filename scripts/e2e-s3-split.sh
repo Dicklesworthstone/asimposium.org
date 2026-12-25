@@ -860,6 +860,14 @@ adopt_supervisor() {
   plant_startup_window_signal adoption
 }
 
+# The supervisor's own record that this payload has ended. An empty file is no record yet.
+payload_exit_is_recorded() {
+  local file="$1" payload_pid="$2" line=""
+  [[ -f "${file}" ]] || return 1
+  IFS= read -r line <"${file}" || return 1
+  [[ "${line}" =~ ^payload_exited:${payload_pid}:[0-9]+$ ]]
+}
+
 resume_pinned_supervisor() {
   local owner="$1" pid pgid started_at token payload_pid_file payload_status_file
   local deadline payload_pid payload_pgid status
@@ -881,15 +889,22 @@ resume_pinned_supervisor() {
   plant_startup_window_signal cont_release
   deadline=$((SECONDS + 10))
   while (( SECONDS < deadline )); do
-    if [[ -f "${payload_pid_file}" ]]; then
-      IFS= read -r payload_pid <"${payload_pid_file}" || return 1
-      [[ "${payload_pid}" =~ ^[0-9]+$ ]] || return 1
-      payload_pgid="$(process_group_of "${payload_pid}")"; status=$?
-      (( status == 0 )) && [[ "${payload_pgid}" == "${pgid}" ]] || return 1
-      if [[ "${owner}" == "server" ]]; then SERVER_PAYLOAD_PID="${payload_pid}"; else CHECKER_PAYLOAD_PID="${payload_pid}"; fi
-      return 0
-    fi
     supervisor_identity_is_exact "${pid}" "${pgid}" "${started_at}" "${token}" || return 1
+    # The file exists for a moment before its line is written: an empty read waits on.
+    if [[ -f "${payload_pid_file}" ]] && IFS= read -r payload_pid <"${payload_pid_file}"; then
+      [[ "${payload_pid}" =~ ^[0-9]+$ ]] || return 1
+      # A payload that ends at once can be gone before its group is looked up. The self-test
+      # pauses here, so that it always is.
+      if [[ "${owner}" == "checker" && "${checker_exit_one_mode}" == "1" ]]; then sleep 0.5; fi
+      payload_pgid="$(process_group_of "${payload_pid}")"; status=$?
+      if payload_exit_is_recorded "${payload_status_file}" "${payload_pid}" || \
+        { (( status == 0 )) && [[ "${payload_pgid}" == "${pgid}" ]]; }; then
+        if [[ "${owner}" == "server" ]]; then SERVER_PAYLOAD_PID="${payload_pid}"; else CHECKER_PAYLOAD_PID="${payload_pid}"; fi
+        return 0
+      fi
+      # Gone without a record yet: the supervisor is about to write it. Any other group is refused.
+      (( status == 0 )) && return 1
+    fi
     sleep 0.05
   done
   return 1
