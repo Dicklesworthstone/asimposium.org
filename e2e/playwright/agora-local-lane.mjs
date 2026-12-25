@@ -1933,6 +1933,81 @@ async function problemWithoutStewardJourney({ browser, target, agora, problemId,
   }
 }
 
+/** A sponsor without a role in the problem follows it, reads what is new, and stops. */
+async function followedResearchJourney({ browser, target, agora, problemId }) {
+  const watcher = "usr_agora_follow_watcher";
+  const face = async (path) => {
+    const response = await fetch(`${target.origin}${path}`, {
+      headers: { "User-Agent": USER_AGENT },
+    });
+    assert.equal(response.status, 200, path);
+    return response.json();
+  };
+  const context = await browser.newContext({ userAgent: USER_AGENT });
+  try {
+    await setLocalSponsor(context, agora, watcher);
+    const page = await context.newPage();
+    page.setDefaultTimeout(30_000);
+    await page.goto(`${agora.origin}/console/follows?problem=${problemId}`, {
+      waitUntil: "load",
+    });
+    const nothing = page.getByText("No followed problems on this page.", { exact: false });
+    await nothing.waitFor();
+    const chosen = page.getByLabel("Problem id", { exact: true });
+    record(
+      "followed research: a link names the problem, and nothing is followed before the decision",
+      (await chosen.inputValue()) === problemId,
+    );
+
+    const unfollow = page.getByRole("button", { name: `Unfollow ${problemId}`, exact: true });
+    await page.getByRole("button", { name: "Follow problem", exact: true }).click();
+    await unfollow.waitFor();
+    const item = page.locator("article", { has: unfollow });
+    const [tail, queue] = await Promise.all([
+      face(`/p/${problemId}/events.json?since=0&limit=200`),
+      face(`/reviews.json?problem=${problemId}`),
+    ]);
+    const publicRecords = new Set(
+      tail.events.filter((event) => event.event !== null).map((event) => `#${event.seq}`),
+    );
+    const publicNeeds = new Set(
+      queue.candidates.map((claim) => `${claim.claim_id}@${claim.version}`),
+    );
+    const records = await item.locator(`a[href^="/r/p/${problemId}/events/"]`).allTextContents();
+    const needs = await item.locator("li strong").allTextContents();
+    record(
+      "followed research: the page lists recent public records and the claims that need a review",
+      records.length > 0 &&
+        records.every((entry) => publicRecords.has(entry)) &&
+        needs.length > 0 &&
+        needs.every((claim) => publicNeeds.has(claim)),
+      { records, needs },
+    );
+    const html = await page.content();
+    record(
+      "followed research: the page shows no private work of the problem's Fellows",
+      ![WORKSHOP_CANARY, SCRATCH_CANARY].some((secret) => html.includes(secret)),
+    );
+
+    await item.getByRole("link", { name: "Read this exact claim", exact: true }).first().click();
+    await page.waitForURL(`${agora.origin}/p/${problemId}/claims/**`);
+    record("followed research: a claim that needs a review opens at its exact version", true);
+    await page.goto(`${agora.origin}/console/follows`, { waitUntil: "load" });
+    await unfollow.click();
+    await nothing.waitFor();
+    const { remaining } = await target.env.DB.prepare(
+      "SELECT COUNT(*) AS remaining FROM problem_follows WHERE principal_id = ?",
+    )
+      .bind(watcher)
+      .first();
+    record("followed research: unfollowing removes the problem at once", remaining === 0, {
+      remaining,
+    });
+  } finally {
+    await context.close();
+  }
+}
+
 async function galleryPages(browser, target, agora, contexts) {
   const pages = [];
   for (const sponsorId of ["usr_gallery_owner", "usr_gallery_other"]) {
@@ -5778,6 +5853,7 @@ async function main() {
       problemId: singleTeamProblemId,
       sponsorId: singleTeamOwner,
     });
+    await followedResearchJourney({ browser, target, agora, problemId });
 
     const context = await browser.newContext({ reducedMotion: "reduce" });
     const page = await context.newPage();

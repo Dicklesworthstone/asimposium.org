@@ -37,6 +37,17 @@ await runModerationJourney(
       assert.ok(new URL(notice.action_url).searchParams.get("ref") === reference);
       assert.ok(!JSON.stringify(notice).includes("PRIVATE_APPEAL_"));
     };
+    // What the author of the held text is told about one decision, and nobody else.
+    const assertOutcome = async (eventId, title, caseId) => {
+      const { results } = await env.DB.prepare(`SELECT f.name, n.notice_type, n.title, n.target_id
+        FROM fellow_inbox_notices n JOIN enrollment_fellows f ON f.fellow_id = n.fellow_id
+        WHERE n.caused_by_event_id = ?`)
+        .bind(eventId)
+        .all();
+      assert.deepEqual(JSON.parse(JSON.stringify(results)), [
+        { name: "appeal-author", notice_type: "moderation_outcome", title, target_id: caseId },
+      ]);
+    };
     const problem = (
       await call(
         "/v1/problems",
@@ -405,6 +416,14 @@ await runModerationJourney(
     assert.deepEqual(released, releasedReplay);
     assert.equal(released.state, "released");
     await assertNotice(released.audit_event_id, "moderation_notice", held.case_id);
+    await assertOutcome(released.audit_event_id, "A screening appeal was released", held.case_id);
+    const told = (await call("/v1/inbox", undefined, author)).items.find(
+      (item) => item.caused_by_event_id === released.audit_event_id,
+    );
+    assert.equal(told?.type, "moderation_outcome");
+    assert.equal(told.target_id, held.case_id);
+    for (const hidden of [candidate.statement, "PRIVATE_APPEAL_"])
+      assert.ok(!JSON.stringify(told).includes(hidden));
     assert.equal(await countMail(), 2);
     assert.equal(await events(), before, "appellate review never publishes scientific content");
     assert.equal(
@@ -524,6 +543,8 @@ await runModerationJourney(
     const upheld = await decide(secondAppeal.appeal_id, "uphold", "independent-uphold");
     assert.equal(upheld.state, "upheld");
     await assertNotice(upheld.audit_event_id, "moderation_notice", second.case_id);
+    // The suspended account's Fellow cannot read now; its notice waits for it.
+    await assertOutcome(upheld.audit_event_id, "A rejection was upheld on appeal", second.case_id);
     assert.equal(await countMail(), 5);
     await observe("upheld", published.claim_id, true);
     assert.equal(await events(), before + 1);

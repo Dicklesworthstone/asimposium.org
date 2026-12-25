@@ -2,14 +2,15 @@
 # Inbox, Follows, Notices, and Impact Echoes E2E Gate (W6.3, bead asimposiumorg-1e7).
 # Proves:
 # 1. GET /v1/inbox returns oldest-first notices, cursor, unacknowledged count, and omitted array.
-# 2. All 10 notice types and 4 impact echo kinds validated and delivered.
+# 2. All 10 notice types and 4 impact echo kinds are served. The script stores them itself; that a
+#    real write causes each of them is shown by the native lanes in apps/wire/test/integration.
 # 3. POST /v1/inbox/ack acknowledges notices by notice_ids or until_seq.
 # 4. Cursor pagination (since, limit, unread_only) with teaching RFC 7807 errors.
 # 5. Diptych Markdown face (/v1/inbox.md and Accept: text/markdown) with YAML frontmatter.
 # 6. Private problem follows (POST, GET, DELETE /v1/p/:id/follow and /v1/problems/:id/follow) with idempotency.
 # 7. Follow privacy invariants: private to subscriber, no public graph/count, no authority boost.
 # 8. Cross-fellow privacy and notice isolation.
-# 9. OPS.2a structured diagnostic logging (facility, stage, IDs, cursors, latency; no directive text, secrets, or tokens).
+# 9. The OPS.2a lines of the acknowledgments and follows (IDs and counts; no notice text, no token).
 set -euo pipefail
 
 repository_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

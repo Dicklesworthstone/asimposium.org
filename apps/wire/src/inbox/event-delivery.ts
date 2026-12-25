@@ -105,7 +105,7 @@ function logDeliveryJob(
     readonly startedAt: number;
     readonly noticeType?: string;
     readonly recipients?: number;
-    readonly notices?: number;
+    readonly notices?: readonly string[];
     readonly cursor?: string;
   },
 ): void {
@@ -118,7 +118,8 @@ function logDeliveryJob(
       problem_id: job.problem_id,
       notice_type: outcome.noticeType ?? null,
       recipients: outcome.recipients ?? 0,
-      notices: outcome.notices ?? 0,
+      notices: outcome.notices?.length ?? 0,
+      notice_ids: outcome.notices ?? [],
       after_cursor: outcome.cursor ?? job.after_fellow_id,
       state: outcome.state,
       latency_ms: Math.max(0, Date.now() - outcome.startedAt),
@@ -311,7 +312,7 @@ async function deliveryStatements(
   recipients: readonly string[],
   hasMore: boolean,
   now: number,
-): Promise<D1PreparedStatement[]> {
+): Promise<{ statements: D1PreparedStatement[]; noticeIds: string[] }> {
   const token = crypto.randomUUID();
   const questionRequest = template.targetKind === "question-request";
   // Keep the full question/source publication law in its own relation. Nesting
@@ -370,6 +371,7 @@ async function deliveryStatements(
         JSON.stringify(template.witnesses ?? []),
       ),
   ];
+  const noticeIds: string[] = [];
   for (const fellowId of recipients) {
     const input: NoticeCreateInput = {
       fellowId,
@@ -381,6 +383,7 @@ async function deliveryStatements(
       detail: template.detail,
     };
     const id = await inboxNoticeId(input);
+    noticeIds.push(id);
     // Recognize existing causal notices, including legacy random IDs and the
     // synchronous statement-revision producer. Never reset an acknowledgment.
     statements.push(
@@ -440,7 +443,7 @@ async function deliveryStatements(
         token,
       ),
   );
-  return statements;
+  return { statements, noticeIds };
 }
 
 /** Bounded durable fan-out. One failed or corrupt source cannot starve other
@@ -477,6 +480,14 @@ export async function deliverInboxEvents(
   };
   for (const job of jobRows) {
     const jobStartedAt = Date.now();
+    // A delivery that ends without a notice leaves the same line as one that ends with some.
+    const ended = (state: "suppressed" | "quarantined", changes: number) => {
+      result[state] += changes;
+      logDeliveryJob(job, {
+        state: changes === 1 ? state : "lost-race",
+        startedAt: jobStartedAt,
+      });
+    };
     try {
       if (
         job.problem_status === "private-draft" ||
@@ -495,7 +506,7 @@ export async function deliverInboxEvents(
                   OR ${hiddenByContentControlSql("p.id", "p.id")}))`)
           .bind(now, job.id, job.after_fellow_id)
           .run();
-        result.suppressed += suppressed.meta.changes;
+        ended("suppressed", suppressed.meta.changes);
         continue;
       }
       let hypothesisEvidence = false;
@@ -525,7 +536,7 @@ export async function deliverInboxEvents(
               AND NOT ${visibility("inbox_event_deliveries.event_id")}`)
             .bind(now, job.id, job.after_fellow_id)
             .run();
-          result.suppressed += suppressed.meta.changes;
+          ended("suppressed", suppressed.meta.changes);
           continue;
         }
       }
@@ -537,7 +548,7 @@ export async function deliverInboxEvents(
           WHERE id = ? AND state = 'pending' AND after_fellow_id = ?`)
           .bind(now, job.id, job.after_fellow_id)
           .run();
-        result.quarantined += invalid.meta.changes;
+        ended("quarantined", invalid.meta.changes);
         continue;
       }
       if (template.targetKind === "claim") {
@@ -553,7 +564,7 @@ export async function deliverInboxEvents(
               AND NOT ${visibleClaimNoticeSql("inbox_event_deliveries.event_id")}`)
             .bind(now, job.id, job.after_fellow_id)
             .run();
-          result.suppressed += suppressed.meta.changes;
+          ended("suppressed", suppressed.meta.changes);
           continue;
         }
       }
@@ -635,7 +646,7 @@ export async function deliverInboxEvents(
         recipients = boundedRecipients;
         deliveryTemplate = { ...template, witnesses };
       }
-      const statements = await deliveryStatements(
+      const { statements, noticeIds } = await deliveryStatements(
         db,
         job,
         deliveryTemplate,
@@ -645,15 +656,15 @@ export async function deliverInboxEvents(
       );
       const committed = checkedD1Batch(await db.batch(statements), statements.length);
       const settled = committed.at(-1)?.meta.changes === 1;
-      const written = committed.slice(1, -1).reduce((sum, row) => sum + row.meta.changes, 0);
+      const written = noticeIds.filter((_, index) => committed[index + 1]?.meta.changes === 1);
       if (settled) {
-        result.notices += written;
+        result.notices += written.length;
         if (!hasMore) result.completed++;
       }
       logDeliveryJob(job, {
         noticeType: template.noticeType,
         recipients: recipients.length,
-        notices: settled ? written : 0,
+        notices: settled ? written : [],
         cursor: recipients.at(-1) ?? job.after_fellow_id,
         state: !settled ? "lost-race" : hasMore ? "pending" : "delivered",
         startedAt: jobStartedAt,

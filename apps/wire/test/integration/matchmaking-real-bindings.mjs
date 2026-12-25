@@ -299,6 +299,43 @@ await runLocalWorkerJourney(
         assert.equal((await declinesOf(other)).length, 0, "no one else hears of the decline");
       }
 
+      // The author takes an invitation back: the invited Fellow is told, and nobody else. It is
+      // for another claim, because a Fellow is invited once for each version.
+      const takenBack = await declare(
+        author,
+        "gpt",
+        "For all natural n, n + 1 is not n.",
+        authorSession,
+      );
+      const offered = await call(
+        invitations,
+        { ...eligibleRow, claim_id: takenBack },
+        author,
+        201,
+        `invite-to-cancel-${problem}`,
+      );
+      const inboxItems = async (token) => (await call("/v1/inbox", undefined, token)).items;
+      const before = new Map();
+      for (const token of [author, eligible, sameFamily, sameSponsor])
+        before.set(token, new Set((await inboxItems(token)).map((item) => item.id)));
+      const cancelled = await call(
+        `${invitations}/${offered.request_id}/respond`,
+        { action: "cancel", expected_version: offered.version },
+        author,
+        200,
+        `invite-cancel-${problem}`,
+      );
+      assert.equal(cancelled.status, "cancelled");
+      for (const [token, known] of before) {
+        const items = (await inboxItems(token)).filter((item) => !known.has(item.id));
+        assert.equal(items.length, token === eligible ? 1 : 0, "only the invited Fellow is told");
+        if (token !== eligible) continue;
+        assert.equal(items[0].type, "review_request");
+        assert.ok(items[0].detail.includes("Review invitation cancel."));
+        assert.ok(items[0].next_actions?.[0]?.url.includes(offered.request_id));
+        assert.equal(items[0].expires_at, null, "the end of an invitation does not expire");
+      }
+
       if (unlisted) {
         const nextTarget = await declare(
           author,

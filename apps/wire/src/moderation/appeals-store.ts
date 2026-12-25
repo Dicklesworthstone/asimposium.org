@@ -408,7 +408,7 @@ export async function decideScreeningAppeal(
               title:
                 state === "released"
                   ? "A screening appeal was released"
-                  : "A screening appeal was upheld",
+                  : "A rejection was upheld on appeal",
               detail:
                 state === "released"
                   ? row.route === "artifact-publications"

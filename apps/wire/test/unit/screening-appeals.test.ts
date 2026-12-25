@@ -78,6 +78,12 @@ function decision(appealId: string, outcome: "release" | "uphold" = "release") {
     step_up_authenticated_at: Math.floor(Date.now() / 1000),
   };
 }
+/** What the author of the held text reads about one decision. */
+const noticesOf = (f: Fixture, decision: string) =>
+  f.sql
+    .query(`SELECT fellow_id, problem_id, notice_type, title, target_id FROM fellow_inbox_notices
+      WHERE caused_by_event_id = ?`)
+    .all(decision);
 async function withFixture(fn: (f: Fixture) => Promise<void>) {
   const f = await publicationContextFixture();
   try {
@@ -280,6 +286,15 @@ describe("human screening appeals", () => {
         ),
       );
       expect(receipts[0]).toEqual(receipts[1]);
+      expect(noticesOf(f, String(receipts[0]?.audit_event_id))).toEqual([
+        {
+          fellow_id: FELLOW,
+          problem_id: PROBLEM,
+          notice_type: "moderation_outcome",
+          title: "A screening appeal was released",
+          target_id: caseId,
+        },
+      ]);
       expect(f.state()).toEqual(before);
       expect(
         f.sql.query("SELECT state,decided_by FROM screening_cases WHERE case_id=?").get(caseId),
@@ -318,10 +333,22 @@ describe("human screening appeals", () => {
         { case_id: caseId, statement: explanation },
         "appeal",
       );
-      expect(
-        (await decideScreeningAppeal(f.db, appellate, decision(a.appeal_id, "uphold"), "uphold"))
-          .state,
-      ).toBe("upheld");
+      const upheld = await decideScreeningAppeal(
+        f.db,
+        appellate,
+        decision(a.appeal_id, "uphold"),
+        "uphold",
+      );
+      expect(upheld.state).toBe("upheld");
+      expect(noticesOf(f, String(upheld.audit_event_id))).toEqual([
+        {
+          fellow_id: FELLOW,
+          problem_id: PROBLEM,
+          notice_type: "moderation_outcome",
+          title: "A rejection was upheld on appeal",
+          target_id: caseId,
+        },
+      ]);
       const result = await f.screen();
       expect(result).toBeInstanceOf(Response);
       expect((result as Response).status).toBe(403);

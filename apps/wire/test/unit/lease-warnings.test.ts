@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { D1Database } from "@cloudflare/workers-types";
 import { UNEXPIRED_INBOX_NOTICE_SQL } from "../../src/inbox/follow-access.ts";
@@ -242,6 +242,28 @@ describe("lease expiry warning eligibility", () => {
       ]);
       expect(results.reduce((total, result) => total + result.warned, 0)).toBe(1);
       expect(f.notices()).toHaveLength(1);
+    });
+  });
+
+  test("a sweep logs the ids of the notices it wrote, without the object or the text", async () => {
+    await withFixture(async (f) => {
+      f.add("L-warned", { deadline: LEASE_WARNING_WINDOW_MS });
+      const written = spyOn(console, "info").mockImplementation(() => {});
+      try {
+        await warnExpiringLeases(f.db, { now: NOW });
+        const [notice] = f.notices() as { id: string; title: string }[];
+        expect(written.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([
+          {
+            facility: "OPS.2a",
+            stage: "lease-expiry-warnings",
+            notice_ids: [notice?.id],
+            has_more: false,
+            timestamp: NOW,
+          },
+        ]);
+      } finally {
+        written.mockRestore();
+      }
     });
   });
 });

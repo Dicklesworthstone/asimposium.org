@@ -3,7 +3,8 @@
  *
  * Proves:
  * 1. GET /v1/inbox returns oldest-first notices, with cursor, unacknowledged count, and omitted array.
- * 2. All 10 inbox notice types and 4 impact echo kinds are validated and delivered.
+ * 2. All 10 inbox notice types and 4 impact echo kinds are served. This script stores them itself; that a real
+ *    write causes each of them is shown by the native lanes in apps/wire/test/integration.
  * 3. POST /v1/inbox/ack acknowledges notices by notice_ids or until_seq with exact remaining count.
  * 4. Cursor pagination (since, limit, unread_only) with RFC 7807 teaching errors (INBOX_CURSOR_INVALID).
  * 5. Markdown face (/v1/inbox.md and Accept: text/markdown) delivers YAML frontmatter (fellow_id, unacknowledged_count, cursor).
@@ -11,7 +12,7 @@
  * 7. Follow privacy invariants: follow state is private to subscriber, never creates a public follower graph,
  *    never displays a follower count, and never grants membership, workshop access, or write authority.
  * 8. Cross-fellow privacy: strict isolation between fellows; no notice leaks across sponsors/fellows.
- * 9. OPS.2a logging records notice/follow/causal events, cursors, and latency; never directive text, secrets, or tokens.
+ * 9. The OPS.2a lines of the acknowledgments and follows name IDs and counts; never a notice's text or a token.
  */
 
 import { Database } from "bun:sqlite";
@@ -248,6 +249,12 @@ function assert(condition: boolean, message: string): asserts condition {
 }
 
 async function runInboxFollowsE2E() {
+  const operations: string[] = [];
+  const print = console.info;
+  console.info = (...line: unknown[]) => {
+    operations.push(line.map(String).join(" "));
+    print(...line);
+  };
   console.info("Starting Inbox, Follows, Notices, and Impact Echoes E2E Test Suite...");
   const { app, env, db, enrollFellow, seedProblem } = await setupTestEnvironment();
 
@@ -576,7 +583,24 @@ async function runInboxFollowsE2E() {
   assert(fellowBInbox.items.length === 0, "Fellow B must not see Fellow A's notices");
   assert(fellowBInbox.fellow_id === fellowB.fellowId, "Fellow B inbox must belong to Fellow B");
 
-  console.info("Inbox and Follows E2E Suite: ALL 8 SCENARIOS PASSED.");
+  console.info = print;
+  const logged = operations.filter((line) => line.includes('"facility":"OPS.2a"'));
+  for (const stage of ["inbox-ack", "problem-follow", "problem-unfollow"])
+    assert(
+      logged.some((line) => line.includes(`"stage":"${stage}"`)),
+      `The ${stage} operation must leave a log line`,
+    );
+  for (const secret of [
+    "Notice of type",
+    "Detailed payload for",
+    "Impact echo for",
+    "Echo detail for",
+    fellowA.token,
+    fellowB.token,
+  ])
+    assert(!logged.some((line) => line.includes(secret)), "A log line must not carry private text");
+
+  console.info("Inbox and Follows E2E Suite: ALL 9 SCENARIOS PASSED.");
 }
 
 runInboxFollowsE2E().catch((err) => {

@@ -328,11 +328,19 @@ test.each(["decline", "cancel"] as const)(
       const receipt = await commitRequest(f.db, f.crypto, command);
       assert.equal(receipt.status, command.receipt.status);
       assert.equal(receipt.expires_at, f.offer.receipt.expires_at);
+      // The other side is told: the author of a decline, the reviewer of a cancelled invitation.
       assert.deepEqual(
         f.sql
-          .query("SELECT created_at, expires_at FROM fellow_inbox_notices WHERE id = ?")
+          .query(`SELECT fellow_id, notice_type, target_id, created_at, expires_at
+            FROM fellow_inbox_notices WHERE id = ?`)
           .get(`IN-${command.eventId}`),
-        { created_at: command.receipt.updated_at, expires_at: null },
+        {
+          fellow_id: action === "decline" ? AUTHOR : REVIEWER,
+          notice_type: action === "decline" ? "review_decline" : "review_request",
+          target_id: f.offer.receipt.request_id,
+          created_at: command.receipt.updated_at,
+          expires_at: null,
+        },
       );
       assert.deepEqual(await commitRequest(f.db, f.crypto, command), receipt);
       assert.equal(f.count("fellow_inbox_notices"), 2);

@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { D1Database } from "@cloudflare/workers-types";
@@ -264,6 +264,7 @@ function fixture(questionRequests = false) {
     }[];
   const jobs = () =>
     sql.query("SELECT * FROM inbox_event_deliveries ORDER BY id").all() as {
+      id: number;
       state: string;
       after_fellow_id: string;
       claim_token: string | null;
@@ -884,6 +885,24 @@ describe("durable private question-answer notices", () => {
 const drain = (f: ReturnType<typeof fixture>, offset = 0) =>
   deliverInboxEvents(f.db, { now: NOW + offset });
 
+/** Every log line that a run writes. No notice title or detail and no event body is in them. */
+async function logged(f: ReturnType<typeof fixture>, run: () => Promise<unknown>) {
+  const written = spyOn(console, "info").mockImplementation(() => {});
+  try {
+    await run();
+    const text = written.mock.calls.map((line) => line.map(String).join(" "));
+    for (const line of text) {
+      expect(line).not.toMatch(/SENTINEL|PRIVATE-TEXT/);
+      for (const notice of f.notices())
+        for (const words of [notice.title, notice.detail])
+          if (words) expect(line).not.toContain(String(words));
+    }
+    return text.map((line) => JSON.parse(line) as Record<string, unknown>);
+  } finally {
+    written.mockRestore();
+  }
+}
+
 function hypothesis(
   f: ReturnType<typeof fixture>,
   id = "H-1",
@@ -1175,19 +1194,7 @@ describe("durable ledger-to-inbox delivery", () => {
     await withFixture(async (f) => {
       f.append("E-other-author", "claim.created", "C-1", {}, "fellow-c", "P-OTHER");
       f.review();
-      const lines: string[] = [];
-      const original = console.info;
-      console.info = (...args: unknown[]) => {
-        lines.push(args.map(String).join(" "));
-      };
-      try {
-        await drain(f);
-      } finally {
-        console.info = original;
-      }
-      const jobs = lines
-        .filter((line) => line.includes('"stage":"inbox-delivery-job"'))
-        .map((line) => JSON.parse(line) as Record<string, unknown>);
+      const jobs = await logged(f, () => drain(f));
       expect(jobs).toHaveLength(1);
       expect(Object.keys(jobs[0] ?? {}).sort()).toEqual(
         [
@@ -1199,6 +1206,7 @@ describe("durable ledger-to-inbox delivery", () => {
           "notice_type",
           "recipients",
           "notices",
+          "notice_ids",
           "after_cursor",
           "state",
           "latency_ms",
@@ -1209,13 +1217,90 @@ describe("durable ledger-to-inbox delivery", () => {
         notice_type: "object_critique",
         recipients: 1,
         notices: 1,
+        notice_ids: [f.notices()[0]?.id],
         state: "delivered",
       });
-      const joined = lines.join("\n");
-      expect(joined).not.toContain("PRIVATE-CONTENT-SENTINEL");
-      for (const notice of f.notices()) {
-        expect(joined).not.toContain(String(notice.title));
-      }
+      // A job that finds its notice already stored says that it wrote none.
+      f.sql.exec("UPDATE inbox_event_deliveries SET state = 'pending', after_fellow_id = ''");
+      const [again] = await logged(f, () => drain(f));
+      expect(again).toMatchObject({ recipients: 1, notices: 0, notice_ids: [] });
+    });
+  });
+  // A job that ends without a notice is logged like one that ends with some, and so is one that
+  // is tried again: otherwise a missing notice cannot be told from one that was never due.
+  test.each([
+    [
+      "a removed source",
+      "suppressed",
+      "E-review",
+      (f) =>
+        f.sql.exec("UPDATE event_content SET redacted_at = 'removed' WHERE event_id = 'E-review'"),
+    ],
+    ["a hidden claim", "suppressed", "E-review", (f) => hide(f, "C-1")],
+    [
+      "a hidden hypothesis",
+      "suppressed",
+      "source-P-DEMO-E-1",
+      (f) => {
+        f.sql.exec("DELETE FROM inbox_event_deliveries");
+        hypothesis(f);
+        hypothesisEvidence(f);
+        hide(f, "H-1");
+      },
+    ],
+    [
+      "a damaged source",
+      "quarantined",
+      "E-review",
+      (f) => f.sql.exec("UPDATE event_content SET payload_json = '{}' WHERE event_id = 'E-review'"),
+    ],
+    ["a storage failure", "retry", "E-review", (f) => f.fail(0)],
+  ] as [string, string, string, (f: ReturnType<typeof fixture>) => void][])(
+    "%s leaves one line that says %s",
+    async (_name, state, eventId, prepare) => {
+      await withFixture(async (f) => {
+        f.review();
+        prepare(f);
+        const lines = await logged(f, () => drain(f));
+        expect(f.notices()).toEqual([]);
+        expect(lines).toHaveLength(1);
+        expect(lines[0]).toEqual({
+          facility: "OPS.2a",
+          stage: "inbox-delivery-job",
+          job_id: f.jobs()[0]?.id,
+          caused_by_event_id: eventId,
+          problem_id: "P-DEMO",
+          notice_type: null,
+          recipients: 0,
+          notices: 0,
+          notice_ids: [],
+          after_cursor: "",
+          state,
+          latency_ms: expect.any(Number),
+        });
+      });
+    },
+  );
+  test("an acknowledgment is logged by id and count, without what the notice says", async () => {
+    await withFixture(async (f) => {
+      f.review();
+      await drain(f);
+      const [notice] = f.notices();
+      const lines = await logged(f, () =>
+        ackInboxNotices(f.db, "fellow-a", { notice_ids: [String(notice?.id)] }, NOW),
+      );
+      expect(lines).toEqual([
+        {
+          facility: "OPS.2a",
+          stage: "inbox-ack",
+          fellow_id: "fellow-a",
+          notice_ids: [notice?.id],
+          acknowledged_count: 1,
+          unacknowledged_count: 0,
+          until_seq: null,
+          timestamp: NOW,
+        },
+      ]);
     });
   });
   test("fans out revisions to members and followers once, excluding future and unrelated subscriptions", async () => {

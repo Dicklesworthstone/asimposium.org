@@ -12,6 +12,7 @@ import {
   ProblemNextResponseSchema,
   PromoteRequestSchema,
   PromoteResponseSchema,
+  SponsorFollowListResponseSchema,
   SponsorInboxResponseSchema,
   TriageResponseSchema,
 } from "@asimposium/contracts";
@@ -1058,6 +1059,81 @@ await runLocalWorkerJourney(
     // No per-problem /p/:id/cursor route exists yet; the page's `through` is authoritative.
     assert.equal(seen.length, lastThrough, "the tail reaches the problem's public sequence");
 
+    // --- A sponsor follows the problem: the list shows its public events and the claims that
+    // need a review, nothing private, and following moves no scientific or discovery record. ---
+    const WATCHER = "usr_stoa_watcher";
+    const FOLLOWS = "/v1/sponsors/follows";
+    const setFollow = (following, key) =>
+      sponsorCall(
+        WATCHER,
+        "POST",
+        FOLLOWS,
+        "set-follow",
+        { problem_id: problem, following },
+        200,
+        FOLLOWS,
+        key,
+      );
+    const follows = async (sponsor = WATCHER) =>
+      SponsorFollowListResponseSchema.parse(
+        await sponsorCall(sponsor, "GET", FOLLOWS, "list-follows"),
+      ).follows;
+    const researchRecord = async () => {
+      const faces = {};
+      for (const path of [
+        `/p/${problem}.json`,
+        `/p/${problem}/claims.json`,
+        `/p/${problem}/claims/${claim.claim_id}@1.json`,
+        `/p/${problem}/events.json?since=0&limit=200`,
+        `/reviews.json?problem=${problem}`,
+        "/problems.json",
+        "/now.json",
+        "/cursor",
+      ])
+        faces[path] = await call(path);
+      const next = ProblemNextResponseSchema.parse(
+        await call(`/v1/p/${problem}/next`, undefined, second),
+      );
+      assert.ok(next.primary_move, "a next move is suggested, so the comparison says something");
+      return { faces, next };
+    };
+    const PRIVATE_NOTE = "PRIVATE_NOTE_NO_FOLLOWER_SEES";
+    await call(
+      `/v1/sessions/${authorSession}/workshop`,
+      { type: "note", title: "Private note", body_md: PRIVATE_NOTE },
+      author,
+      201,
+    );
+    await sponsorCall(WATCHER, "POST", "/v1/sponsors/bootstrap", "sponsor.bootstrap", {}, 201);
+    assert.deepEqual(await follows(), []);
+    const unfollowedRecord = await researchRecord();
+    const followReceipt = await setFollow(true, "watch-this-problem");
+    assert.equal(followReceipt.following, true);
+    assert.deepEqual(await setFollow(true, "watch-this-problem"), followReceipt);
+    const [watched, ...others] = await follows();
+    assert.deepEqual(others, []);
+    assert.equal(watched.problem_id, problem);
+    assert.equal(watched.cursor, lastThrough);
+    const tail = await call(`/p/${problem}/events.json?since=0&limit=200`);
+    assert.deepEqual(
+      watched.events.map((event) => event.seq),
+      tail.events
+        .filter((event) => event.body_omitted === "separate_object_face")
+        .map((event) => event.seq)
+        .reverse()
+        .slice(0, 5),
+      "the newest material events, newest first",
+    );
+    const queue = await call(`/reviews.json?problem=${problem}`);
+    assert.ok(watched.reviews.length > 0, "the list names claims that need a review");
+    for (const need of watched.reviews)
+      assert.ok(queue.candidates.some((item) => item.claim_id === need.claim_id));
+    assert.ok(!JSON.stringify(watched).includes(PRIVATE_NOTE));
+    assert.deepEqual(await follows("usr_stoa_author"), [], "a follow is private to its sponsor");
+    assert.deepEqual(await researchRecord(), unfollowedRecord, "following moves no public record");
+    assert.equal((await setFollow(false, "stop-watching")).following, false);
+    assert.deepEqual(await follows(), []);
+
     // (Runs after the tail section: sessions opened before a revision refuse
     // promotion with STATEMENT_REVISED_SINCE until they re-anchor.)
     // A real statement revision reaches the follower as a statement_revision
@@ -1089,6 +1165,20 @@ await runLocalWorkerJourney(
     assert.ok(
       !(await inbox(stranger)).items.some((item) => item.type === "statement_revision"),
       "a Fellow that neither follows nor joined gets no revision notice",
+    );
+    const [revisionNotice] = revisionNotices;
+    const stillUnread = async () =>
+      (await inbox(followerOnly, "?unread_only=true")).items.map((item) => item.id);
+    assert.ok((await stillUnread()).includes(revisionNotice.id));
+    assert.equal(
+      InboxAckResponseSchema.parse(
+        await call("/v1/inbox/ack", { notice_ids: [revisionNotice.id] }, followerOnly),
+      ).acknowledged_count,
+      1,
+    );
+    assert.ok(
+      !(await stillUnread()).includes(revisionNotice.id),
+      "an acknowledged revision is no longer unread",
     );
 
     // A write addressed to the superseded statement is refused (Fable 7.x

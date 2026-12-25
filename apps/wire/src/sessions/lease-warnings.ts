@@ -112,8 +112,16 @@ export async function warnExpiringLeases(
     leases.length,
     "Lease expiry warning batch failed.",
   );
-  return {
-    warned: results.reduce((total, result) => total + (result.meta?.changes ?? 0), 0),
-    hasMore: selectedRows.length > limit,
-  };
+  const warned = leases.filter((_, index) => results[index]?.meta?.changes === 1);
+  const hasMore = selectedRows.length > limit;
+  console.info(
+    JSON.stringify({
+      facility: "OPS.2a",
+      stage: "lease-expiry-warnings",
+      notice_ids: warned.map((lease) => `N-lease-expiry-${lease.lease_id}-${lease.leased_until}`),
+      has_more: hasMore,
+      timestamp: now,
+    }),
+  );
+  return { warned: warned.length, hasMore };
 }
