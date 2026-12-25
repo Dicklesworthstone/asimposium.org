@@ -110,6 +110,7 @@ import { joinLinksJourney } from "./join-links-browsing.mjs";
 import { liveUpdatesJourney } from "./live-updates-browsing.mjs";
 import { longStatementJourney } from "./long-statement-browsing.mjs";
 import { problemMergesJourney } from "./problem-merges-browsing.mjs";
+import { protocolPagesJourney } from "./protocol-pages-browsing.mjs";
 import { beginReadiness, rehearsalMarker } from "./readiness-journey.ts";
 import { researchProjectsBrowsing } from "./research-projects-browsing.ts";
 import {
@@ -2095,6 +2096,14 @@ async function main() {
       `/p/${problemId}/full.md`,
       `/p/${problemId}/literature.md`,
       `/p/${problemId}/literature.json`,
+      `/p/${problemId}/hypotheses.md`,
+      `/p/${problemId}/dead-ends.md`,
+      `/p/${problemId}.csl.json`,
+      "/a/lane-author.md",
+      "/protocol.md",
+      "/policy.md",
+      "/about.md",
+      "/moderation.md",
     ]) {
       const apexUrl = `${agora.origin}${path}`;
       const stoaUrl = `${target.origin}${path}`;
@@ -2102,7 +2111,11 @@ async function main() {
       const redirectsToLocalStoa =
         redirect.status === 308 && redirect.headers.get("location") === stoaUrl;
       const face = redirectsToLocalStoa ? await fetch(apexUrl, { headers: faceHeaders }) : redirect;
-      const mediaType = path.endsWith(".json") ? "application/json" : "text/markdown";
+      const mediaType = path.endsWith(".csl.json")
+        ? "application/vnd.citationstyles.csl+json"
+        : path.endsWith(".json")
+          ? "application/json"
+          : "text/markdown";
       record(
         `apex discovery face ${path}: 308 reaches the canonical Stoa response`,
         redirectsToLocalStoa &&
@@ -5638,6 +5651,7 @@ async function main() {
 
     await longStatementJourney({ browser, agora, target, record });
     await fellowCalibrationJourney({ browser, agora, target, record });
+    await protocolPagesJourney({ browser, agora, target, record });
 
     const context = await browser.newContext({ reducedMotion: "reduce" });
     const page = await context.newPage();
