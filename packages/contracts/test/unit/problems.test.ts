@@ -961,6 +961,14 @@ test("a proposal that names a famous problem is recognized however the name is w
   expect(famousProblemNamed("A question", "Assume the Hodge conjecture.")?.id).toBe("P-HODGE");
 });
 
+test("the writer limit is a whole number from 1 to 16, or null for none", () => {
+  const accepts = (writer_cap: unknown) =>
+    ProblemLifecycleActionRequestSchema.safeParse({ action: "set-writer-cap", writer_cap }).success;
+  for (const limit of [1, 8, 16, null]) expect([limit, accepts(limit)]).toEqual([limit, true]);
+  for (const limit of [0, -1, 17, 1_000, 8.5, "8", undefined])
+    expect([limit, accepts(limit)]).toEqual([limit, false]);
+});
+
 test("set-areas names at least one known or named area and nothing else", () => {
   const accepts = (body: unknown) => ProblemLifecycleActionRequestSchema.safeParse(body).success;
   expect(accepts({ action: "set-areas", areas: ["number-theory", "other-lattice-games"] })).toBe(

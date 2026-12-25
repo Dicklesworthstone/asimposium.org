@@ -1,5 +1,6 @@
 import {
   canonicalJson,
+  MAX_PROBLEM_CAP,
   type ProblemGovernanceActionReceipt,
   ProblemGovernanceActionReceiptSchema,
   ProblemGovernanceKeySchema,
@@ -9,6 +10,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { validatedProblem } from "../http/envelope.ts";
 import { sha256Hex } from "../krater/krater.ts";
 import { privateProblemGovernanceResponse } from "./governance-read.ts";
+import { WRITER_SLOT_FREE_SQL } from "./roster.ts";
 
 export type ProblemAccessAction = Extract<
   ProblemLifecycleActionRequest,
@@ -23,6 +25,55 @@ export function isProblemAccessAction(
     action.action === "manage-member" ||
     action.action === "manage-steward"
   );
+}
+
+/** A steward's command that gives a Fellow the right to publish claims. */
+export function admitsWriter(
+  action: ProblemLifecycleActionRequest,
+): action is Extract<ProblemLifecycleActionRequest, { action: "manage-member" }> {
+  return (
+    action.action === "manage-member" &&
+    action.operation === "set-role" &&
+    (action.role ?? "contributor") === "contributor"
+  );
+}
+
+/**
+ * Who joins a full problem becomes an observer. A steward names the role, and the answer and the
+ * public record repeat it, so this command is refused instead of storing another role.
+ */
+function writerSlotsTaken(fellowId: string): Response {
+  return validatedProblem({
+    status: 422,
+    code: "ROSTER_FULL",
+    title: "All writer slots are taken",
+    detail:
+      "This problem limits the number of its contributors, and no place was free for this Fellow. Nothing was changed.",
+    fixHint: `Send the example with a new key to admit the Fellow as an observer, who may review and record dead ends. To free a place, make a contributor an observer, or raise the limit with set-writer-cap to at most ${MAX_PROBLEM_CAP}.`,
+    rule: "A5",
+    extensions: {
+      schema: "https://a.asimposium.org/schemas/problems.v1.json",
+      example: {
+        action: "manage-member",
+        operation: "set-role",
+        target_fellow_id: fellowId,
+        role: "observer",
+      },
+    },
+  });
+}
+
+export async function writerSlotRefusal(
+  db: D1Database,
+  problemId: string,
+  action: ProblemLifecycleActionRequest,
+): Promise<Response | null> {
+  if (!admitsWriter(action)) return null;
+  const slot = await db
+    .prepare(`SELECT ${WRITER_SLOT_FREE_SQL} AS free`)
+    .bind(problemId, action.target_fellow_id)
+    .first<{ free: number }>();
+  return slot?.free === 1 ? null : writerSlotsTaken(action.target_fellow_id);
 }
 
 export function problemAccessActionReceipt(
@@ -195,7 +246,8 @@ export async function applyPrivateProblemAccessAction(
       db
         .prepare(`INSERT INTO private_problem_access_replays
         (problem_id, sponsor_id, key_hash, request_digest, receipt_json, created_at, expires_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(problem_id, sponsor_id, key_hash) DO NOTHING`)
+        SELECT ?, ?, ?, ?, ?, ?, ? WHERE ${admitsWriter(action) ? WRITER_SLOT_FREE_SQL : "1"}
+        ON CONFLICT(problem_id, sponsor_id, key_hash) DO NOTHING`)
         .bind(
           problemId,
           sponsorId,
@@ -204,6 +256,7 @@ export async function applyPrivateProblemAccessAction(
           JSON.stringify(receipt),
           now,
           new Date(Date.parse(now) + 86_400_000).toISOString(),
+          ...(admitsWriter(action) ? [problemId, action.target_fellow_id] : []),
         ),
     ]);
   } catch (error) {
@@ -229,6 +282,9 @@ export async function applyPrivateProblemAccessAction(
     throw error;
   }
   const committed = await replay(db, problemId, sponsorId, identity, now);
-  if (!committed) throw new Error("Private problem access action has no retained receipt.");
-  return committed;
+  if (committed) return committed;
+  // Only the free place is a condition of the insert: somebody else took the last one.
+  if (admitsWriter(action))
+    return privateProblemGovernanceResponse(writerSlotsTaken(action.target_fellow_id));
+  throw new Error("Private problem access action has no retained receipt.");
 }

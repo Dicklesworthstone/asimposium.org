@@ -56,9 +56,11 @@ import {
 } from "../sessions/quota";
 import { normHash } from "../split/policy";
 import {
+  admitsWriter,
   isProblemAccessAction,
   type ProblemAccessAction,
   problemAccessActionReceipt,
+  writerSlotRefusal,
 } from "./access-actions.ts";
 import { problemBoundariesRequired, problemBoundaryFields, sameFormulation } from "./boundaries.ts";
 import { refuseWhileHidden } from "./closed-problem.ts";
@@ -80,6 +82,7 @@ import {
   type ProblemResolutionSnapshot,
   prepareProblemResolution,
 } from "./resolution-admission.ts";
+import { WRITER_SLOT_FREE_SQL } from "./roster.ts";
 import {
   loadStatementRevisionSnapshot,
   type StatementRevisionSnapshot,
@@ -326,6 +329,7 @@ export const problemGovernanceRefused = (): Response =>
  */
 export async function governanceTargetRefusal(
   db: D1Database,
+  problemId: string,
   action: ProblemLifecycleActionRequest,
   actingSponsorId: string,
 ): Promise<Response | null> {
@@ -373,7 +377,7 @@ export async function governanceTargetRefusal(
       );
     }
   }
-  return null;
+  return writerSlotRefusal(db, problemId, action);
 }
 
 /** Sponsor governance has its own attribution; it never borrows a Fellow session. */
@@ -760,7 +764,7 @@ export async function applyPublicProblemGovernance(
     }
   }
 
-  const targetRefused = await governanceTargetRefusal(db, action, sponsorId);
+  const targetRefused = await governanceTargetRefusal(db, problem.id, action, sponsorId);
   if (targetRefused) return currentStateRefusal(targetRefused);
 
   // 0a5p: the count below can be stale under concurrent removes, so the
@@ -1300,6 +1304,7 @@ export async function applyPublicProblemGovernance(
                OR (SELECT COUNT(*) FROM problem_stewards WHERE problem_id = ?) > 1)`
             : ""
         }
+        ${admitsWriter(action) ? `AND ${WRITER_SLOT_FREE_SQL}` : ""}
         ${
           action.action === "manage-steward" && action.expected_stewardship_version !== undefined
             ? "AND stewardship_version = ?"
@@ -1366,6 +1371,7 @@ export async function applyPublicProblemGovernance(
             ? [sponsorId, sponsorId]
             : []),
           ...(removingSteward ? [problem.id, removedSteward, problem.id] : []),
+          ...(admitsWriter(action) ? [problem.id, action.target_fellow_id] : []),
           ...(action.action === "manage-steward" &&
           action.expected_stewardship_version !== undefined
             ? [action.expected_stewardship_version]

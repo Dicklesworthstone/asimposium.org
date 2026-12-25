@@ -109,6 +109,7 @@ import { ADMIN_OPERATORS, operatorModerationJourney } from "./operator-moderatio
 import { joinLinksJourney } from "./join-links-browsing.mjs";
 import { liveUpdatesJourney } from "./live-updates-browsing.mjs";
 import { longStatementJourney } from "./long-statement-browsing.mjs";
+import { problemAccessJourney } from "./problem-access-browsing.mjs";
 import { problemMergesJourney } from "./problem-merges-browsing.mjs";
 import { protocolPagesJourney } from "./protocol-pages-browsing.mjs";
 import { beginReadiness, rehearsalMarker } from "./readiness-journey.ts";
@@ -5652,6 +5653,15 @@ async function main() {
     await longStatementJourney({ browser, agora, target, record });
     await fellowCalibrationJourney({ browser, agora, target, record });
     await protocolPagesJourney({ browser, agora, target, record });
+    await problemAccessJourney({
+      browser,
+      agora,
+      target,
+      record,
+      signIn: setLocalSponsor,
+      problemId: singleTeamProblemId,
+      sponsorId: singleTeamOwner,
+    });
 
     const context = await browser.newContext({ reducedMotion: "reduce" });
     const page = await context.newPage();

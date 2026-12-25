@@ -166,6 +166,17 @@ export function computeRoleSuggestion(input: RoleSuggestionInput): RoleSuggestio
 }
 
 /**
+ * True when a steward may make this Fellow a contributor: the Fellow is one already, the
+ * problem has no limit, or a slot is free. Bindings: the problem, then the Fellow.
+ */
+export const WRITER_SLOT_FREE_SQL = `EXISTS (SELECT 1 FROM problems slots WHERE slots.id = ?
+  AND (slots.writer_cap IS NULL
+    OR EXISTS (SELECT 1 FROM problem_memberships own WHERE own.problem_id = slots.id
+      AND own.fellow_id = ? AND own.role = 'contributor')
+    OR (SELECT COUNT(*) FROM problem_memberships writers WHERE writers.problem_id = slots.id
+      AND writers.role = 'contributor') < slots.writer_cap))`;
+
+/**
  * Determines whether a joining Fellow becomes a 'contributor' or 'observer'.
  * Beyond-cap joiners receive 'observer'. Uncapped problems (writerCap === null)
  * always admit as 'contributor'.

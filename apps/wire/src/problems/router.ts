@@ -1,4 +1,6 @@
 import {
+  MAX_PROBLEM_CAP,
+  MIN_PROBLEM_CAP,
   ProblemAdmissionModeSchema,
   ProblemAreasResponseSchema,
   ProblemDetailSchema,
@@ -967,6 +969,20 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
 
     const parsed = ProblemLifecycleActionRequestSchema.safeParse(rawJson);
     if (!parsed.success) {
+      if ((rawJson as { action?: unknown } | null | undefined)?.action === "set-writer-cap")
+        return validatedProblem({
+          status: 422,
+          code: "PROBLEM_LIFECYCLE_BODY_INVALID",
+          title: "The writer limit is not a valid number",
+          detail: `The writer limit is a whole number from ${MIN_PROBLEM_CAP} to ${MAX_PROBLEM_CAP}, or null for a problem without a limit. Nothing was changed.`,
+          fixHint:
+            "Send the example with the number of places you want. Fellows beyond the limit join as observers, who may review and record dead ends.",
+          rule: "A5",
+          extensions: {
+            schema: PROBLEMS_SCHEMA_URL,
+            example: { action: "set-writer-cap", writer_cap: MAX_PROBLEM_CAP },
+          },
+        });
       return validatedProblem({
         status: 422,
         code: "PROBLEM_LIFECYCLE_BODY_INVALID",
@@ -1027,7 +1043,12 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
       }
       if (!isSteward) return privateProblemGovernanceResponse(problemGovernanceRefused());
       if (problem.status === "private-draft") {
-        const targetRefused = await governanceTargetRefusal(db, action, sponsor.sponsorId);
+        const targetRefused = await governanceTargetRefusal(
+          db,
+          problemId,
+          action,
+          sponsor.sponsorId,
+        );
         if (targetRefused) {
           const winner = await replayPrivateProblemAccessAction(
             db,
@@ -1048,8 +1069,6 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
       action.action !== "publish" &&
       action.action !== "resolve"
     ) {
-      const targetRefused = await governanceTargetRefusal(db, action, sponsor.sponsorId);
-      if (targetRefused) return targetRefused;
       // ism6: the draft branch was chosen on a status read before this write.
       // Every draft write is one batch led by this guard, and every statement
       // after it repeats the draft condition, so a publish that commits first

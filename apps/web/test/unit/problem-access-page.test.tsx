@@ -75,7 +75,7 @@ test("the private workspace renders actual admission, member roles and explicit 
     "Admit, update or remove one exact Fellow",
     "I confirm setting admission",
     "I confirm assigning",
-    "Assigning contributor does not reserve a writer slot",
+    "When all are taken, assigning contributor is refused",
   ]) {
     expect(html).toContain(marker);
   }

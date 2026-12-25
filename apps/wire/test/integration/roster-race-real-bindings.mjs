@@ -406,6 +406,47 @@ await runLocalWorkerJourney(async (context) => {
   assert.equal(promoted, OPEN_SLOTS, "only slot holders may promote");
   assert.equal(refused, RACERS - OPEN_SLOTS, "every observer promote is ROSTER_FULL");
 
+  // A steward admits by hand, and the limit holds for that, too: one place, two commands at once.
+  const lifecycle = `/v1/sponsors/problems/${problem}/lifecycle`;
+  const steward = (body, expected = 200) =>
+    sponsorCall(OWNER, "POST", lifecycle, "problem-lifecycle", body, expected);
+  const observing = (
+    await env.DB.prepare(
+      "SELECT fellow_id FROM problem_memberships WHERE problem_id = ? AND role = 'observer' ORDER BY joined_at DESC LIMIT 2",
+    )
+      .bind(problem)
+      .all()
+  ).results.map((row) => row.fellow_id);
+  assert.equal(observing.length, 2);
+  const admit = (fellowId, role = "contributor") => ({
+    action: "manage-member",
+    operation: "set-role",
+    target_fellow_id: fellowId,
+    role,
+  });
+  const lastSeq = async () =>
+    (
+      await env.DB.prepare("SELECT MAX(seq) AS seq FROM events WHERE problem_id = ?")
+        .bind(problem)
+        .first()
+    ).seq;
+  const full = await steward(admit(observing[0]), 422);
+  assert.equal(full.code, "ROSTER_FULL");
+  assert.deepEqual(full.example, admit(observing[0], "observer"));
+  const beyond = await steward({ action: "set-writer-cap", writer_cap: 17 }, 422);
+  assert.match(beyond.detail, /from 1 to 16/);
+  assert.equal(await contributors(), cap);
+  await steward({ action: "set-writer-cap", writer_cap: cap + 1 });
+  const seqBefore = await lastSeq();
+  const both = await Promise.all(
+    observing.map((fellowId) => steward(admit(fellowId), [200, 409, 422])),
+  );
+  assert.equal(both.filter((answer) => answer.governance_action !== undefined).length, 1);
+  assert.equal(await contributors(), cap + 1, "the last place is given once");
+  assert.equal(await lastSeq(), seqBefore + 1, "the refused command left no event");
+  for (const fellowId of observing) await steward(admit(fellowId, "observer"));
+  assert.equal(await contributors(), cap);
+
   await sponsorCall(
     OWNER,
     "POST",

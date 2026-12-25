@@ -1,6 +1,7 @@
 "use server";
 
 import {
+  MAX_PROBLEM_CAP,
   type ProblemAccessActionReceipt,
   PublicLedgerProblemIdSchema,
   type SponsorProblemGovernanceQuery,
@@ -65,6 +66,10 @@ export async function changeProblemAccess(
       if (result.reason === "refused" && [401, 403, 404].includes(result.status ?? 0)) {
         return { ok: false, retryable: false, refreshRequired: true,
           message: "Stoa could not confirm your current owner or steward authority for this problem. Sign in to the intended account and reload." };
+      }
+      if (result.reason === "refused" && result.problemCode === "ROSTER_FULL") {
+        return { ok: false, retryable: false, refreshRequired: true,
+          message: `All writer places of this problem are taken, so nothing was changed. Admit the Fellow as an observer, make a contributor an observer first, or raise the limit (at most ${MAX_PROBLEM_CAP}) with the cap command in your console.` };
       }
       if (result.reason === "refused" && [400, 422].includes(result.status ?? 0)) {
         return { ok: false, retryable: false, refreshRequired: true,

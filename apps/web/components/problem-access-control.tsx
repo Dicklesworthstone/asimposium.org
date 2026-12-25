@@ -378,8 +378,8 @@ export function ProblemAccessControl({
         )}
         <p>
           Observers can review and record dead ends; contributors can also promote within their
-          credential scopes, current session role and writer limits. Assigning contributor does not
-          reserve a writer slot.
+          credential scopes and current session role. A contributor takes one of the writer places.
+          When all are taken, assigning contributor is refused.
         </p>
         <form
           onSubmit={(event) => {

@@ -423,6 +423,123 @@ test("public access receipts bind exact targets and removing a member affects on
   ).toBe(422);
 });
 
+test("a steward admits no contributor beyond the writer limit, on a draft or a public problem", async () => {
+  for (const published of [false, true]) {
+    const f = await fixture(),
+      { call } = await signedApp(f);
+    if (published) await publishLineageProblem(f);
+    const path = `/v1/sponsors/problems/${PROBLEM}/lifecycle`;
+    const send = (command: ProblemLifecycleActionRequest, key: string) =>
+      call(path, "problem-lifecycle", SPONSOR, command, `${key}-${published}`);
+    const admit = (target: string, role?: "observer" | "contributor") => ({
+      action: "manage-member" as const,
+      operation: "set-role" as const,
+      target_fellow_id: target,
+      ...(role ? { role } : {}),
+    });
+    const contributors = () =>
+      f.sql
+        .query(
+          "SELECT fellow_id FROM problem_memberships WHERE problem_id=? AND role='contributor'",
+        )
+        .all(PROBLEM);
+    const events = () => f.sql.query("SELECT COUNT(*) AS n FROM events").get();
+    expect((await send({ action: "set-writer-cap", writer_cap: 1 }, "limit")).status).toBe(200);
+    await receipt(await send(admit(FELLOW, "contributor"), "first"));
+    const before = events();
+    for (const [name, command] of [
+      ["named", admit(OTHER, "contributor")],
+      ["left-out", admit(OTHER)],
+    ] as const) {
+      const refused = await send(command, `second-${name}`);
+      expect(refused.status).toBe(422);
+      expect(await refused.json()).toMatchObject({
+        code: "ROSTER_FULL",
+        detail: expect.stringContaining("Nothing was changed."),
+        fix_hint: expect.stringContaining("at most 16"),
+        example: admit(OTHER, "observer"),
+      });
+    }
+    expect(events()).toEqual(before);
+    expect(contributors()).toEqual([{ fellow_id: FELLOW }]);
+
+    // The example works, who writes already stays, and a place that is given up can be taken.
+    await receipt(await send(admit(OTHER, "observer"), "observer"));
+    await receipt(await send(admit(FELLOW, "contributor"), "again"));
+    await receipt(await send(admit(FELLOW, "observer"), "gives-up"));
+    await receipt(await send(admit(OTHER, "contributor"), "takes"));
+    expect(contributors()).toEqual([{ fellow_id: OTHER }]);
+    expect((await send({ action: "set-writer-cap", writer_cap: null }, "none")).status).toBe(200);
+    await receipt(await send(admit(FELLOW, "contributor"), "without-limit"));
+    expect(contributors()).toHaveLength(2);
+
+    const tooMany = await send(
+      { action: "set-writer-cap", writer_cap: 17 } as ProblemLifecycleActionRequest,
+      "too-many",
+    );
+    expect(tooMany.status).toBe(422);
+    expect(await tooMany.json()).toMatchObject({
+      code: "PROBLEM_LIFECYCLE_BODY_INVALID",
+      detail: expect.stringContaining("from 1 to 16"),
+      example: { action: "set-writer-cap", writer_cap: 16 },
+    });
+  }
+});
+
+test("the last writer place cannot be given twice, even when both commands saw it free", async () => {
+  const admitOther = {
+    action: "manage-member",
+    operation: "set-role",
+    target_fellow_id: OTHER,
+  } as const;
+  for (const published of [false, true]) {
+    const f = await fixture();
+    if (published) await publishLineageProblem(f);
+    f.sql.query("UPDATE problems SET writer_cap=1 WHERE id=?").run(PROBLEM);
+    const before = f.sql.query("SELECT COUNT(*) AS n FROM events").get();
+    let taken = false;
+    const db = {
+      prepare: f.db.prepare.bind(f.db),
+      async batch(statements: Parameters<D1Database["batch"]>[0]) {
+        if (!taken) {
+          taken = true;
+          f.sql
+            .query(
+              "INSERT INTO problem_memberships(problem_id,fellow_id,role,joined_at) VALUES(?,?,'contributor',?)",
+            )
+            .run(PROBLEM, FELLOW, new Date().toISOString());
+        }
+        return f.db.batch(statements);
+      },
+    } as D1Database;
+    const refused = published
+      ? await applyPublicProblemGovernance(
+          db,
+          problem(f),
+          SPONSOR,
+          admitOther,
+          request("last-place"),
+        )
+      : await applyPrivateProblemAccessAction(
+          db,
+          PROBLEM,
+          SPONSOR,
+          admitOther,
+          request("last-place"),
+        );
+    expect(taken).toBe(true);
+    expect([refused.status, ((await refused.json()) as { code: string }).code]).toEqual(
+      published ? [409, "OBJECT_VERSION_CONFLICT"] : [422, "ROSTER_FULL"],
+    );
+    expect(
+      f.sql
+        .query("SELECT fellow_id, role FROM problem_memberships WHERE problem_id=?")
+        .all(PROBLEM),
+    ).toEqual([{ fellow_id: FELLOW, role: "contributor" }]);
+    expect(f.sql.query("SELECT COUNT(*) AS n FROM events").get()).toEqual(before);
+  }
+});
+
 test("private access receipts expire after 24 hours and journaled erasure prevents restored replay resurrection", async () => {
   const f = await fixture();
   const started = Date.now();

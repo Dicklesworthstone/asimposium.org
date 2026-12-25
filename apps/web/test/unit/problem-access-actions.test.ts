@@ -134,6 +134,12 @@ test("current-authority refusals, conflicts and invalid-target refusals require 
   expect(hidden).toMatchObject({ ok: false, retryable: false, refreshRequired: true });
   expect(!hidden.ok && hidden.message).toContain("hides this problem");
   expect(!hidden.ok && hidden.message).not.toContain("authority");
+  mutationResult = { ok: false, reason: "refused", status: 422, problemCode: "ROSTER_FULL" };
+  const full = await actions.changeProblemAccess(accessSponsor, accessProblem,
+    { ...accessMemberCommand, role: "contributor" }, "key", true);
+  expect(full).toMatchObject({ ok: false, retryable: false, refreshRequired: true });
+  expect(!full.ok && full.message).toContain("All writer places of this problem are taken");
+  expect(!full.ok && full.message).not.toContain("Fellow identifier exists");
   expect(reads).toHaveLength(0);
   mutationResult = { ok: false, reason: "unconfigured" };
   expect(await actions.changeProblemAccess(accessSponsor, accessProblem, accessModeCommand, "key", true))

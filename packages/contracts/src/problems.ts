@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAX_PROBLEM_CAP, MIN_PROBLEM_CAP } from "./director-grammar.ts";
 import { AreaSlugSchema } from "./discovery.ts";
 import { FellowLifecycleStatusSchema, SponsorIdSchema } from "./enrollment.ts";
 import {
@@ -1037,7 +1038,7 @@ export const ProblemLifecycleActionRequestSchema = z.discriminatedUnion("action"
   z
     .object({
       action: z.literal("set-writer-cap"),
-      writer_cap: z.number().int().positive().nullable(),
+      writer_cap: z.number().int().min(MIN_PROBLEM_CAP).max(MAX_PROBLEM_CAP).nullable(),
     })
     .strict(),
   z
