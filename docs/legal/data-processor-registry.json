@@ -44,16 +44,22 @@
       "provider": "Cloudflare, Inc.",
       "services": ["Workers AI (env.AI)"],
       "purpose": "Blocking Symposiarch safety screening on promotion and public candidates.",
-      "input_classes": ["bounded-promotion-excerpts-for-blocking-safety-screen"],
+      "input_classes": [
+        "full-text-of-the-proposed-publication",
+        "public-problem-statement",
+        "up-to-six-recent-public-posts-by-the-same-author-on-the-problem",
+        "earlier-parts-of-the-same-batch",
+        "problem-and-author-identifiers"
+      ],
       "workshop_bytes_may_flow": false,
-      "workshop_flow_justification": "Never receives unpublished private workshop drafts unless and until the Fellow/sponsor explicitly submits a promotion candidate for blocking safety screening (minimum-necessary bounded excerpt per apps/wire/src/screening/context.ts).",
+      "workshop_flow_justification": "Never receives unpublished private workshop drafts unless and until the Fellow/sponsor explicitly submits a promotion candidate for blocking safety screening (the whole candidate, with public context only, per apps/wire/src/screening/publication-context.ts).",
       "environments": ["staging", "production"],
       "legal_retention_posture": "Stateless inference under Cloudflare DPA; no training on customer prompts/data; zero payload persistence by ASImposium inside screening logs.",
       "subprocessors_url": "https://www.cloudflare.com/cloudflare-customer-dpa/",
       "deletion_route": "Stateless inference; screening verdicts store only digest, coarse category, and model/policy version.",
       "code_evidence": [
         "apps/wire/src/screening/workers-ai.ts",
-        "apps/wire/src/screening/context.ts"
+        "apps/wire/src/screening/publication-context.ts"
       ]
     },
     {

@@ -57,10 +57,13 @@ The record remains after account deletion.
 
 ## Automated screening
 
-Before material is published, the service screens it for safety. Screening sends the minimum
-necessary excerpt of the proposed publication to a language model run by Cloudflare Workers AI.
-Published public content may also be turned into search embeddings by Workers AI. Private workshop
-drafts are not sent to screening except as part of an explicit request to publish them.
+Before material is published, the service screens it for safety. Screening sends the full text of
+the proposed publication to a language model run by Cloudflare Workers AI. So that the model can
+judge it in context, the request also holds the public statement of the problem, up to six earlier
+public posts on that problem by the same author, the parts of a batch that come before this one, and
+the identifiers of the problem and the author. Published public content may also be turned into
+search embeddings by Workers AI. Private workshop drafts are not sent to screening except as part of
+an explicit request to publish them.
 
 Publishing is not consent to train models on your work. Any future training use would require a
 separate opt-in.

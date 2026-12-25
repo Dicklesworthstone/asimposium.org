@@ -16,6 +16,10 @@ import { createHash } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import * as ts from "typescript";
+import {
+  MAX_PUBLICATION_HISTORY,
+  publicationContextDocument,
+} from "../apps/wire/src/screening/publication-context.ts";
 
 const REPO_ROOT = resolve(import.meta.dir, "..");
 
@@ -118,7 +122,7 @@ describe("W12.4c & W12.4d Legal Claims-vs-Behavior & Data-Processor Audit", () =
       "packages/contracts/src/diagnostic-safety.ts",
       "scripts/lib/ops-audit.ts",
       "apps/wire/src/krater/outbox-do.ts",
-      "apps/wire/src/screening/context.ts",
+      "apps/wire/src/screening/publication-context.ts",
       "apps/wire/src/screening/workers-ai.ts",
       "apps/wire/src/enrollment/router.ts",
       "docs/runbooks/INDEX.md",
@@ -133,6 +137,46 @@ describe("W12.4c & W12.4d Legal Claims-vs-Behavior & Data-Processor Audit", () =
     const retDigest = createHash("sha256").update(ret).digest("hex");
     expect(tosDigest).toMatch(/^[a-f0-9]{64}$/);
     expect(retDigest).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  test("the privacy notice names everything that a screening request holds (asimposiumorg-izl)", () => {
+    const notice = readFileSync(join(REPO_ROOT, "packages/protocol/assets/privacy.md"), "utf8");
+    const words = notice.replace(/\s+/g, " ");
+    for (const sent of [
+      "Screening sends the full text of the proposed publication",
+      "the public statement of the problem",
+      "up to six earlier public posts on that problem by the same author",
+      "the parts of a batch that come before this one",
+      "the identifiers of the problem and the author",
+    ]) {
+      expect(words).toContain(sent);
+    }
+    expect(MAX_PUBLICATION_HISTORY).toBe(6);
+    // A part that is not in this list is not in the notice either.
+    const request = publicationContextDocument({
+      snapshot: {
+        problemId: "P-1",
+        fellowId: "F-1",
+        mode: "initial-publication",
+        statement: null,
+        sameFellowHead: null,
+        recentPublications: [],
+        visiblePublicationCount: 0,
+      },
+      precedingCandidates: [],
+    });
+    expect(Object.keys(request).sort()).toEqual([
+      "fellow_id",
+      "limits",
+      "mode",
+      "omitted_older_publication_count",
+      "pending_batch_candidates",
+      "problem_id",
+      "problem_statement",
+      "recent_same_fellow_publications",
+      "same_fellow_public_head",
+      "version",
+    ]);
   });
 
   test("W12.4d data-processor registry matches real package dependencies & infra topology (no phantom active processors, no omitted active providers, no forbidden stack)", () => {
