@@ -1,18 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import {
+  DISCOVERY_LANES,
+  JOURNEY_LANES,
+  MANUAL_LANES,
+} from "../apps/wire/test/integration/lane-registry.mjs";
 
 const REPO_ROOT = resolve(import.meta.dir, "..");
 const MAP_PATH = resolve(REPO_ROOT, "docs/acceptance-command-map.json");
 const BEADS_JSONL_PATH = resolve(REPO_ROOT, ".beads/issues.jsonl");
-const LANES_REGISTRY_PATH = resolve(
-  REPO_ROOT,
-  "apps/wire/test/integration/lanes-real-bindings.test.ts",
-);
-const DISCOVERY_REGISTRY_PATH = resolve(
-  REPO_ROOT,
-  "apps/wire/test/integration/discovery-real-bindings.test.ts",
-);
 
 const ACCEPTANCE_SCRIPT_RE = /scripts\/[A-Za-z0-9._/-]+\.(?:sh|ts|mjs)/g;
 const REAL_BINDINGS_LANE_RE = /^apps\/wire\/test\/integration\/([a-z0-9-]+)-real-bindings\.mjs$/;
@@ -69,27 +66,12 @@ export interface TrackerMissingPath {
   readonly bead_id: string;
 }
 
+/** The lanes that somebody runs, by the name of their file without its ending. */
 function loadRegisteredRealLanes(): Set<string> {
-  const lanesSrc = readFileSync(LANES_REGISTRY_PATH, "utf8");
-  const discoverySrc = readFileSync(DISCOVERY_REGISTRY_PATH, "utf8");
-  const registered = new Set<string>(["discovery"]);
-
-  const lanesBlockMatch = lanesSrc.match(/const LANES\s*=\s*\[([\s\S]*?)\]\s*as const/);
-  if (lanesBlockMatch?.[1]) {
-    for (const m of lanesBlockMatch[1].matchAll(/"([a-z0-9-]+)"/g)) {
-      if (m[1]) registered.add(m[1]);
-    }
-  }
-  const manualBlockMatch = lanesSrc.match(/const MANUAL_LANES[^=]*=\s*\{([\s\S]*?)\};/);
-  if (manualBlockMatch?.[1]) {
-    for (const m of manualBlockMatch[1].matchAll(/"([a-z0-9-]+)"\s*:/g)) {
-      if (m[1]) registered.add(m[1]);
-    }
-  }
-  for (const m of discoverySrc.matchAll(/"([a-z0-9-]+)-real-bindings\.mjs"/g)) {
-    if (m[1]) registered.add(m[1]);
-  }
-  return registered;
+  const files = [...JOURNEY_LANES, ...DISCOVERY_LANES].map(({ file }) =>
+    file.replace(/-real-bindings\.mjs$/, ""),
+  );
+  return new Set([...files, ...Object.keys(MANUAL_LANES)]);
 }
 
 function loadTrackerAcceptanceIndex(repoRoot: string): {

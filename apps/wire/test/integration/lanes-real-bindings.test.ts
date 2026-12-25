@@ -1,6 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { delimiter, resolve } from "node:path";
+import {
+  DISCOVERY_LANES,
+  JOURNEY_LANES,
+  type Lane,
+  laneVerdict,
+  MANUAL_LANES,
+} from "./lane-registry.mjs";
 
 // Real-bindings journeys that are not screening modes of the discovery
 // registry (discovery-real-bindings.test.ts). Each runs as its own genuine
@@ -9,100 +16,6 @@ import { delimiter, resolve } from "node:path";
 // were reachable only through hand-run scripts/e2e-*.sh wrappers.
 
 const INTEGRATION = import.meta.dir;
-
-const LANES = [
-  "account-export",
-  "artifact",
-  "artifact-staging-retention",
-  "atomic-batch",
-  "auth-race-matrix",
-  "backup-scheduler",
-  "backup-segments",
-  "batch-replay",
-  "citations",
-  "claims",
-  "claims-list",
-  "commentary",
-  "conflict-moves",
-  "conflicts",
-  "content-hide-sweep",
-  "content-removal",
-  "credential-lookup",
-  "dead-end-workshop",
-  "dead-ends",
-  "direct-append-race",
-  "direct-append-sessions",
-  "dispositions",
-  "error-documentation",
-  "event-tails",
-  "evidence-list",
-  "face-census",
-  "fellow-rebind",
-  "full-database-backup",
-  "hypotheses-evidence",
-  "hypothesis-lifecycle",
-  "integrity-cases",
-  "join-links",
-  "journey-cleanup",
-  "ledger-objects-integration",
-  "load-degradation",
-  "moderation",
-  "observability",
-  "operator-step-up",
-  "private-problem-pack",
-  "problem-boundaries",
-  "problem-digest",
-  "problem-dormancy",
-  "problem-duplicate-privacy",
-  "problem-lifecycle",
-  "problem-merges",
-  "problem-proposal-commands",
-  "problem-stewardship-commands",
-  "processor-audit",
-  "projection-doctor",
-  "projection-legacy-backfill",
-  "protocol-conflicts",
-  "publication-context",
-  "questions-retractions",
-  "read-quota",
-  "reanchor-moves",
-  "relations-gaps",
-  "research-intake",
-  "reviews",
-  "screening-appeals",
-  "secret-scan",
-  "seed-frontier",
-  "seed-ladder",
-  "seed-ladder-staging",
-  "session-close-publications",
-  "session-lifecycle",
-  "session-presence",
-  "session-provenance",
-  "session-shared-handoff",
-  "slow-mode",
-  "sponsor-brief-commands",
-  "sponsor-inbox",
-  "sponsor-reports",
-  "sponsor-reinstatement",
-  "sponsor-workshop",
-  "stale-route",
-  "statement-revision-proposals",
-  "statements",
-  "synthesis",
-  "transition-race",
-  "workshop-quota",
-  "workshop-search",
-] as const;
-
-/**
- * Lanes that need an input no suite host provides, each with the reason and
- * how to run it. They are registered here so the registry check still sees
- * every journey.
- */
-const MANUAL_LANES: Record<string, string> = {
-  "cli-search":
-    "needs the asimp Rust library test binary (ASIMP_SEARCH_TEST_BINARY); build it as the lane header says, then run the lane by hand",
-};
 
 async function genuineNode(): Promise<string> {
   const candidates = [
@@ -130,44 +43,52 @@ async function genuineNode(): Promise<string> {
   );
 }
 
-/** Harness postcondition records printed after a journey returns. */
-const POSTCONDITION_STAGES = new Set([
-  "projection-parity",
-  "ledger-trigger-probes",
-  "public-search-invariant",
-  "public-search-completeness",
-  "worker-log-credentials",
-]);
-
-/** A lane's last JSON record states its own pass in one of three shapes. */
-function passed(record: Record<string, unknown> | undefined): boolean {
-  if (record === undefined) return false;
-  if (record.status === "pass" || record.pass === true) return true;
-  return typeof record.stage === "string" && /(passed|success|complete)$/.test(record.stage);
-}
-
 describe("real-bindings lane registry", () => {
   test("every real-bindings journey is registered in exactly one runner", () => {
-    const discovery = readFileSync(resolve(INTEGRATION, "discovery-real-bindings.test.ts"), "utf8");
     const files = readdirSync(INTEGRATION).filter((name) => name.endsWith("-real-bindings.mjs"));
-    const unregistered = files.filter(
-      (file) =>
-        // discovery-real-bindings.mjs is the discovery registry's own journey.
-        file !== "discovery-real-bindings.mjs" &&
-        !discovery.includes(`"${file}"`) &&
-        !(LANES as readonly string[]).includes(file.replace(/-real-bindings\.mjs$/, "")) &&
-        MANUAL_LANES[file.replace(/-real-bindings\.mjs$/, "")] === undefined,
-    );
-    const doubled = LANES.filter((lane) => discovery.includes(`"${lane}-real-bindings.mjs"`));
-    expect({ unregistered, doubled }).toEqual({ unregistered: [], doubled: [] });
+    const journeys = JOURNEY_LANES.map((lane) => lane.file);
+    const discovery = new Set(DISCOVERY_LANES.map((lane) => lane.file));
+    const manual = Object.keys(MANUAL_LANES).map((name) => `${name}-real-bindings.mjs`);
+    const registered = [...journeys, ...discovery, ...manual];
+    expect({
+      unregistered: files.filter((file) => !registered.includes(file)),
+      missing: registered.filter((file) => !files.includes(file)),
+      doubled: registered.filter((file, index) => registered.indexOf(file) !== index),
+    }).toEqual({ unregistered: [], missing: [], doubled: [] });
+    const names = [...JOURNEY_LANES, ...DISCOVERY_LANES].map((lane) => lane.name);
+    expect(names.length).toBe(new Set(names).size);
+  });
+
+  test("a lane passes only when it exits 0 and says so in its last own record", () => {
+    const [journey] = JOURNEY_LANES as [Lane];
+    const science = DISCOVERY_LANES.find((lane) => lane.name === "science") as Lane;
+    const line = (value: object) => `${JSON.stringify(value)}\n`;
+    const parity = line({ stage: "projection-parity", status: "pass" });
+    const verdict = (lane: Lane, stdout: string, exit = 0) => laneVerdict(lane, stdout, exit).pass;
+    expect(verdict(journey, line({ status: "pass" }) + parity)).toBe(true);
+    expect(verdict(journey, line({ stage: "journey-complete" }))).toBe(true);
+    expect(verdict(journey, line({ status: "pass" }), 1)).toBe(false);
+    expect(verdict(journey, "")).toBe(false);
+    expect(verdict(journey, parity)).toBe(false);
+    expect(verdict(journey, `${line({ status: "pass" })}{"status": "pa`)).toBe(false);
+    expect(verdict(journey, line({ status: "pass" }) + line({ stage: "started" }))).toBe(false);
+    const receipt = {
+      kind: "scientific-journey-real-bindings",
+      status: "pass",
+      screening_mode: "science",
+      screening_refusals: 1,
+    };
+    expect(verdict(science, line(receipt))).toBe(true);
+    expect(verdict(science, line({ ...receipt, screening_refusals: 0 }))).toBe(false);
+    expect(verdict(science, line({ ...receipt, kind: "another" }))).toBe(false);
   });
 });
 
-test.each([...LANES])(
+test.each(JOURNEY_LANES.map((lane) => [lane.name, lane] as const))(
   "%s journey passes on real local bindings",
-  async (lane) => {
+  async (name, lane) => {
     const node = await genuineNode();
-    const child = Bun.spawn([node, resolve(INTEGRATION, `${lane}-real-bindings.mjs`)], {
+    const child = Bun.spawn([node, resolve(INTEGRATION, lane.file), ...lane.args], {
       cwd: resolve(INTEGRATION, "../../../.."),
       stdout: "pipe",
       stderr: "pipe",
@@ -177,27 +98,9 @@ test.each([...LANES])(
       new Response(child.stderr).text(),
       child.exited,
     ]);
-    if (exit !== 0) throw new Error(`${lane} lane failed (${exit}): ${stderr.slice(-2000)}`);
-    const records = stdout
-      .split("\n")
-      .filter((line) => line.startsWith("{"))
-      .map((line) => {
-        try {
-          return JSON.parse(line) as Record<string, unknown>;
-        } catch {
-          return undefined;
-        }
-      });
-    // The shared harness appends postcondition records (projection parity,
-    // trigger probes, public-search invariant) after the journey returns; each
-    // asserts, so a failing one already exits non-zero. The lane's own verdict
-    // is its last record before them.
-    const journey = records.filter(
-      (record) => record === undefined || !POSTCONDITION_STAGES.has(String(record.stage)),
-    );
-    expect(passed(journey.at(-1)), `${lane}: final record ${JSON.stringify(journey.at(-1))}`).toBe(
-      true,
-    );
+    if (exit !== 0) throw new Error(`${name} lane failed (${exit}): ${stderr.slice(-2000)}`);
+    const verdict = laneVerdict(lane, stdout, exit);
+    expect(verdict.pass, `${name}: ${verdict.reason} ${JSON.stringify(verdict.record)}`).toBe(true);
   },
   600_000,
 );

@@ -320,6 +320,7 @@ Only the title changes. The `area_id` and every link stay.
 - [`scientific-retractions.md`](scientific-retractions.md) — Author scientific retractions vs operator moderation controls.
 - [`s4-sealed-corpus.md`](s4-sealed-corpus.md) — Sealing and evaluating the Tier-B S-4 hard-reject corpus without committing harmful text to git.
 - [`beads-and-ledger-hygiene.md`](beads-and-ledger-hygiene.md) — Beads dependency graph discipline and Rule-1-safe `docs/README.md` archiving convention.
+- [`lane-receipts.md`](lane-receipts.md) — One run of all native lanes per revision, and how an independent check reads it.
 - [`processor-change-management.md`](processor-change-management.md) — Adding or removing an external data processor or SDK (`W12.4d`).
 
 ## Standing Fable §14.3 Never-Log Exclusions (Binding on Every Runbook)

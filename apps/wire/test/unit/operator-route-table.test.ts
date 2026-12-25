@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 import { DISCLOSED_OPERATIONS } from "../../src/discovery/discovery.ts";
+import { DISCOVERY_LANES, JOURNEY_LANES } from "../integration/lane-registry.mjs";
 import {
   OPERATOR_POST_READS,
   OPERATOR_ROUTES,
@@ -254,18 +255,14 @@ describe("operator changes (ejsx.9)", () => {
   });
 
   test("every audit row is read back by a real-bindings lane", () => {
-    const registry = ["lanes-real-bindings.test.ts", "discovery-real-bindings.test.ts"]
-      .map((file) => readFileSync(join(LANES, file), "utf8"))
-      .join("\n");
+    const registered = new Set([...JOURNEY_LANES, ...DISCOVERY_LANES].map((lane) => lane.file));
     const missing = OPERATOR_ROUTES.filter(({ audit }) => {
-      const lane = join(LANES, `${audit.proof}-real-bindings.mjs`);
+      const file = `${audit.proof}-real-bindings.mjs`;
+      const lane = join(LANES, file);
       return (
         !existsSync(lane) ||
         !readFileSync(lane, "utf8").includes(audit.table) ||
-        !(
-          registry.includes(`"${audit.proof}"`) ||
-          registry.includes(`"${audit.proof}-real-bindings.mjs"`)
-        )
+        !registered.has(file)
       );
     }).map(({ path, audit }) => `${path} -> ${audit.proof}`);
     expect(missing).toEqual([]);
