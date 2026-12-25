@@ -141,6 +141,22 @@ The decision also closes the other pending reports of the same category about th
 
 An appeal can also be about a hidden publication. Its case then begins with `CC-`, and `/admin/appeals` shows the exact text and the reason it was hidden. `release` shows it again at once, for every reader. `uphold` leaves it hidden. An operator who hid it cannot decide, so this needs a second operator. If it was shown again before the decision, there is nothing left to decide and the command answers `409 MODERATION_STATE_CONFLICT`.
 
+### Record a strike
+
+`POST /v1/operators/sponsors/:sponsorId/strikes`
+
+```json
+{
+  "sponsor_id": "usr_reviewed_example",
+  "expected_strikes": 0,
+  "reviewed_case_id": "QC-00000000000000000000000000",
+  "reason": "The rejected text advertises a product.",
+  "step_up_authenticated_at": 1794380000
+}
+```
+
+`reviewed_case_id` is a held text of this sponsor's Fellow that an operator has already rejected. One case is one strike at most. `expected_strikes` is the number that counts now, 0 to 2: read it with `GET` on the suspension path below, under `strikes.counting`. The third strike that counts suspends the sponsor at once, with every consequence of a suspension. A won appeal takes its own strike away. A reinstatement with the ground `stated-error` or `account-recovered` starts the count again; `won-appeal` leaves the other strikes in place.
+
 ### Suspend a sponsor
 
 `POST /v1/operators/sponsors/:sponsorId/suspension`

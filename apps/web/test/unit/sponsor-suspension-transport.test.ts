@@ -2,6 +2,8 @@ import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import {
   AdminSponsorReinstatementReceiptSchema,
   AdminSponsorReinstatementRequestSchema,
+  AdminSponsorStrikeReceiptSchema,
+  AdminSponsorStrikeRequestSchema,
   AdminSponsorSuspensionReceiptSchema,
   AdminSponsorSuspensionRequestSchema,
   AdminSponsorSuspensionStateSchema,
@@ -11,7 +13,9 @@ import {
 import { payloadDigest, SERVICE_ENVELOPE_HEADER } from "../../lib/service-envelope";
 
 mock.module("server-only", () => ({}));
-const { stoaAdminSponsorSuspension, stoaReinstateSponsor, stoaSponsorSuspensionStatus, stoaSuspendSponsor } = await import("../../lib/stoa");
+const {
+  stoaAdminSponsorSuspension, stoaReinstateSponsor, stoaSponsorSuspensionStatus, stoaStrikeSponsor, stoaSuspendSponsor,
+} = await import("../../lib/stoa");
 const operatorId = "usr_suspension_operator";
 const sponsorId = "usr_suspended_fixture";
 const command = AdminSponsorSuspensionRequestSchema.parse({
@@ -154,6 +158,44 @@ test("the affected sponsor receives only their coarse standing through a sponsor
     globalThis.fetch = mock(async () => Response.json(bad)) as unknown as typeof fetch;
     expect(await stoaSponsorSuspensionStatus(sponsorId)).toEqual({ ok: false, reason: "unreachable" });
   }
+});
+
+test("a strike signs its own action and accepts only the receipt of that strike", async () => {
+  const strike = AdminSponsorStrikeRequestSchema.parse({
+    sponsor_id: sponsorId, expected_strikes: 1, reviewed_case_id: command.reviewed_case_id,
+    reason: "The rejected text broke the rules.", step_up_authenticated_at: 1793016000,
+  });
+  const recorded = AdminSponsorStrikeReceiptSchema.parse({
+    sponsor_id: sponsorId, strike_id: `SX-${"1".repeat(26)}`, audit_event_id: `OA-${"1".repeat(26)}`,
+    reviewed_case_id: command.reviewed_case_id, applied_at: receipt.applied_at,
+    number: 2, status: "active", suspension: null,
+  });
+  let response: unknown = recorded;
+  const calls: { url: string; init: RequestInit }[] = [];
+  globalThis.fetch = mock(async (url: string | URL | Request, init?: RequestInit) => {
+    calls.push({ url: String(url), init: init ?? {} });
+    return Response.json(response);
+  }) as unknown as typeof fetch;
+  expect(await stoaStrikeSponsor(operatorId, sponsorId, strike, "strike-key")).toEqual({ ok: true, data: recorded });
+  expect(calls[0]?.url).toBe(`${PRODUCTION_STOA_ORIGIN}/v1/operators/sponsors/${sponsorId}/strikes`);
+  const headers = new Headers(calls[0]?.init.headers);
+  expect(headers.get("idempotency-key")).toBe("strike-key");
+  expect(JSON.parse(headers.get(SERVICE_ENVELOPE_HEADER) ?? "{}").claims).toMatchObject({
+    route: "/v1/operators/sponsors/:sponsorId/strikes", action: "operator.sponsor.strike.record",
+    principal_type: "operator", principal_id: operatorId, payload_sha256: await payloadDigest(JSON.stringify(strike)),
+  });
+  for (const other of [
+    { ...recorded, sponsor_id: "usr_another" }, { ...recorded, number: 1 },
+    { ...recorded, reviewed_case_id: `QC-${"2".repeat(26)}` }, { ...recorded, status: "suspended" },
+  ]) {
+    response = other;
+    expect(await stoaStrikeSponsor(operatorId, sponsorId, strike, "strike-key"))
+      .toEqual({ ok: false, reason: "unreachable" });
+  }
+  const sent = calls.length;
+  expect((await stoaStrikeSponsor(operatorId, "usr_another", strike, "strike-key")).ok).toBe(false);
+  expect((await stoaStrikeSponsor("usr_nonoperator", sponsorId, strike, "strike-key")).ok).toBe(false);
+  expect(calls).toHaveLength(sent);
 });
 
 test("a reinstatement signs its own action and accepts only the receipt of that decision", async () => {

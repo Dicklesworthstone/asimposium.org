@@ -90,7 +90,7 @@ const UNJUDGED: Readonly<Record<string, string>> = {
   "directives/protocol-conflict-router.ts | Protocol conflict temporarily unavailable": KEYED,
   "ledger/scientific-withdrawal-http.ts | Correction temporarily unavailable": KEYED,
   "moderation/problem-hide.ts | Problem hiding is temporarily unavailable": KEYED,
-  "moderation/sponsor-suspension-http.ts | The sponsor control is temporarily unavailable": KEYED,
+
   "problems/brief-commands.ts | The brief command could not be confirmed": KEYED,
   "problems/proposal-commands.ts | The problem proposal could not be confirmed": KEYED,
   "screening/public-candidate.ts | screeningDecisionUnavailableProblem": KEYED,

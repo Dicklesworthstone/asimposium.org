@@ -47,6 +47,7 @@ export const SWEPT = {
   report: "POST /v1/reports",
   approval: "POST /v1/enrollments/:enrollmentId/decision",
   suspension: "POST /v1/operators/sponsors/:sponsorId/suspension",
+  "third-strike": "POST /v1/operators/sponsors/:sponsorId/strikes",
   "problem-fork": "POST /v1/sponsors/problems/:id/lifecycle",
   "problem-merge": "POST /v1/sponsors/problems/:id/lifecycle",
 };
@@ -319,6 +320,29 @@ export async function createWrites(context, tag) {
       201,
     );
     return { id: made.workshop_id, version: made.version, title, body };
+  }
+  /** A claim that the screen held and an operator rejected: the ground for a decision about its sponsor. */
+  async function rejectedCase(who) {
+    const { id } = await draft(who);
+    await fixtures.setScreenMode("quarantine");
+    const { case_id } = await call(
+      `/v1/sessions/${who.session}/promote`,
+      {
+        workshop_id: id,
+        kind: "conjecture",
+        statement: text("held claim"),
+        falsifier: text("held falsifier"),
+      },
+      who.token,
+      202,
+    );
+    await fixtures.setScreenMode("pass");
+    await operatorCall("POST", "/v1/operators/quarantine/decision", "operator.quarantine.decide", {
+      case_id,
+      decision: "confirm_rejection",
+      reason: text("rejection"),
+    });
+    return case_id;
   }
   async function claim(who) {
     const statement = text("claim");
@@ -996,26 +1020,7 @@ export async function createWrites(context, tag) {
       suspension: {
         async prepare() {
           const who = await actor();
-          const mine = await draft(who);
-          await fixtures.setScreenMode("quarantine");
-          const held = await call(
-            `/v1/sessions/${who.session}/promote`,
-            {
-              workshop_id: mine.id,
-              kind: "conjecture",
-              statement: text("held claim"),
-              falsifier: text("held falsifier"),
-            },
-            who.token,
-            202,
-          );
-          await fixtures.setScreenMode("pass");
-          await operatorCall(
-            "POST",
-            "/v1/operators/quarantine/decision",
-            "operator.quarantine.decide",
-            { case_id: held.case_id, decision: "confirm_rejection", reason: text("rejection") },
-          );
+          const caseId = await rejectedCase(who);
           const reason = text("reason");
           return {
             who: { sponsor: who.sponsor, operator: true },
@@ -1025,12 +1030,44 @@ export async function createWrites(context, tag) {
             body: {
               sponsor_id: who.sponsor,
               expected_revision: 0,
-              reviewed_case_id: held.case_id,
+              reviewed_case_id: caseId,
               basis: "egregious-reviewed-case",
               reason,
               step_up_authenticated_at: Math.floor(Date.now() / 1000),
             },
-            known: { problem, ...known(who), case: held.case_id, reason },
+            known: { problem, ...known(who), case: caseId, reason },
+          };
+        },
+      },
+      // The third, because it also suspends: the strike and the whole cascade, or neither.
+      "third-strike": {
+        async prepare() {
+          const who = await actor();
+          const path = `/v1/operators/sponsors/${who.sponsor}/strikes`;
+          const route = "/v1/operators/sponsors/:sponsorId/strikes";
+          const action = "operator.sponsor.strike.record";
+          const strike = async (counted) => ({
+            sponsor_id: who.sponsor,
+            expected_strikes: counted,
+            reviewed_case_id: await rejectedCase(who),
+            reason: text("reason"),
+            step_up_authenticated_at: Math.floor(Date.now() / 1000),
+          });
+          for (const counted of [0, 1])
+            await operatorCall("POST", path, action, await strike(counted), 200, route);
+          const body = await strike(2);
+          return {
+            who: { sponsor: who.sponsor, operator: true },
+            path,
+            route,
+            action,
+            body,
+            known: {
+              problem,
+              ...known(who),
+              case: body.reviewed_case_id,
+              reason: body.reason,
+            },
           };
         },
       },

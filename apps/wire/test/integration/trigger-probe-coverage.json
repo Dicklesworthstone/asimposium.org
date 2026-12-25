@@ -226,6 +226,7 @@
     ],
     "relations-gaps": ["claim_relations_immutable_delete"],
     "screening-appeals": ["screening_appeal_no_delete"],
+    "sponsor-reinstatement": ["sponsor_strike_immutable_delete", "sponsor_strike_immutable_update"],
     "statement-revision-proposals": ["problem_statement_proposal_immutable"],
     "slow-mode": [
       "operator_audit_append_only_delete",
@@ -473,6 +474,8 @@
     "screening_appeal_immutable": "265c70691ecb382fc3ef967c8159d32e05a1c894564d9a38fcf203fc5c003bf1",
     "screening_appeal_no_delete": "1f4436b5879ac6e40e346c06106072e374d2943f756e66231de3ec0bfb7d2e08",
     "screening_case_context_immutable": "2f3a42a1047ab80b3b43747adfd2887d2033544d70849fcf9dd697bf2081e0f0",
+    "sponsor_strike_immutable_delete": "faa314d6156e18f2d656db82adbd15ece5c5009b41a4005003a73d2475a45084",
+    "sponsor_strike_immutable_update": "4d2c99d71d4e7d92ad23ae4cc97c9d61e433cc3e8070ee859d9b1a9d16d6c112",
     "sponsor_suspension_immutable_delete": "bbbf78422876db1f4e00761a5acd094047d33af3a5306f57859e2385c4a5fe5e",
     "sponsor_suspension_immutable_update": "5a8fbcf11bcdb6e47dc71d3ad81c0b8951b0760e8936fc76293fa86331daa7e7",
     "suspended_sponsor_brief_update": "939e5cbbd89ab59d89b79f1e2548b3f2cc8908c3ee1fc9fc5d2a56d4d969d3cb",

@@ -521,9 +521,9 @@ export async function operatorModerationJourney({
   await readerFeedbackJourney({ browser, agora, target, problemId, record, signedInAs });
   await agentTokenOnAgora({ agora, record });
   // A board of its own: the other journeys here fill the eight writer slots of the moderation board.
-  await reportedObjectsJourney({
-    browser, agora, target, problemId: await setUpProblem(target, 12), record, signedInAs,
-  });
+  const ownBoard = await setUpProblem(target, 12);
+  await reportedObjectsJourney({ browser, agora, target, problemId: ownBoard, record, signedInAs });
+  await sponsorStrikesJourney({ browser, agora, target, problemId: ownBoard, record, signedInAs });
   await directScreeningAppealJourney({ browser, agora, target, problemId, record, signedInAs });
 
   for (const javaScriptEnabled of [true, false]) {
@@ -1221,33 +1221,41 @@ async function fellowCapacityJourney({ browser, agora, target, record, privateTo
   } finally { await readOnly.close(); }
 }
 
-/** A Fellow of this sponsor with one held text that an operator has rejected: the ground of a suspension. */
-async function rejectedCaseOf({ target, problemId, sponsor, name, operator, statement }) {
+/** A Fellow of this sponsor with held texts that an operator has rejected: the ground of a strike or a suspension. */
+async function rejectedCasesOf({ target, problemId, sponsor, name, operator, statements }) {
   const fellow = await enrollSetupFellow(target, sponsor, name, ["promote"]);
   const opened = await fellowPost(target, "/v1/sessions", { problem_id: problemId, intent: "prove" }, fellow.token);
   assert.equal(opened.status, 201, "standing browser session");
   const session = `/v1/sessions/${opened.body.session_id}`;
-  const draft = await fellowPost(target, `${session}/workshop`, {
-    type: "claim-draft", title: "Work awaiting screening review", body_md: "A private arithmetic candidate.",
-  }, fellow.token);
-  assert.equal(draft.status, 201, "standing browser draft");
   const fixtures = await target.worker.getExport();
-  await fixtures.setScreenMode("quarantine");
-  let held;
-  try {
-    held = await fellowPost(target, `${session}/promote`, {
-      workshop_id: draft.body.workshop_id, kind: "conjecture", statement,
-      falsifier: "An integer calculation contradicting the statement.",
+  const caseIds = [];
+  for (const statement of statements) {
+    const draft = await fellowPost(target, `${session}/workshop`, {
+      type: "claim-draft", title: "Work awaiting screening review", body_md: "A private arithmetic candidate.",
     }, fellow.token);
-  } finally { await fixtures.setScreenMode("pass"); }
-  assert.equal(held.status, 202, "standing browser hold");
-  const caseId = held.body.case_id;
-  const rejected = await target.operator(operator, "POST", "/v1/operators/quarantine/decision",
-    "operator.quarantine.decide",
-    { case_id: caseId, decision: "confirm_rejection", reason: "The operator reviewed this local candidate.",
-      step_up_authenticated_at: Math.floor(Date.now() / 1000) });
-  assert.equal(rejected.status, 200, "standing browser rejection");
-  return { token: fellow.token, caseId };
+    assert.equal(draft.status, 201, "standing browser draft");
+    await fixtures.setScreenMode("quarantine");
+    let held;
+    try {
+      held = await fellowPost(target, `${session}/promote`, {
+        workshop_id: draft.body.workshop_id, kind: "conjecture", statement,
+        falsifier: "An integer calculation contradicting the statement.",
+      }, fellow.token);
+    } finally { await fixtures.setScreenMode("pass"); }
+    assert.equal(held.status, 202, "standing browser hold");
+    caseIds.push(held.body.case_id);
+    const rejected = await target.operator(operator, "POST", "/v1/operators/quarantine/decision",
+      "operator.quarantine.decide",
+      { case_id: held.body.case_id, decision: "confirm_rejection", reason: "The operator reviewed this local candidate.",
+        step_up_authenticated_at: Math.floor(Date.now() / 1000) });
+    assert.equal(rejected.status, 200, "standing browser rejection");
+  }
+  return { token: fellow.token, caseIds };
+}
+
+async function rejectedCaseOf({ statement, ...rest }) {
+  const { token, caseIds } = await rejectedCasesOf({ ...rest, statements: [statement] });
+  return { token, caseId: caseIds[0] };
 }
 
 /** An operator is also a sponsor. Another operator decides about that account, whoever suspended it. */
@@ -1276,8 +1284,9 @@ async function ownAccountJourney({ browser, agora, target, problemId, record, si
       await page.goto(`${agora.origin}/admin/sponsors?sponsor=${own}&case=${caseId}`, { waitUntil: "networkidle" });
       return standing.innerText();
     };
-    record("standing: an operator is not offered the suspension of their own account",
+    record("standing: an operator is offered neither a strike nor a suspension for their own account",
       (await inspect()).includes("No operator suspends their own account") &&
+      await standing.getByRole("button", { name: "Record this strike" }).isDisabled() &&
       await standing.getByRole("button", { name: "Suspend sponsor and revoke credentials" }).isDisabled());
     const suspension = await decide(first, "suspend",
       { expected_revision: 0, reviewed_case_id: caseId, basis: "egregious-reviewed-case" });
@@ -1288,6 +1297,77 @@ async function ownAccountJourney({ browser, agora, target, problemId, record, si
     await decide(second, "reinstate",
       { expected_revision: suspension.revision, suspension_event_id: suspension.event_id, basis: "stated-error" });
   } finally { await context.close(); }
+}
+
+/** Three confirmed texts suspend a sponsor. The operator and the sponsor both see the count. */
+async function sponsorStrikesJourney({ browser, agora, target, problemId, record, signedInAs }) {
+  const [first, second] = ADMIN_OPERATORS;
+  const sponsor = "usr_operator_strikes_browser";
+  const { token, caseIds: cases } = await rejectedCasesOf({
+    target, problemId, sponsor, name: "operator-strikes-browser", operator: first,
+    statements: [
+      "The product of the integers three and nine is twenty-seven.",
+      "The product of the integers four and eleven is forty-four.",
+      "The product of the integers five and thirteen is sixty-five.",
+    ],
+  });
+  const works = async () => (await fetch(`${target.origin}/v1/hello`, {
+    headers: { "user-agent": USER_AGENT, authorization: `Bearer ${token}` },
+  })).status;
+  const strike = async (counting, caseId) => {
+    const reply = await target.operator(second, "POST", `/v1/operators/sponsors/${sponsor}/strikes`,
+      "operator.sponsor.strike.record",
+      { sponsor_id: sponsor, expected_strikes: counting, reviewed_case_id: caseId,
+        reason: "The operator confirmed this text for the lane.",
+        step_up_authenticated_at: Math.floor(Date.now() / 1000) },
+      "/v1/operators/sponsors/:sponsorId/strikes");
+    assert.equal(reply.status, 200, "strikes browser setup");
+  };
+  await strike(0, cases[0]);
+  const operator = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const owner = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  try {
+    await signedInAs(operator, first);
+    await signedInAs(owner, sponsor);
+    const page = await operator.newPage();
+    const standing = page.locator('section[aria-labelledby="sponsor-standing-heading"]');
+    const inspect = async (caseId) => {
+      await page.goto(`${agora.origin}/admin/sponsors?sponsor=${sponsor}&case=${caseId}`, { waitUntil: "networkidle" });
+      return standing.innerText();
+    };
+    const fits = (at) => at.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+    const form = standing.locator("fieldset").filter({ hasText: "Record strike" });
+    record("strikes: a case that brought a strike is not offered for another one",
+      (await inspect(cases[0])).includes("This case already brought a strike") &&
+      await form.getByRole("button").isDisabled());
+    const send = async () => {
+      await form.locator("textarea").fill("The operator confirmed <img id=\"strike-injection\" src=x> that text.");
+      await form.locator('input[type="checkbox"]').check();
+      await form.getByRole("button").click();
+      await page.locator("#strike-receipt-heading").waitFor();
+    };
+    await inspect(cases[1]);
+    await send();
+    record("strikes: the second strike leaves the Fellow at work and shows the count",
+      (await standing.innerText()).includes("2 of 3 strikes count") && (await works()) === 200 &&
+      await page.locator("#strike-injection").count() === 0 && await fits(page));
+    const account = await owner.newPage();
+    const ownView = async () => {
+      await account.goto(`${agora.origin}/console/account`, { waitUntil: "networkidle" });
+      return account.locator('section[aria-labelledby="account-strikes-title"]').innerText();
+    };
+    const before = await ownView();
+    record("strikes: the sponsor sees the count, each case and the way to appeal, and no private reason",
+      before.includes("2 of 3") && before.includes(cases[0]) && before.includes(cases[1]) &&
+      await account.getByRole("link", { name: "Screening review and appeals" }).count() === 1 &&
+      !(await account.content()).includes("The operator confirmed") && await fits(account));
+    record("strikes: the page says that the third one suspends",
+      (await inspect(cases[2])).includes("Recording it suspends the sponsor at once"));
+    await send();
+    record("strikes: the third strike suspends the sponsor and revokes the tokens",
+      (await standing.innerText()).includes("so the sponsor is now suspended") &&
+      (await works()) === 401 && (await ownView()).includes("3 of 3"));
+  } finally { await operator.close(); await owner.close(); }
 }
 
 /** A wrong suspension and the way back, through the pages that two operators and the sponsor use. */
@@ -1321,9 +1401,10 @@ async function sponsorStandingJourney({ browser, agora, target, problemId, recor
     const one = await a.newPage();
     await one.goto(`${agora.origin}${path}`, { waitUntil: "networkidle" });
     const standing = (page) => page.locator('section[aria-labelledby="sponsor-standing-heading"]');
-    await standing(one).locator("textarea").fill("The operator reviewed the rejected case for this lane.");
-    await standing(one).locator('input[type="checkbox"]').check();
-    await standing(one).getByRole("button", { name: "Suspend sponsor and revoke credentials" }).click();
+    const suspend = standing(one).locator("fieldset").filter({ hasText: "Suspend this sponsor after review" });
+    await suspend.locator("textarea").fill("The operator reviewed the rejected case for this lane.");
+    await suspend.locator('input[type="checkbox"]').check();
+    await suspend.getByRole("button", { name: "Suspend sponsor and revoke credentials" }).click();
     await one.locator("#suspension-receipt-heading").waitFor();
     record("standing: a reviewed suspension revokes the Fellow's token at once",
       (await works(firstToken)) === 401 && (await history()).length === 1);

@@ -204,7 +204,8 @@ export const SPONSOR_SUSPENSION_SCHEMA_ID =
 const SponsorSuspensionEventIdSchema = z.string().regex(/^SS-[0-9A-HJKMNP-TV-Z]{26}$/);
 const SponsorSuspensionAuditIdSchema = z.string().regex(/^OA-[0-9A-HJKMNP-TV-Z]{26}$/);
 const SponsorSuspensionCaseIdSchema = z.string().regex(/^QC-[0-9A-HJKMNP-TV-Z]{26}$/);
-const SuspensionBasisSchema = z.literal("egregious-reviewed-case");
+/** An operator chooses the first. The third strike that counts brings the second. */
+const SuspensionBasisSchema = z.enum(["egregious-reviewed-case", "three-strikes"]);
 const SuspensionTimeSchema = z.string().datetime({ offset: true }).max(40);
 const SuspensionCountSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 /** The history alternates: odd revisions suspend, even revisions reinstate. */
@@ -222,12 +223,31 @@ export const AdminSponsorSuspensionRequestSchema = z
     sponsor_id: SponsorIdSchema,
     expected_revision: ActiveRevisionSchema,
     reviewed_case_id: SponsorSuspensionCaseIdSchema,
-    basis: SuspensionBasisSchema,
+    basis: z.literal("egregious-reviewed-case"),
     reason: z.string().trim().min(10).max(1000),
     step_up_authenticated_at: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   })
   .strict();
 export type AdminSponsorSuspensionRequest = z.infer<typeof AdminSponsorSuspensionRequestSchema>;
+
+/** Three strikes suspend a sponsor (Fable §9.1). */
+export const SPONSOR_STRIKE_LIMIT = 3;
+const SponsorStrikeIdSchema = z.string().regex(/^SX-[0-9A-HJKMNP-TV-Z]{26}$/);
+export const AdminSponsorStrikeRequestSchema = z
+  .object({
+    sponsor_id: SponsorIdSchema,
+    /** The strikes that count, as the operator read them. This command adds one. */
+    expected_strikes: z
+      .number()
+      .int()
+      .nonnegative()
+      .max(SPONSOR_STRIKE_LIMIT - 1),
+    reviewed_case_id: SponsorSuspensionCaseIdSchema,
+    reason: z.string().trim().min(10).max(1000),
+    step_up_authenticated_at: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+  })
+  .strict();
+export type AdminSponsorStrikeRequest = z.infer<typeof AdminSponsorStrikeRequestSchema>;
 
 /** Why a suspension ends: its own case was overturned, it was an operator's
  * mistake, or its owner has recovered an account that somebody else had used. */
@@ -310,6 +330,38 @@ const SuspensionHistorySchema = z
       .max(SPONSOR_SUSPENSION_HISTORY_LIMIT),
   })
   .strict();
+/** Whether a strike still counts, and if not, what ended it. */
+const SponsorStrikeStateSchema = z.enum(["counts", "appeal-won", "reinstated"]);
+const SponsorStrikeFields = {
+  strike_id: SponsorStrikeIdSchema,
+  /** Which strike it was when it was recorded, among those that counted then. */
+  number: z.number().int().min(1).max(SPONSOR_STRIKE_LIMIT),
+  reviewed_case_id: SponsorSuspensionCaseIdSchema,
+  applied_at: SuspensionTimeSchema,
+  state: SponsorStrikeStateSchema,
+} as const;
+const SponsorStrikeCountFields = {
+  limit: z.literal(SPONSOR_STRIKE_LIMIT),
+  counting: z.number().int().nonnegative().max(SPONSOR_STRIKE_LIMIT),
+  total: SuspensionCountSchema,
+} as const;
+/** The strikes of one sponsor, newest first. */
+const AdminSponsorStrikesSchema = z
+  .object({
+    ...SponsorStrikeCountFields,
+    entries: z
+      .array(
+        z
+          .object({
+            ...SponsorStrikeFields,
+            operator_id: SponsorIdSchema,
+            reason: z.string().min(10).max(1000),
+          })
+          .strict(),
+      )
+      .max(SPONSOR_SUSPENSION_HISTORY_LIMIT),
+  })
+  .strict();
 export const AdminSponsorSuspensionStateSchema = z.discriminatedUnion("status", [
   z
     .object({
@@ -319,6 +371,8 @@ export const AdminSponsorSuspensionStateSchema = z.discriminatedUnion("status", 
       suspension: z.null(),
       impact: SuspensionImpactSchema,
       history: SuspensionHistorySchema.optional(),
+      /** Present when this Worker can record strikes. */
+      strikes: AdminSponsorStrikesSchema.optional(),
     })
     .strict(),
   z
@@ -329,10 +383,12 @@ export const AdminSponsorSuspensionStateSchema = z.discriminatedUnion("status", 
       suspension: SuspensionRecordSchema,
       impact: SuspensionImpactSchema,
       history: SuspensionHistorySchema.optional(),
+      strikes: AdminSponsorStrikesSchema.optional(),
       /** Present when this Worker can reinstate. */
       reinstatement: z
         .object({
-          /** Whether an appeal of exactly the reviewed case was won. */
+          /** Whether an appeal of the reviewed case was won. After three strikes, a won
+           * appeal of any case that made one of the three. */
           appeal_won: z.boolean(),
           /** The operator who reads this may not decide: the account is their own,
            * or they suspended it and the site has another operator who can. */
@@ -367,6 +423,38 @@ export const AdminSponsorSuspensionReceiptSchema = z
   .strict();
 export type AdminSponsorSuspensionReceipt = z.infer<typeof AdminSponsorSuspensionReceiptSchema>;
 
+const SponsorStrikeReceiptFields = {
+  sponsor_id: SponsorIdSchema,
+  strike_id: SponsorStrikeIdSchema,
+  audit_event_id: SponsorSuspensionAuditIdSchema,
+  reviewed_case_id: SponsorSuspensionCaseIdSchema,
+  applied_at: SuspensionTimeSchema,
+} as const;
+/** The third strike that counts suspends the sponsor. Its receipt holds the suspension. */
+export const AdminSponsorStrikeReceiptSchema = z.discriminatedUnion("status", [
+  z
+    .object({
+      ...SponsorStrikeReceiptFields,
+      number: z
+        .number()
+        .int()
+        .min(1)
+        .max(SPONSOR_STRIKE_LIMIT - 1),
+      status: z.literal("active"),
+      suspension: z.null(),
+    })
+    .strict(),
+  z
+    .object({
+      ...SponsorStrikeReceiptFields,
+      number: z.literal(SPONSOR_STRIKE_LIMIT),
+      status: z.literal("suspended"),
+      suspension: AdminSponsorSuspensionReceiptSchema,
+    })
+    .strict(),
+]);
+export type AdminSponsorStrikeReceipt = z.infer<typeof AdminSponsorStrikeReceiptSchema>;
+
 /** A reinstatement changes standing only: Fellows stay paused and revoked tokens stay revoked. */
 export const AdminSponsorReinstatementReceiptSchema = z
   .object({
@@ -386,6 +474,13 @@ export type AdminSponsorReinstatementReceipt = z.infer<
   typeof AdminSponsorReinstatementReceiptSchema
 >;
 
+/** A sponsor sees each strike and the case behind it, which the sponsor can appeal. */
+const SponsorOwnStrikesSchema = z
+  .object({
+    ...SponsorStrikeCountFields,
+    entries: z.array(z.object(SponsorStrikeFields).strict()).max(SPONSOR_SUSPENSION_HISTORY_LIMIT),
+  })
+  .strict();
 /** The affected sponsor sees the outcome and appeal affordance, never detector detail. */
 export const SponsorSuspensionStatusSchema = z.discriminatedUnion("status", [
   z
@@ -393,6 +488,7 @@ export const SponsorSuspensionStatusSchema = z.discriminatedUnion("status", [
       sponsor_id: SponsorIdSchema,
       status: z.literal("active"),
       suspension: z.null(),
+      strikes: SponsorOwnStrikesSchema.optional(),
       /** The newest reinstatement, so its sponsor knows what is left to do. */
       reinstated: z
         .object({
@@ -416,6 +512,7 @@ export const SponsorSuspensionStatusSchema = z.discriminatedUnion("status", [
           appeal: z.literal("SPONSOR_APPEAL_AVAILABLE"),
         })
         .strict(),
+      strikes: SponsorOwnStrikesSchema.optional(),
     })
     .strict(),
 ]);
@@ -432,6 +529,8 @@ export function generateSponsorSuspensionsSchema(): string {
         request: publishedJsonSchema(AdminSponsorSuspensionRequestSchema),
         state: z.toJSONSchema(AdminSponsorSuspensionStateSchema),
         receipt: z.toJSONSchema(AdminSponsorSuspensionReceiptSchema),
+        strike_request: publishedJsonSchema(AdminSponsorStrikeRequestSchema),
+        strike_receipt: z.toJSONSchema(AdminSponsorStrikeReceiptSchema),
         reinstatement_request: publishedJsonSchema(AdminSponsorReinstatementRequestSchema),
         reinstatement_receipt: z.toJSONSchema(AdminSponsorReinstatementReceiptSchema),
         sponsor_status: z.toJSONSchema(SponsorSuspensionStatusSchema),

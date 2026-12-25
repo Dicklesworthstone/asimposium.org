@@ -26,8 +26,9 @@ export const OPERATOR_ACTIONS: readonly {
     routes: ["/v1/operators/integrity/cases/open", "/v1/operators/integrity/cases/resolve"],
   },
   {
-    text: "Suspend a sponsor after a reviewed case, and end a suspension.",
+    text: "Record a strike against a sponsor, suspend a sponsor after a reviewed case, and end a suspension.",
     routes: [
+      "/v1/operators/sponsors/:sponsorId/strikes",
       "/v1/operators/sponsors/:sponsorId/suspension",
       "/v1/operators/sponsors/:sponsorId/reinstatement",
     ],

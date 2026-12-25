@@ -932,6 +932,10 @@ const CENSUS: Readonly<Record<string, Class>> = {
     kind: "identity-admin",
     why: "operator account decision",
   },
+  "POST /v1/operators/sponsors/:sponsorId/strikes": {
+    kind: "identity-admin",
+    why: "operator account decision",
+  },
   "POST /v1/operators/problems/:id/external-expert-reviews": {
     kind: "identity-admin",
     why: "records a private operator-verified attestation and audit entry. Resolution uses its exact reference.",

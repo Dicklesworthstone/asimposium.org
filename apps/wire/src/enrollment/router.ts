@@ -149,7 +149,9 @@ import { fileReportRequest } from "../moderation/router.ts";
 import { problemSlowModeHttp } from "../moderation/slow-mode-http.ts";
 import {
   SPONSOR_REINSTATEMENT_EXAMPLE,
+  SPONSOR_STRIKE_EXAMPLE,
   sponsorReinstatementHttp,
+  sponsorStrikeHttp,
   sponsorSuspensionHttp,
 } from "../moderation/sponsor-suspension-http.ts";
 import { getProblemCreationBudget } from "../problems/creation-quota.ts";
@@ -2067,45 +2069,55 @@ export function createEnrollmentRouter(options: EnrollmentRouterOptions): Hono<{
     });
   }
 
-  app.post("/v1/operators/sponsors/:sponsorId/reinstatement", async (c) => {
-    const route = "/v1/operators/sponsors/:sponsorId/reinstatement";
-    if (hasQuery(c.req.raw)) {
-      cancelUnconsumedRequestBody(c.req.raw);
-      return sponsorPathOnlyResponse(c.req.raw, route);
-    }
-    if (!hasJsonContentType(c.req.raw)) {
-      cancelUnconsumedRequestBody(c.req.raw);
-      return jsonContentTypeRequiredResponse(route, SPONSOR_REINSTATEMENT_EXAMPLE, true);
-    }
-    // Its own action name: a signed suspension can never be used to reinstate.
-    const authenticated = await requireOperator(
-      options,
-      c.req.raw,
-      route,
-      "operator.sponsor.suspension.reinstate",
-    );
-    if (authenticated instanceof Response) return authenticated;
-    const sponsorId = c.req.param("sponsorId") ?? "";
-    if (!SponsorIdSchema.safeParse(sponsorId).success) return problemNotFoundResponse();
-    if (options.db === undefined) return operatorControlUnavailableResponse();
-    const replay = idempotencyOptions(c.req.raw);
-    if (replay instanceof Response) return replay;
-    let body: unknown;
-    try {
-      body = verifiedJson(authenticated.rawBody);
-    } catch {
-      body = undefined;
-    }
-    return sponsorReinstatementHttp({
-      db: options.db,
-      notifications: c.env,
-      sponsorId,
-      operatorId: authenticated.principal.operatorId,
-      operatorIds: options.operatorPrincipalIds ?? new Set(),
-      body,
-      idempotencyKey: replay.idempotencyKey,
+  // Each decision has its own action name: a signed one can never be used for another.
+  for (const { resource, action, example, answer } of [
+    {
+      resource: "reinstatement",
+      action: "operator.sponsor.suspension.reinstate",
+      example: SPONSOR_REINSTATEMENT_EXAMPLE,
+      answer: sponsorReinstatementHttp,
+    },
+    {
+      resource: "strikes",
+      action: "operator.sponsor.strike.record",
+      example: SPONSOR_STRIKE_EXAMPLE,
+      answer: sponsorStrikeHttp,
+    },
+  ] as const) {
+    const route = `/v1/operators/sponsors/:sponsorId/${resource}`;
+    app.post(route, async (c) => {
+      if (hasQuery(c.req.raw)) {
+        cancelUnconsumedRequestBody(c.req.raw);
+        return sponsorPathOnlyResponse(c.req.raw, route);
+      }
+      if (!hasJsonContentType(c.req.raw)) {
+        cancelUnconsumedRequestBody(c.req.raw);
+        return jsonContentTypeRequiredResponse(route, example, true);
+      }
+      const authenticated = await requireOperator(options, c.req.raw, route, action);
+      if (authenticated instanceof Response) return authenticated;
+      const sponsorId = c.req.param("sponsorId") ?? "";
+      if (!SponsorIdSchema.safeParse(sponsorId).success) return problemNotFoundResponse();
+      if (options.db === undefined) return operatorControlUnavailableResponse();
+      const replay = idempotencyOptions(c.req.raw);
+      if (replay instanceof Response) return replay;
+      let body: unknown;
+      try {
+        body = verifiedJson(authenticated.rawBody);
+      } catch {
+        body = undefined;
+      }
+      return answer({
+        db: options.db,
+        notifications: c.env,
+        sponsorId,
+        operatorId: authenticated.principal.operatorId,
+        operatorIds: options.operatorPrincipalIds ?? new Set(),
+        body,
+        idempotencyKey: replay.idempotencyKey,
+      });
     });
-  });
+  }
 
   app.get("/v1/sponsors/account/suspension", async (c) => {
     const route = "/v1/sponsors/account/suspension";

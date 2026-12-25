@@ -27,6 +27,7 @@ import {
   readSponsorSuspensionStatus,
   reinstateSponsor,
   sponsorMutationRefusal,
+  strikeSponsor,
   suspendSponsor,
 } from "../../src/moderation/sponsor-suspension.ts";
 import { sponsorSuspensionHttp } from "../../src/moderation/sponsor-suspension-http.ts";
@@ -223,10 +224,298 @@ async function enrolled(f: Awaited<ReturnType<typeof fixture>>, name: string): P
   return live.fellowId;
 }
 
+/** The n-th rejected case of the sponsor's Fellow. The fixture has the first. */
+async function strikeCase(f: Awaited<ReturnType<typeof fixture>>, n: number): Promise<string> {
+  const caseId = `QC-${String(n).repeat(26)}`;
+  if (n > 1)
+    await rejectedCase(f.sql, {
+      caseId,
+      fellowId: f.binding.fellowId,
+      sponsorId: SPONSOR,
+      digest: String(n),
+    });
+  return caseId;
+}
+
+/** The time moves on by a second per decision, as a real operator's does. */
+function strikesOf(f: Awaited<ReturnType<typeof fixture>>) {
+  let clock = Date.now() + 1000;
+  const command = (caseId: string, counting: number) => ({
+    sponsor_id: SPONSOR,
+    expected_strikes: counting,
+    reviewed_case_id: caseId,
+    reason: "The operator confirmed that this text broke the rules.",
+    step_up_authenticated_at: Math.floor(clock / 1000),
+  });
+  return {
+    command,
+    tick: () => {
+      clock += 1000;
+      return clock;
+    },
+    strike: async (n: number, counting: number, operator = OPERATOR, key = `strike-${n}`) => {
+      const caseId = await strikeCase(f, n);
+      clock += 1000;
+      return strikeSponsor(f.db, SPONSOR, operator, command(caseId, counting), key, clock);
+    },
+    list: async () =>
+      (await readSponsorSuspension(f.db, SPONSOR, OPERATOR, ONE_OPERATOR, clock)).strikes,
+  };
+}
+
+async function winAppeal(f: Awaited<ReturnType<typeof fixture>>, caseId: string) {
+  const appeal = await submitScreeningAppeal(
+    f.db,
+    SPONSOR,
+    { case_id: caseId, statement: "The held text states its scope and hides nothing." },
+    `appeal-${caseId}`,
+  );
+  await decideScreeningAppeal(
+    f.db,
+    SECOND,
+    {
+      appeal_id: appeal.appeal_id,
+      decision: "release",
+      reason: "The text is ordinary mathematics and was misread.",
+      step_up_authenticated_at: Math.floor(Date.now() / 1000),
+    },
+    `decision-${caseId}`,
+  );
+}
+
+describe("sponsor strikes", () => {
+  test("two strikes leave the account alone, and the third suspends it with every consequence", async () => {
+    const f = await fixture();
+    try {
+      const strikes = strikesOf(f);
+      expect(await strikes.list()).toEqual({ limit: 3, counting: 0, total: 0, entries: [] });
+      for (const n of [1, 2]) {
+        expect(await strikes.strike(n, n - 1)).toMatchObject({
+          number: n,
+          status: "active",
+          suspension: null,
+        });
+        expect(await f.service.credentialBinding(f.token)).toBeDefined();
+      }
+      const third = await strikes.strike(3, 2);
+      expect(third).toMatchObject({
+        number: 3,
+        status: "suspended",
+        suspension: {
+          basis: "three-strikes",
+          revision: 1,
+          affected: {
+            paused_fellows: 1,
+            revoked_credentials: 1,
+            cancelled_enrollments: 1,
+            cancelled_transfers: 1,
+          },
+        },
+      });
+      expect(await f.service.credentialBinding(f.token)).toBeUndefined();
+      expect(await readSponsorSuspensionStatus(f.db, SPONSOR)).toMatchObject({
+        status: "suspended",
+        strikes: { counting: 3, total: 3 },
+      });
+      // One decision, one audit entry: two strikes and one suspension.
+      expect(
+        f.sql
+          .query(
+            "SELECT action, COUNT(*) AS n FROM operator_audit WHERE target_id = ? GROUP BY action ORDER BY action",
+          )
+          .all(SPONSOR),
+      ).toEqual([
+        { action: "sponsor.strike", n: 2 },
+        { action: "sponsor.suspended", n: 1 },
+      ]);
+      const journal = (await readDeletionJournalRecords(f.db)).filter(
+        (record) => record.action === "suspend-sponsor",
+      );
+      expect(journal.map((record) => record.payload.event_id)).toEqual([
+        third.suspension?.event_id,
+      ]);
+      // A suspended sponsor gets no further strike.
+      await expect(strikes.strike(4, 2)).rejects.toThrow("CONFLICT");
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("two operators who both record the second strike end with one second strike", async () => {
+    const f = await fixture();
+    try {
+      const strikes = strikesOf(f);
+      await strikes.strike(1, 0);
+      const [second, third] = [await strikeCase(f, 2), await strikeCase(f, 3)];
+      const now = strikes.tick();
+      const both = await Promise.allSettled([
+        strikeSponsor(f.db, SPONSOR, OPERATOR, strikes.command(second, 1), "one", now),
+        strikeSponsor(f.db, SPONSOR, SECOND, strikes.command(third, 1), "two", now),
+      ]);
+      expect(both.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"]);
+      expect(await strikes.list()).toMatchObject({ counting: 2, total: 2 });
+      expect((await readSponsorSuspensionStatus(f.db, SPONSOR)).status).toBe("active");
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("the same command and key give the same receipt, and one case is one strike", async () => {
+    const f = await fixture();
+    try {
+      const strikes = strikesOf(f);
+      const command = strikes.command(CASE, 0);
+      const send = (input = command, key = "same") =>
+        strikeSponsor(f.db, SPONSOR, OPERATOR, input, key, strikes.tick());
+      const first = await send();
+      expect(await send()).toEqual(first);
+      await expect(send({ ...command, reason: "Another reason for it." })).rejects.toThrow(
+        "REPLAY_CONFLICT",
+      );
+      await expect(send({ ...command, expected_strikes: 1 }, "again")).rejects.toThrow("CASE");
+      expect(await strikes.list()).toMatchObject({ counting: 1, total: 1 });
+      expect(() => f.sql.exec("DELETE FROM sponsor_strikes")).toThrow("SPONSOR_STRIKE_IMMUTABLE");
+      expect(() => f.sql.exec("UPDATE sponsor_strikes SET number = 2")).toThrow(
+        "SPONSOR_STRIKE_IMMUTABLE",
+      );
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("a won appeal takes its own strike away and leaves the others", async () => {
+    const f = await fixture();
+    try {
+      const strikes = strikesOf(f);
+      for (const n of [1, 2]) await strikes.strike(n, n - 1);
+      const third = await strikes.strike(3, 2);
+      if (third.suspension === null) throw new Error("the third strike suspends");
+      const end = (basis: "won-appeal" | "stated-error", key: string) =>
+        reinstateSponsor(
+          f.db,
+          SPONSOR,
+          SECOND,
+          TWO_OPERATORS,
+          reinstatementOf(third.suspension as NonNullable<typeof third.suspension>, basis),
+          key,
+          strikes.tick(),
+        );
+      await expect(end("won-appeal", "too-early")).rejects.toThrow("APPEAL");
+      // Not the case that brought the third strike: any of the three decides.
+      await winAppeal(f, `QC-${"2".repeat(26)}`);
+      await end("won-appeal", "won");
+      expect((await strikes.list())?.entries.map((entry) => entry.state)).toEqual([
+        "counts",
+        "appeal-won",
+        "counts",
+      ]);
+      // Two still count, so the next one suspends again.
+      expect(await strikes.strike(4, 2)).toMatchObject({ number: 3, status: "suspended" });
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("a suspension that was an operator's error starts the count again", async () => {
+    const f = await fixture();
+    try {
+      const strikes = strikesOf(f);
+      for (const n of [1, 2]) await strikes.strike(n, n - 1);
+      const third = await strikes.strike(3, 2);
+      if (third.suspension === null) throw new Error("the third strike suspends");
+      await reinstateSponsor(
+        f.db,
+        SPONSOR,
+        SECOND,
+        TWO_OPERATORS,
+        reinstatementOf(third.suspension),
+        "error",
+        strikes.tick(),
+      );
+      expect(await strikes.list()).toMatchObject({ counting: 0, total: 3 });
+      expect(await strikes.strike(4, 0)).toMatchObject({ number: 1, status: "active" });
+      // A case that has stopped counting supports no suspension either.
+      await expect(
+        suspendSponsor(
+          f.db,
+          SPONSOR,
+          OPERATOR,
+          { ...f.command, expected_revision: 2 },
+          "old-case",
+          strikes.tick(),
+        ),
+      ).rejects.toThrow("CASE");
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("nobody records a strike without a rejected case, a recent sign-in and another person's account", async () => {
+    const f = await fixture();
+    try {
+      const strikes = strikesOf(f);
+      const send = (change: object, sponsor = SPONSOR, operator = OPERATOR) =>
+        strikeSponsor(
+          f.db,
+          sponsor,
+          operator,
+          { ...strikes.command(CASE, 0), ...change },
+          crypto.randomUUID(),
+          strikes.tick(),
+        );
+      await expect(send({}, OTHER)).rejects.toThrow("TARGET");
+      await expect(send({ step_up_authenticated_at: 0 })).rejects.toThrow("STEP_UP");
+      await expect(send({}, SPONSOR, SPONSOR)).rejects.toThrow("REVIEWER");
+      await expect(send({ reviewed_case_id: LATER_CASE })).rejects.toThrow("CASE");
+      await expect(send({ sponsor_id: OTHER }, OTHER)).rejects.toThrow("CASE");
+      await expect(send({ expected_strikes: 1 })).rejects.toThrow("CONFLICT");
+      await winAppeal(f, CASE);
+      await expect(send({})).rejects.toThrow("CASE");
+      expect(await strikes.list()).toMatchObject({ counting: 0, total: 0 });
+    } finally {
+      f.sql.close();
+    }
+  });
+
+  test("the table itself refuses what the service would never send", async () => {
+    const f = await fixture();
+    try {
+      const strikes = strikesOf(f);
+      await strikes.strike(1, 0);
+      const second = await strikeCase(f, 2);
+      const row = (number: number, operator: string, id: string) =>
+        f.sql
+          .query(`INSERT INTO sponsor_strikes (strike_id, sponsor_id, operator_id, reviewed_case_id,
+            number, reason, created_at, step_up_authenticated_at, idempotency_key_hash, request_digest)
+            VALUES (?, ?, ?, ?, ?, 'A direct row for the guard.', ?, ?, ?, ?)`)
+          .run(
+            `SX-${id.repeat(26)}`,
+            SPONSOR,
+            operator,
+            second,
+            number,
+            strikes.tick(),
+            Math.floor(strikes.tick() / 1000) - 5,
+            id.repeat(64),
+            "d".repeat(64),
+          );
+      expect(() => row(3, OPERATOR, "a")).toThrow();
+      expect(() => row(1, OPERATOR, "1")).toThrow("SPONSOR_STRIKE_NOT_CURRENT");
+      expect(() => row(3, OPERATOR, "3")).toThrow("SPONSOR_STRIKE_NOT_CURRENT");
+      expect(() => row(2, SPONSOR, "2")).toThrow("SPONSOR_STRIKE_NOT_CURRENT");
+      row(2, OPERATOR, "2");
+      expect(await strikes.list()).toMatchObject({ counting: 2 });
+    } finally {
+      f.sql.close();
+    }
+  });
+});
+
 describe("reviewed sponsor suspension", () => {
   for (const [method, resource, action] of [
     ["GET", "suspension", "operator.sponsor.suspension.read"],
     ["POST", "suspension", "operator.sponsor.suspension.suspend"],
+    ["POST", "strikes", "operator.sponsor.strike.record"],
     ["POST", "reinstatement", "operator.sponsor.suspension.reinstate"],
   ] as const) {
     for (const principal of [
@@ -239,10 +528,15 @@ describe("reviewed sponsor suspension", () => {
       test(`mounted ${method} ${resource} admits only the allowlisted operator (${principal})`, async () => {
         const f = await fixture();
         try {
+          const { expected_revision: _, basis: __, ...reviewed } = f.command;
           const command =
             resource === "suspension"
               ? f.command
-              : reinstatementOf(await suspendSponsor(f.db, SPONSOR, OPERATOR, f.command, "matrix"));
+              : resource === "strikes"
+                ? { ...reviewed, expected_strikes: 0 }
+                : reinstatementOf(
+                    await suspendSponsor(f.db, SPONSOR, OPERATOR, f.command, "matrix"),
+                  );
           const key = await crypto.subtle.generateKey("Ed25519", true, ["sign", "verify"]);
           if (!("privateKey" in key)) throw new Error("Expected signing key pair");
           const env = {
@@ -939,6 +1233,7 @@ describe("ending a suspension", () => {
           audit_event_id: receipt.audit_event_id,
           applied_at: receipt.applied_at,
         },
+        strikes: { limit: 3, counting: 0, total: 0, entries: [] },
       });
       const publicLog = JSON.stringify(
         f.sql.query("SELECT * FROM moderation_log WHERE action = 'sponsor-reinstated'").all(),
@@ -2000,7 +2295,8 @@ describe("ending a suspension", () => {
   test("only named evidence readers ask the history whether a sponsor may act", async () => {
     // `suspended_sponsors` answers that question, and `reinstated_sponsors` who may
     // give new tokens. A gate that reads the history instead would keep a reinstated
-    // sponsor out for ever.
+    // sponsor out for ever. The strikes read it to learn which reinstatement started
+    // their count again.
     const source = new URL("../../src/", import.meta.url);
     const readers = readdirSync(source, { recursive: true, encoding: "utf8" })
       .filter((name) => name.endsWith(".ts"))
@@ -2015,7 +2311,7 @@ describe("ending a suspension", () => {
       ["email/transactional-email.ts", 1],
       ["krater/retention.ts", 3],
       ["krater/sponsor-standing-retention.ts", 2],
-      ["moderation/sponsor-suspension.ts", 12],
+      ["moderation/sponsor-suspension.ts", 14],
     ]);
     const f = await fixture();
     try {
@@ -2035,11 +2331,15 @@ describe("ending a suspension", () => {
         "reinstated_sponsors",
         "sponsor_reinstatement_apply",
         "sponsor_reinstatement_current_guard",
+        // The strikes read it for the number of the next strike and for a new start of the count.
+        "sponsor_strike_apply",
+        "sponsor_strike_current_guard",
         "sponsor_suspension_apply",
         "sponsor_suspension_current_guard",
         "sponsor_suspension_immutable_delete",
         "sponsor_suspension_immutable_update",
         "sponsor_suspension_revision_guard",
+        "standing_sponsor_strikes",
         "suspended_sponsors",
       ]);
     } finally {

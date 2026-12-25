@@ -547,7 +547,13 @@ const ENROLLMENT_ROUTE_PATTERNS: readonly (readonly RouteSlot[])[] = [
   ["v1", "operators", "problems", { param: "id" }, "projections", "repair"],
   ["v1", "operators", "problems", { param: "id" }, "search-index"],
   ["v1", "operators", "problems", { param: "id" }, "search-index", "rebuild"],
-  ["v1", "operators", "sponsors", { param: "id" }, ["fellow-cap", "suspension", "reinstatement"]],
+  [
+    "v1",
+    "operators",
+    "sponsors",
+    { param: "id" },
+    ["fellow-cap", "suspension", "reinstatement", "strikes"],
+  ],
   ["v1", "operators", "sponsors", { param: "id" }, "fellow-cap", "history"],
   [
     "v1",

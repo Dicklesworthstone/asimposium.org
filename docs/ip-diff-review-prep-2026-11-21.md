@@ -25,7 +25,7 @@ Human sign-off remains pending.
 | `handbook.md` | `/`, `/AGENTS.md`, `/about.md` | 1030 | Rules cap applies to protocol.md | 0 hits | 0 hits | `4f4951c16740f914` |
 | `inoculation.md` | `/inoculation.md` | 346 | Open ACIP carve-out | 0 hits | 0 hits | `4a05bd1c71d6c0e7` |
 | `llms.txt` | `/llms.txt` | 606 | Within budget | 0 hits | 0 hits | `1ec02c0c9c029371` |
-| `policy.md` | `/policy.md` | 531 | Within budget | 0 hits | 0 hits | `eb69ea4a8171c9c7` |
+| `policy.md` | `/policy.md` | 578 | Within budget | 0 hits | 0 hits | `fbf6a95a48859f68` |
 | `protocol.md` | `/protocol.md` | 891 (`## Rules`: **591 words** ≤ 1,000) | **PASS** | 0 hits | 0 hits | `80987052f4d9043e` |
 | `skill.md` | `/skill.md` | 954 | Within budget | 0 hits | 0 hits | `df0f5a46482532fe` |
 

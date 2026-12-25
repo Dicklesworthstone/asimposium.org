@@ -16,6 +16,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
   AdminSponsorReinstatementReceiptSchema,
+  AdminSponsorStrikeReceiptSchema,
   AdminSponsorSuspensionStateSchema,
   SponsorFellowListResponseSchema,
 } from "@asimposium/contracts";
@@ -37,6 +38,7 @@ import {
 const REPEAT = "node apps/wire/test/integration/sponsor-reinstatement-real-bindings.mjs";
 const SUSPENSION = "/v1/operators/sponsors/:sponsorId/suspension";
 const REINSTATEMENT = "/v1/operators/sponsors/:sponsorId/reinstatement";
+const STRIKES = "/v1/operators/sponsors/:sponsorId/strikes";
 const REBINDS = "/v1/sponsors/rebinds";
 const DAY_MS = 86_400_000;
 const now = () => Math.floor(Date.now() / 1000);
@@ -75,6 +77,24 @@ function commandsOf({ call, sponsorCall, env }) {
           step_up_authenticated_at: now(),
         },
         expected,
+      ),
+    strike: (id, sponsor, counting, caseId, expected = 200, key) =>
+      sponsorCall(
+        id,
+        "POST",
+        `/v1/operators/sponsors/${sponsor}/strikes`,
+        "operator.sponsor.strike.record",
+        {
+          sponsor_id: sponsor,
+          expected_strikes: counting,
+          reviewed_case_id: caseId,
+          reason: "The operator confirmed this text for the lane.",
+          step_up_authenticated_at: now(),
+        },
+        expected,
+        STRIKES,
+        key,
+        "operator",
       ),
     reinstate: (id, sponsor, suspension, basis, expected = 200, key) =>
       operator(
@@ -550,6 +570,8 @@ async function migrationPart() {
       assert.equal(refused.code, "WRITE_REFUSED");
     },
     {
+      // This part ends before any strike, so it does not answer for the triggers that guard one.
+      laneName: "sponsor-reinstatement-migration",
       projectionParitySeeded: (id) => id === SEEDED,
       migrate: async (worker) => {
         const fixtures = await worker.getExport();
@@ -642,6 +664,31 @@ async function cyclePart() {
           "operator",
         );
         return held.case_id;
+      };
+      const winAppeal = async (sponsor, caseId) => {
+        const appeal = await sponsorCall(
+          sponsor,
+          "POST",
+          "/v1/sponsors/screening-appeals",
+          "sponsor.screening-appeals.submit",
+          { case_id: caseId, statement: "Please review this finite statement again." },
+        );
+        await sponsorCall(
+          SECOND_OPERATOR,
+          "POST",
+          "/v1/operators/screening-appeals/decision",
+          "operator.screening-appeals.decide",
+          {
+            appeal_id: appeal.appeal_id,
+            decision: "release",
+            reason: "The statement is an ordinary test sentence.",
+            step_up_authenticated_at: now(),
+          },
+          200,
+          "/v1/operators/screening-appeals/decision",
+          undefined,
+          "operator",
+        );
       };
       const start = Date.now();
       let day = 0;
@@ -759,29 +806,7 @@ async function cyclePart() {
           "won-appeal",
           409,
         );
-        const appeal = await sponsorCall(
-          SPONSOR,
-          "POST",
-          "/v1/sponsors/screening-appeals",
-          "sponsor.screening-appeals.submit",
-          { case_id: cases.first, statement: "Please review this finite statement again." },
-        );
-        await sponsorCall(
-          SECOND_OPERATOR,
-          "POST",
-          "/v1/operators/screening-appeals/decision",
-          "operator.screening-appeals.decide",
-          {
-            appeal_id: appeal.appeal_id,
-            decision: "release",
-            reason: "The statement is an ordinary test sentence.",
-            step_up_authenticated_at: now(),
-          },
-          200,
-          "/v1/operators/screening-appeals/decision",
-          undefined,
-          "operator",
-        );
+        await winAppeal(SPONSOR, cases.first);
         // A won appeal alone changes nothing: a person ends the suspension.
         const state = await commands.standing(LOCAL_OPERATOR_ID, SPONSOR);
         assert.equal(state.status, "suspended");
@@ -1100,6 +1125,74 @@ async function cyclePart() {
           routes: [SUSPENSION, REINSTATEMENT],
           refused: [own.code, back.code],
           events: [suspension.event_id, receipt.event_id],
+        };
+      });
+
+      await step("three-strikes-suspend-and-a-won-appeal-takes-one-away", async () => {
+        const STRUCK = "usr_reinstate_struck";
+        const token = await enroll("reinstate-struck", STRUCK);
+        const ownView = () =>
+          sponsorCall(
+            STRUCK,
+            "GET",
+            "/v1/sponsors/account/suspension",
+            "sponsor.account.suspension.read",
+          );
+        const held = [];
+        for (const statement of ["n + 3 > n", "n + 4 > n", "n + 5 > n", "n + 6 > n"])
+          held.push(await rejectedCase(token, `For all natural n, ${statement}, held once.`));
+        const first = AdminSponsorStrikeReceiptSchema.parse(
+          await commands.strike(LOCAL_OPERATOR_ID, STRUCK, 0, held[0]),
+        );
+        // Both operators read "one counts" and record the second at the same moment.
+        const race = await Promise.all([
+          commands.strike(LOCAL_OPERATOR_ID, STRUCK, 1, held[1], null),
+          commands.strike(SECOND_OPERATOR, STRUCK, 1, held[2], null),
+        ]);
+        assert.deepEqual(race.map((answer) => answer.number ?? answer.code).sort(), [
+          2,
+          "MODERATION_STATE_CONFLICT",
+        ]);
+        await call("/v1/hello", undefined, token, 200);
+        assert.equal((await ownView()).strikes.counting, 2);
+        const open = held.filter(
+          (caseId) =>
+            caseId !== first.reviewed_case_id &&
+            !race.some((answer) => answer.reviewed_case_id === caseId),
+        );
+        const third = AdminSponsorStrikeReceiptSchema.parse(
+          await commands.strike(LOCAL_OPERATOR_ID, STRUCK, 2, open[0]),
+        );
+        assert.equal(third.status, "suspended");
+        assert.equal(third.suspension.basis, "three-strikes");
+        await call("/v1/hello", undefined, token, 401);
+        const own = await ownView();
+        assert.equal(own.status, "suspended");
+        assert.equal(own.strikes.counting, 3);
+        assert.ok(!JSON.stringify(own).includes("The operator confirmed"), "no private reason");
+        const more = await commands.strike(LOCAL_OPERATOR_ID, STRUCK, 2, open[1], 409);
+        // The first strike's case is overturned, not the one that brought the suspension.
+        await winAppeal(STRUCK, first.reviewed_case_id);
+        const back = await commands.reinstate(
+          SECOND_OPERATOR,
+          STRUCK,
+          third.suspension,
+          "won-appeal",
+        );
+        const after = await ownView();
+        assert.equal(after.status, "active");
+        assert.deepEqual(after.strikes.entries.map((strike) => strike.state).sort(), [
+          "appeal-won",
+          "counts",
+          "counts",
+        ]);
+        const again = await commands.strike(LOCAL_OPERATOR_ID, STRUCK, 2, open[1]);
+        assert.equal(again.status, "suspended");
+        return {
+          routes: [STRIKES, REINSTATEMENT],
+          refused: [more.code],
+          strikes: [first.strike_id, third.strike_id, again.strike_id],
+          events: [third.suspension.event_id, back.event_id, again.suspension.event_id],
         };
       });
     },

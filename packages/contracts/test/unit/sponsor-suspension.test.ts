@@ -5,6 +5,8 @@ import addFormats from "ajv-formats";
 import {
   AdminSponsorReinstatementReceiptSchema,
   AdminSponsorReinstatementRequestSchema,
+  AdminSponsorStrikeReceiptSchema,
+  AdminSponsorStrikeRequestSchema,
   AdminSponsorSuspensionReceiptSchema,
   AdminSponsorSuspensionRequestSchema,
   AdminSponsorSuspensionStateSchema,
@@ -75,6 +77,74 @@ const receipt = {
     cancelled_transfers: 1,
   },
 };
+
+test("a strike names one reviewed case and the count the operator read", () => {
+  const validate = ajv.compile({ $ref: "suspension#/properties/strike_request" });
+  const strike = {
+    sponsor_id: command.sponsor_id,
+    expected_strikes: 0,
+    reviewed_case_id: command.reviewed_case_id,
+    reason: "The rejected text broke the rules.",
+    step_up_authenticated_at: command.step_up_authenticated_at,
+  };
+  for (const expected_strikes of [0, 1, 2]) {
+    expect(AdminSponsorStrikeRequestSchema.safeParse({ ...strike, expected_strikes }).success).toBe(
+      true,
+    );
+    expect(validate({ ...strike, expected_strikes })).toBe(true);
+  }
+  const { reviewed_case_id: _case, ...withoutCase } = strike;
+  for (const invalid of [
+    withoutCase,
+    { ...strike, expected_strikes: 3 },
+    { ...strike, expected_strikes: -1 },
+    { ...strike, reviewed_case_id: "RP-unreviewed" },
+    { ...strike, reason: "short" },
+    { ...strike, operator_id: "usr_forged" },
+    { ...strike, basis: "three-strikes" },
+  ]) {
+    expect(AdminSponsorStrikeRequestSchema.safeParse(invalid).success).toBe(false);
+    expect(validate(invalid)).toBe(false);
+  }
+  // Nobody asks for this basis: only the third strike brings it.
+  expect(
+    AdminSponsorSuspensionRequestSchema.safeParse({ ...command, basis: "three-strikes" }).success,
+  ).toBe(false);
+});
+
+test("only the receipt of a third strike holds a suspension", () => {
+  const validate = ajv.compile({ $ref: "suspension#/properties/strike_receipt" });
+  const second = {
+    sponsor_id: command.sponsor_id,
+    strike_id: `SX-${"0".repeat(26)}`,
+    audit_event_id: `OA-${"0".repeat(26)}`,
+    number: 2,
+    status: "active",
+    reviewed_case_id: command.reviewed_case_id,
+    applied_at: "2026-10-26T11:00:00.000Z",
+    suspension: null,
+  };
+  const third = {
+    ...second,
+    number: 3,
+    status: "suspended",
+    suspension: { ...receipt, basis: "three-strikes" },
+  };
+  for (const valid of [second, { ...second, number: 1 }, third]) {
+    expect(AdminSponsorStrikeReceiptSchema.safeParse(valid).success).toBe(true);
+    expect(validate(valid)).toBe(true);
+  }
+  for (const invalid of [
+    { ...second, number: 3 },
+    { ...second, suspension: third.suspension },
+    { ...third, suspension: null },
+    { ...third, number: 2 },
+    { ...second, reason: "Private rationale" },
+  ]) {
+    expect(AdminSponsorStrikeReceiptSchema.safeParse(invalid).success).toBe(false);
+    expect(validate(invalid)).toBe(false);
+  }
+});
 
 test("a reinstatement names one suspension, one of three grounds and a reason", () => {
   const validate = ajv.compile({ $ref: "suspension#/properties/reinstatement_request" });

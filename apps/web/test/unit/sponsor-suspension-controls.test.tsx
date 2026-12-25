@@ -4,13 +4,17 @@ import {
   type AdminQuarantineCaseDetail,
   AdminSponsorReinstatementReceiptSchema,
   type AdminSponsorReinstatementReceipt,
+  AdminSponsorStrikeReceiptSchema,
+  type AdminSponsorStrikeReceipt,
   AdminSponsorSuspensionReceiptSchema,
   AdminSponsorSuspensionStateSchema,
   type AdminSponsorSuspensionReceipt,
   type AdminSponsorSuspensionState,
 } from "@asimposium/contracts";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { SponsorReinstatementInput, SponsorSuspensionInput } from "../../app/admin/sponsors/actions";
+import type {
+  SponsorReinstatementInput, SponsorStrikeInput, SponsorSuspensionInput,
+} from "../../app/admin/sponsors/actions";
 import type { StoaCall } from "../../lib/stoa";
 
 mock.module("server-only", () => ({}));
@@ -68,6 +72,22 @@ const reinstatementInput: SponsorReinstatementInput = {
   expected_revision: 1, suspension_event_id: receipt.event_id, basis: "won-appeal",
   reason: "The appeal showed an ordinary statement.", confirm_reviewed_suspension: true,
 };
+const strikeEntry = (number: 1 | 2, reviewed_case_id = `QC-${String(number).repeat(26)}`) => ({
+  strike_id: `SX-${String(number).repeat(26)}`, number, operator_id: "usr_first_operator", reviewed_case_id,
+  reason: "<script>private strike reason</script>", applied_at: `2026-10-2${number}T12:00:00.000Z`, state: "counts" as const,
+});
+/** An active sponsor with these strikes, as a Worker that can record strikes tells it. */
+const withStrikes = (...entries: ReturnType<typeof strikeEntry>[]) => AdminSponsorSuspensionStateSchema.parse({
+  ...active, strikes: { limit: 3, counting: entries.length, total: entries.length, entries },
+});
+const strikeInput: SponsorStrikeInput = {
+  expected_strikes: 1, reviewed_case_id: caseId, reason: "The rejected text broke the rules.",
+  confirm_reviewed_strike: true,
+};
+const strikeReceipt = AdminSponsorStrikeReceiptSchema.parse({
+  sponsor_id: sponsorId, strike_id: `SX-${"2".repeat(26)}`, audit_event_id: `OA-${"2".repeat(26)}`,
+  reviewed_case_id: caseId, applied_at: "2026-10-22T12:00:00.000Z", number: 2, status: "active", suspension: null,
+});
 const reviewedCase = AdminQuarantineCaseDetailSchema.parse({
   item: {
     id: caseId, target_id: "claim-fixture", created_at: "2026-10-26T10:00:00.000Z",
@@ -88,6 +108,8 @@ let readResult: StoaCall<AdminSponsorSuspensionState>;
 let writeResult: StoaCall<AdminSponsorSuspensionReceipt>;
 let reinstateResult: StoaCall<AdminSponsorReinstatementReceipt>;
 const reinstatements: unknown[][] = [];
+let strikeResult: StoaCall<AdminSponsorStrikeReceipt>;
+const strikeWrites: unknown[][] = [];
 let caseResult: StoaCall<AdminQuarantineCaseDetail>;
 let failWrite: boolean;
 let failRead: boolean;
@@ -134,6 +156,11 @@ beforeAll(async () => {
       if (failWrite) throw new Error("response lost");
       return reinstateResult;
     },
+    stoaStrikeSponsor: async (...args: unknown[]) => {
+      strikeWrites.push(args);
+      if (failWrite) throw new Error("response lost");
+      return strikeResult;
+    },
     stoaAdminQuarantineCase: async (...args: unknown[]) => { caseReads.push(args); return caseResult; },
     stoaOperatorFellowCapState: async (...args: unknown[]) => {
       capReads.push(args);
@@ -153,6 +180,8 @@ beforeEach(() => {
   writeResult = { ok: true, data: receipt };
   reinstateResult = { ok: true, data: reinstatementReceipt };
   reinstatements.length = 0;
+  strikeResult = { ok: true, data: strikeReceipt };
+  strikeWrites.length = 0;
   caseResult = { ok: true, data: reviewedCase };
   failWrite = false;
   failRead = false;
@@ -429,6 +458,96 @@ test("the reinstatement form offers only what this operator may decide", async (
   // A Worker that cannot reinstate yet does not say so, and no form appears.
   readResult = { ok: true, data: suspended };
   expect(await inspect()).not.toContain("Reinstate sponsor</button>");
+});
+
+test("a confirmed strike uses the server identity and time, and only a read that holds it replaces the state", async () => {
+  const after = withStrikes(strikeEntry(2, caseId), strikeEntry(1));
+  readResult = { ok: true, data: after };
+  expect(await actions.strikeSponsor(operatorId, sponsorId, strikeInput, "exact-strike-key"))
+    .toEqual({ ok: true, receipt: strikeReceipt, current: after });
+  const { confirm_reviewed_strike: confirmation, ...command } = strikeInput;
+  expect(confirmation).toBe(true);
+  expect(strikeWrites).toEqual([[operatorId, sponsorId,
+    { ...command, sponsor_id: sponsorId, step_up_authenticated_at: issuedAt }, "exact-strike-key"]]);
+  readResult = { ok: true, data: withStrikes(strikeEntry(1)) };
+  expect(await actions.strikeSponsor(operatorId, sponsorId, strikeInput, "exact-strike-key"))
+    .toEqual({ ok: true, receipt: strikeReceipt, current: null });
+  expect(writes).toHaveLength(0);
+});
+
+test("a strike without authority, recent sign-in, a case, a count or a confirmation is never sent", async () => {
+  for (const candidate of [
+    { ...strikeInput, step_up_authenticated_at: 0 }, { ...strikeInput, sponsor_id: "usr_another" },
+    { ...strikeInput, confirm_reviewed_strike: false }, { ...strikeInput, expected_strikes: 3 },
+    { ...strikeInput, reason: "tiny" }, { ...strikeInput, reviewed_case_id: "RP-unreviewed" },
+  ]) {
+    const result = await actions.strikeSponsor(operatorId, sponsorId, candidate as SponsorStrikeInput, "same-key");
+    expect(result.ok).toBe(false);
+  }
+  expect((await actions.strikeSponsor("usr_previous_operator", sponsorId, strikeInput, "same-key")).ok).toBe(false);
+  issuedAt = Math.floor(Date.now() / 1000) - 901;
+  expect((await actions.strikeSponsor(operatorId, sponsorId, strikeInput, "same-key")).ok).toBe(false);
+  issuedAt = Math.floor(Date.now() / 1000);
+  identity = "usr_not_allowlisted";
+  expect((await actions.strikeSponsor(operatorId, sponsorId, strikeInput, "same-key")).ok).toBe(false);
+  expect(strikeWrites).toHaveLength(0);
+});
+
+test("a refused strike says that nothing changed or what to do, and a lost answer can be sent again", async () => {
+  for (const [failure, message] of [
+    [{ status: 403, problemCode: "MODERATION_STATE_CONFLICT" }, "another operator has to decide"],
+    [{ status: 403, problemCode: "STEP_UP_REQUIRED" }, "Re-authenticate"],
+    [{ status: 409, problemCode: "MODERATION_STATE_CONFLICT" }, "Nothing was changed"],
+    [{ status: 404 }, "unavailable"], [{ status: 422 }, "rejected case of this sponsor"],
+  ] as const) {
+    strikeResult = { ok: false, reason: "refused", ...failure };
+    const result = await actions.strikeSponsor(operatorId, sponsorId, strikeInput, "same-key");
+    if (result.ok) throw new Error("A refusal became success");
+    expect(result.retryable).toBe(false);
+    expect(result.message).toContain(message);
+  }
+  failWrite = true;
+  const lost = await actions.strikeSponsor(operatorId, sponsorId, strikeInput, "same-key");
+  if (lost.ok) throw new Error("An unconfirmed write became success");
+  expect(lost.retryable).toBe(true);
+  expect(lost.message).toContain("original retry key");
+});
+
+test("the strike form names the count, warns before the third and refuses a case that was used", async () => {
+  const selected = { sponsor: sponsorId, case: caseId };
+  readResult = { ok: true, data: withStrikes(strikeEntry(1)) };
+  let html = await inspect(selected);
+  expect(html).toContain("<strong>1 of 3</strong> strikes count");
+  expect(html).toContain("Record strike 2 of 3");
+  expect(html).toContain("Record this strike</button>");
+  expect(html).not.toContain("<fieldset disabled");
+  expect(html).toContain("&lt;script&gt;private strike reason&lt;/script&gt;");
+  expect(html).not.toContain("<script>private strike");
+
+  readResult = { ok: true, data: withStrikes(strikeEntry(2), strikeEntry(1)) };
+  html = await inspect(selected);
+  expect(html).toContain("Recording it suspends the sponsor at once");
+  expect(html).toContain("Record the third strike and suspend the sponsor</button>");
+
+  // The case brought a strike already. The operator may still find it egregious.
+  readResult = { ok: true, data: withStrikes(strikeEntry(1, caseId)) };
+  html = await inspect(selected);
+  expect(html).toContain("This case already brought a strike");
+  expect(html).toMatch(/<fieldset disabled=""><legend>Record strike 2 of 3/);
+  expect(html).toContain("<fieldset><legend>Suspend this sponsor after review");
+
+  // A Worker that cannot record strikes yet says nothing about them, and no form appears.
+  readResult = { ok: true, data: active };
+  expect(await inspect(selected)).not.toContain("strikes count");
+  expect(await inspect(selected)).not.toContain("Record this strike</button>");
+});
+
+test("an operator's own account offers no strike", async () => {
+  identity = sponsorId;
+  process.env.OPERATOR_PRINCIPAL_IDS = sponsorId;
+  readResult = { ok: true, data: withStrikes(strikeEntry(1)) };
+  expect(await inspect({ sponsor: sponsorId, case: caseId }))
+    .toMatch(/<fieldset disabled=""><legend>Record strike 2 of 3/);
 });
 
 test("an operator's own account offers neither decision, and says that another operator has to decide", async () => {

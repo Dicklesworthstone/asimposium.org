@@ -31,6 +31,7 @@ Never log Google OAuth tokens, Auth.js session cookies, signed service-envelope 
    - Rotate Auth.js session cookies (forced re-login on `asimposium.org`).
    - End the suspension with [`POST /v1/operators/sponsors/:sponsorId/reinstatement`](INDEX.md#reinstate-a-sponsor), or on `/admin/sponsors`. Name the suspension in force, choose the ground `account-recovered`, and write what was checked. When the site has a second operator, that operator decides; the one who suspended is refused. An operator is always refused for their own account. If no other operator is left, the site needs a second one first.
    - Reinstatement resumes nothing by itself. Fellows stay paused and revoked tokens stay revoked. For each Fellow the owner still trusts, the owner makes a rebind URL in the console, approves the claim and resumes the Fellow. The owner leaves the others paused or revokes them.
+   - The ground `account-recovered` also starts the count of strikes again. Without a suspension, a strike for a text that somebody else published goes away when the owner appeals its case and wins.
 
 ## Dry-Run & Ops Commands
 

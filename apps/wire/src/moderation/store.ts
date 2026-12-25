@@ -73,7 +73,7 @@ export class ReportRateLimitedError extends Error {
 const ID_ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 export function mintModerationId(
-  prefix: "QC" | "RP" | "CC" | "CR" | "ML" | "OA" | "SR" | "PC" | "SM" | "SS" | "AP",
+  prefix: "QC" | "RP" | "CC" | "CR" | "ML" | "OA" | "SR" | "PC" | "SM" | "SS" | "SX" | "AP",
 ): string {
   const bytes = new Uint8Array(26);
   crypto.getRandomValues(bytes);

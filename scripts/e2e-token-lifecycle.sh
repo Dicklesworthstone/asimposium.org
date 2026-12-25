@@ -241,6 +241,7 @@ readonly -a EXPECTED_MIGRATIONS=(
   "0196_end_a_prohibition.sql"
   "0197_object_level_needs.sql"
   "0198_hidden_publication_appeals.sql"
+  "0199_sponsor_strikes.sql"
 )
 
 if [[ -z "${TMPDIR:-}" || "${TMPDIR}" == "/tmp" ]]; then

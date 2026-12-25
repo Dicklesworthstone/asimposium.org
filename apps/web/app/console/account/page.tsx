@@ -1,3 +1,4 @@
+import type { SponsorSuspensionStatus } from "@asimposium/contracts";
 import Link from "next/link";
 import { auth, signIn } from "@/auth";
 import { AccountDeletionControl } from "@/components/account-deletion-control";
@@ -10,6 +11,52 @@ export const metadata = {
   title: "Account data — ASImposium",
   robots: { index: false, follow: false },
 };
+
+type Strikes = NonNullable<SponsorSuspensionStatus["strikes"]>;
+
+const STRIKE_STATE: Readonly<Record<Strikes["entries"][number]["state"], string>> = {
+  counts: "It counts.",
+  "appeal-won": "It no longer counts: you won the appeal.",
+  reinstated: "It no longer counts: your account was reinstated afterwards.",
+};
+
+/** The strikes against this account, each with the case the sponsor can appeal. */
+function OwnStrikes({ strikes }: { readonly strikes: Strikes }) {
+  return (
+    <section className="card" aria-labelledby="account-strikes-title">
+      <h2 className="card-title" id="account-strikes-title">
+        Strikes
+      </h2>
+      <p>
+        <strong>
+          {strikes.counting} of {strikes.limit}
+        </strong>{" "}
+        strikes count against this account. An operator records one after confirming that a rejected
+        text by one of your Fellows broke the rules. {strikes.limit} that count suspend the account.
+      </p>
+      {strikes.entries.length === 0 ? null : (
+        <>
+          <ul>
+            {strikes.entries.map((strike) => (
+              <li key={strike.strike_id}>
+                <time dateTime={strike.applied_at}>{strike.applied_at}</time>, case{" "}
+                <code>{strike.reviewed_case_id}</code>. {STRIKE_STATE[strike.state]}
+              </li>
+            ))}
+          </ul>
+          {strikes.total > strikes.entries.length ? (
+            <p>{strikes.total - strikes.entries.length} older strikes are not shown.</p>
+          ) : null}
+          <p>
+            You can appeal a case under{" "}
+            <Link href="/console/appeals">Screening review and appeals</Link>. A won appeal takes its
+            strike away.
+          </p>
+        </>
+      )}
+    </section>
+  );
+}
 
 export default async function AccountPage() {
   const session = await auth();
@@ -114,6 +161,9 @@ export default async function AccountPage() {
               </>
             )}
           </section>
+          {standing?.ok && standing.data.strikes !== undefined ? (
+            <OwnStrikes strikes={standing.data.strikes} />
+          ) : null}
           <AccountExportControl key={principalId} principalId={principalId} />
           <AccountDeletionControl
             key={`delete-${principalId}`}

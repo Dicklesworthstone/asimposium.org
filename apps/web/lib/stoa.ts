@@ -37,6 +37,10 @@ import {
   AdminSponsorReinstatementReceiptSchema,
   type AdminSponsorReinstatementRequest,
   AdminSponsorReinstatementRequestSchema,
+  type AdminSponsorStrikeReceipt,
+  AdminSponsorStrikeReceiptSchema,
+  type AdminSponsorStrikeRequest,
+  AdminSponsorStrikeRequestSchema,
   type AdminSponsorSuspensionReceipt,
   AdminSponsorSuspensionReceiptSchema,
   type AdminSponsorSuspensionRequest,
@@ -2227,6 +2231,43 @@ export function stoaReinstateSponsor(
         receipt.basis !== command.data.basis
       )
         throw new Error("Sponsor reinstatement receipt command mismatch");
+      return receipt;
+    },
+  });
+}
+
+/** One strike for one rejected case. The third that counts suspends the sponsor. */
+export function stoaStrikeSponsor(
+  operatorId: string,
+  sponsorId: string,
+  request: AdminSponsorStrikeRequest,
+  idempotencyKey: string,
+): Promise<StoaCall<AdminSponsorStrikeReceipt>> {
+  const command = AdminSponsorStrikeRequestSchema.safeParse(request);
+  if (
+    !command.success ||
+    !isCanonicalSponsorId(sponsorId) ||
+    command.data.sponsor_id !== sponsorId ||
+    !/^[A-Za-z0-9._-]{1,160}$/.test(idempotencyKey)
+  )
+    return Promise.resolve({ ok: false, reason: "refused", status: 422 });
+  return callStoa({
+    method: "POST",
+    route: "/v1/operators/sponsors/:sponsorId/strikes",
+    path: `/v1/operators/sponsors/${encodeURIComponent(sponsorId)}/strikes`,
+    action: "operator.sponsor.strike.record",
+    principalId: operatorId,
+    principalType: "operator",
+    body: JSON.stringify(command.data),
+    idempotencyKey,
+    parse: (value) => {
+      const receipt = AdminSponsorStrikeReceiptSchema.parse(value);
+      if (
+        receipt.sponsor_id !== sponsorId ||
+        receipt.number !== command.data.expected_strikes + 1 ||
+        receipt.reviewed_case_id !== command.data.reviewed_case_id
+      )
+        throw new Error("Sponsor strike receipt command mismatch");
       return receipt;
     },
   });

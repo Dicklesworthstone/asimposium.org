@@ -4,21 +4,26 @@ import type { AdminSponsorSuspensionState } from "@asimposium/contracts";
 import { useRef, useState, useTransition } from "react";
 import {
   reinstateSponsor,
+  strikeSponsor,
   suspendSponsor,
   type SponsorReinstatementInput,
+  type SponsorStrikeInput,
   type SponsorSuspensionActionResult,
   type SponsorSuspensionInput,
 } from "@/app/admin/sponsors/actions";
 
 type StandingAttempt =
   | { readonly kind: "suspend"; readonly input: SponsorSuspensionInput; readonly key: string }
+  | { readonly kind: "strike"; readonly input: SponsorStrikeInput; readonly key: string }
   | { readonly kind: "reinstate"; readonly input: SponsorReinstatementInput; readonly key: string };
 
 type History = NonNullable<AdminSponsorSuspensionState["history"]>;
+type Strikes = NonNullable<AdminSponsorSuspensionState["strikes"]>;
 type Ground = SponsorReinstatementInput["basis"];
 
 const BASIS_TEXT: Readonly<Record<History["entries"][number]["basis"], string>> = {
   "egregious-reviewed-case": "egregious reviewed case",
+  "three-strikes": "three strikes",
   "won-appeal": "won appeal",
   "stated-error": "stated error",
   "account-recovered": "account recovered",
@@ -49,6 +54,33 @@ function StandingHistory({ history }: { readonly history: History }) {
   );
 }
 
+const STRIKE_STATE: Readonly<Record<Strikes["entries"][number]["state"], string>> = {
+  counts: "Counts.",
+  "appeal-won": "No longer counts: its appeal was won.",
+  reinstated: "No longer counts: the sponsor was reinstated afterwards.",
+};
+
+function StrikeList({ strikes }: { readonly strikes: Strikes }) {
+  return (
+    <>
+      <h3>Strikes</h3>
+      <p><strong>{strikes.counting} of {strikes.limit}</strong> strikes count. The third that counts suspends the sponsor.</p>
+      {strikes.entries.length === 0 ? null : (
+        <ul data-sponsor-strikes>
+          {strikes.entries.map((strike) => (
+            <li key={strike.strike_id}>
+              Strike {strike.number} at <time dateTime={strike.applied_at}>{strike.applied_at}</time> by <code>{strike.operator_id}</code>,
+              {" "}case <code>{strike.reviewed_case_id}</code>. {STRIKE_STATE[strike.state]} {strike.reason}
+            </li>
+          ))}
+        </ul>
+      )}
+      {strikes.total > strikes.entries.length
+        ? <p>{strikes.total - strikes.entries.length} older strikes are not shown.</p> : null}
+    </>
+  );
+}
+
 /** A pending decision keeps its exact input and key until its outcome is known. */
 export function SponsorSuspensionControl({
   operatorId,
@@ -67,6 +99,8 @@ export function SponsorSuspensionControl({
   const [reason, setReason] = useState("");
   const [ground, setGround] = useState<Ground | null>(null);
   const [confirmed, setConfirmed] = useState(false);
+  const [strikeReason, setStrikeReason] = useState("");
+  const [strikeConfirmed, setStrikeConfirmed] = useState(false);
   const [result, setResult] = useState<SponsorSuspensionActionResult | null>(null);
   const [attempt, setAttempt] = useState<StandingAttempt | null>(null);
   const [pending, startTransition] = useTransition();
@@ -81,6 +115,12 @@ export function SponsorSuspensionControl({
   // Stoa refuses both decisions about an operator's own account.
   const ownAccount = operatorId === initial.sponsor_id;
   const cannotSuspend = locked || ownAccount || current?.status !== "active" || reviewedCaseId === null || caseAlreadyLifted;
+  const strikes = current?.status === "active" ? current.strikes : undefined;
+  // One case is one strike at most, whatever became of it.
+  const caseAlreadyStruck = strikes?.entries.some((strike) => strike.reviewed_case_id === reviewedCaseId) ?? false;
+  const cannotStrike = cannotSuspend || strikes === undefined || caseAlreadyStruck;
+  const nextStrike = (strikes?.counting ?? 0) + 1;
+  const strikeSuspends = strikes !== undefined && nextStrike === strikes.limit;
   const review = current?.status === "suspended" ? current.reinstatement : undefined;
   const cannotReinstate = locked || review === undefined || review.needs_other_operator;
 
@@ -92,7 +132,9 @@ export function SponsorSuspensionControl({
       try {
         const reply = next.kind === "suspend"
           ? await suspendSponsor(operatorId, initial.sponsor_id, next.input, next.key)
-          : await reinstateSponsor(operatorId, initial.sponsor_id, next.input, next.key);
+          : next.kind === "strike"
+            ? await strikeSponsor(operatorId, initial.sponsor_id, next.input, next.key)
+            : await reinstateSponsor(operatorId, initial.sponsor_id, next.input, next.key);
         setResult(reply);
         if (reply.ok) {
           setCurrent(reply.current);
@@ -100,6 +142,8 @@ export function SponsorSuspensionControl({
           setReason("");
           setGround(null);
           setConfirmed(false);
+          setStrikeReason("");
+          setStrikeConfirmed(false);
         } else if (!reply.retryable) {
           setAttempt(null);
         }
@@ -133,6 +177,27 @@ export function SponsorSuspensionControl({
         confirm_reviewed_egregious_case: true,
       },
       key: `sponsor-suspension-${crypto.randomUUID()}`,
+    });
+  }
+
+  function submitStrike() {
+    if (cannotStrike || lock.current || reviewedCaseId === null || strikes === undefined) return;
+    if (!strikeConfirmed || strikeReason.trim().length < 10 || strikeReason.length > 1000) {
+      setResult({
+        ok: false, retryable: false,
+        message: "Confirm the reviewed case and enter an audit reason of 10 to 1000 characters for the strike.",
+      });
+      return;
+    }
+    send({
+      kind: "strike",
+      input: {
+        expected_strikes: strikes.counting,
+        reviewed_case_id: reviewedCaseId,
+        reason: strikeReason,
+        confirm_reviewed_strike: true,
+      },
+      key: `sponsor-strike-${crypto.randomUUID()}`,
     });
   }
 
@@ -184,12 +249,32 @@ export function SponsorSuspensionControl({
             <dt>Pending transfers involving this sponsor</dt><dd>{current.impact.pending_transfers}</dd>
           </dl>
           <p className="quiet">These counts describe the last read. The committed receipt records the actual affected counts if the account changes before suspension.</p>
+          {current.strikes === undefined ? null : <StrikeList strikes={current.strikes} />}
           {current.history === undefined ? null : <StandingHistory history={current.history} />}
         </>
       )}
       <p><a href={returnPath}>Reload sponsor and reviewed case</a></p>
       {result === null ? null : !result.ok ? <p role="alert">{result.message}</p>
-        : result.receipt.status === "suspended" ? (
+        : "strike_id" in result.receipt ? (
+          <section aria-labelledby="strike-receipt-heading">
+            <h3 id="strike-receipt-heading">Confirmed strike receipt</h3>
+            <p role="status">Stoa recorded strike {result.receipt.number} at <time dateTime={result.receipt.applied_at}>{result.receipt.applied_at}</time>. {result.receipt.suspension === null
+              ? "The account stays active."
+              : "It was the third that counts, so the sponsor is now suspended."}</p>
+            <dl>
+              {result.receipt.suspension === null ? null : (
+                <>
+                  <dt>Paused Fellows</dt><dd>{result.receipt.suspension.affected.paused_fellows}</dd>
+                  <dt>Revoked credentials</dt><dd>{result.receipt.suspension.affected.revoked_credentials}</dd>
+                  <dt>Cancelled enrollments</dt><dd>{result.receipt.suspension.affected.cancelled_enrollments}</dd>
+                  <dt>Cancelled transfers</dt><dd>{result.receipt.suspension.affected.cancelled_transfers}</dd>
+                </>
+              )}
+              <dt>Reviewed case</dt><dd><code>{result.receipt.reviewed_case_id}</code></dd>
+              <dt>Audit event</dt><dd><code>{result.receipt.audit_event_id}</code></dd>
+            </dl>
+          </section>
+        ) : result.receipt.status === "suspended" ? (
           <section aria-labelledby="suspension-receipt-heading">
             <h3 id="suspension-receipt-heading">Confirmed suspension receipt</h3>
             <p role="status">Stoa committed the suspension at <time dateTime={result.receipt.applied_at}>{result.receipt.applied_at}</time>.</p>
@@ -223,6 +308,28 @@ export function SponsorSuspensionControl({
           {reviewedCaseId === null ? <p>Select a rejected screening case belonging to this sponsor before making a decision.</p> : null}
           {caseAlreadyLifted ? <p role="alert">This case supported a suspension that has been lifted. Another suspension needs another rejected case.</p> : null}
           {!canChange ? <p>Re-authenticate with Google below to submit a decision.</p> : null}
+          {caseAlreadyStruck ? <p>This case already brought a strike. Another strike needs another rejected case.</p> : null}
+          {strikes === undefined ? null : (
+            <form onSubmit={(event) => { event.preventDefault(); submitStrike(); }}>
+              <fieldset disabled={cannotStrike}>
+                <legend>Record strike {nextStrike} of {strikes.limit}</legend>
+                <p>{strikeSuspends
+                  ? "This is the third strike that counts. Recording it suspends the sponsor at once, with the consequences above."
+                  : "This strike changes nothing for the Fellows. The sponsor sees it on the account page and can appeal the case."}</p>
+                <label>
+                  Audit reason for the strike (10–1000 characters)
+                  <textarea rows={3} required minLength={10} maxLength={1000} value={strikeReason} onChange={(event) => setStrikeReason(event.target.value)} />
+                </label>
+                <label>
+                  <input type="checkbox" required checked={strikeConfirmed} onChange={(event) => setStrikeConfirmed(event.target.checked)} />
+                  I reviewed case <code>{reviewedCaseId ?? "(none selected)"}</code>{strikeSuspends ? " and want to suspend this sponsor with it." : " and it breaks the rules."}
+                </label>
+                <button type="submit" className="btn-action btn-reject">
+                  {strikeSuspends ? "Record the third strike and suspend the sponsor" : "Record this strike"}
+                </button>
+              </fieldset>
+            </form>
+          )}
           <form onSubmit={(event) => { event.preventDefault(); submitSuspension(); }}>
             <fieldset disabled={cannotSuspend}>
               <legend>Suspend this sponsor after review</legend>

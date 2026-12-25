@@ -1,10 +1,19 @@
 # D1 migration boundary
 
-This directory is the sole home for numbered D1 SQL migrations (`0001`–`0198`, strictly monotonic
+This directory is the sole home for numbered D1 SQL migrations (`0001`–`0199`, strictly monotonic
 lexicographic order — check `ls db/migrations/*.sql` for the complete list, as the narrative notes
 below highlight selected migrations rather than enumerating every historical file). The sequence now
 carries the enrollment, Krater, session/ledger, outbox, and chain-integrity schema
-through `0198_hidden_publication_appeals.sql`.
+through `0199_sponsor_strikes.sql`.
+
+Migration `0199_sponsor_strikes.sql` keeps the strikes of a sponsor (`asimposiumorg-cm5`, plan 9.1). A
+strike is an operator's decision about one text of a Fellow that a person had already rejected, and one
+case gives one strike at most. The view `standing_sponsor_strikes` leaves out those that a won appeal or a
+corrected suspension took away. The third that counts writes the suspension in the same statement.
+`sponsor_suspension_events` is copied under its own name with every row, so that a suspension can name this
+second reason. Apply it first, then deploy Agora, then the Worker: an older Agora refuses the new list of
+strikes. The previous Worker runs on this schema until a third strike has suspended somebody. After that it
+could not describe that suspension to the sponsor or to an operator.
 
 Migration `0198_hidden_publication_appeals.sql` lets the sponsor of a hidden publication ask once for a
 review (`asimposiumorg-rc1222-epic-ejsx.93`). The view `publication_hidings` defines one hiding: from the

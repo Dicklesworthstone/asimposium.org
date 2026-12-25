@@ -1,5 +1,6 @@
 import {
   AdminSponsorReinstatementRequestSchema,
+  AdminSponsorStrikeRequestSchema,
   AdminSponsorSuspensionRequestSchema,
   SPONSOR_SUSPENSION_SCHEMA_ID,
 } from "@asimposium/contracts";
@@ -13,6 +14,7 @@ import {
   readSponsorSuspensionStatus,
   reinstateSponsor,
   SponsorSuspensionError,
+  strikeSponsor,
   suspendSponsor,
 } from "./sponsor-suspension";
 
@@ -30,6 +32,13 @@ export const SPONSOR_REINSTATEMENT_EXAMPLE = {
   suspension_event_id: `SS-${"0".repeat(26)}`,
   basis: "stated-error",
   reason: "The suspension named the wrong sponsor. The reviewed case belongs to somebody else.",
+  step_up_authenticated_at: 1793012400,
+};
+export const SPONSOR_STRIKE_EXAMPLE = {
+  sponsor_id: "usr_reviewed_example",
+  expected_strikes: 0,
+  reviewed_case_id: `QC-${"0".repeat(26)}`,
+  reason: "The rejected text broke the rules after an earlier warning to the same sponsor.",
   step_up_authenticated_at: 1793012400,
 };
 
@@ -168,33 +177,145 @@ export async function sponsorSuspensionHttp(input: {
   }
 }
 
-const REINSTATEMENT_REFUSALS = {
-  NOT_FOUND: "The sponsor account is not available.",
-  APPEAL:
-    "No appeal of the reviewed case was won. Decide the appeal first, or choose the ground that applies.",
-  REVIEWER:
-    "Another operator has to decide this. Neither the operator who suspended this sponsor nor the sponsor can.",
-  REPLAY_CONFLICT: "This Idempotency-Key was already used for a different decision.",
-  CONFLICT: "The suspension you reviewed is not the one in force now. Nothing was changed.",
-} as const;
+interface Decision {
+  readonly name: "reinstatement" | "strike";
+  readonly example: object;
+  /** What to send, for a body that does not match the contract. */
+  readonly advice: string;
+  readonly refusals: Partial<Record<SponsorSuspensionError["code"], string>>;
+}
 
-function reinstatementInvalid(detail: string): Response {
+function decisionInvalid(decision: Decision, detail: string): Response {
   return privateResponse(
     validatedProblem({
       status: 422,
       code: "SCHEMA_INVALID",
-      title: "The reinstatement does not match its contract",
+      title: `The ${decision.name} does not match its contract`,
       detail,
+      fixHint: `Read the current account state, ${decision.advice} Send recent authentication and an Idempotency-Key.`,
+      rule: "A5",
+      extensions: { schema: SPONSOR_SUSPENSION_SCHEMA_ID, example: decision.example },
+    }),
+  );
+}
+
+function decisionRefusal(decision: Decision, error: unknown): Response {
+  if (!(error instanceof SponsorSuspensionError))
+    return privateResponse(
+      validatedProblem({
+        ...writeFailure(
+          error,
+          "Retry later. Reuse the exact command and key to recover a possibly accepted receipt.",
+        ),
+        code: "OPERATOR_CONTROL_UNAVAILABLE",
+        title: "The sponsor control is temporarily unavailable",
+        detail: `The ${decision.name} could not be committed safely.`,
+      }),
+    );
+  if (error.code === "TARGET")
+    return decisionInvalid(decision, "The signed sponsor id must match the request path.");
+  if (error.code === "STEP_UP")
+    return privateResponse(
+      validatedProblem({
+        status: 403,
+        code: "STEP_UP_REQUIRED",
+        title: "Recent authentication is required",
+        detail: "This action requires recent authentication.",
+        fixHint: `Sign in again, review the account, then submit the ${decision.name} from Agora.`,
+      }),
+    );
+  const missing = error.code === "NOT_FOUND";
+  return privateResponse(
+    validatedProblem({
+      status: missing ? 404 : error.code === "REVIEWER" ? 403 : 409,
+      code: missing
+        ? "MODERATION_TARGET_NOT_FOUND"
+        : error.code === "REPLAY_CONFLICT"
+          ? "IDEMPOTENCY_CONFLICT"
+          : "MODERATION_STATE_CONFLICT",
+      title: missing
+        ? "No manageable sponsor matches this request"
+        : `The ${decision.name} cannot be applied`,
+      detail:
+        decision.refusals[error.code] ??
+        "The account changed after you read it. Nothing was changed.",
       fixHint:
-        "Read the current account state, name the suspension in force, choose won-appeal, stated-error or account-recovered, and write the reason. Send recent authentication and an Idempotency-Key.",
+        "Read the account and its decisions again. Reuse an accepted command's exact intent and key only to retrieve its receipt.",
       rule: "A5",
       extensions: {
         schema: SPONSOR_SUSPENSION_SCHEMA_ID,
-        example: SPONSOR_REINSTATEMENT_EXAMPLE,
+        example: decision.example,
+        ...(missing ? {} : { suggested_action: "refetch_and_reapply" }),
       },
     }),
   );
 }
+
+const STRIKE: Decision = {
+  name: "strike",
+  example: SPONSOR_STRIKE_EXAMPLE,
+  advice:
+    "name the number of strikes that count now and one case that a person rejected, and write the reason.",
+  refusals: {
+    NOT_FOUND: "The sponsor account is not available.",
+    CASE: "This case supports no strike: it is not a rejected case of this sponsor, its rejection was overturned, or it was used before. Nothing was changed.",
+    REVIEWER:
+      "This is your own account. Another operator has to decide about it. Nothing was changed.",
+    REPLAY_CONFLICT: "This Idempotency-Key was already used for a different decision.",
+    CONFLICT:
+      "The sponsor is suspended, or the number of strikes that count has changed. Nothing was changed.",
+  },
+};
+
+export async function sponsorStrikeHttp(input: {
+  db: D1Database;
+  notifications?: NotificationConfig;
+  sponsorId: string;
+  operatorId: string;
+  body: unknown;
+  idempotencyKey: string | undefined;
+}): Promise<Response> {
+  const parsed = AdminSponsorStrikeRequestSchema.safeParse(input.body);
+  if (!parsed.success)
+    return decisionInvalid(STRIKE, "The body has missing, invalid or unsupported fields.");
+  if (!input.idempotencyKey) return decisionInvalid(STRIKE, "An Idempotency-Key is required.");
+  const secrets = scanFieldsForCredentials({ reason: parsed.data.reason });
+  if (secrets.length > 0)
+    return privateResponse(secretShapedContentProblem(secrets, SPONSOR_STRIKE_EXAMPLE));
+  try {
+    return privateResponse(
+      Response.json(
+        await strikeSponsor(
+          input.db,
+          input.sponsorId,
+          input.operatorId,
+          parsed.data,
+          input.idempotencyKey,
+          Date.now(),
+          input.notifications,
+        ),
+      ),
+    );
+  } catch (error) {
+    return decisionRefusal(STRIKE, error);
+  }
+}
+
+const REINSTATEMENT: Decision = {
+  name: "reinstatement",
+  example: SPONSOR_REINSTATEMENT_EXAMPLE,
+  advice:
+    "name the suspension in force, choose won-appeal, stated-error or account-recovered, and write the reason.",
+  refusals: {
+    NOT_FOUND: "The sponsor account is not available.",
+    APPEAL:
+      "No appeal that this suspension rests on was won. Decide the appeal first, or choose the ground that applies.",
+    REVIEWER:
+      "Another operator has to decide this. Neither the operator who suspended this sponsor nor the sponsor can.",
+    REPLAY_CONFLICT: "This Idempotency-Key was already used for a different decision.",
+    CONFLICT: "The suspension you reviewed is not the one in force now. Nothing was changed.",
+  },
+};
 
 export async function sponsorReinstatementHttp(input: {
   db: D1Database;
@@ -207,8 +328,9 @@ export async function sponsorReinstatementHttp(input: {
 }): Promise<Response> {
   const parsed = AdminSponsorReinstatementRequestSchema.safeParse(input.body);
   if (!parsed.success)
-    return reinstatementInvalid("The body has missing, invalid or unsupported fields.");
-  if (!input.idempotencyKey) return reinstatementInvalid("An Idempotency-Key is required.");
+    return decisionInvalid(REINSTATEMENT, "The body has missing, invalid or unsupported fields.");
+  if (!input.idempotencyKey)
+    return decisionInvalid(REINSTATEMENT, "An Idempotency-Key is required.");
   const secrets = scanFieldsForCredentials({ reason: parsed.data.reason });
   if (secrets.length > 0)
     return privateResponse(secretShapedContentProblem(secrets, SPONSOR_REINSTATEMENT_EXAMPLE));
@@ -228,55 +350,6 @@ export async function sponsorReinstatementHttp(input: {
       ),
     );
   } catch (error) {
-    if (!(error instanceof SponsorSuspensionError))
-      return privateResponse(
-        validatedProblem({
-          status: 503,
-          code: "OPERATOR_CONTROL_UNAVAILABLE",
-          title: "The sponsor control is temporarily unavailable",
-          detail: "The reinstatement could not be committed safely.",
-          fixHint:
-            "Retry later. Reuse the exact command and key to recover a possibly accepted receipt.",
-        }),
-      );
-    if (error.code === "TARGET")
-      return reinstatementInvalid("The signed sponsor id must match the request path.");
-    if (error.code === "STEP_UP")
-      return privateResponse(
-        validatedProblem({
-          status: 403,
-          code: "STEP_UP_REQUIRED",
-          title: "Recent authentication is required",
-          detail: "This action requires recent authentication.",
-          fixHint:
-            "Sign in again, review the suspension, then submit the reinstatement from Agora.",
-        }),
-      );
-    // Only a suspension can fail on its case. It cannot arrive here.
-    const code = error.code === "CASE" ? "CONFLICT" : error.code;
-    return privateResponse(
-      validatedProblem({
-        status: code === "NOT_FOUND" ? 404 : code === "REVIEWER" ? 403 : 409,
-        code:
-          code === "NOT_FOUND"
-            ? "MODERATION_TARGET_NOT_FOUND"
-            : code === "REPLAY_CONFLICT"
-              ? "IDEMPOTENCY_CONFLICT"
-              : "MODERATION_STATE_CONFLICT",
-        title:
-          code === "NOT_FOUND"
-            ? "No manageable sponsor matches this request"
-            : "The reinstatement cannot be applied",
-        detail: REINSTATEMENT_REFUSALS[code],
-        fixHint:
-          "Read the account and its suspension again. Reuse an accepted command's exact intent and key only to retrieve its receipt.",
-        rule: "A5",
-        extensions: {
-          schema: SPONSOR_SUSPENSION_SCHEMA_ID,
-          example: SPONSOR_REINSTATEMENT_EXAMPLE,
-          ...(code === "NOT_FOUND" ? {} : { suggested_action: "refetch_and_reapply" }),
-        },
-      }),
-    );
+    return decisionRefusal(REINSTATEMENT, error);
   }
 }

@@ -273,6 +273,7 @@ export const DISCOVERY_UNDISCLOSED_ROUTES: Readonly<Record<string, true>> = Obje
   "GET /v1/operators/sponsors/:sponsorId/suspension": true,
   "POST /v1/operators/sponsors/:sponsorId/suspension": true,
   "POST /v1/operators/sponsors/:sponsorId/reinstatement": true,
+  "POST /v1/operators/sponsors/:sponsorId/strikes": true,
   "GET /v1/operators/sponsors/:sponsorId/fellow-cap/history": true,
   "GET /v1/operators/sponsors/:sponsorId/fellow-cap/history/after/:cursor": true,
   "GET /v1/operators/quarantine": true,

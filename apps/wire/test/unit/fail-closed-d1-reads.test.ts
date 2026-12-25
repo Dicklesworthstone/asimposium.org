@@ -1161,7 +1161,7 @@ describe("Wave 32 fail-closed D1 row reads and moderation middleware", () => {
       },
       batch: async () => {
         truncatedSuspendCalls += 1;
-        // The first batch reads the standing and its history; the second one writes.
+        // The first batch reads the standing, its history and the strikes; the second one writes.
         if (truncatedSuspendCalls === 1)
           return [
             {
@@ -1178,6 +1178,7 @@ describe("Wave 32 fail-closed D1 row reads and moderation middleware", () => {
                 },
               ],
             },
+            { success: true, results: [] },
             { success: true, results: [] },
           ];
         return [{ success: true, results: [], meta: { changes: 1 } }];

@@ -127,6 +127,7 @@ describe("G-14: P12 direct guard, unified isEnrollmentPath, hiddenFaceTarget, 30
       "/v1/operators/sponsors/%ZZ/fellow-cap",
       "/v1/operators/sponsors/%ZZ/suspension",
       "/v1/operators/sponsors/%ZZ/reinstatement",
+      "/v1/operators/sponsors/%ZZ/strikes",
       "/v1/operators/sponsors/%ZZ/fellow-cap/history",
       "/v1/operators/sponsors/%ZZ/fellow-cap/history/after/%ZZ",
       "/v1/sponsors/problems/%ZZ/syntheses/drafts",

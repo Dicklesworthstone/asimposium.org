@@ -12,6 +12,7 @@ import { fileReportRequest } from "../../src/moderation/router.ts";
 import { problemSlowModeHttp } from "../../src/moderation/slow-mode-http.ts";
 import {
   sponsorReinstatementHttp,
+  sponsorStrikeHttp,
   sponsorSuspensionHttp,
 } from "../../src/moderation/sponsor-suspension-http.ts";
 
@@ -120,6 +121,20 @@ const ROUTES: Record<string, Send> = {
         reviewed_case_id: `QC-${ID}`,
         basis: "egregious-reviewed-case",
         reason: `An operator reviewed this case: ${text}`,
+        step_up_authenticated_at: now,
+      },
+    }),
+  "the reason of a strike": (db, text) =>
+    sponsorStrikeHttp({
+      db,
+      sponsorId: SPONSOR,
+      operatorId: OPERATOR,
+      idempotencyKey: "human-text-1",
+      body: {
+        sponsor_id: SPONSOR,
+        expected_strikes: 0,
+        reviewed_case_id: `QC-${ID}`,
+        reason: `An operator confirmed this case: ${text}`,
         step_up_authenticated_at: now,
       },
     }),
