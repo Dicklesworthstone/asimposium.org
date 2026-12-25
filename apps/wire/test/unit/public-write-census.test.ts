@@ -403,6 +403,15 @@ const GATEWAYS: Readonly<Record<string, Gateway>> = {
       [String.raw`/^\/v1\/artifact-publications\/(AP-[a-f0-9]{32})\/retry$/`]: [
         "/v1/artifact-publications/:id/retry",
       ],
+      // Two public reads. The census asks them for writes too, and they take none.
+      ["`^/p/${PROBLEM}/artifacts/(AP-[a-f0-9]{32})\\\\.(json|md)$`"]: [
+        `/p/P-1/artifacts/AP-${"b".repeat(32)}.json`,
+        `/p/P-1/artifacts/AP-${"b".repeat(32)}.md`,
+      ],
+      ["`^/p/${PROBLEM}/evidence/(E-[A-Za-z0-9]{1,78})/artifacts\\\\.(json|md)$`"]: [
+        "/p/P-1/evidence/E-1/artifacts.json",
+        "/p/P-1/evidence/E-1/artifacts.md",
+      ],
     },
   },
   "src/herald/runtime.ts": {
@@ -450,7 +459,7 @@ const OTHER_MATCHERS: Readonly<Record<string, readonly [count: number, why: stri
  * file answers itself has to look once more, however it is spelled. When a number
  * changes: is there a new write? Then it needs a gateway above and a row below. */
 const LOOKS_AT_REQUEST: Readonly<Record<string, number>> = {
-  "src/app.ts": 136,
+  "src/app.ts": 140,
   "src/auth/http.ts": 10,
   "src/enrollment/credential-lookup.ts": 5,
   "src/http/face-log.ts": 8,
@@ -463,10 +472,10 @@ const LOOKS_AT_REQUEST: Readonly<Record<string, number>> = {
   "src/herald/public-cursor-cache.ts": 11,
   "src/herald/room-sse.ts": 8,
   "src/herald/runtime.ts": 20,
-  "src/http/public-watch-cors.ts": 6,
+  "src/http/public-watch-cors.ts": 7,
   "src/index.ts": 10,
-  "src/krater/artifact-http.ts": 18,
-  "src/krater/artifact-publication-http.ts": 15,
+  "src/krater/artifact-http.ts": 20,
+  "src/krater/artifact-publication-http.ts": 21,
   "src/krater/artifact-publication-runtime.ts": 10,
   "src/krater/artifact-runtime.ts": 8,
 };
@@ -1127,6 +1136,13 @@ async function routedWrites(routers: readonly Routed[]): Promise<string[]> {
   const routes = new Set<string>();
   for (const router of routers) {
     const asked = new Set<string>();
+    // Behind the router stands a handler for everything. Only a request that every handler
+    // passed on reaches it; a 404 before it is the answer of a handler that knows the path.
+    let passedOn = false;
+    const door = new Hono().route("/", router as unknown as Hono).all("*", () => {
+      passedOn = true;
+      return new Response(null, { status: 404 });
+    });
     for (const { method, path } of router.routes) {
       if (WRITE_METHODS.includes(method)) routes.add(`${method} ${path}`);
       if (method !== "ALL" || path.includes("*") || asked.has(path)) continue;
@@ -1134,8 +1150,9 @@ async function routedWrites(routers: readonly Routed[]): Promise<string[]> {
       const named = router.routes.filter((one) => one.method !== "ALL" && one.path === path);
       const ask = async (request: Request) => {
         if (named.some((one) => one.method === request.method)) return undefined;
-        const answer = await router.request(request.url, { method: request.method }, ROUTER_ENV);
-        return named.length > 0 && answer.status === 404 ? undefined : answer;
+        passedOn = false;
+        const answer = await door.request(request.url, { method: request.method }, ROUTER_ENV);
+        return passedOn ? undefined : answer;
       };
       const anyIds = named.length > 0 ? path.replace(/:[A-Za-z]+/g, "X-1") : undefined;
       for (const route of await writesTaken(path, ask, anyIds)) routes.add(route);
@@ -1161,19 +1178,20 @@ async function gatewayWrites(gateway: Gateway): Promise<string[]> {
 }
 
 /** Path matchers for /v1 as they stand in a source text. */
-const matchersIn = (text: string): string[] =>
-  [
-    ...text.matchAll(
-      /\/\^\\\/v1\\\/(?:\[[^\]]*\]|\\.|[^/\\\n])*\/|`\^\/v1\/[^`]*`|[!=]==\s*["`]\/v1\/[^"`]*["`]|startsWith\(["`]\/v1\/[^"`]*["`]/g,
-    ),
-  ].map(([matcher]) => matcher);
+const V1_MATCHERS =
+  /\/\^\\\/v1\\\/(?:\[[^\]]*\]|\\.|[^/\\\n])*\/|`\^\/v1\/[^`]*`|[!=]==\s*["`]\/v1\/[^"`]*["`]|startsWith\(["`]\/v1\/[^"`]*["`]/g;
+/** In a gateway every path matcher counts, for whatever path it is. */
+const ALL_MATCHERS =
+  /\/\^\\\/(?:\[[^\]]*\]|\\.|[^/\\\n])*\/|`\^\/[^`]*`|[!=]==\s*["`]\/[^"`]*["`]|(?:startsWith|endsWith|includes)\(["`]\/[^"`]*["`]/g;
+const matchersIn = (text: string, matchers = V1_MATCHERS): string[] =>
+  [...text.matchAll(matchers)].map(([matcher]) => matcher);
 
 /** What the census does not know about the files that match /v1 paths by hand. */
 function matcherProblems(files: ReadonlyMap<string, string>): string[] {
   const problems: string[] = [];
   for (const [file, text] of files) {
-    const found = matchersIn(text);
     const gateway = GATEWAYS[file];
+    const found = matchersIn(text, gateway === undefined ? V1_MATCHERS : ALL_MATCHERS);
     if (gateway !== undefined) {
       const known = Object.entries(gateway.matchers);
       for (const matcher of new Set(found))
@@ -1183,7 +1201,7 @@ function matcherProblems(files: ReadonlyMap<string, string>): string[] {
         if (!found.includes(matcher)) problems.push(`${file}: no longer matches ${matcher}`);
         for (const [, words] of matcher.matchAll(/\(([a-z]+(?:\|[a-z]+)+)\)/g))
           for (const word of (words ?? "").split("|"))
-            if (!paths.some((path) => path.endsWith(`/${word}`)))
+            if (!paths.some((path) => path.endsWith(`/${word}`) || path.endsWith(`.${word}`)))
               problems.push(`${file}: matches …/${word}, but the census names no such path`);
       }
       continue;
@@ -1207,10 +1225,21 @@ function matcherProblems(files: ReadonlyMap<string, string>): string[] {
 const LOOK =
   /\b(?:req|request)\.(?:url|path|raw|method)\b|\bpathname\b|\brequest\b(?=\s*[,;)])|=\s*c\.req\b(?!\.)/g;
 
-/** Counts them outside `get(…)` and `on(["GET", "HEAD"], …)`, which take no write. */
+/** Counts them outside `get(…)` and `on(["GET", "HEAD"], …)`, which take no write. The whole
+ * context handed on is a look too, and so is each use of the `path` that a gateway matches. */
 function looksIn(file: string, text: string): number {
   let rest = text;
+  let handedOn = 0;
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const contexts = contextNames(source);
   const visit = (node: ts.Node): void => {
+    if (ts.isIdentifier(node) && isUse(node)) {
+      const whole = !(
+        ts.isPropertyAccessExpression(node.parent) && node.parent.expression === node
+      );
+      if (contexts.has(node.text) && whole) handedOn += 1;
+      if (file in GATEWAYS && node.text === "path") handedOn += 1;
+    }
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
       const name = node.expression.name.text;
       const methods = node.arguments[0]?.getText().replace(/\s/g, "");
@@ -1222,8 +1251,44 @@ function looksIn(file: string, text: string): number {
     }
     ts.forEachChild(node, visit);
   };
-  visit(ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true));
-  return [...rest.matchAll(LOOK)].length;
+  visit(source);
+  return [...rest.matchAll(LOOK)].length + handedOn;
+}
+
+/** Whether a name stands for its value here, and is not itself declared or a field's name. */
+function isUse(node: ts.Identifier): boolean {
+  const { parent } = node;
+  return !(
+    (ts.isPropertyAccessExpression(parent) && parent.name === node) ||
+    ((ts.isPropertyAssignment(parent) ||
+      ts.isPropertySignature(parent) ||
+      ts.isParameter(parent) ||
+      ts.isBindingElement(parent) ||
+      ts.isVariableDeclaration(parent)) &&
+      parent.name === node)
+  );
+}
+
+/** The names under which the functions of a file have Hono's context. */
+function contextNames(source: ts.SourceFile): Set<string> {
+  const names = new Set<string>();
+  const hono = /\bfrom "hono/.test(source.text);
+  const visit = (node: ts.Node): void => {
+    if (isHandler(node)) {
+      const [first, second] = node.parameters;
+      if (
+        first !== undefined &&
+        ts.isIdentifier(first.name) &&
+        ((first.name.text === "c" && hono) ||
+          second?.name.getText() === "next" ||
+          /\bContext\b/.test(first.type?.getText() ?? ""))
+      )
+        names.add(first.name.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return names;
 }
 
 type Handler = ts.ArrowFunction | ts.FunctionExpression | ts.FunctionDeclaration;
@@ -1471,6 +1536,17 @@ describe("P7 public-write census (kqz5)", async () => {
       expect(problems[0], file).toStartWith(`${file}: `);
       expect(problems[0], file).toContain("artifacts\\/(AU-[a-f0-9]{32})\\/freeze");
     }
+    // In a gateway also outside /v1.
+    const files2 = "src/krater/artifact-publication-http.ts";
+    for (const line of [
+      "new RegExp(`^/p/${PROBLEM}/artifacts/(AP-[a-f0-9]{32})/withdraw$`).exec(path);",
+      'if (path.endsWith("/withdraw")) return withdraw();',
+      'if (path === "/withdraw") return withdraw();',
+    ])
+      expect(
+        matcherProblems(new Map(files).set(files2, `${files.get(files2)}\n${line}`)),
+        line,
+      ).toEqual([expect.stringMatching(/^src\/krater\/artifact-publication-http\.ts: matches /)]);
     // One more word in a pattern is a new pattern too.
     const uploads = "src/krater/artifact-http.ts";
     const text = (files.get(uploads) ?? "").replace(
@@ -1514,6 +1590,16 @@ describe("P7 public-write census (kqz5)", async () => {
       "POST /v1/freeze/:id",
       "PUT /v1/freeze/:id",
     ]);
+    // A handler for every method that looks at the id first and says 404 has answered.
+    const every = new Hono()
+      .get("/v1/freeze/:id", (c) => c.text("frozen"))
+      .use("/v1/freeze/:id", (_c, next) => next())
+      .all("/v1/freeze/:id", (c) =>
+        c.req.param("id") === "F-1" ? freeze(c) : c.json({ code: "FREEZE_NOT_FOUND" }, 404),
+      );
+    expect(await routedWrites([every as unknown as Routed])).toEqual(
+      WRITE_METHODS.map((method) => `${method} /v1/freeze/:id`).sort(),
+    );
   });
 
   test("PLANTED: a write in a middleware that is there today is named, in any file (ejsx.79)", () => {
@@ -1555,10 +1641,20 @@ describe("P7 public-write census (kqz5)", async () => {
     for (const [file, before] of [
       ["src/http/vary.ts", "export const varyOnAccept"],
       ["src/sessions/refusal-schema.ts", "export const narrowSessionRefusalSchema"],
-    ] as const)
+    ] as const) {
       expect(planted(file, before, freeze), file).toEqual([
         expect.stringContaining(`${file}: looks at the request `),
       ]);
+      // The whole context, given to a function of another file.
+      for (const line of [
+        "const frozen = async (c: Context) => freezeOrNothing(c);",
+        "const frozen: MiddlewareHandler = (context, next) => doors.open({ context }) ?? next();",
+      ])
+        expect(
+          lookProblems(new Map(files).set(file, `${files.get(file)}\n${line}`)),
+          `${file}: ${line}`,
+        ).toEqual([expect.stringContaining(`${file}: looks at the request `)]);
+    }
     // A new file that a middleware gives the whole context.
     const doors = new Map(files)
       .set("src/http/doors.ts", `export const openDoor = (c: Context) => { ${freeze} };`)
@@ -1589,6 +1685,13 @@ describe("P7 public-write census (kqz5)", async () => {
       ["src/app.ts", 'app.use("/v1/*", (c) => rooms.fetch(c.req.raw, c.env));'],
       ["src/app.ts", 'app.use("*", (c) => rooms.request(c.req.path, { method: "POST" }));'],
       ["src/app.ts", 'app.use("*", (c) => { const asked = c.req; return open(asked); });'],
+      // Beside the public reads of the two gateways for files, in the words they use today.
+      ["src/krater/artifact-http.ts", 'if (path.endsWith("/freeze")) return freeze();'],
+      ["src/krater/artifact-http.ts", "if (FREEZE.test(path)) return freeze();"],
+      [
+        "src/krater/artifact-publication-http.ts",
+        "match = new RegExp(`^/p/${PROBLEM}/artifacts/(AP-[a-f0-9]{32})/withdraw$`).exec(path);",
+      ],
     ];
     for (const [file, line] of spellings) {
       const problems = lookProblems(new Map(files).set(file, `${files.get(file)}\n${line}`));
@@ -1995,6 +2098,7 @@ describe("P7 public-write census (kqz5)", async () => {
     "writeRelationEvent",
   ]);
   const COMPANION = "atomicLedgerReplayCompanion";
+  const COMMAND = "screenedSimpleCommand";
   /** Calls that take no list: `file | event type, or the function`, how many, and why. */
   const WITHOUT_LIST: Readonly<Record<string, readonly [count: number, why: string]>> = {
     "src/commentary/service.ts | commentary.tombstoned": [1, "takes a text away"],
@@ -2024,14 +2128,174 @@ describe("P7 public-write census (kqz5)", async () => {
     "src/krater/restore.ts": 1,
     "src/krater/worker.ts": 2,
   };
+  const EVENT_INSERT = /\bINTO\s+(?:["`[]?\w+["`\]]?\s*\.\s*)?["`[]?events\b/gi;
+  /** What another file offers that writes events, and the only file that may call it. */
+  const OTHER_EVENT_WRITERS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+    "src/krater/restore.ts": { restoreProblemExport: "src/krater/retention.ts" },
+  };
+  /** Writes that can go without the list, how many, and why. */
+  const LIST_ON_A_CONDITION: Readonly<Record<string, readonly [count: number, why: string]>> = {
+    "src/directives/disclosure-store.ts | directive.disclosure-recorded": [
+      1,
+      "a sponsor who discloses nothing publishes no text",
+    ],
+    "src/problems/lifecycle-ledger.ts | writeLedgerEvent": [
+      1,
+      "a step that changes no text of the problem was not screened",
+    ],
+    "src/sessions/router-core.ts | function atomicLedgerReplayCompanion": [
+      1,
+      "its type asks for a screen, except for the kinds of write in WITHOUT_TEXT",
+    ],
+    "src/sessions/router-core.ts | lease.released": [1, "a release without a reason has no text"],
+  };
+  /** The only kinds of write whose companion may come without a screen. */
+  const WITHOUT_TEXT = ["reanchor", "answer_question"];
+
+  /** What a file exports that writes events, by itself or through another function of the file. */
+  function exportedEventWriters(rel: string, text: string): string[] {
+    if (text.match(EVENT_INSERT) === null) return [];
+    const parts = new Map<string, string>();
+    const exported = new Set<string>();
+    for (const one of ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true).statements) {
+      const names =
+        (ts.isFunctionDeclaration(one) || ts.isClassDeclaration(one)) && one.name
+          ? [[one.name.text, one.getText()] as const]
+          : ts.isVariableStatement(one)
+            ? one.declarationList.declarations.map(
+                (part) => [part.name.getText(), part.getText()] as const,
+              )
+            : [];
+      for (const [name, body] of names) {
+        parts.set(name, body);
+        if (/^export\b/.test(one.getText())) exported.add(name);
+      }
+      if (ts.isExportDeclaration(one) && one.exportClause && ts.isNamedExports(one.exportClause))
+        for (const { name, propertyName } of one.exportClause.elements)
+          exported.add((propertyName ?? name).text);
+    }
+    const writers = new Set<string>();
+    for (let before = -1; before !== writers.size; ) {
+      before = writers.size;
+      for (const [name, body] of parts)
+        if (
+          body.match(EVENT_INSERT) !== null ||
+          [...writers].some((writer) => new RegExp(`\\b${writer}\\(`).test(body))
+        )
+          writers.add(name);
+    }
+    return [...exported].filter((name) => writers.has(name)).sort();
+  }
+
+  function eventWriterProblems(files: ReadonlyMap<string, string>): string[] {
+    const problems: string[] = [];
+    for (const [rel, text] of files) {
+      const known =
+        rel === "src/krater/krater.ts"
+          ? [...LEDGER_WRITES]
+          : Object.keys(OTHER_EVENT_WRITERS[rel] ?? {});
+      for (const name of exportedEventWriters(rel, text))
+        if (!known.includes(name)) problems.push(`${rel}: ${name} writes events, unknown here`);
+      for (const [home, writers] of Object.entries(OTHER_EVENT_WRITERS))
+        for (const [name, caller] of Object.entries(writers))
+          if (rel !== home && rel !== caller && new RegExp(`\\b${name}\\b`).test(text))
+            problems.push(`${rel}: uses ${name}, which writes events`);
+    }
+    return problems;
+  }
+
+  /** Whether the list can be missing: it stands behind a condition, or a `return` before it
+   * leaves the function that adds it. */
+  function onACondition(list: ts.Node, end: ts.Node): boolean {
+    let own: ts.Node | undefined;
+    for (let node = list; node !== end; node = node.parent) {
+      const { parent } = node;
+      if (
+        ts.isIfStatement(parent) ||
+        ts.isConditionalExpression(parent) ||
+        ts.isSwitchStatement(parent) ||
+        (ts.isBinaryExpression(parent) &&
+          /^(?:&&|\|\||\?\?)$/.test(parent.operatorToken.getText()) &&
+          parent.right === node)
+      )
+        return true;
+      if (own === undefined && isHandler(parent)) own = parent;
+      if (own !== undefined) break;
+    }
+    if (own === undefined) return false;
+    let earlier = false;
+    const look = (node: ts.Node): void => {
+      if (node !== own && isHandler(node)) return;
+      if (ts.isReturnStatement(node) && node.getEnd() < list.getStart()) earlier = true;
+      ts.forEachChild(node, look);
+    };
+    look(own);
+    return earlier;
+  }
+
+  /** Every write that takes the list only sometimes. */
+  function listsOnACondition(rel: string, text: string): string[] {
+    if (!SHARED_LIST.test(text) || rel === "src/screening/ingress.ts") return [];
+    const found: string[] = [];
+    const visit = (node: ts.Node, write: ts.Node, name: string): void => {
+      let [within, called] = [write, name];
+      if (ts.isCallExpression(node)) {
+        const callee = node.expression.getText().replace(/^.*\./s, "");
+        if (LEDGER_WRITES.has(callee))
+          [within, called] = [node, node.getText().match(EVENT_TYPE)?.[1] ?? callee];
+        else if (
+          (/^(?:sponsorS|s)creeningPublicationStatements$/.test(callee) || callee === COMPANION) &&
+          onACondition(node, within)
+        )
+          found.push(`${rel} | ${called}`);
+      } else if (ts.isFunctionDeclaration(node) && node.name?.text === COMPANION)
+        [within, called] = [node, `function ${COMPANION}`];
+      else if (ts.isFunctionDeclaration(node) && node.name?.text === COMMAND) {
+        // It has more than one way out, and each of them has to take the list.
+        const look = (inner: ts.Node): void => {
+          if (inner !== node && isHandler(inner)) return;
+          if (ts.isReturnStatement(inner) && !takesList(inner))
+            found.push(`${rel} | a return of ${COMMAND}`);
+          ts.forEachChild(inner, look);
+        };
+        look(node);
+        return;
+      }
+      ts.forEachChild(node, (child) => visit(child, within, called));
+    };
+    const source = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true);
+    visit(source, source, "no ledger write");
+    return found;
+  }
+
+  const calleeOf = (node: ts.CallExpression) =>
+    ts.isIdentifier(node.expression)
+      ? node.expression.text
+      : ts.isPropertyAccessExpression(node.expression)
+        ? node.expression.name.text
+        : "";
+
+  /** Whether a part of the source takes the list, by itself or through the shared companion. */
+  function takesList(part: ts.Node): boolean {
+    let found = false;
+    const look = (node: ts.Node): void => {
+      if (found) return;
+      if (ts.isCallExpression(node)) {
+        const callee = calleeOf(node);
+        found =
+          /^(?:sponsorS|s)creeningPublicationStatements$/.test(callee) ||
+          (callee === COMPANION &&
+            node.arguments.some(
+              (argument) => ts.isObjectLiteralExpression(argument) && hasScreen(argument),
+            ));
+      }
+      if (!found) ts.forEachChild(node, look);
+    };
+    look(part);
+    return found;
+  }
 
   function ledgerWritesWithoutList(rel: string, text: string): string[] {
-    const calleeOf = (node: ts.CallExpression) =>
-      ts.isIdentifier(node.expression)
-        ? node.expression.text
-        : ts.isPropertyAccessExpression(node.expression)
-          ? node.expression.name.text
-          : "";
     if (![...LEDGER_WRITES, COMPANION].some((name) => text.includes(`${name}(`))) return [];
     const source = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true);
     const without: string[] = [];
@@ -2054,30 +2318,28 @@ describe("P7 public-write census (kqz5)", async () => {
       }
       ts.forEachChild(node, (child) => visit(child, within));
     };
-    const takesList = (part: ts.Node): boolean => {
-      let found = false;
-      const look = (node: ts.Node): void => {
-        if (found) return;
-        if (ts.isCallExpression(node)) {
-          const callee = calleeOf(node);
-          found =
-            /^(?:sponsorS|s)creeningPublicationStatements$/.test(callee) ||
-            (callee === COMPANION &&
-              node.arguments.some(
-                (argument) =>
-                  ts.isObjectLiteralExpression(argument) &&
-                  argument.properties.some((field) => field.name?.getText() === "screening"),
-              ));
-        }
-        if (!found) ts.forEachChild(node, look);
-      };
-      look(part);
-      return found;
-    };
     visit(source, false);
     return without;
   }
   const EVENT_TYPE = /\beventType:\s*"([^"]+)"/;
+  /** A companion has a screen when it names one and its kind of write has text. For every other
+   * kind the type of the companion refuses `undefined`. */
+  function hasScreen(companion: ts.ObjectLiteralExpression): boolean {
+    const text = (name: string) => {
+      const field = companion.properties.find((one) => one.name?.getText() === name);
+      return field === undefined
+        ? undefined
+        : ts.isPropertyAssignment(field)
+          ? field.initializer.getText()
+          : field.getText();
+    };
+    const [screen, scope] = [text("screening"), text("scope")?.replace(/"/g, "")];
+    return (
+      screen !== undefined &&
+      !/^(?:undefined|null|void\b.*)$/.test(screen) &&
+      !WITHOUT_TEXT.includes(scope ?? "")
+    );
+  }
 
   /** A ledger function that is not called where it is named could be called anywhere, under
    * another name. So each one is called by its own name, or handed on as `writeLedger`. */
@@ -2163,6 +2425,14 @@ describe("P7 public-write census (kqz5)", async () => {
             !spread.expression.getText().startsWith("screenedSimpleCommand(")
           )
             problems.push(`${rel}: a member of a batch is no command of screenedSimpleCommand`);
+          else if (
+            member !== undefined &&
+            ts.isObjectLiteralExpression(member) &&
+            member.properties
+              .slice(1)
+              .some((one) => one.name === undefined || one.name.getText() === "companion")
+          )
+            problems.push(`${rel}: a member of a batch replaces the companion of its command`);
         }
       }
       ts.forEachChild(node, visit);
@@ -2172,11 +2442,14 @@ describe("P7 public-write census (kqz5)", async () => {
   }
 
   function ledgerWriteProblems(files: ReadonlyMap<string, string>): string[] {
-    const problems: string[] = [];
+    const problems = eventWriterProblems(files);
     const found = new Map<string, number>();
+    const sometimes = new Map<string, number>();
     for (const [rel, text] of files) {
       problems.push(...ledgerWritesRenamed(rel, text), ...batchMembersWithoutList(rel, text));
-      const inserts = [...text.matchAll(/\bINTO\s+["`]?events\b/gi)].length;
+      for (const call of listsOnACondition(rel, text))
+        sometimes.set(call, (sometimes.get(call) ?? 0) + 1);
+      const inserts = [...text.matchAll(EVENT_INSERT)].length;
       if (inserts !== (EVENT_INSERTS[rel] ?? 0))
         problems.push(`${rel}: ${inserts} statements write events`);
       for (const call of ledgerWritesWithoutList(rel, text))
@@ -2185,6 +2458,11 @@ describe("P7 public-write census (kqz5)", async () => {
     for (const call of new Set([...found.keys(), ...Object.keys(WITHOUT_LIST)])) {
       const [count, known] = [found.get(call) ?? 0, WITHOUT_LIST[call]?.[0] ?? 0];
       if (count !== known) problems.push(`${call}: ${count} without the list, known ${known}`);
+    }
+    for (const call of new Set([...sometimes.keys(), ...Object.keys(LIST_ON_A_CONDITION)])) {
+      const [count, known] = [sometimes.get(call) ?? 0, LIST_ON_A_CONDITION[call]?.[0] ?? 0];
+      if (count !== known)
+        problems.push(`${call}: ${count} take the list on a condition, known ${known}`);
     }
     return problems;
   }
@@ -2246,6 +2524,97 @@ describe("P7 public-write census (kqz5)", async () => {
     ).toContain("src/example.ts: 1 statements write events");
   });
 
+  test("PLANTED: a writer that can go without the list is found (ejsx.81)", () => {
+    const shipped = shippedSources();
+    const planted = (rel: string, change: (text: string) => string) => {
+      const before = shipped.get(rel) ?? "";
+      const after = change(before);
+      expect(after, rel).not.toBe(before);
+      return ledgerWriteProblems(new Map(shipped).set(rel, after));
+    };
+    const ledger = "src/krater/krater.ts";
+    const actions = "src/problems/access-actions.ts";
+    const core = "src/sessions/router-core.ts";
+    // A ninth ledger function, made of parts that are there.
+    const ninth =
+      "async function noteEvent(db, one) { await prepareLedgerEventStatements(db, one); }";
+    for (const line of [
+      `export ${ninth}`,
+      `${ninth}\nexport { noteEvent as note };`,
+      "export const noteEvent = async (db, one) => writeLedgerEvent(db, one);",
+    ])
+      expect(
+        planted(ledger, (text) => `${text}\n${line}`).filter((one) => one.includes("unknown here")),
+        line,
+      ).toEqual([`${ledger}: noteEvent writes events, unknown here`]);
+    for (const table of ["main.events", '"main"."events"', "[events]"])
+      expect(planted(actions, (text) => `${text}\nrun(\`INSERT INTO ${table} (id)\`);`)).toEqual([
+        `${actions}: 1 statements write events`,
+      ]);
+    // A companion that names the field and has no screen in it.
+    const write = (companion: string) =>
+      `\nawait writeLedgerEvent(db, { eventType: "problem.noted" }, plan, {}, atomicLedgerReplayCompanion({ ${companion} }));`;
+    for (const companion of [
+      'scope: "evidence", screening: undefined',
+      'scope: "evidence", screening: void 0',
+      'scope: "reanchor", screening',
+      'scope: "answer_question", screening: none',
+    ])
+      expect(
+        planted(core, (text) => text + write(companion)),
+        companion,
+      ).toEqual([`${core} | problem.noted: 1 without the list, known 0`]);
+    expect(planted(core, (text) => text + write('scope: "evidence", screening'))).toEqual([]);
+    // A list behind a condition.
+    const list = "screeningPublicationStatements(db, screened, id, session, digest)";
+    for (const statements of [
+      `() => screened ? ${list} : []`,
+      `() => [...(screened && ${list})]`,
+      `() => { if (screened) return ${list}; return []; }`,
+      `() => { if (!screened) return []; return ${list}; }`,
+      `() => { const all = []; if (screened) all.push(...${list}); return all; }`,
+    ])
+      expect(
+        planted(
+          actions,
+          (text) =>
+            `${text}\nawait writeLedgerEvent(db, { eventType: "problem.noted" }, { after: ${statements} });`,
+        ),
+        statements,
+      ).toEqual([`${actions} | problem.noted: 1 take the list on a condition, known 0`]);
+    // The same for the shared companion.
+    const shared = 'atomicLedgerReplayCompanion({ scope: "evidence", screening })';
+    for (const companion of [`screening ? ${shared} : plain`, `(screening && ${shared}) || plain`])
+      expect(
+        planted(
+          core,
+          (text) =>
+            `${text}\nawait writeLedgerEvent(db, { eventType: "problem.noted" }, plan, {}, ${companion});`,
+        ),
+        companion,
+      ).toEqual([`${core} | problem.noted: 1 take the list on a condition, known 0`]);
+    // One more way out of the shared command.
+    const plain = "if (reservation.free) return { ...prepared.command, companion: plain };";
+    const [start] = [
+      ...(shipped.get(core) ?? "").matchAll(
+        /const createdAt = [^\n]*\n(?=\s+return \{\n\s+\.\.\.prepared\.command,)/g,
+      ),
+    ];
+    expect(
+      planted(
+        core,
+        (text) => `${text.slice(0, start?.index)}${plain}\n${text.slice(start?.index)}`,
+      ),
+    ).toEqual([`${core} | a return of ${COMMAND}: 1 take the list on a condition, known 0`]);
+    // The type of the companion lets a screen be missing in one place, for those kinds only.
+    const text = shipped.get(core) ?? "";
+    const optional = [...text.matchAll(/screening\?: undefined;/g)];
+    expect(optional).toHaveLength(1);
+    const scopes = text.slice(0, optional[0]?.index).split("readonly scope:").at(-1) ?? "";
+    const kinds = [...scopes.slice(0, scopes.indexOf(";")).matchAll(/"(\w+)"/g)];
+    expect(kinds.map(([, kind]) => kind)).toEqual(WITHOUT_TEXT);
+  });
+
   test("PLANTED: a ledger function under another name is found (ejsx.81)", () => {
     const shipped = shippedSources();
     const actions = "src/problems/access-actions.ts";
@@ -2292,6 +2661,14 @@ describe("P7 public-write census (kqz5)", async () => {
         `${core}: a member of a batch is no command of screenedSimpleCommand`,
       ]);
     }
+    // The command carries the list in its companion, so nothing after it may replace that.
+    const caused =
+      /(commands\.push\(\{\s*\.\.\.screenedSimpleCommand\([\s\S]*?\n\s+\),\n)(\s+causedByEventIds,)/g;
+    expect([...text.matchAll(caused)]).toHaveLength(1);
+    for (const field of ["companion: plain,", "...plain,"])
+      expect(batchMembersWithoutList(core, text.replace(caused, `$1${field}\n$2`)), field).toEqual([
+        `${core}: a member of a batch replaces the companion of its command`,
+      ]);
     expect(
       batchMembersWithoutList(core, text.replace(/(const commands: [\w[\]]+ = )\[\]/, "$1[first]")),
     ).toEqual([`${core}: a batch that does not start empty`]);
