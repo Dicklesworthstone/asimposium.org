@@ -2102,7 +2102,7 @@ describe("--s2-receipt judges a hosted run from its raw answers (asimposiumorg-r
     objectTime: Sums;
     ai: Sums;
     ledger: Sums;
-    responses: { route: string; ms: number; cache: string }[];
+    responses: { route: string; ms: number | null; cache: string }[];
   }
 
   /** Ten minutes with 100 Fellows. 95 of 100 responses of a route take `ms`, five take longer. */
@@ -2195,7 +2195,9 @@ describe("--s2-receipt judges a hosted run from its raw answers (asimposiumorg-r
       ],
     ];
     const answers = new Map(raw.map(([name, , value]) => [name, encode(value)]));
-    const said = (cache: string) => measured.responses.filter((one) => one.cache === cache).length;
+    const said = (cache: string) =>
+      measured.responses.filter((one) => one.route === "cached_face_ttfb" && one.cache === cache)
+        .length;
     return {
       answers,
       receipt: seal({
@@ -2397,13 +2399,22 @@ describe("--s2-receipt judges a hosted run from its raw answers (asimposiumorg-r
 
   test("a window without enough traffic proves nothing", () => {
     const cases: [(measured: Run) => void, string][] = [
-      [(m) => (m.ledger.active_fellows = 19), "too little traffic: active_fellows"],
+      [
+        (m) => Object.assign(m.ledger, { active_fellows: 19, active_fellow_seconds: 19 * 600 }),
+        "too little traffic: active_fellows",
+      ],
       [
         (m) => (m.ledger.active_fellow_seconds = 3_599),
         "too little traffic: active_fellow_seconds",
       ],
       [(m) => (m.ledger.accepted_writes = 99), "too little traffic: accepted_writes"],
-      [(m) => (m.workers.requests = 999), "too little traffic: worker_requests"],
+      [
+        (m) => {
+          m.workers.requests = 999;
+          m.ledger.accepted_writes = 999;
+        },
+        "too little traffic: worker_requests",
+      ],
       [(m) => m.responses.pop(), "too few responses: write_commit"],
     ];
     for (const [change, reason] of cases) {
@@ -2456,13 +2467,76 @@ describe("--s2-receipt judges a hosted run from its raw answers (asimposiumorg-r
     const absent = files();
     absent.answers.delete("ai");
     expect(judge(absent)).toMatchObject({ exit_code: 78, reasons: ["ai: absent or unreadable"] });
-    const silent = run();
-    for (const response of silent.responses) response.cache = "none";
-    expect(judge(files(silent))).toMatchObject({
-      exit_code: 78,
-      reasons: ["no response says whether it came from the cache"],
-      computed: { cache_hit_ratio: null },
+    // Of a hundred cached pages, every one has to say whether it came from the cache. Other
+    // routes say it too, and their answers do not stand in for a page that says nothing.
+    for (const [silentPages, ratio] of [
+      [100, null],
+      [99, 0],
+      [1, 89 / 99],
+    ] as const) {
+      const silent = run();
+      const pages = silent.responses.filter(({ route }) => route === "cached_face_ttfb");
+      for (const response of pages.slice(0, silentPages)) response.cache = "none";
+      expect(judge(files(silent)), `${silentPages} silent pages`).toMatchObject({
+        exit_code: 78,
+        reasons: ["too few cached pages say whether they came from the cache"],
+        computed: { cache_hit_ratio: ratio },
+      });
+    }
+  });
+
+  test("a request without an answer is slower than every limit, and cannot be a cache hit", () => {
+    const failing = (count: number) => {
+      const measured = run();
+      const route = measured.responses.filter((one) => one.route === "write_commit");
+      // The five slowest of the hundred, and then others.
+      for (const response of route.slice(100 - count)) response.ms = null;
+      return judge(files(measured));
+    };
+    expect(failing(5)).toMatchObject({ exit_code: 0, computed: { p95_ms: { write_commit: 480 } } });
+    expect(failing(6)).toMatchObject({
+      exit_code: 1,
+      over_limit: ["p95 write_commit"],
+      computed: { p95_ms: { write_commit: null } },
     });
+    const claimed = run();
+    claimed.responses[0] = { route: "cached_face_ttfb", ms: null, cache: "hit" };
+    expect(judge(files(claimed))).toMatchObject({
+      exit_code: 78,
+      reasons: ["responses: not a list of timed responses"],
+    });
+  });
+
+  test("counts that no window can hold prove nothing", () => {
+    const repeated = (measured: Run, count: number) =>
+      Array.from({ length: count }, () => ({ ...measured.responses.at(-6)! }));
+    const window = 600; // seconds, as in files()
+    const cases: [(measured: Run) => void, readonly string[]][] = [
+      [(m) => (m.ledger.active_fellow_seconds = 100 * window), []],
+      [
+        (m) => (m.ledger.active_fellow_seconds = 100 * window + 1),
+        ["impossible: more active seconds than the Fellows had in the window"],
+      ],
+      [(m) => (m.ledger.accepted_writes = m.workers.requests!), []],
+      [
+        (m) => (m.ledger.accepted_writes = m.workers.requests! + 1),
+        ["impossible: more accepted writes than requests"],
+      ],
+      // Of the 600 timed responses, 180 came from the cache, and 420 the Worker has to know.
+      [(m) => m.responses.push(...m.responses.slice(-100), ...repeated(m, 2_480)), []],
+      [
+        (m) => m.responses.push(...m.responses.slice(-100), ...repeated(m, 2_481)),
+        ["impossible: more responses than requests"],
+      ],
+    ];
+    for (const [change, reasons] of cases) {
+      const measured = run();
+      change(measured);
+      expect(judge(files(measured))).toMatchObject({
+        exit_code: reasons.length === 0 ? 0 : 78,
+        reasons,
+      });
+    }
   });
 
   test("made-up, local, old and foreign data show their arithmetic and stay blocked", () => {
@@ -2471,7 +2545,7 @@ describe("--s2-receipt judges a hosted run from its raw answers (asimposiumorg-r
       [{ environment: "local" }, NOW, "measured on a local run"],
       [{ revision: "0".repeat(40) }, NOW, "measured on another revision"],
       [{}, at(Date.parse(ENDED) + 30 * DAY + 1), "measured too long ago"],
-      [{}, at(Date.parse(ENDED) - 1), "measured too long ago"],
+      [{}, at(Date.parse(ENDED) - 1), "judged at a time before the run ended"],
     ];
     for (const [change, now, reason] of cases) {
       const other = files();
@@ -2488,7 +2562,7 @@ describe("--s2-receipt judges a hosted run from its raw answers (asimposiumorg-r
 
     // A limit that made-up data exceed is listed, and the answer is still 78.
     const slow = run();
-    for (const response of slow.responses) response.ms += 1_000;
+    for (const response of slow.responses) response.ms = (response.ms ?? 0) + 1_000;
     const made = files(slow);
     made.receipt = seal({ ...made.receipt, synthetic: true });
     const verdict = judge(made);
@@ -2511,8 +2585,11 @@ describe("--s2-receipt judges a hosted run from its raw answers (asimposiumorg-r
     dear.d1.rowsWritten = 500_000; // 288 million a month, 238 dollars
     expect(judge(files(dear))).toMatchObject({ exit_code: 1, over_limit: ["usd per month"] });
     const cold = run();
-    for (const response of cold.responses.slice(0, 21))
-      if (response.cache === "hit") response.cache = "miss";
+    // 90 of 100 pages came from the cache, and now 79. The hits of /cursor do not make up for it.
+    const pages = cold.responses.filter(({ route }) => route === "cached_face_ttfb");
+    for (const response of pages.slice(0, 10)) response.cache = "miss";
+    expect(judge(files(cold))).toMatchObject({ exit_code: 0, computed: { cache_hit_ratio: 0.8 } });
+    pages[10]!.cache = "miss";
     expect(judge(files(cold))).toMatchObject({ exit_code: 1, over_limit: ["cache hit ratio"] });
   });
 

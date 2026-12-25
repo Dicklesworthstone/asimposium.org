@@ -43,6 +43,8 @@ export const HOSTED_COST_MINIMUM = {
   accepted_writes: 100,
   worker_requests: 1_000,
   responses_per_route: 100,
+  /** Responses of `cached_face_ttfb` that say "hit" or "miss". */
+  cache_answers: 100,
 } as const;
 export const HOSTED_COST_MAX_AGE_DAYS = 30;
 
@@ -84,7 +86,8 @@ export interface HostedCostVerdict {
     readonly usd_per_month: number;
     readonly usd_per_active_fellow_hour: number;
     readonly usd_per_accepted_write: number;
-    readonly p95_ms: Readonly<Partial<Record<HostedCostRoute, number>>>;
+    /** Null when more than five in a hundred requests of a route had no answer. */
+    readonly p95_ms: Readonly<Partial<Record<HostedCostRoute, number | null>>>;
     readonly cache_hit_ratio: number | null;
   };
 }
@@ -95,6 +98,8 @@ class Incomplete extends Error {}
 class Invalid extends Error {}
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+/** A request without an answer is slower than every request with one. */
+const NO_ANSWER_MS = Number.MAX_VALUE;
 const sha256 = (value: Uint8Array | string) => createHash("sha256").update(value).digest("hex");
 
 function json(bytes: Uint8Array, name: string): unknown {
@@ -191,6 +196,7 @@ export function countAnswers(
 ): {
   readonly counters: HostedCostCounters;
   readonly times: ReadonlyMap<HostedCostRoute, number[]>;
+  readonly fromTheWorker: number;
 } {
   const of = (answer: HostedCostAnswer) => {
     const found = answers.get(answer);
@@ -230,10 +236,14 @@ export function countAnswers(
   if (!parsed.success) throw new Incomplete("responses: not a list of timed responses");
   const { responses } = parsed.data;
   const times = new Map<HostedCostRoute, number[]>(HOSTED_COST_ROUTES.map((route) => [route, []]));
-  for (const { route, ms } of responses) times.get(route)?.push(ms);
+  for (const { route, ms } of responses) times.get(route)?.push(ms ?? NO_ANSWER_MS);
+  const cached = (said: "hit" | "miss") =>
+    responses.filter(({ route, cache }) => route === "cached_face_ttfb" && cache === said).length;
 
   return {
     times,
+    /** Responses that Cloudflare's cache cannot have given without the Worker. */
+    fromTheWorker: responses.filter(({ ms, cache }) => ms !== null && cache !== "hit").length,
     counters: {
       worker_requests: total("workers", workers, "requests"),
       worker_cpu_us: Math.round(total("workers", workers, "cpuTimeUs")),
@@ -250,8 +260,8 @@ export function countAnswers(
         total("durable-object-time", rows("durable-object-time"), "activeTime"),
       ),
       ai_neurons_milli: Math.round(total("ai", rows("ai"), "totalNeurons") * 1_000),
-      cache_hits: responses.filter(({ cache }) => cache === "hit").length,
-      cache_misses: responses.filter(({ cache }) => cache === "miss").length,
+      cache_hits: cached("hit"),
+      cache_misses: cached("miss"),
       active_fellows: count("active_fellows"),
       active_fellow_seconds: count("active_fellow_seconds"),
       accepted_writes: count("accepted_writes"),
@@ -361,7 +371,7 @@ export function judgeHostedCost(input: HostedCostInput): HostedCostVerdict {
         throw new Invalid(`${answer}: the query does not name the window`);
       answers.set(answer, { value: json(bytes, answer), query });
     }
-    const { counters, times } = countAnswers(answers);
+    const { counters, times, fromTheWorker } = countAnswers(answers);
     const wrong = (Object.keys(counters) as (keyof HostedCostCounters)[]).filter(
       (name) => counters[name] !== receipt.counters[name],
     );
@@ -373,29 +383,41 @@ export function judgeHostedCost(input: HostedCostInput): HostedCostVerdict {
     if (receipt.environment !== "staging") reasons.push("measured on a local run");
     if (receipt.revision !== input.revision) reasons.push("measured on another revision");
     const age = (input.now.getTime() - Date.parse(receipt.window.ended_at)) / DAY_MS;
-    if (!(age >= 0 && age <= HOSTED_COST_MAX_AGE_DAYS)) reasons.push("measured too long ago");
+    if (age < 0) reasons.push("judged at a time before the run ended");
+    if (age > HOSTED_COST_MAX_AGE_DAYS) reasons.push("measured too long ago");
     const old = outdatedPrices(input.now);
     if (old.length > 0) reasons.push(`prices not compared lately: ${old.join(", ")}`);
-    const { responses_per_route, ...least } = HOSTED_COST_MINIMUM;
+    const { responses_per_route, cache_answers, ...least } = HOSTED_COST_MINIMUM;
     for (const [name, minimum] of Object.entries(least) as [keyof typeof least, number][])
       if (counters[name] < minimum) reasons.push(`too little traffic: ${name}`);
     for (const [route, samples] of times)
       if (samples.length < responses_per_route) reasons.push(`too few responses: ${route}`);
-    if (counters.cache_hits + counters.cache_misses === 0)
-      reasons.push("no response says whether it came from the cache");
+    const looked = counters.cache_hits + counters.cache_misses;
+    if (looked < cache_answers)
+      reasons.push("too few cached pages say whether they came from the cache");
+    // A query that counts a session or an event twice makes every Fellow-hour and write cheaper.
+    const { started_at, ended_at } = receipt.window;
+    const seconds = (Date.parse(ended_at) - Date.parse(started_at)) / 1_000;
+    if (counters.active_fellow_seconds > counters.active_fellows * seconds)
+      reasons.push("impossible: more active seconds than the Fellows had in the window");
+    if (counters.accepted_writes > counters.worker_requests)
+      reasons.push("impossible: more accepted writes than requests");
+    if (fromTheWorker > counters.worker_requests)
+      reasons.push("impossible: more responses than requests");
     if (counters.active_fellow_seconds === 0 || counters.accepted_writes === 0)
       return blocked(reasons);
 
     const usd = projectedMonthUsd(counters, input.workload);
     const gross = grossUsd(billedUsage(counters));
-    const p95_ms: Partial<Record<HostedCostRoute, number>> = {};
-    for (const [route, samples] of times)
-      if (samples.length > 0) p95_ms[route] = computeLatencyDistribution(samples).p95_ms;
-    const looked = counters.cache_hits + counters.cache_misses;
+    const p95_ms: Partial<Record<HostedCostRoute, number | null>> = {};
+    const over_limit: string[] = [];
+    for (const [route, samples] of times) {
+      if (samples.length === 0) continue;
+      const { p95_ms: p95 } = computeLatencyDistribution(samples);
+      p95_ms[route] = p95 === NO_ANSWER_MS ? null : p95;
+      if (p95 >= input.limits.p95_ms[route]) over_limit.push(`p95 ${route}`);
+    }
     const ratio = looked === 0 ? null : counters.cache_hits / looked;
-    const over_limit = HOSTED_COST_ROUTES.filter(
-      (route) => (p95_ms[route] ?? 0) >= input.limits.p95_ms[route],
-    ).map((route) => `p95 ${route}`);
     if (usd > input.limits.usd_per_month) over_limit.push("usd per month");
     if (ratio !== null && ratio < input.limits.cache_hit_ratio) over_limit.push("cache hit ratio");
     const rest = {

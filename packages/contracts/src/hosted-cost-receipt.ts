@@ -55,6 +55,7 @@ export const HostedCostCountersSchema = z.strictObject({
   durable_object_requests: Count,
   durable_object_active_us: Count,
   ai_neurons_milli: Count,
+  /** Of the responses of `cached_face_ttfb`, the pages that are meant to come from the cache. */
   cache_hits: Count,
   cache_misses: Count,
   active_fellows: Count,
@@ -105,15 +106,24 @@ export const HostedCostReceiptSchema = z
   });
 export type HostedCostReceipt = z.infer<typeof HostedCostReceiptSchema>;
 
-/** One response that the load client timed. `cache` is what the response itself said. */
+/**
+ * Every request that the load client sent, also one without a good answer: `ms`
+ * is null when it failed or timed out, and it then counts as slower than every
+ * limit. `cache` is what the response itself said.
+ */
 export const HostedCostResponsesSchema = z.strictObject({
   responses: z
     .array(
-      z.strictObject({
-        route: z.enum(HOSTED_COST_ROUTES),
-        ms: z.number().finite().min(0),
-        cache: z.enum(["hit", "miss", "none"]),
-      }),
+      z
+        .strictObject({
+          route: z.enum(HOSTED_COST_ROUTES),
+          ms: z.number().finite().min(0).nullable(),
+          cache: z.enum(["hit", "miss", "none"]),
+        })
+        .refine(({ ms, cache }) => ms !== null || cache === "none", {
+          path: ["cache"],
+          message: "A request without an answer says nothing about the cache.",
+        }),
     )
     .max(200_000),
 });

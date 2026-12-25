@@ -97,7 +97,11 @@ describe("the receipt of a hosted cost run", () => {
     const accepted = (responses: unknown) =>
       HostedCostResponsesSchema.safeParse({ responses }).success;
     expect(accepted([one])).toBe(true);
+    expect(accepted([{ ...one, ms: null, cache: "none" }])).toBe(true);
+    const { ms: _, ...untimed } = one;
     for (const wrong of [
+      untimed,
+      { ...one, ms: null, cache: "hit" },
       { ...one, route: "home" },
       { ...one, ms: -1 },
       { ...one, ms: Number.POSITIVE_INFINITY },
