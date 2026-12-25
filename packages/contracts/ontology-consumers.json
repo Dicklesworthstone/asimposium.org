@@ -11,15 +11,14 @@
       "counterexample",
       "observation"
     ],
-    "unproduced_problem_codes_count": 5,
+    "unproduced_problem_codes_count": 4,
     "unproduced_problem_codes": [
       "SESSION_CLOSE_ACTIONS_UNAVAILABLE",
       "BATCH_ATOMICITY_UNAVAILABLE",
-      "NEGATIVE_KNOWLEDGE_PERMANENT",
       "QUESTION_NOT_LEASED",
       "CONFLICT_NORMALIZATION_REQUIRED"
     ],
-    "summary": "Each exported ontology value lists its declared producer, consumer, and decision. CI reads every category (including LEDGER_OBJECT_KINDS) directly from @asimposium/contracts, verifies symbol existence, and parses each consumer symbol's AST 2-hop same-file call closure to prove the consumer actually observes the ontology member or its contracted category type (rejecting unrelated symbols such as EnrollmentService). Nine grandfathered non-active items are explicitly tagged tier-2-deferred or retire-candidate."
+    "summary": "Each exported ontology value lists its declared producer, consumer, and decision. CI reads every category (including LEDGER_OBJECT_KINDS) directly from @asimposium/contracts, verifies symbol existence, and parses each consumer symbol's AST 2-hop same-file call closure to prove the consumer actually observes the ontology member or its contracted category type (rejecting unrelated symbols such as EnrollmentService). Eight grandfathered non-active items are explicitly tagged tier-2-deferred or retire-candidate."
   },
   "categories": {
     "claim_kinds": [
@@ -1817,11 +1816,10 @@
       {
         "value": "NEGATIVE_KNOWLEDGE_PERMANENT",
         "transparency_class": "contract-teaching",
-        "producer": null,
-        "consumer": null,
-        "decision_changed": "Originally intended to refuse deleting preserved dead-ends (P6); no delete route exists for dead-ends.",
-        "status": "retire-candidate",
-        "note": "Zero producers in apps/wire/src; P6 immutability is structural because no dead-end delete route exists."
+        "producer": "apps/wire/src/sessions/router-core.ts:createSessionRouter",
+        "consumer": "apps/wire/src/http/envelope.ts:validatedProblemEnvelope",
+        "decision_changed": "Refuses the withdrawal of a dead end (P6) and shows the author how to replace it with a better one.",
+        "status": "active"
       },
       {
         "value": "CITATION_BODY_INVALID",

@@ -143,7 +143,7 @@ if ! bun test /dev/null --timeout=120000 \
   exit 1
 fi
 
-# 2. Mock-free real local Workerd/D1 W9.3c integrity-case store, concurrent race, minimization & immutable-envelope lane.
+# 2. W9.3c cases through the signed routes on local Workerd/D1: concurrent decisions, appeal, notices and unchangeable records.
 if ! "$node_binary" apps/wire/test/integration/integrity-cases-real-bindings.mjs; then
   e2e_emit_and_optionally_record "$WRITE_ARTIFACTS" "$RUN_ID" "$SUITE" "$STARTED_MS" "fail" "INTEGRITY_CASES_REAL_BINDINGS_FAILED" "$REPRODUCE"
   exit 1

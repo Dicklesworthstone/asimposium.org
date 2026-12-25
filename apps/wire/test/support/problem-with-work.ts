@@ -13,6 +13,18 @@ export type { Write } from "./work-on-problem.ts";
 export const PROBLEM = "P-4DSP";
 export const NEXT = "P-NEXT";
 
+/** Run the Worker's own code without its log lines, which would bury the result of a run. */
+export async function withoutWorkerLogs<T>(run: () => Promise<T>): Promise<T> {
+  const { log, info } = console;
+  console.log = console.info = () => {};
+  try {
+    return await run();
+  } finally {
+    console.log = log;
+    console.info = info;
+  }
+}
+
 /** A problem with recorded work of two Fellows (work-on-problem.ts) over the SQLite adapter.
  * Send only a few writes per fixture: a Fellow may publish twenty times an hour on a problem. */
 export async function problemWithWork(

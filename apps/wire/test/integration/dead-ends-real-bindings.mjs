@@ -530,6 +530,22 @@ await runLocalWorkerJourney(async (context) => {
         .all()
         .then((result) => result.results),
   });
+  // The author cannot take the dead end off the record (P6). The answer names the way that
+  // the next step takes.
+  const head = () =>
+    env.DB.prepare("SELECT public_seq FROM problems WHERE id = ?").bind(problemId).first();
+  const beforeErasure = await head();
+  const erasure = await call(
+    `/v1/sessions/${sessionIdA}/retract`,
+    { target_object: deadEnd1.dead_end_id, reason: "This approach may work after all." },
+    authorA,
+    422,
+  );
+  assert.equal(erasure.code, "NEGATIVE_KNOWLEDGE_PERMANENT");
+  assert.equal(erasure.rule, "P6");
+  assert.equal(erasure.example.supersedes_dead_end_id, deadEnd1.dead_end_id);
+  assert.deepEqual(await head(), beforeErasure);
+
   // Author A successfully supersedes deadEnd1
   const supersedeRes = await call(
     `/v1/sessions/${sessionIdA}/dead-ends`,

@@ -1,6 +1,4 @@
-import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -9,18 +7,26 @@ import {
   PublicClaimTargetSchema,
   PublicLedgerProblemIdSchema,
 } from "@asimposium/contracts";
+import { EventTailResponseSchema } from "@asimposium/contracts/event-tail";
+import { fellowLifecycleTransitionAllowed } from "../../apps/wire/src/enrollment/service.ts";
 import {
   CLAIM_DISPOSITIONS,
   type ClaimDisposition,
   type ClaimEvent,
   evaluateClaimTransition,
-  evaluateHypothesisTransition,
-  HYPOTHESIS_DISPOSITIONS,
-  type HypothesisDisposition,
-  pinIndependenceAtReviewTime,
-  recomputePinnedIndependence,
   type VerifiedReview,
 } from "../../apps/wire/src/ledger/dispositions.ts";
+import { createEventTailRoutes } from "../../apps/wire/src/ledger/event-tail-router.ts";
+import { scientificIndependence } from "../../apps/wire/src/ledger/review-independence.ts";
+import {
+  recordedReviewIndependence,
+  SCIENTIFIC_INDEPENDENCE_POLICY,
+} from "../../apps/wire/src/ledger/scientific-checks.ts";
+import {
+  PROBLEM,
+  problemWithWork,
+  withoutWorkerLogs,
+} from "../../apps/wire/test/support/problem-with-work.ts";
 import { renderAllFaces } from "../../packages/render/src/render.ts";
 import {
   escapeHtml,
@@ -54,6 +60,30 @@ function randInt(min: number, max: number): number {
   return min + Math.floor(rng() * (max - min + 1));
 }
 
+/** The numbers from 0 to `count` - 1 in random order. */
+function shuffled(count: number): number[] {
+  const left = Array.from({ length: count }, (_, index) => index);
+  return Array.from({ length: count }, () => left.splice(randInt(0, left.length - 1), 1)[0] ?? 0);
+}
+
+/** The same request with another sentence, or nothing when it has no sentence. */
+function reworded(body: unknown): unknown {
+  const text = [
+    "statement",
+    "body_md",
+    "reason",
+    "objective",
+    "obligation",
+    "approach",
+    "resolution",
+  ];
+  const fields = body as Record<string, unknown>;
+  const name = [...text, "handback", "title"].find((one) => typeof fields[one] === "string");
+  if (name !== undefined) return { ...fields, [name]: `${fields[name]} Once more.` };
+  const [first, ...rest] = (fields.members ?? []) as { readonly data: unknown }[];
+  return first && { ...fields, members: [{ ...first, data: reworded(first.data) }, ...rest] };
+}
+
 describe(`W10.5 Property-based invariant suite (asimposiumorg-li8, seed=${SEED})`, () => {
   test("1. Public ID round-trips & local-vs-global reference isolation (200 trials)", () => {
     const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ0123456789";
@@ -83,56 +113,96 @@ describe(`W10.5 Property-based invariant suite (asimposiumorg-li8, seed=${SEED})
     }
   });
 
-  test("2. Event-sequence monotonicity under interleaved SQLite RETURNING transactions (100 trials)", () => {
-    const db = new Database(":memory:");
-    db.exec(`
-      CREATE TABLE problems (id TEXT PRIMARY KEY, public_seq INTEGER NOT NULL DEFAULT 0);
-      CREATE TABLE events (
-        problem_id TEXT NOT NULL,
-        seq INTEGER NOT NULL,
-        writer TEXT NOT NULL,
-        PRIMARY KEY (problem_id, seq)
-      );
-      INSERT INTO problems (id, public_seq) VALUES ('P-PROP1', 0), ('P-PROP2', 0);
-    `);
-    const allocStmt = db.prepare(
-      "UPDATE problems SET public_seq = public_seq + 1 WHERE id = ? RETURNING public_seq",
-    );
-    const insStmt = db.prepare("INSERT INTO events (problem_id, seq, writer) VALUES (?, ?, ?)");
+  test(
+    "2. Every kind of write in random order: a log without gaps, exact replays, stable pages",
+    () =>
+      withoutWorkerLogs(async () => {
+        // Two Fellows write at the same time through the session routes, over SQLite in place of D1.
+        // A trial soon reaches the limit on publications, or the write that closes a session. So each
+        // one begins with a write that no trial accepted yet, alone, and there are as many as it takes.
+        const accepted = new Set<number>();
+        const tail = createEventTailRoutes();
+        for (let kinds = 1; accepted.size < kinds; ) {
+          const work = await problemWithWork();
+          kinds = work.newWork.length;
+          const writes = shuffled(kinds)
+            .sort((a, b) => Number(accepted.has(a)) - Number(accepted.has(b)))
+            .flatMap((which) =>
+              work.newWork.slice(which, which + 1).map((write) => ({ which, ...write })),
+            );
 
-    const expectedCounts: Record<string, number> = { "P-PROP1": 0, "P-PROP2": 0 };
-    for (let i = 0; i < 100; i++) {
-      const pid = pick(["P-PROP1", "P-PROP2"] as const);
-      const writer = `F-${randInt(1, 8)}`;
-      const failRoll = rng() < 0.2;
-      db.exec("BEGIN IMMEDIATE");
-      try {
-        const row = allocStmt.get(pid) as { public_seq: number };
-        insStmt.run(pid, row.public_seq, writer);
-        if (failRoll) throw new Error("simulated-tx-abort");
-        db.exec("COMMIT");
-        expectedCounts[pid] = (expectedCounts[pid] ?? 0) + 1;
-      } catch {
-        db.exec("ROLLBACK");
-      }
-    }
+          const log = async () =>
+            (
+              await work.db
+                .prepare("SELECT seq FROM events WHERE problem_id = ? ORDER BY seq")
+                .bind(PROBLEM)
+                .all<{ seq: number }>()
+            ).results.map(({ seq }) => seq);
+          const read: number[] = [];
+          let cursor = 0;
+          const readPage = async () => {
+            const url = `https://a.asimposium.org/p/${PROBLEM}/events.json?since=${cursor}&limit=${randInt(1, 4)}`;
+            const response = await tail.fetch(new Request(url), work.env);
+            expect(response.status).toBe(200);
+            const page = EventTailResponseSchema.parse(await response.json());
+            read.push(...page.events.map(({ seq }) => seq));
+            cursor = page.page_end.next_cursor;
+            return page.page_end.has_more;
+          };
 
-    for (const pid of ["P-PROP1", "P-PROP2"]) {
-      const seqs = (
-        db.prepare("SELECT seq FROM events WHERE problem_id = ? ORDER BY seq ASC").all(pid) as {
-          seq: number;
-        }[]
-      ).map((r) => r.seq);
-      expect(seqs.length).toBe(expectedCounts[pid] ?? -1);
-      // Strictly monotonic 1..N with zero gaps and zero duplicates.
-      for (let idx = 0; idx < seqs.length; idx++) {
-        expect(seqs[idx]).toBe(idx + 1);
-      }
-    }
-    db.close();
-  });
+          for (let at = 0, size = 1; at < writes.length; at += size, size = 2) {
+            const before = await log();
+            const answers = await Promise.all(
+              writes.slice(at, at + size).map(async ({ which, kind, path, body, by }, index) => {
+                const name = `${which} ${kind} ${path.split("/").at(-1)}`;
+                const again = (other: unknown = body) =>
+                  work.send(path, other, by, `write-${at + index}`);
+                const response = await again();
+                const text = await response.text();
+                if (response.ok) accepted.add(which);
+                // With an empty limit and nobody beside it, a refusal is a defect.
+                else if (at === 0) throw new Error(`${name} was refused: ${text}`);
+                return { name, body, again, ok: response.ok, text };
+              }),
+            );
+            const after = await log();
+            if (!answers.some(({ ok }) => ok)) expect(after).toEqual(before);
+            for (const { name, body, again, text } of answers.filter(({ ok }) => ok)) {
+              const replay = await again();
+              expect({ name, ok: replay.ok, text: await replay.text() }).toEqual({
+                name,
+                ok: true,
+                text,
+              });
+              const other = reworded(body);
+              if (other === undefined) continue;
+              const reused = await again(other);
+              const { code } = (await reused.json()) as { code?: string };
+              expect({ name, status: reused.status, code }).toEqual({
+                name,
+                status: 409,
+                code: "IDEMPOTENCY_CONFLICT",
+              });
+            }
+            expect(await log()).toEqual(after);
+            await readPage();
+          }
 
-  test("3. State-machine invariants over 500 random transitions (claims, hypotheses, independence pins, fellow lifecycle)", () => {
+          const events = await log();
+          expect(events).toEqual(events.map((_, index) => index + 1));
+          const head = await work.db
+            .prepare("SELECT public_seq FROM problems WHERE id = ?")
+            .bind(PROBLEM)
+            .first<{ public_seq: number }>();
+          expect(head?.public_seq).toBe(events.length);
+          while (await readPage());
+          expect(read).toEqual(events);
+        }
+      }),
+    120_000,
+  );
+
+  test("3. State-machine invariants over 500 random transitions (claims, recorded independence, fellow lifecycle)", () => {
     const tiers = ["T0", "T1", "T2", "T3"] as const;
     const findings = ["support", "dispute", "statement-defect"] as const;
     const terminalClaims = new Set<ClaimDisposition>(["refuted", "withdrawn", "superseded"]);
@@ -196,152 +266,37 @@ describe(`W10.5 Property-based invariant suite (asimposiumorg-li8, seed=${SEED})
       }
     }
 
-    // Hypothesis state machine random trials (150 walks).
-    for (let i = 0; i < 150; i++) {
-      const hCur: HypothesisDisposition = pick(HYPOTHESIS_DISPOSITIONS);
-      const killNoTarget = evaluateHypothesisTransition(hCur, { kind: "kill", killed_by: "   " });
-      expect(killNoTarget.allowed).toBe(false);
-      if (hCur === "killed" || hCur === "superseded") {
-        expect(evaluateHypothesisTransition(hCur, { kind: "narrow" }).allowed).toBe(false);
-        expect(evaluateHypothesisTransition(hCur, { kind: "resume" }).allowed).toBe(false);
-      }
-    }
-
-    // Independence pin immutability (100 random sponsorship/family transfer attempts).
+    // A recorded tier stays as it was, although the same review would count for more today.
     for (let i = 0; i < 100; i++) {
-      const pinned = pinIndependenceAtReviewTime(
-        "SP-1",
-        "SP-1",
-        "anthropic/claude",
-        "openai/gpt",
-        false,
-        "2026-11-21T00:00:00Z",
-      );
-      expect(pinned.tier).toBe("T0");
-      const upgraded = recomputePinnedIndependence(
-        pinned,
-        `SP-NEW-${i}`,
-        "SP-1",
-        "anthropic/claude",
-        "openai/gpt",
-        rng() < 0.5,
-      );
-      expect(upgraded.allowed).toBe(false);
-    }
-
-    // Fellow lifecycle machine: terminal revoked/archived/compromised never re-enter active.
-    const legalFellowTransitions: Record<string, ReadonlySet<string>> = {
-      pending: new Set(["active", "revoked"]),
-      active: new Set(["paused", "revoked", "archived", "compromised"]),
-      paused: new Set(["active", "revoked", "archived", "compromised"]),
-      revoked: new Set([]),
-      archived: new Set([]),
-      compromised: new Set([]),
-    };
-    for (const term of ["revoked", "archived", "compromised"]) {
-      expect(legalFellowTransitions[term]?.has("active")).toBe(false);
-    }
-  });
-
-  test("4. Idempotency-key replay, conflict refusal, 24h unknown_commit expiry, and revision CAS (150 trials)", () => {
-    const WINDOW_MS = 24 * 60 * 60 * 1000;
-    interface IdemEntry {
-      readonly digest: string;
-      readonly response: { readonly version: number; readonly event_id: string };
-      readonly created_at_ms: number;
-    }
-    const store = new Map<string, IdemEntry>();
-    let currentVersion = 1;
-    let eventCounter = 0;
-
-    for (let i = 0; i < 150; i++) {
-      const nowMs = 1_700_000_000_000 + i * 3_600_000;
-      const key = `key-${randInt(1, 20)}`;
-      const body = JSON.stringify({
-        statement: `S-${randInt(1, 5)}`,
-        base_version: currentVersion,
-      });
-      const digest = createHash("sha256").update(body).digest("hex");
-      const prevVersion = currentVersion;
-      const prevEvents = eventCounter;
-
-      const existing = store.get(key);
-      if (existing) {
-        if (nowMs - existing.created_at_ms > WINDOW_MS) {
-          // Past 24h window: unreconciled outcome becomes unknown_commit; never silently remint or rotate key.
-          const status = "unknown_commit";
-          expect(status).toBe("unknown_commit");
-          expect(currentVersion).toBe(prevVersion);
-          expect(eventCounter).toBe(prevEvents);
-        } else if (existing.digest === digest) {
-          // Exact replay returns identical original response with zero new events.
-          expect(existing.response.event_id.startsWith("EV-")).toBe(true);
-          expect(currentVersion).toBe(prevVersion);
-          expect(eventCounter).toBe(prevEvents);
-        } else {
-          // Same key + different digest -> 409 IDEMPOTENCY_CONFLICT, byte-identical pre-state.
-          expect(existing.digest).not.toBe(digest);
-          expect(currentVersion).toBe(prevVersion);
-          expect(eventCounter).toBe(prevEvents);
-        }
-      } else {
-        // Revision CAS: stale base_version fails OBJECT_VERSION_CONFLICT with byte-identical pre-state.
-        const staleAttempt = rng() < 0.3;
-        const requestedBase = staleAttempt ? currentVersion - 1 : currentVersion;
-        if (requestedBase !== currentVersion) {
-          expect(currentVersion).toBe(prevVersion);
-          expect(eventCounter).toBe(prevEvents);
-        } else {
-          currentVersion += 1;
-          eventCounter += 1;
-          store.set(key, {
-            digest,
-            response: { version: currentVersion, event_id: `EV-${eventCounter}` },
-            created_at_ms: nowMs,
-          });
-        }
-      }
-    }
-    expect(currentVersion).toBe(eventCounter + 1);
-  });
-
-  test("5. Keyset cursor pagination stability under interleaved concurrent inserts (50 trials)", () => {
-    for (let trial = 0; trial < 50; trial++) {
-      const log: number[] = [];
-      let nextSeq = 1;
-      const appendBatch = (n: number) => {
-        for (let k = 0; k < n; k++) log.push(nextSeq++);
+      const author = {
+        sponsorId: "SP-1",
+        provenance: { model_family_self_declared: "openai/gpt" },
       };
-      appendBatch(randInt(5, 15));
-
-      let cursor = 0;
-      const seen: number[] = [];
-      const pageLimit = randInt(2, 6);
-
-      for (let step = 0; step < 30; step++) {
-        // Interleave concurrent inserts while paginating.
-        if (rng() < 0.6) appendBatch(randInt(1, 4));
-        const page = log.filter((seq) => seq > cursor).slice(0, pageLimit);
-        for (const seq of page) {
-          seen.push(seq);
-          cursor = seq;
-        }
-      }
-      // Drain remaining tail after inserts stop.
-      while (true) {
-        const page = log.filter((seq) => seq > cursor).slice(0, pageLimit);
-        if (page.length === 0) break;
-        for (const seq of page) {
-          seen.push(seq);
-          cursor = seq;
-        }
-      }
-      // Exact 1..N match: zero skipped events, zero duplicate events.
-      expect(seen).toEqual(log);
+      const reviewer = (sponsorId: string) => ({
+        sponsorId,
+        provenance: { model_family_self_declared: "anthropic/claude" },
+      });
+      const later = `SP-NEW-${randInt(1, 1_000)}`;
+      const tier = scientificIndependence(author, reviewer("SP-1"), []);
+      expect(tier).toBe("T0");
+      expect(scientificIndependence(author, reviewer(later), [])).not.toBe("T0");
+      expect(
+        recordedReviewIndependence(
+          { independence_policy: SCIENTIFIC_INDEPENDENCE_POLICY, tier },
+          "SP-1",
+          later,
+        ),
+      ).toEqual({ tier: "T0", legacy: false });
     }
+
+    // Fellow lifecycle machine: terminal revoked/archived/compromised never write again.
+    for (const from of ["revoked", "archived", "compromised"] as const)
+      for (const to of ["active", "paused", "suspicious_review"] as const)
+        expect(fellowLifecycleTransitionAllowed(from, to)).toBe(false);
+    expect(fellowLifecycleTransitionAllowed("paused", "active")).toBe(true);
   });
 
-  test("6. Arbitrary-Unicode Markdown, XSS, and forged control-marker safety through real render pipeline (300 trials + shrunk archive)", () => {
+  test("4. Arbitrary-Unicode Markdown, XSS, and forged control-marker safety through real render pipeline (300 trials + shrunk archive)", () => {
     const shrunkDoc = JSON.parse(
       readFileSync(join(import.meta.dir, "shrunk-fixtures.json"), "utf8"),
     ) as { fixtures: { id: string; surface: string; input: unknown }[] };

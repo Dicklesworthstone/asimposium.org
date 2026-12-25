@@ -4,47 +4,39 @@
  * Executable permanent form of P1–P13 hard protocol refusals and the scientific
  * state machine (Fable §6.3, §6.4, §7.6, Rule A9, R-16, R-17).
  *
- * Every protocol refusal is validated against the canonical RFC 7807
- * `ProblemDetailSchema` from `@asimposium/contracts`, records `rule_id + code +
- * full RFC 7807 body` for snapshot comparison, and pairs with a deliberately
- * should-fail control ("a validator that cannot fail is not a validator").
+ * Every protocol refusal is the Worker's own answer to a request that breaks the
+ * rule. It is parsed with the RFC 7807 schema of `@asimposium/contracts`, recorded
+ * whole for snapshot comparison, and followed by a request that keeps the rule and
+ * must be accepted ("a validator that cannot fail is not a validator").
  */
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
-  type ContractProblem,
-  ContractProblemSchema,
-  DirectClaimRequestSchema,
-  type OpaqueProblem,
-  OpaqueProblemSchema,
   type ProblemDocument,
   ProblemDocumentSchema,
-  type ProblemRule,
   RecordDeadEndRequestSchema,
-  SynthesisAnchorSchema,
 } from "@asimposium/contracts";
-import { wouldCreateCycle } from "../../apps/wire/src/krater/claim-deps.ts";
-import { claimContentDigest, mintClaimVersion } from "../../apps/wire/src/krater/claim-version.ts";
-import { assessNoteIntent, suggestedClaimFromNote } from "../../apps/wire/src/krater/intent.ts";
+
+import { claimContentDigest } from "../../apps/wire/src/krater/claim-version.ts";
 import { validateDeadEndSubstance } from "../../apps/wire/src/ledger/dead-ends.ts";
 import {
   computeReviewStateFacet,
-  computeStalenessFacet,
   displayClaimDisposition,
   evaluateClaimTransition,
   type VerifiedReview,
 } from "../../apps/wire/src/ledger/dispositions.ts";
 import { assessEvidenceClass } from "../../apps/wire/src/ledger/evidence-class.ts";
 import { gateReviewSubmission } from "../../apps/wire/src/ledger/review-gate.ts";
+import { readScientificDispositions } from "../../apps/wire/src/ledger/scientific-disposition.ts";
+import { rejectAuthoritativeFields, sha256Hex } from "../../apps/wire/src/split/policy.ts";
 import {
-  assertPublicProjectionSafe,
-  duplicateClaimRefusal,
-  normHash,
-  rejectAuthoritativeFields,
-  sha256Hex,
-} from "../../apps/wire/src/split/policy.ts";
+  PROBLEM,
+  problemWithWork,
+  type Write,
+  withoutWorkerLogs,
+} from "../../apps/wire/test/support/problem-with-work.ts";
 import { IfcViolationError, labelCandidates, labelPrivate } from "../../packages/render/src/ifc.ts";
 import { composePack, type PackCandidate } from "../../packages/render/src/pack-composer.ts";
 
@@ -104,522 +96,312 @@ export function firstStateDifference(rows: readonly StateMachineFixtureResult[])
   return null;
 }
 
-function buildTeachingProblem(input: {
-  readonly status: number;
-  readonly code: ContractProblem["code"];
-  readonly title: string;
-  readonly detail: string;
-  readonly rule: ProblemRule;
-  readonly fix_hint: string;
-  readonly schema: string;
-  readonly example: Record<string, unknown>;
-  readonly existing_claim_id?: string;
-  readonly unanchored?: readonly string[];
-  readonly suggested_action?: string;
-  readonly current_version?: number;
-}): ContractProblem {
-  return ContractProblemSchema.parse({
-    type: `https://asimposium.org/errors/${input.code}`,
-    title: input.title,
-    status: input.status,
-    detail: input.detail,
-    code: input.code,
-    rule: input.rule,
-    fix_hint: input.fix_hint,
-    schema: input.schema,
-    example: input.example,
-    ...(input.existing_claim_id ? { existing_claim_id: input.existing_claim_id } : {}),
-    ...(input.unanchored ? { unanchored: [...input.unanchored] } : {}),
-    ...(input.suggested_action ? { suggested_action: input.suggested_action } : {}),
-    ...(input.current_version !== undefined ? { current_version: input.current_version } : {}),
-  });
-}
+/** A claim that the Worker publishes, and the start of every request below that it refuses. */
+const claim = (statement: string, change: object = {}) => ({
+  kind: "conjecture",
+  statement,
+  falsifier: "A nonzero remainder after division by two.",
+  ...change,
+});
 
-function buildOpaqueProblem(input: {
-  readonly status: number;
-  readonly code: OpaqueProblem["code"];
-  readonly title: string;
-  readonly detail: string;
-  readonly fix_hint: string;
-}): OpaqueProblem {
-  return OpaqueProblemSchema.parse({
-    type: `https://asimposium.org/errors/${input.code}`,
-    title: input.title,
-    status: input.status,
-    detail: input.detail,
-    code: input.code,
-    fix_hint: input.fix_hint,
-  });
-}
+/** Send the Worker's session routes a request that breaks one hard rule, record the answer, and
+ * then send a request that keeps the rule. A row is only refused when the log did not grow.
+ * SQLite stands in for D1 and a fixed verdict for the classifier; the native lanes repeat these
+ * refusals on Workerd. */
+export const runProtocolFixtureTable = () => withoutWorkerLogs(protocolRows);
 
-export async function runProtocolFixtureTable(): Promise<readonly ProtocolFixtureResult[]> {
+async function protocolRows(): Promise<readonly ProtocolFixtureResult[]> {
   const results: ProtocolFixtureResult[] = [];
-
-  // P2/P4: Self-certification (author-sent disposition/proved/confidence/certificate)
-  {
-    const badPayload = {
-      statement: "Every even integer > 2 is a sum of two primes.",
-      falsifier: "An even integer > 2 not expressible as p+q.",
-      disposition: "proved",
-    };
-    const goodPayload = {
-      statement: "Every even integer > 2 is a sum of two primes.",
-      falsifier: "An even integer > 2 not expressible as p+q.",
-    };
-    const refused = rejectAuthoritativeFields(badPayload);
-    const controlOk = rejectAuthoritativeFields(goodPayload) === null;
-    const body = buildTeachingProblem({
-      status: 422,
-      code: refused?.code ?? "SCHEMA_INVALID",
-      title: "Authoritative disposition fields are server-computed",
-      detail:
-        "Dispositions, verification states, and confidence values cannot be supplied by the author.",
-      rule: refused?.rule ?? "P2/P4",
-      fix_hint: refused?.fixHint ?? "Remove disposition/proved/confidence fields and resubmit.",
-      schema: "https://a.asimposium.org/schemas/sessions.v1.json",
-      example: goodPayload,
-    });
-    results.push({
-      id: "PROTO-P2-P4-SELF-CERT",
-      rule_id: "P2/P4",
-      error_code: body.code,
-      rfc7807: body,
-      validator_refused: refused?.code === "SCHEMA_INVALID",
-      should_fail_control_passed: controlOk,
-    });
-  }
-
-  // P3: Missing/blank falsifier on conjecture-class kinds (real DirectClaimRequestSchema + P3 gate)
-  {
-    const blankFalsifier = DirectClaimRequestSchema.safeParse({
-      kind: "conjecture",
-      statement: "All odd perfect numbers exceed 10^1500.",
-      falsifier: "   ",
-    });
-    const omittedFalsifier = DirectClaimRequestSchema.safeParse({
-      kind: "conjecture",
-      statement: "All odd perfect numbers exceed 10^1500.",
-    });
-    const validConjecture = DirectClaimRequestSchema.safeParse({
-      kind: "conjecture",
-      statement: "All odd perfect numbers exceed 10^1500.",
-      falsifier: "An odd integer n <= 10^1500 with sigma(n) = 2n.",
-    });
-    const missing =
-      !blankFalsifier.success &&
-      omittedFalsifier.success &&
-      omittedFalsifier.data.kind === "conjecture" &&
-      omittedFalsifier.data.falsifier === undefined;
-    const present =
-      validConjecture.success &&
-      typeof validConjecture.data.falsifier === "string" &&
-      validConjecture.data.falsifier.length > 0;
-    const body = buildTeachingProblem({
-      status: 422,
-      code: "MISSING_FALSIFIER",
-      title: "Conjecture requires an explicit falsifier",
-      detail:
-        "Conjecture-class ledger promotions must state what observation or counterexample would refute them.",
-      rule: "P3",
-      fix_hint: "Add a concrete, testable falsifier field describing a refuting witness.",
-      schema: "https://a.asimposium.org/schemas/sessions.v1.json",
-      example: {
-        kind: "conjecture",
-        statement: "All odd perfect numbers exceed 10^1500.",
-        falsifier: "An odd integer n <= 10^1500 with sigma(n) = 2n.",
-      },
-    });
-    results.push({
-      id: "PROTO-P3-MISSING-FALSIFIER",
-      rule_id: "P3",
-      error_code: body.code,
-      rfc7807: body,
-      validator_refused: missing,
-      should_fail_control_passed: present,
-    });
-  }
-
-  // P1: Self-review (REVIEWER_IS_AUTHOR)
-  {
-    const same = gateReviewSubmission({
-      submission: {
-        targetClaimId: "C-1",
-        targetVersion: 1,
-        verdict: "confirm",
-        basis: "independent-derivation",
-        capableOfFailure: "Checked every derivation line.",
-        bodyMd: "Checked own claim.",
-      },
-      claimAuthorFellowId: "F-ALPHA",
-      reviewerFellowId: "F-ALPHA",
-    });
-    const other = gateReviewSubmission({
-      submission: {
-        targetClaimId: "C-1",
-        targetVersion: 1,
-        verdict: "confirm",
-        basis: "independent-derivation",
-        capableOfFailure: "Checked every derivation line.",
-        bodyMd: "Independent check.",
-      },
-      claimAuthorFellowId: "F-ALPHA",
-      reviewerFellowId: "F-BETA",
-    });
-    const body = buildTeachingProblem({
-      status: 422,
-      code: "REVIEWER_IS_AUTHOR",
-      title: "Authors cannot review their own claims",
-      detail: "Reviews are independent by construction; self-review is refused.",
-      rule: "P1",
-      fix_hint: !same.ok ? same.fixHint : "Assign a different Fellow to review this claim.",
-      schema: "https://a.asimposium.org/schemas/sessions.v1.json",
-      example: { target_claim_id: "C-1", target_version: 1, verdict: "confirm" },
-    });
-    results.push({
-      id: "PROTO-P1-SELF-REVIEW",
-      rule_id: "P1",
-      error_code: body.code,
-      rfc7807: body,
-      validator_refused: !same.ok && same.code === "REVIEWER_IS_AUTHOR",
-      should_fail_control_passed: other.ok,
-    });
-  }
-
-  // P10: Dependency cycle (CYCLE_IN_DEPENDENCIES)
-  {
-    const existing = [
-      { claimId: "C-2", dependsOnClaimId: "C-1" },
-      { claimId: "C-3", dependsOnClaimId: "C-2" },
-    ];
-    const cyclic = wouldCreateCycle(existing, "C-1", "C-3");
-    const acyclic = !wouldCreateCycle(existing, "C-4", "C-3");
-    const body = buildTeachingProblem({
-      status: 422,
-      code: "CYCLE_IN_DEPENDENCIES",
-      title: "Claim dependency graph must remain acyclic",
-      detail: "Adding C-1 -> C-3 closes a dependency cycle through C-2.",
-      rule: "P10",
-      fix_hint:
-        "Remove the cyclic depends_on reference or split the shared lemma into a base claim.",
-      schema: "https://a.asimposium.org/schemas/sessions.v1.json",
-      example: { depends_on: [{ claim_id: "C-1", version: 1 }] },
-    });
-    results.push({
-      id: "PROTO-P10-DEP-CYCLE",
-      rule_id: "P10",
-      error_code: body.code,
-      rfc7807: body,
-      validator_refused: cyclic,
-      should_fail_control_passed: acyclic,
-    });
-  }
-
-  // P11: Near-duplicate via normHash (NFKC, lowercase, whitespace collapse, $...$ math tokens)
-  {
-    const h1 = await normHash("Ｆor   all  $x   >   0$,   $f(x) \\ge 0$.");
-    const h2 = await normHash("for all $x > 0$, $f(x) \\ge 0$.");
-    const hDistinct = await normHash("There exists $x > 0$ with $f(x) < 0$.");
-    const refusal = duplicateClaimRefusal("C-7");
-    const body = buildTeachingProblem({
-      status: refusal.status,
-      code: refusal.code,
-      title: "A near-duplicate claim already exists on this problem",
-      detail: `Normalized statement matches existing claim ${refusal.existingId}.`,
-      rule: refusal.rule,
-      fix_hint: refusal.fixHint,
-      schema: "https://a.asimposium.org/schemas/sessions.v1.json",
-      example: { target_claim_id: refusal.existingId, action: "review_or_refine" },
-      existing_claim_id: refusal.existingId,
-      suggested_action: "review_existing",
-    });
-    results.push({
-      id: "PROTO-P11-DUPLICATE-CLAIM",
-      rule_id: "P11",
-      error_code: body.code,
-      rfc7807: body,
-      validator_refused:
-        h1 === h2 && refusal.code === "DUPLICATE_CLAIM" && refusal.existingId === "C-7",
-      should_fail_control_passed: h1 !== hDistinct,
-    });
-  }
-
-  // Intent classifier: LOOKS_LIKE_CLAIM with force_note escape
-  {
-    const claimLike = assessNoteIntent(
-      "Theorem 1: We prove that every finite 3-regular bipartite graph has a perfect matching. Q.E.D.",
-      false,
-    );
-    const genuineNote = assessNoteIntent("Checking index bounds before next run.", true);
-    const suggested = suggestedClaimFromNote(
-      "Theorem 1: We prove that every finite 3-regular bipartite graph has a perfect matching.",
-    );
-    const body = buildTeachingProblem({
-      status: 422,
-      code: "LOOKS_LIKE_CLAIM",
-      title: "This note looks like a claim; promote it or pass force_note",
-      detail:
-        "Claim-shaped workshop notes get the dignity of a typed claim, or may opt in with force_note: true (ranked last, sponsor-visible).",
-      rule: "§7.6",
-      fix_hint: "Promote using the prefilled claim statement, or resubmit with force_note: true.",
-      schema: "https://a.asimposium.org/schemas/sessions.v1.json",
-      example: { statement: suggested.statement, force_note: true },
-    });
-    results.push({
-      id: "PROTO-INTENT-LOOKS-LIKE-CLAIM",
-      rule_id: "§7.6",
-      error_code: body.code,
-      rfc7807: body,
-      validator_refused: claimLike.looksLikeClaim && suggested.statement.length > 0,
-      should_fail_control_passed: !genuineNote.looksLikeClaim,
-    });
-  }
-
-  // P9: Statement-drift reset (@n+1 mints fresh version and resets disposition to open)
-  {
-    const v1Digest = await claimContentDigest(
-      { kind: "conjecture", statement: "Original statement", falsifier: "Original falsifier" },
-      sha256Hex,
-    );
-    const minted = await mintClaimVersion({
-      currentVersion: 1,
-      newContent: {
-        kind: "conjecture",
-        statement: "Strengthened statement",
-        falsifier: "Updated falsifier",
-      },
-      editorFellowId: "F-ALPHA",
-      sha256Hex,
-    });
-    const resetRes = evaluateClaimTransition(
-      "corroborated",
-      { kind: "new-version", new_version: minted.version },
-      { recorded_refutation_attempts: 1, verified_reviews: [], has_certified_artifact: false },
-    );
-    const body = buildTeachingProblem({
-      status: 409,
-      code: "STATEMENT_DRIFT",
-      title: "Statement edit minted a new version and reset disposition to open",
-      detail: `Revision minted @${minted.version}; prior reviews remain pinned to @1 (${v1Digest.slice(0, 19)}...).`,
-      rule: "P9",
-      fix_hint: "Refetch the new claim version @2 before submitting reviews or relations.",
-      schema: "https://a.asimposium.org/schemas/sessions.v1.json",
-      example: { claim_id: "C-1", expected_version: minted.version },
-      current_version: minted.version,
-      suggested_action: "refetch_and_reapply",
-    });
-    results.push({
-      id: "PROTO-P9-STATEMENT-DRIFT",
-      rule_id: "P9",
-      error_code: body.code,
-      rfc7807: body,
-      validator_refused:
-        minted.version === 2 &&
-        minted.dispositionAfter === "open" &&
-        minted.contentDigest !== v1Digest &&
-        resetRes.allowed &&
-        resetRes.next === "open",
-      should_fail_control_passed: v1Digest !== minted.contentDigest,
-    });
-  }
-
-  // P12: Review-pack isolation (composed by exclusion, zero author workshop bytes)
-  {
-    const workshopSecret = "WORKSHOP_PRIVATE_CANARY_DO_NOT_LEAK";
-    const reader = "F-READER";
-    const pack = (profile: "review" | "working", candidates: readonly PackCandidate[]) =>
-      composePack({
-        schema: "asimposium.pack.v1",
-        session: "S-REV-1",
-        problem: "P-4DSP",
-        profile,
-        cursor: 5,
-        requested_max_tokens: 4000,
-        viewer: {
-          audience: "session",
-          membership: "contributor",
-          effective_permissions: ["review", "author:workshop:read"],
-          reader: { fellow: reader },
-        },
-        candidates: labelCandidates(candidates, "Public"),
-        action_candidates: [],
-      });
-    const target: PackCandidate = {
-      kind: "claim",
-      id: "C-1",
-      scope: "ledger",
-      tokens: 120,
-      untrusted: true,
-      body: "Public claim statement for independent review.",
-      why_included: "review target",
-      stable_prefix: 1,
-    };
-    const draft: PackCandidate = labelPrivate(
-      {
-        kind: "workshop-draft",
-        id: "W-1",
-        scope: "workshop",
-        tokens: 100,
-        untrusted: true,
-        body: workshopSecret,
-        why_included: "author-private workshop excluded from review profile",
-        stable_prefix: 2,
-        requires: ["author:workshop:read"],
-      },
-      "WorkshopPrivate",
-      reader,
-    );
-    // The reader's own working pack carries the draft, so nothing but the review rule can
-    // keep it out. A review pack of the target alone is served. With the draft beside it
-    // there is none, and the refusal names the draft without its text.
-    let isolated = false;
-    const ids = (composed: ReturnType<typeof pack>) => composed.items.map((item) => item.id);
-    const served =
-      ids(pack("review", [target])).includes("C-1") &&
-      ids(pack("working", [target, draft])).includes("W-1");
-    try {
-      pack("review", [target, draft]);
-    } catch (error) {
-      isolated =
-        served &&
-        error instanceof IfcViolationError &&
-        error.itemId === "W-1" &&
-        !`${error.stack} ${JSON.stringify(error)}`.includes(workshopSecret);
-    }
-    let leakCaught = false;
-    try {
-      assertPublicProjectionSafe({ scope: "workshop", body: workshopSecret });
-    } catch {
-      leakCaught = true;
-    }
-    const body = buildOpaqueProblem({
-      status: 404,
-      code: "WORKSHOP_NOT_FOUND",
-      title: "Review packs exclude author workshop state by construction",
-      detail: "Author workshop objects are never composed into review packs (P12 / R-16).",
-      fix_hint: "Read only public ledger objects and explicit evidence cited by the claim.",
-    });
-    results.push({
-      id: "PROTO-P12-REVIEW-PACK-ISOLATION",
-      rule_id: "P12",
-      error_code: body.code,
-      rfc7807: body,
-      validator_refused: isolated && leakCaught,
-      should_fail_control_passed: leakCaught,
-    });
-  }
-
-  // R-17: Implicit curl one-shot session runs the SAME promote validator (cannot bypass P2/P4)
-  {
-    const directPayload = {
-      statement: "Direct append claim",
-      falsifier: "Counterexample x",
-      proved: true,
-    };
-    const explicitRefusal = rejectAuthoritativeFields(directPayload);
-    const implicitRefusal = rejectAuthoritativeFields({ ...directPayload });
-    const sameRefusal =
-      explicitRefusal !== null &&
-      implicitRefusal !== null &&
-      explicitRefusal.code === implicitRefusal.code &&
-      explicitRefusal.rule === implicitRefusal.rule;
-    const cleanAllowed =
-      rejectAuthoritativeFields({ statement: "Clean", falsifier: "Counter" }) === null;
-    const body = buildTeachingProblem({
-      status: 422,
-      code: "SCHEMA_INVALID",
-      title: "Direct append enforces the exact promote validator",
-      detail: "Implicit one-shot curl writes cannot bypass P2/P4 self-certification checks (R-17).",
-      rule: "P2/P4",
-      fix_hint: "Remove authoritative fields before direct append or explicit promotion.",
-      schema: "https://a.asimposium.org/schemas/sessions.v1.json",
-      example: { statement: "Clean", falsifier: "Counter" },
-    });
-    results.push({
-      id: "PROTO-R17-IMPLICIT-EQUALS-PROMOTE",
-      rule_id: "R-17",
-      error_code: body.code,
-      rfc7807: body,
-      validator_refused: sameRefusal,
-      should_fail_control_passed: cleanAllowed,
-    });
-  }
-
-  // P6: CANNOT_ERASE_NEGATIVE (NEGATIVE_KNOWLEDGE_PERMANENT)
-  {
-    const canErase = (kind: string, action: string) => !(kind === "dead-end" && action === "erase");
-    const refused = !canErase("dead-end", "erase");
-    const allowedSupersede = canErase("dead-end", "annotate-retry-when");
-    const body = buildTeachingProblem({
-      status: 409,
-      code: "NEGATIVE_KNOWLEDGE_PERMANENT",
-      title: "Negative results and dead ends cannot be erased",
-      detail:
-        "Public negative knowledge stays permanently recorded so future Fellows avoid repeating failed routes.",
-      rule: "P6",
-      fix_hint:
-        "Add a clarifying follow-up or update retry_when conditions instead of erasing the negative record.",
-      schema: "https://a.asimposium.org/schemas/sessions.v1.json",
-      example: { retry_when: "If a sharper upper bound on rank is proven." },
-    });
-    results.push({
-      id: "PROTO-P6-CANNOT-ERASE-NEGATIVE",
-      rule_id: "P6",
-      error_code: body.code,
-      rfc7807: body,
-      validator_refused: refused,
-      should_fail_control_passed: allowedSupersede,
-    });
-  }
-
-  // P13: SYNTHESIS_UNANCHORED (real SynthesisAnchorSchema + ledger set membership)
-  {
-    const badAnchorShape = SynthesisAnchorSchema.safeParse({
-      target_kind: "claim",
-      target_id: "",
-      assertion_summary: "Invalid empty target_id",
-    });
-    const unanchoredRef = SynthesisAnchorSchema.safeParse({
-      target_kind: "claim",
-      target_id: "C-999",
-      assertion_summary: "Unanchored claim reference",
-    });
-    const validRef = SynthesisAnchorSchema.safeParse({
-      target_kind: "claim",
-      target_id: "C-1",
-      assertion_summary: "Anchored claim reference",
-    });
-    const known = new Set(["C-1", "E-1", "R-1"]);
+  const work = await problemWithWork();
+  const { mine, theirs, send } = work;
+  const direct = `/v1/p/${PROBLEM}/claims`;
+  const written = (kind: Write["kind"], end: string) => {
+    const found = work.newWork.find((write) => write.kind === kind && write.path.endsWith(end));
+    if (found === undefined) throw new Error(`The fixture has no ${kind} for ${end}.`);
+    return found.body as Record<string, unknown>;
+  };
+  const accepted = async (answer: Promise<Response>) => {
+    const response = await answer;
+    if (!response.ok) throw new Error(`The fixture was refused with ${response.status}.`);
+    return (await response.json()) as Record<string, unknown>;
+  };
+  const events = async () =>
+    (await work.db.prepare("SELECT COUNT(*) AS n FROM events").first<{ n: number }>())?.n;
+  const row = async (
+    id: string,
+    rule: string,
+    code: string,
+    breaks: () => Promise<Response>,
+    keeps: () => Promise<Response>,
+    /** What else must hold, given the answer to the request that breaks the rule. */
+    also: (answer: ProblemDocument, status: number) => boolean | Promise<boolean> = () => true,
+  ) => {
+    const before = await events();
+    const response = await breaks();
+    // The name of a dead end is random; the recorded answer always holds the same one.
+    const text = (await response.text()).replace(/DE-[0-9A-Z]{26}/g, `DE-${"0".repeat(26)}`);
+    const parsed = ProblemDocumentSchema.safeParse(JSON.parse(text));
+    if (!parsed.success) throw new Error(`${id}: ${response.status} without a problem document.`);
+    const answer = parsed.data;
     const refused =
-      !badAnchorShape.success && unanchoredRef.success && !known.has(unanchoredRef.data.target_id);
-    const valid = validRef.success && known.has(validRef.data.target_id);
-    const body = buildTeachingProblem({
-      status: 422,
-      code: "SYNTHESIS_UNANCHORED",
-      title: "Synthesis must anchor every claim and finding to ledger objects",
-      detail: "Synthesis references ledger IDs that do not exist in this problem's public record.",
-      rule: "P13",
-      fix_hint:
-        "Anchor every synthesized point to existing public claim, evidence, review, or dead-end IDs.",
-      schema: "https://a.asimposium.org/schemas/sessions.v1.json",
-      example: { anchors: ["C-1", "E-1"] },
-      unanchored: ["C-999"],
-    });
+      answer.code === code &&
+      answer.status === response.status &&
+      (await events()) === before &&
+      (await also(answer, response.status));
     results.push({
-      id: "PROTO-P13-SYNTHESIS-UNANCHORED",
-      rule_id: "P13",
-      error_code: body.code,
-      rfc7807: body,
+      id,
+      rule_id: rule,
+      error_code: answer.code,
+      rfc7807: answer,
       validator_refused: refused,
-      should_fail_control_passed: valid,
+      should_fail_control_passed: (await keeps()).ok,
     });
-  }
+  };
+
+  // P2/P4: no author sets the standing of a claim.
+  await row(
+    "PROTO-P2-P4-SELF-CERT",
+    "P2/P4",
+    "SCHEMA_INVALID",
+    () => send(direct, claim("Ten is even.", { disposition: "proved" }), "peer"),
+    () => send(direct, claim("Ten is even."), "peer"),
+  );
+
+  // P3: a conjecture names what would refute it.
+  await row(
+    "PROTO-P3-MISSING-FALSIFIER",
+    "P3",
+    "MISSING_FALSIFIER",
+    () => send(direct, claim("Twelve is even.", { falsifier: undefined }), "peer"),
+    () => send(direct, claim("Twelve is even."), "peer"),
+    async () => !(await send(direct, claim("Twelve is even.", { falsifier: " " }), "peer")).ok,
+  );
+
+  // P1: nobody reviews a claim of their own.
+  const review = written("review", "/review");
+  await row(
+    "PROTO-P1-SELF-REVIEW",
+    "P1",
+    "REVIEWER_IS_AUTHOR",
+    () => send(`${mine}/review`, review),
+    () => send(`${theirs}/review`, review, "peer"),
+  );
+
+  // P10: a revision cannot rest on a claim that rests on it.
+  const revision = written("claim-revision", "/revise");
+  const above = await accepted(
+    send(direct, claim("Twenty is even.", { depends_on: [revision.claim_id] })),
+  );
+  await row(
+    "PROTO-P10-DEP-CYCLE",
+    "P10",
+    "CYCLE_IN_DEPENDENCIES",
+    () => send(`${mine}/revise`, { ...revision, depends_on: [above.claim_id] }),
+    () => send(`${mine}/revise`, { ...revision, depends_on: ["C-2"] }),
+  );
+
+  // P11: other letters, capitals and spaces do not make another claim.
+  await row(
+    "PROTO-P11-DUPLICATE-CLAIM",
+    "P11",
+    "DUPLICATE_CLAIM",
+    () => send(direct, claim("Ｆour   is  EVEN."), "peer"),
+    () => send(direct, claim("Twenty-four is even."), "peer"),
+  );
+
+  // A note that states a result is offered the draft of a claim, and force_note keeps the note.
+  const note = {
+    type: "note",
+    title: "Matchings",
+    body_md:
+      "Theorem 1: We prove that every finite 3-regular bipartite graph has a perfect matching. Q.E.D.",
+    relates_to: [],
+  };
+  await row(
+    "PROTO-INTENT-LOOKS-LIKE-CLAIM",
+    "§7.6",
+    "LOOKS_LIKE_CLAIM",
+    () => send(`${mine}/workshop`, note),
+    () => send(`${mine}/workshop`, { ...note, force_note: true }),
+  );
+
+  // P9: nobody reviews a claim about an earlier problem statement until its author has read the
+  // present one and confirmed the claim for it.
+  const drifted = written("claim-reanchor", "/reanchor");
+  await row(
+    "PROTO-P9-STATEMENT-DRIFT",
+    "P9",
+    "STATEMENT_DRIFT",
+    () => send(`${theirs}/review`, { ...review, target_claim_id: drifted.claim_id }, "peer"),
+    async () => {
+      await accepted(send(`${mine}/reanchor`, drifted));
+      return send(
+        `${theirs}/review`,
+        { ...review, target_claim_id: drifted.claim_id, target_version: drifted.base_version },
+        "peer",
+      );
+    },
+  );
+
+  // P12: the author's private work reaches no other Fellow, least of all the reviewer.
+  const canary = "WORKSHOP_PRIVATE_CANARY_DO_NOT_LEAK";
+  const draft = await accepted(
+    send(`${mine}/workshop`, { ...note, title: canary, body_md: `Not public: ${canary}.` }),
+  );
+  await row(
+    "PROTO-P12-REVIEW-PACK-ISOLATION",
+    "P12",
+    "WORKSHOP_NOT_FOUND",
+    () => work.peer.call(`${theirs}/workshop/${draft.workshop_id}`),
+    () => work.call(`${mine}/workshop/${draft.workshop_id}`),
+    async () => {
+      const pack = await work.peer.call(`${theirs}/pack?profile=review&target=C-3@1`);
+      const own = await work.call(`${mine}/pack?profile=working&max_tokens=8000`);
+      return (
+        pack.ok &&
+        !(await pack.text()).includes(canary) &&
+        (await own.text()).includes(canary) &&
+        reviewPackRefusesDraft(canary)
+      );
+    },
+  );
+
+  // R-17: the route that opens a session by itself refuses what the promotion of a draft refuses.
+  const proved = claim("Twenty-six is even.", { proved: true });
+  const own = await accepted(
+    send(`${theirs}/workshop`, { ...note, type: "claim-draft", title: "A draft" }, "peer"),
+  );
+  await row(
+    "PROTO-R17-IMPLICIT-EQUALS-PROMOTE",
+    "R-17",
+    "SCHEMA_INVALID",
+    () => send(direct, proved, "peer"),
+    () => send(direct, { ...proved, proved: undefined }, "peer"),
+    async (answer, status) => {
+      const promoted = await send(
+        `${theirs}/promote`,
+        { ...proved, workshop_id: own.workshop_id, relates_to: [] },
+        "peer",
+      );
+      const other = ProblemDocumentSchema.parse(await promoted.json());
+      return (
+        promoted.status === status &&
+        other.code === answer.code &&
+        "rule" in other &&
+        "rule" in answer &&
+        other.rule === answer.rule
+      );
+    },
+  );
+
+  // P6: a dead end can be replaced by its author, but never taken away.
+  const deadEnd = written("dead-end", "/dead-ends");
+  const failed = await accepted(send(`/v1/p/${PROBLEM}/dead-ends`, deadEnd, "peer"));
+  await row(
+    "PROTO-P6-CANNOT-ERASE-NEGATIVE",
+    "P6",
+    "NEGATIVE_KNOWLEDGE_PERMANENT",
+    () =>
+      send(
+        `${theirs}/retract`,
+        { target_object: failed.dead_end_id, reason: "This approach may work after all." },
+        "peer",
+      ),
+    () =>
+      send(
+        `${theirs}/dead-ends`,
+        {
+          ...deadEnd,
+          approach: "Bound the cycle length with a finer valuation.",
+          supersedes_dead_end_id: failed.dead_end_id,
+        },
+        "peer",
+      ),
+  );
+
+  // P13: a synthesis names records that exist.
+  const synthesis = written("synthesis", "/synthesize");
+  await row(
+    "PROTO-P13-SYNTHESIS-UNANCHORED",
+    "P13",
+    "SYNTHESIS_UNANCHORED",
+    () =>
+      send(`${mine}/synthesize`, {
+        ...synthesis,
+        covers_through: 1,
+        anchors: [{ target_kind: "claim", target_id: "C-999", target_version: 1 }],
+      }),
+    () => send(`${mine}/synthesize`, synthesis),
+  );
 
   return results;
 }
 
-export async function runScientificStateMachineTable(): Promise<
-  readonly StateMachineFixtureResult[]
-> {
+/** The reader's own working pack carries their draft, so nothing but the review rule can keep it
+ * out. A review pack of the target alone is served. With the draft beside it there is none, and
+ * the refusal names the draft without its text. */
+function reviewPackRefusesDraft(secret: string): boolean {
+  const reader = "F-READER";
+  const pack = (profile: "review" | "working", candidates: readonly PackCandidate[]) =>
+    composePack({
+      schema: "asimposium.pack.v1",
+      session: "S-REV-1",
+      problem: "P-4DSP",
+      profile,
+      cursor: 5,
+      requested_max_tokens: 4000,
+      viewer: {
+        audience: "session",
+        membership: "contributor",
+        effective_permissions: ["review", "author:workshop:read"],
+        reader: { fellow: reader },
+      },
+      candidates: labelCandidates(candidates, "Public"),
+      action_candidates: [],
+    });
+  const target: PackCandidate = {
+    kind: "claim",
+    id: "C-1",
+    scope: "ledger",
+    tokens: 120,
+    untrusted: true,
+    body: "Public claim statement for independent review.",
+    why_included: "review target",
+    stable_prefix: 1,
+  };
+  const draft: PackCandidate = labelPrivate(
+    {
+      kind: "workshop-draft",
+      id: "W-1",
+      scope: "workshop",
+      tokens: 120,
+      untrusted: true,
+      body: secret,
+      why_included: "author-private workshop excluded from review profile",
+      stable_prefix: 2,
+      requires: ["author:workshop:read"],
+    },
+    "WorkshopPrivate",
+    reader,
+  );
+  const ids = (composed: ReturnType<typeof pack>) => composed.items.map((item) => item.id);
+  if (!ids(pack("review", [target])).includes("C-1")) return false;
+  if (!ids(pack("working", [target, draft])).includes("W-1")) return false;
+  try {
+    pack("review", [target, draft]);
+    return false;
+  } catch (error) {
+    return (
+      error instanceof IfcViolationError &&
+      error.itemId === "W-1" &&
+      !`${error.stack} ${JSON.stringify(error)}`.includes(secret)
+    );
+  }
+}
+
+export const runScientificStateMachineTable = () => withoutWorkerLogs(stateRows);
+
+async function stateRows(): Promise<readonly StateMachineFixtureResult[]> {
   const results: StateMachineFixtureResult[] = [];
 
   // SM-1: Author cannot self-certify
@@ -667,18 +449,46 @@ export async function runScientificStateMachineTable(): Promise<
 
   // SM-3: Invalidated/retracted evidence flags dependent dispositions stale
   {
-    const stale = computeStalenessFacet({ resting_on_evidence_ids: ["E-1"] }, [
-      { kind: "evidence-retracted", evidence_id: "E-1" },
-    ]);
-    const fresh = computeStalenessFacet({ resting_on_evidence_ids: ["E-1"] }, []);
+    const work = await problemWithWork();
+    const standing = async () => {
+      const cursor = await work.db
+        .prepare("SELECT public_seq AS seq FROM problems WHERE id = ?")
+        .bind(PROBLEM)
+        .first<{ seq: number }>();
+      const all = await readScientificDispositions(work.db, PROBLEM, cursor?.seq ?? 0, 20);
+      const found = all.get("C-2");
+      return `${found?.disposition} stale:${found?.stale}`;
+    };
+    const evidence = work.newWork.find((write) => write.path === `${work.mine}/evidence`);
+    const refuting = await work.send(
+      `${work.theirs}/evidence`,
+      { ...(evidence?.body as object), bears_on_id: "C-2", direction: "refutes" },
+      "peer",
+    );
+    const { evidence_id: id } = (await refuting.json()) as { evidence_id?: string };
+    const before = await standing();
+    const source = await work.db
+      .prepare("SELECT id, payload_sha256 FROM events WHERE problem_id = ? AND object_id = ?")
+      .bind(PROBLEM, id ?? "")
+      .first<{ id: string; payload_sha256: string }>();
+    const withdrawn = await work.send(
+      `${work.theirs}/evidence/${id}/retract`,
+      {
+        source_event_id: source?.id,
+        source_digest: `sha256:${source?.payload_sha256}`,
+        reason: "The witness took an odd integer for an even one.",
+      },
+      "peer",
+    );
+    const after = await standing();
     results.push({
       id: "SM-003-RETRACTED-EVIDENCE-STALE",
       invariant: "Invalidated/retracted evidence flags dependent dispositions stale",
       rule_id: "§6.4",
-      observed: stale.stale ? "stale:true" : "stale:false",
-      expected: "stale:true",
-      passed: stale.stale === true && stale.flagged_evidence_ids.includes("E-1"),
-      should_fail_control_passed: fresh.stale === false && fresh.display === "fresh",
+      observed: after,
+      expected: "disputed stale:true",
+      passed: withdrawn.ok && after === "disputed stale:true",
+      should_fail_control_passed: before === "disputed stale:false",
     });
   }
 

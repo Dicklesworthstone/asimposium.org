@@ -1,13 +1,13 @@
 # W10.5 Property-Based Invariant Suite (`asimposiumorg-li8`)
 
-Seeded property-based tests pinning invariant shapes across all six W10.5 domains:
+Seeded tests of the functions and routes that production runs:
 
 1. Public ID round-trips & local-vs-global reference isolation (`PublicLedgerProblemIdSchema`, `PublicClaimTargetSchema`)
-2. Event-sequence monotonicity under interleaved SQLite `UPDATE ... RETURNING` transactions (zero gaps, zero duplicates)
-3. Illegal state-machine transitions rejected (`evaluateClaimTransition`, `evaluateHypothesisTransition`, `recomputePinnedIndependence`, Fellow lifecycle)
-4. Idempotency-key replay, `409 IDEMPOTENCY_CONFLICT`, 24h `unknown_commit` expiration, and revision CAS (`OBJECT_VERSION_CONFLICT` with byte-identical pre-state)
-5. Keyset cursor pagination stability under concurrent inserts (zero skipped or duplicated sequences)
-6. Arbitrary-Unicode Markdown, raw HTML/XSS, and forged `<!-- asimp:... -->` control-marker safety through `packages/render/src/sanitize.ts` & `renderProjection`
+2. Every kind of write of the session routes, in random order, two at a time. The log has no gap, a repeated request gets the first answer, the same key with another request gets `409 IDEMPOTENCY_CONFLICT`, and pages read while others write skip and repeat nothing. SQLite stands in for D1
+3. Illegal transitions of a claim (`evaluateClaimTransition`) and of a Fellow (`fellowLifecycleTransitionAllowed`) are refused, and a review keeps the tier it was published with (`recordedReviewIndependence`)
+4. Arbitrary-Unicode Markdown, raw HTML/XSS, and forged `<!-- asimp:... -->` control-marker safety through `packages/render/src/sanitize.ts` & `renderProjection`
+
+Not here: the 24 hours of a key (`cli/src/spool.rs`, `apps/wire/test/unit/enrollment-idempotency-atomicity.test.ts`), a revision based on an older version (`apps/wire/test/unit/session-routes.test.ts`) and the states of a hypothesis (`apps/wire/test/integration/hypothesis-lifecycle-real-bindings.mjs`).
 
 ## Running & Reproducing Failures
 
@@ -28,7 +28,7 @@ Every run logs `PROPERTY_SUITE_SEED=<seed>`. Archive any shrunk counterexample a
 | (b) faces | JSON → Markdown, TOON and HTML and back, for problems, claims and lists | nothing about pages outside `packages/render` |
 | (c) work | open, push, promote, close, repeat, failing storage, quota and queue against a plain model | SQLite in the test process, not Workerd or D1 |
 | (d) validate | `asimp validate` and the whole assembled Worker give the same code and rule for the same body, for every kind of request | six refusals that need more than the body; each is listed with its reason |
-| (e) dependencies | the cycle check against the transitive closure | nothing about two writes that close a circle at the same moment |
+| (e) dependencies | the check that runs when a claim is published or revised, against the transitive closure of a plain model | nothing about two writes that close a circle at the same moment |
 
 The last test runs the same properties against the product with one planted defect each. Every defect must be found, and its seed and path must lead back to the same smallest case. `cli/tests/proptest_invariants.rs` does the same for the CLI's own functions.
 

@@ -24,11 +24,7 @@ import { CLOSED_PROBLEM_NOTICE, isClosedProblem } from "@asimposium/contracts/cl
 import * as fc from "fast-check";
 import { createApp } from "../../apps/wire/src/app.ts";
 import type { Env } from "../../apps/wire/src/env.ts";
-import {
-  type ClaimDepEdge,
-  firstCyclicEdge,
-  wouldCreateCycle,
-} from "../../apps/wire/src/krater/claim-deps.ts";
+
 import { KraterOutboxDrainer, OUTBOX_ALARM_MAX_MS } from "../../apps/wire/src/krater/outbox-do.ts";
 import {
   applyDeltaBaseMatch,
@@ -39,6 +35,12 @@ import {
   PROMOTION_RATE_LIMIT_PER_HOUR,
   withQuotaReservation,
 } from "../../apps/wire/src/sessions/quota.ts";
+import {
+  admitPremises,
+  type ClaimGraph,
+  claimGraph,
+  type PremiseVerdict,
+} from "../../apps/wire/test/support/claim-graph.ts";
 import { fixture } from "../../apps/wire/test/support/session-routes.ts";
 import { labelActions, labelCandidates } from "../../packages/render/src/ifc.ts";
 import {
@@ -1852,55 +1854,86 @@ function validation(seen = new Map<string, number>()): Property<ValidationSystem
 // (e) Claim dependencies.
 
 interface DependencySystem {
-  readonly cycle: typeof wouldCreateCycle;
-  readonly first: typeof firstCyclicEdge;
+  readonly admit: (
+    graph: ClaimGraph,
+    references: readonly string[],
+    revised?: string,
+  ) => Promise<PremiseVerdict>;
 }
-const PRODUCT_DEPENDENCIES: DependencySystem = { cycle: wouldCreateCycle, first: firstCyclicEdge };
+const PRODUCT_DEPENDENCIES: DependencySystem = { admit: admitPremises };
 
-/** Floyd and Warshall's transitive closure, which shares nothing with the search in the product. */
-function reaches(edges: readonly ClaimDepEdge[], from: string, to: string): boolean {
-  if (from === to) return true;
-  const nodes = [...new Set(edges.flatMap((edge) => [edge.claimId, edge.dependsOnClaimId]))];
-  const reach = new Set(edges.map((edge) => `${edge.claimId} ${edge.dependsOnClaimId}`));
-  for (const via of nodes)
-    for (const a of nodes)
-      for (const b of nodes)
-        if (reach.has(`${a} ${via}`) && reach.has(`${via} ${b}`)) reach.add(`${a} ${b}`);
-  return reach.has(`${from} ${to}`);
+/** Everything these nodes rest on, and the nodes themselves. It repeats until nothing is added,
+ * which shares nothing with the product's walk in SQL. */
+function restsOn(from: Iterable<string>, links: ReadonlyMap<string, Iterable<string>>) {
+  const reached = new Set(from);
+  for (let before = -1; before !== reached.size; ) {
+    before = reached.size;
+    for (const node of [...reached]) for (const next of links.get(node) ?? []) reached.add(next);
+  }
+  return reached;
 }
 
-const edges = (count: number): fc.Arbitrary<ClaimDepEdge> =>
-  fc
-    .tuple(fc.integer({ min: 1, max: count }), fc.integer({ min: 1, max: count }))
-    .map(([a, b]) => ({ claimId: `C-${a}`, dependsOnClaimId: `C-${b}` }));
-
-const dependencies: Property<
+/** Fellows publish claims and revise them, each time with premises of their choice. A premise names
+ * one exact version, and a revision replaces the premises of the version before. */
+const dependencies = (
+  seen = new Set<string>(),
+): Property<
   DependencySystem,
-  { readonly existing: readonly ClaimDepEdge[]; readonly proposed: readonly ClaimDepEdge[] }
-> = {
+  readonly { readonly claim: number; readonly premises: readonly number[] }[]
+> => ({
   suite: "m02-e-claim-deps-vs-transitive-closure-oracle",
-  boundary: "production-claim-deps-vs-floyd-warshall-oracle",
-  values: fc.integer({ min: 1, max: 12 }).chain((count) =>
+  boundary: "publication-admission-on-sqlite-vs-exact-version-closure-oracle",
+  prTimeLimitMs: 60_000,
+  values: fc.array(
     fc.record({
-      existing: fc.array(edges(count), { maxLength: 32 }),
-      proposed: fc.array(edges(count), { minLength: 1, maxLength: 10 }),
+      claim: fc.integer({ min: 0, max: 5 }),
+      premises: fc.uniqueArray(fc.integer({ min: 0, max: 5 }), { maxLength: 3 }),
     }),
+    { minLength: 2, maxLength: 14 },
   ),
-  holds: (system, { existing, proposed }) => {
-    for (const { claimId, dependsOnClaimId } of proposed) {
-      expect(system.cycle(existing, claimId, dependsOnClaimId)).toBe(
-        reaches(existing, dependsOnClaimId, claimId),
-      );
+  holds: async (system, steps) => {
+    const graph = claimGraph();
+    try {
+      const heads = new Map<string, number>();
+      const exact = new Map<string, string[]>(); // the premises of each published version
+      const ever = new Map<string, Set<string>>(); // every premise that a claim ever had
+      for (const step of steps) {
+        const revised = `C-${step.claim}`;
+        const isRevision = heads.has(revised);
+        const claimId = isRevision ? revised : `C-${heads.size}`;
+        const references = step.premises.map((one) => `C-${one}`).filter((one) => heads.has(one));
+        const premises = references.map((one) => `${one}@${heads.get(one)}`);
+        const basis = [...restsOn(premises, exact)].map((node) => node.split("@"));
+        const outdated = basis.some(
+          ([claim, version]) => heads.get(claim ?? "") !== Number(version),
+        );
+        const circle = isRevision && basis.some(([claim]) => claim === claimId);
+        const { outcome, pins } = await system.admit(
+          graph,
+          references,
+          isRevision ? claimId : undefined,
+        );
+        // Whichever the product meets first, when both are true.
+        const right = [...(circle ? ["cycle"] : []), ...(outdated ? ["refused"] : [])];
+        expect({ step, right: right.length ? right : ["accepted"] }).toEqual({
+          step,
+          right: expect.arrayContaining([outcome]),
+        });
+        seen.add(outcome);
+        if (outcome !== "accepted") continue;
+        expect(pins.map((pin) => `${pin.claim_id}@${pin.version}`)).toEqual(premises);
+        if (isRevision && restsOn(references, ever).has(claimId)) seen.add("a circle long undone");
+        const version = (heads.get(claimId) ?? 0) + 1;
+        graph.claim(Number(claimId.slice(2)), pins, { version });
+        heads.set(claimId, version);
+        exact.set(`${claimId}@${version}`, premises);
+        ever.set(claimId, new Set([...(ever.get(claimId) ?? []), ...references]));
+      }
+    } finally {
+      graph.db.close();
     }
-    const accepted = [...existing];
-    const closing = proposed.find((edge) => {
-      if (reaches(accepted, edge.dependsOnClaimId, edge.claimId)) return true;
-      accepted.push(edge);
-      return false;
-    });
-    expect(system.first(existing, proposed)).toEqual(closing ?? null);
   },
-};
+});
 
 // ---------------------------------------------------------------------------
 
@@ -1940,6 +1973,8 @@ const workControl = (defect: string, change: (world: World) => Partial<World>) =
     },
     { maxShrinkSteps: 30 },
   );
+const dependencyControl = (defect: string, admit: DependencySystem["admit"]) =>
+  control(defect, dependencies(), { admit }, { maxShrinkSteps: 60 });
 const validationControl = (defect: string, change: Partial<ValidationSystem>) =>
   control(defect, validation(), { ...PRODUCT_VALIDATION, ...change }, { maxShrinkSteps: 20 });
 
@@ -2032,15 +2067,33 @@ const CONTROLS: readonly Control[] = [
       return response;
     },
   })),
-  control("a dependency of a claim on itself", dependencies, {
-    ...PRODUCT_DEPENDENCIES,
-    cycle: (existing, claim, on) => claim !== on && wouldCreateCycle(existing, claim, on),
-  }),
-  control("proposed edges that only close a circle together", dependencies, {
-    ...PRODUCT_DEPENDENCIES,
-    first: (existing, proposed) =>
-      proposed.find((edge) => firstCyclicEdge(existing, [edge]) !== null) ?? null,
-  }),
+  dependencyControl("a circle of claims that nobody notices", (graph, references) =>
+    admitPremises(graph, references),
+  ),
+  dependencyControl(
+    "a premise that a revision removed and that still counts",
+    async (graph, references, revised) => {
+      const verdict = await admitPremises(graph, references, revised);
+      const linked = graph.db
+        .prepare(
+          `WITH RECURSIVE basis(claim) AS (
+             SELECT value FROM json_each(?1)
+             UNION SELECT json_extract(pin.value, '$.claim_id') FROM basis
+             JOIN events e ON e.object_id = basis.claim JOIN event_content c ON c.event_id = e.id
+             JOIN json_each(c.payload_json, '$.dependency_pins') pin)
+           SELECT 1 FROM basis WHERE claim = ?2`,
+        )
+        .get(JSON.stringify(references), revised ?? "");
+      return linked ? { outcome: "cycle", pins: [] } : verdict;
+    },
+  ),
+  dependencyControl(
+    "a premise that rests on a replaced version",
+    async (graph, references, revised) => {
+      const verdict = await admitPremises(graph, references, revised);
+      return verdict.outcome === "refused" ? { outcome: "accepted", pins: [] } : verdict;
+    },
+  ),
 ];
 
 describe(`M-02 shrinking property suites (lane=${PBT_LANE}, seed=${PBT_SEED})`, () => {
@@ -2145,8 +2198,11 @@ describe(`M-02 shrinking property suites (lane=${PBT_LANE}, seed=${PBT_SEED})`, 
       }),
     );
 
-  test("(e) the cycle check agrees with the transitive closure", async () => {
-    await assertProperty(dependencies, PRODUCT_DEPENDENCIES);
+  test("(e) premises of a claim: circles and replaced versions, but not links that were removed", async () => {
+    const seen = new Set<string>();
+    await assertProperty(dependencies(seen), PRODUCT_DEPENDENCIES);
+    // A run that never met one of these says nothing about it.
+    expect([...seen].sort()).toEqual(["a circle long undone", "accepted", "cycle", "refused"]);
   });
 
   test("(runner) a run that meets the time limit has ended before the next suite starts", async () => {

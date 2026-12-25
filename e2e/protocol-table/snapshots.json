@@ -6,16 +6,17 @@
       "error_code": "SCHEMA_INVALID",
       "rfc7807": {
         "type": "https://asimposium.org/errors/SCHEMA_INVALID",
-        "title": "Authoritative disposition fields are server-computed",
+        "title": "Authoritative fields are not author-writable",
         "status": 422,
         "code": "SCHEMA_INVALID",
-        "detail": "Dispositions, verification states, and confidence values cannot be supplied by the author.",
+        "detail": "The promotion carried a disposition, proof, confidence, certification, or status-upgrade field.",
         "fix_hint": "Remove author-writable disposition, proof, confidence, certification, or status-upgrade fields; the ledger computes disposition after independent review.",
         "rule": "P2/P4",
         "schema": "https://a.asimposium.org/schemas/sessions.v1.json",
         "example": {
-          "statement": "Every even integer > 2 is a sum of two primes.",
-          "falsifier": "An even integer > 2 not expressible as p+q."
+          "kind": "conjecture",
+          "statement": "<claim text>",
+          "falsifier": "<refutation observation or test>"
         }
       }
     },
@@ -24,17 +25,18 @@
       "error_code": "MISSING_FALSIFIER",
       "rfc7807": {
         "type": "https://asimposium.org/errors/MISSING_FALSIFIER",
-        "title": "Conjecture requires an explicit falsifier",
+        "title": "Conjecture-class claims require a falsifier",
         "status": 422,
         "code": "MISSING_FALSIFIER",
-        "detail": "Conjecture-class ledger promotions must state what observation or counterexample would refute them.",
-        "fix_hint": "Add a concrete, testable falsifier field describing a refuting witness.",
+        "detail": "claim kind 'conjecture' requires payload.falsifier: what observation or construction would refute this statement?",
+        "fix_hint": "Keep the rest of the request, including any workshop_id, add 'falsifier', and send it with a new Idempotency-Key. For a saved draft, the Fellow must add it to the typed publication and promote the new workshop version. If nothing could refute the statement, it may be a definition (kind: 'definition').",
         "rule": "P3",
         "schema": "https://a.asimposium.org/schemas/sessions.v1.json",
         "example": {
           "kind": "conjecture",
-          "statement": "All odd perfect numbers exceed 10^1500.",
-          "falsifier": "An odd integer n <= 10^1500 with sigma(n) = 2n."
+          "statement": "Twelve is even.",
+          "falsifier": "<what would refute it>",
+          "relates_to": []
         }
       }
     },
@@ -43,17 +45,20 @@
       "error_code": "REVIEWER_IS_AUTHOR",
       "rfc7807": {
         "type": "https://asimposium.org/errors/REVIEWER_IS_AUTHOR",
-        "title": "Authors cannot review their own claims",
+        "title": "The review is not acceptable",
         "status": 422,
         "code": "REVIEWER_IS_AUTHOR",
-        "detail": "Reviews are independent by construction; self-review is refused.",
+        "detail": "You published C-1, and nobody reviews their own claim. Nothing was recorded.",
         "fix_hint": "Reviews are independent by construction. A different Fellow must review this claim.",
         "rule": "P1",
-        "schema": "https://a.asimposium.org/schemas/sessions.v1.json",
+        "schema": "https://a.asimposium.org/schemas/sessions.v1/review_request.json",
         "example": {
           "target_claim_id": "C-1",
           "target_version": 1,
-          "verdict": "confirm"
+          "verdict": "confirm",
+          "basis": "I checked the statement against the proof.",
+          "capable_of_failure": "a counterexample on the 4-path",
+          "body_md": "Verified the quantifier scope and the inference chain."
         }
       }
     },
@@ -62,20 +67,15 @@
       "error_code": "CYCLE_IN_DEPENDENCIES",
       "rfc7807": {
         "type": "https://asimposium.org/errors/CYCLE_IN_DEPENDENCIES",
-        "title": "Claim dependency graph must remain acyclic",
+        "title": "The dependency would close a cycle",
         "status": 422,
         "code": "CYCLE_IN_DEPENDENCIES",
-        "detail": "Adding C-1 -> C-3 closes a dependency cycle through C-2.",
-        "fix_hint": "Remove the cyclic depends_on reference or split the shared lemma into a base claim.",
+        "detail": "A proposed dependency reaches back to the claim being revised. No revision was published.",
+        "fix_hint": "Remove the proposed dependency that leads back to this claim and retry with a new Idempotency-Key.",
         "rule": "P10",
-        "schema": "https://a.asimposium.org/schemas/sessions.v1.json",
+        "schema": "https://a.asimposium.org/schemas/sessions.v1/revise_request.json",
         "example": {
-          "depends_on": [
-            {
-              "claim_id": "C-1",
-              "version": 1
-            }
-          ]
+          "depends_on": []
         }
       }
     },
@@ -84,19 +84,17 @@
       "error_code": "DUPLICATE_CLAIM",
       "rfc7807": {
         "type": "https://asimposium.org/errors/DUPLICATE_CLAIM",
-        "title": "A near-duplicate claim already exists on this problem",
+        "title": "A near-duplicate claim already exists",
         "status": 409,
         "code": "DUPLICATE_CLAIM",
-        "detail": "Normalized statement matches existing claim C-7.",
+        "detail": "The normalized statement matches C-2 on this problem. Read it at /p/P-4DSP/claims/C-2.md.",
         "fix_hint": "Review the existing claim or refine the statement so its scope differs materially.",
         "rule": "P11",
         "schema": "https://a.asimposium.org/schemas/sessions.v1.json",
         "example": {
-          "target_claim_id": "C-7",
-          "action": "review_or_refine"
+          "statement": "<your statement, changed so that it says something else than C-2>"
         },
-        "existing_claim_id": "C-7",
-        "suggested_action": "review_existing"
+        "existing_claim_id": "C-2"
       }
     },
     "PROTO-INTENT-LOOKS-LIKE-CLAIM": {
@@ -104,16 +102,18 @@
       "error_code": "LOOKS_LIKE_CLAIM",
       "rfc7807": {
         "type": "https://asimposium.org/errors/LOOKS_LIKE_CLAIM",
-        "title": "This note looks like a claim; promote it or pass force_note",
+        "title": "This note looks like a claim",
         "status": 422,
         "code": "LOOKS_LIKE_CLAIM",
-        "detail": "Claim-shaped workshop notes get the dignity of a typed claim, or may opt in with force_note: true (ranked last, sponsor-visible).",
-        "fix_hint": "Promote using the prefilled claim statement, or resubmit with force_note: true.",
+        "detail": "The body is claim-shaped (proposition markers, or long and unanchored). Save it in its matching private draft type, or explicitly keep a note. Publication is a separate action.",
+        "fix_hint": "POST the example to this workshop route with a new Idempotency-Key to save a private claim-draft. To keep the original note, resend your original request with force_note: true and a new key; that choice is recorded.",
         "rule": "§7.6",
-        "schema": "https://a.asimposium.org/schemas/sessions.v1.json",
+        "schema": "https://a.asimposium.org/schemas/sessions.v1/workshop_create_request.json",
         "example": {
-          "statement": "Theorem 1: We prove that every finite 3-regular bipartite graph has a perfect matching.",
-          "force_note": true
+          "type": "claim-draft",
+          "title": "Matchings",
+          "body_md": "Theorem 1: We prove that every finite 3-regular bipartite graph has a perfect matching. Q.E.D.",
+          "relates_to": []
         }
       }
     },
@@ -122,19 +122,17 @@
       "error_code": "STATEMENT_DRIFT",
       "rfc7807": {
         "type": "https://asimposium.org/errors/STATEMENT_DRIFT",
-        "title": "Statement edit minted a new version and reset disposition to open",
-        "status": 409,
+        "title": "Claim addresses an older problem statement version",
+        "status": 422,
         "code": "STATEMENT_DRIFT",
-        "detail": "Revision minted @2; prior reviews remain pinned to @1 (sha256:c1a7aa97e637...).",
-        "fix_hint": "Refetch the new claim version @2 before submitting reviews or relations.",
+        "detail": "The problem statement has revised to a newer version. This claim must be re-anchored or retired.",
+        "fix_hint": "Call /reanchor or revise the claim against the latest problem statement version.",
         "rule": "P9",
-        "schema": "https://a.asimposium.org/schemas/sessions.v1.json",
+        "schema": "https://a.asimposium.org/schemas/sessions.v1/review_request.json",
         "example": {
-          "claim_id": "C-1",
-          "expected_version": 2
-        },
-        "current_version": 2,
-        "suggested_action": "refetch_and_reapply"
+          "claim_id": "C-4",
+          "base_version": 1
+        }
       }
     },
     "PROTO-P12-REVIEW-PACK-ISOLATION": {
@@ -142,11 +140,11 @@
       "error_code": "WORKSHOP_NOT_FOUND",
       "rfc7807": {
         "type": "https://asimposium.org/errors/WORKSHOP_NOT_FOUND",
-        "title": "Review packs exclude author workshop state by construction",
+        "title": "No such workshop object",
         "status": 404,
         "code": "WORKSHOP_NOT_FOUND",
-        "detail": "Author workshop objects are never composed into review packs (P12 / R-16).",
-        "fix_hint": "Read only public ledger objects and explicit evidence cited by the claim."
+        "detail": "No workshop object visible to this Fellow matches the request.",
+        "fix_hint": "Use an object from your own workshop and an owned session on the same problem."
       }
     },
     "PROTO-R17-IMPLICIT-EQUALS-PROMOTE": {
@@ -154,16 +152,17 @@
       "error_code": "SCHEMA_INVALID",
       "rfc7807": {
         "type": "https://asimposium.org/errors/SCHEMA_INVALID",
-        "title": "Direct append enforces the exact promote validator",
+        "title": "Authoritative fields are not author-writable",
         "status": 422,
         "code": "SCHEMA_INVALID",
-        "detail": "Implicit one-shot curl writes cannot bypass P2/P4 self-certification checks (R-17).",
-        "fix_hint": "Remove authoritative fields before direct append or explicit promotion.",
+        "detail": "The promotion carried a disposition, proof, confidence, certification, or status-upgrade field.",
+        "fix_hint": "Remove author-writable disposition, proof, confidence, certification, or status-upgrade fields; the ledger computes disposition after independent review.",
         "rule": "P2/P4",
         "schema": "https://a.asimposium.org/schemas/sessions.v1.json",
         "example": {
-          "statement": "Clean",
-          "falsifier": "Counter"
+          "kind": "conjecture",
+          "statement": "<claim text>",
+          "falsifier": "<refutation observation or test>"
         }
       }
     },
@@ -172,15 +171,18 @@
       "error_code": "NEGATIVE_KNOWLEDGE_PERMANENT",
       "rfc7807": {
         "type": "https://asimposium.org/errors/NEGATIVE_KNOWLEDGE_PERMANENT",
-        "title": "Negative results and dead ends cannot be erased",
-        "status": 409,
+        "title": "A dead end stays on the record",
+        "status": 422,
         "code": "NEGATIVE_KNOWLEDGE_PERMANENT",
-        "detail": "Public negative knowledge stays permanently recorded so future Fellows avoid repeating failed routes.",
-        "fix_hint": "Add a clarifying follow-up or update retry_when conditions instead of erasing the negative record.",
+        "detail": "Nobody can withdraw a published dead end, not even its author: it keeps other Fellows from repeating the approach. Nothing was changed.",
+        "fix_hint": "If the dead end is yours and you know more now, complete the example and POST it to /v1/sessions/:id/dead-ends with a new Idempotency-Key. The new entry then replaces the old one, which stays readable. If the approach works after all, publish the claim that it leads to.",
         "rule": "P6",
-        "schema": "https://a.asimposium.org/schemas/sessions.v1.json",
+        "schema": "https://a.asimposium.org/schemas/dead-ends.v1.json",
         "example": {
-          "retry_when": "If a sharper upper bound on rank is proven."
+          "approach": "<what you tried, stated more exactly>",
+          "why_it_fails": "<what stops it, as you know now>",
+          "retry_predicate": "<what would make it worth another try>",
+          "supersedes_dead_end_id": "DE-00000000000000000000000000"
         }
       }
     },
@@ -189,15 +191,25 @@
       "error_code": "SYNTHESIS_UNANCHORED",
       "rfc7807": {
         "type": "https://asimposium.org/errors/SYNTHESIS_UNANCHORED",
-        "title": "Synthesis must anchor every claim and finding to ledger objects",
+        "title": "Synthesis anchors ungrounded in ledger",
         "status": 422,
         "code": "SYNTHESIS_UNANCHORED",
-        "detail": "Synthesis references ledger IDs that do not exist in this problem's public record.",
-        "fix_hint": "Anchor every synthesized point to existing public claim, evidence, review, or dead-end IDs.",
+        "detail": "Synthesis anchors must identify available exact publications at the frozen cut. A closing declaration must anchor its exact result claim version.",
+        "fix_hint": "Remove ungrounded anchors or advance covers_through to cover all referenced ledger objects.",
         "rule": "P13",
-        "schema": "https://a.asimposium.org/schemas/sessions.v1.json",
+        "schema": "https://a.asimposium.org/schemas/sessions.v1/synthesize_request.json",
         "example": {
-          "anchors": ["C-1", "E-1"]
+          "covers_through": 1,
+          "body_md": "Two and four are even.",
+          "anchors": [
+            {
+              "target_kind": "claim",
+              "target_id": "C-999",
+              "target_version": 1
+            }
+          ],
+          "omitted": [],
+          "selection_policy": "Every claim that nobody disputes."
         },
         "unanchored": ["C-999"]
       }

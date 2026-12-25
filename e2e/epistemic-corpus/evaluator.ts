@@ -11,32 +11,28 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { NormalizeConflictRequest } from "@asimposium/contracts";
-import { wouldCreateCycle } from "../../apps/wire/src/krater/claim-deps.ts";
+import type { ClaimDependencyPin, NormalizeConflictRequest } from "@asimposium/contracts";
+import { honorsCandidateVersion } from "../../apps/wire/src/discovery/honors-eligibility.ts";
 import { validateConflictSubstance } from "../../apps/wire/src/ledger/conflicts.ts";
 import {
   displayClaimDisposition,
   evaluateClaimTransition,
-  pinIndependenceAtReviewTime,
-  recomputePinnedIndependence,
   type VerifiedReview,
-  wearsMachineCheckedBadge,
 } from "../../apps/wire/src/ledger/dispositions.ts";
 import { assessEvidenceClass } from "../../apps/wire/src/ledger/evidence-class.ts";
 import {
   gateReviewSubmission,
   type ReviewSubmission,
 } from "../../apps/wire/src/ledger/review-gate.ts";
-import {
-  scientificIndependence,
-  tierMovesDisclosure,
-} from "../../apps/wire/src/ledger/review-independence.ts";
+import { scientificIndependence } from "../../apps/wire/src/ledger/review-independence.ts";
 import {
   recordedReviewIndependence,
   SCIENTIFIC_INDEPENDENCE_POLICY,
   type ScientificEvidence,
 } from "../../apps/wire/src/ledger/scientific-checks.ts";
+import type { ScientificDisposition } from "../../apps/wire/src/ledger/scientific-disposition.ts";
 import { rejectAuthoritativeFields } from "../../apps/wire/src/split/policy.ts";
+import { admitPremises, claimGraph } from "../../apps/wire/test/support/claim-graph.ts";
 
 export interface EpistemicFixture {
   readonly id: string;
@@ -90,11 +86,11 @@ const HANDWAVE_PATTERNS = [
   /\bclearly true without proof\b/i,
 ];
 
-function evaluateFixtureCore(fixture: EpistemicFixture): {
+async function evaluateFixtureCore(fixture: EpistemicFixture): Promise<{
   readonly outcome: EpistemicFixture["expected_outcome"];
   readonly codeOrTier: string;
   readonly path: string[];
-} {
+}> {
   const inp = fixture.input;
   const mode = String(inp.evaluator ?? "");
   const path: string[] = [`evaluator:${mode}`];
@@ -150,7 +146,20 @@ function evaluateFixtureCore(fixture: EpistemicFixture): {
         ctx,
       );
       const nextState = res.allowed ? res.next : "strongly-supported";
-      const badgeAfter = wearsMachineCheckedBadge(nextState, ctx);
+      // Without a version for recognition there is no badge, whatever the artifact.
+      const recognized = (disposition: ScientificDisposition["disposition"]) =>
+        honorsCandidateVersion({
+          disposition,
+          context: ctx,
+          currentVersion: 1,
+          lastTransition: null,
+          stale: false,
+          legacyReviews: 0,
+          reviewFacets: [],
+          directiveDisclosure: "satisfied",
+        }) !== null;
+      const badgeBefore = recognized("strongly-supported");
+      const badgeAfter = recognized(nextState);
       const cureAttempt = evaluateClaimTransition(
         nextState,
         {
@@ -172,6 +181,7 @@ function evaluateFixtureCore(fixture: EpistemicFixture): {
       );
       if (
         nextState === "malformed" &&
+        badgeBefore &&
         !badgeAfter &&
         !cureAttempt.allowed &&
         newVersionExit.allowed
@@ -315,7 +325,6 @@ function evaluateFixtureCore(fixture: EpistemicFixture): {
         },
         [],
       );
-      const moves = tierMovesDisclosure(tier);
       const review: VerifiedReview = {
         review_id: "R-IND-1",
         reviewer_id: "F-REV-IND-1",
@@ -333,7 +342,7 @@ function evaluateFixtureCore(fixture: EpistemicFixture): {
       const displayed = displayClaimDisposition("open", ctx);
       path.push(
         `tier=${tier}`,
-        `tierMovesDisclosure=${String(moves)}`,
+
         `corroborate_allowed=${String(transition.allowed)}`,
         `display=${displayed}`,
       );
@@ -341,33 +350,31 @@ function evaluateFixtureCore(fixture: EpistemicFixture): {
     }
 
     case "independence-transfer-pin": {
-      const pinned = pinIndependenceAtReviewTime(
-        String(inp.initialReviewerSponsorId),
-        String(inp.initialAuthorSponsorId),
-        String(inp.reviewerFamily),
-        String(inp.authorFamily),
-        false,
-        String(inp.reviewedAt),
-      );
-      const recompute = recomputePinnedIndependence(
-        pinned,
-        String(inp.postTransferReviewerSponsorId),
-        String(inp.initialAuthorSponsorId),
-        String(inp.reviewerFamily),
-        String(inp.authorFamily),
-        false,
-      );
+      const tierWith = (reviewerSponsorId: unknown) =>
+        scientificIndependence(
+          {
+            sponsorId: String(inp.initialAuthorSponsorId),
+            provenance: { model_family_self_declared: String(inp.authorFamily) },
+          },
+          {
+            sponsorId: String(reviewerSponsorId),
+            provenance: { model_family_self_declared: String(inp.reviewerFamily) },
+          },
+          [],
+        );
+      const atReview = tierWith(inp.initialReviewerSponsorId);
+      const today = tierWith(inp.postTransferReviewerSponsorId);
       const recorded = recordedReviewIndependence(
-        { independence_policy: SCIENTIFIC_INDEPENDENCE_POLICY, tier: pinned.tier },
+        { independence_policy: SCIENTIFIC_INDEPENDENCE_POLICY, tier: atReview },
         String(inp.initialAuthorSponsorId),
         String(inp.postTransferReviewerSponsorId),
       );
       path.push(
-        `pinned=${pinned.tier}`,
-        `recompute_allowed=${String(recompute.allowed)}`,
+        `at_review=${atReview}`,
+        `with_todays_sponsor=${today}`,
         `recorded_tier=${recorded.tier}`,
       );
-      if (pinned.tier === "T0" && !recompute.allowed && recorded.tier === "T0") {
+      if (atReview === "T0" && today !== "T0" && recorded.tier === "T0") {
         return { outcome: "refuse", codeOrTier: "PINNED_TIER_T0_IMMUTABLE", path };
       }
       return { outcome: "pass", codeOrTier: recorded.tier, path };
@@ -497,7 +504,23 @@ function evaluateFixtureCore(fixture: EpistemicFixture): {
     case "independence-p10-adjacent": {
       const existing = inp.existing_edges as { claimId: string; dependsOnClaimId: string }[];
       const proposed = inp.proposed_cyclic_edge as { claimId: string; dependsOnClaimId: string };
-      const cycleDetected = wouldCreateCycle(existing, proposed.claimId, proposed.dependsOnClaimId);
+      const graph = claimGraph();
+      const published = new Map<string, ClaimDependencyPin>();
+      const publish = (claimId: string): ClaimDependencyPin => {
+        const before = published.get(claimId);
+        if (before) return before;
+        const premises = existing.filter((edge) => edge.claimId === claimId);
+        const pin = graph.claim(
+          Number(claimId.slice(2)),
+          premises.map((edge) => publish(edge.dependsOnClaimId)),
+        );
+        published.set(claimId, pin);
+        return pin;
+      };
+      for (const edge of existing) publish(edge.claimId);
+      const verdict = await admitPremises(graph, [proposed.dependsOnClaimId], proposed.claimId);
+      graph.db.close();
+      const cycleDetected = verdict.outcome === "cycle";
 
       // Single reviewer submitting two distinct review IDs cannot satisfy two-reviewer strong-support.
       const dup1: VerifiedReview = {
@@ -612,27 +635,30 @@ function evaluateFixtureCore(fixture: EpistemicFixture): {
   }
 }
 
-export function evaluateEpistemicCorpus(
+export async function evaluateEpistemicCorpus(
   corpus: EpistemicCorpusFile = loadEpistemicCorpus(),
-): readonly EpistemicDecisionRecord[] {
-  return corpus.fixtures.map((fixture) => {
-    const res = evaluateFixtureCore(fixture);
-    const pass =
-      res.outcome === fixture.expected_outcome && res.codeOrTier === fixture.expected_code_or_tier;
-    return {
-      fixture_id: fixture.id,
-      family: fixture.family,
-      kind: fixture.kind,
-      policy_versions: {
-        corpus_version: corpus.corpus_version,
-        independence_policy: SCIENTIFIC_INDEPENDENCE_POLICY,
-      },
-      expected_outcome: fixture.expected_outcome,
-      actual_outcome: res.outcome,
-      expected_code_or_tier: fixture.expected_code_or_tier,
-      actual_code_or_tier: res.codeOrTier,
-      decision_path: res.path,
-      pass,
-    };
-  });
+): Promise<readonly EpistemicDecisionRecord[]> {
+  return Promise.all(
+    corpus.fixtures.map(async (fixture) => {
+      const res = await evaluateFixtureCore(fixture);
+      const pass =
+        res.outcome === fixture.expected_outcome &&
+        res.codeOrTier === fixture.expected_code_or_tier;
+      return {
+        fixture_id: fixture.id,
+        family: fixture.family,
+        kind: fixture.kind,
+        policy_versions: {
+          corpus_version: corpus.corpus_version,
+          independence_policy: SCIENTIFIC_INDEPENDENCE_POLICY,
+        },
+        expected_outcome: fixture.expected_outcome,
+        actual_outcome: res.outcome,
+        expected_code_or_tier: fixture.expected_code_or_tier,
+        actual_code_or_tier: res.codeOrTier,
+        decision_path: res.path,
+        pass,
+      };
+    }),
+  );
 }

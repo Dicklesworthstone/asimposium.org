@@ -17,7 +17,6 @@ import { promotionScreeningBinding } from "../screening/workers-ai";
 import { normHash } from "../split/policy";
 import type { ClaimProjection, KraterWriteInput } from "./krater";
 import {
-  attemptEnvelopeTamper,
   backfillKraterIntegrity,
   cursorMatchesEvents,
   ensureProblem,
@@ -33,7 +32,6 @@ import {
   KraterReplayError,
   KraterSequenceExhaustedError,
   KraterValidationError,
-  plantMalformedOutboxForHarness,
   projectionReplayMatches,
   readAllEvents,
   readClaimProjections,
@@ -226,6 +224,38 @@ async function readBody(request: Request): Promise<Record<string, unknown>> {
   const body: unknown = await request.json();
   if (!isRecord(body)) throw new KraterValidationError("request body must be an object.");
   return body;
+}
+
+/** Local fault injection: the triggers of D1 must refuse both. */
+async function attemptEnvelopeTamper(
+  db: D1Database,
+  eventId: string,
+  operation: "update" | "delete",
+): Promise<void> {
+  const sql =
+    operation === "update"
+      ? "UPDATE events SET type = 'claim.tampered' WHERE id = ?"
+      : "DELETE FROM events WHERE id = ?";
+  await db.prepare(sql).bind(eventId).run();
+}
+
+/**
+ * Local fault injection. It deliberately corrupts asynchronous metadata after
+ * the canonical write so the real DO quarantine path can prove that it neither
+ * delivers nor mutates public projections or event envelopes.
+ */
+async function plantMalformedOutbox(db: D1Database, eventId: string): Promise<void> {
+  const result = await db
+    .prepare(
+      "UPDATE outbox SET payload_sha256 = 'malformed' WHERE event_id = ? AND state = 'pending'",
+    )
+    .bind(eventId)
+    .run();
+  if (result.meta.changes !== 1) {
+    throw new KraterProblemNotFoundError(
+      "a pending outbox row must exist for the local fault fixture.",
+    );
+  }
 }
 
 function requiredString(body: Record<string, unknown>, key: string): string {
@@ -1282,7 +1312,7 @@ async function handleHarnessRequest(
     if (request.method === "POST" && url.pathname === "/__s2/outbox/plant-malformed") {
       surface = "write";
       const body = await readBody(request);
-      await plantMalformedOutboxForHarness(env.DB, requiredString(body, "event_id"));
+      await plantMalformedOutbox(env.DB, requiredString(body, "event_id"));
       return response({ status: "planted" }, 201);
     }
 

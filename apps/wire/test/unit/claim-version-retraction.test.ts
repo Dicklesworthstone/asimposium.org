@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  ContractProblemSchema,
   PromoteResponseSchema,
   RetractResponseSchema,
   ReviseResponseSchema,
@@ -193,6 +194,33 @@ describe("exact-version claim retraction", () => {
       expect(response.status, target).toBe(422);
       expect(await response.json()).toMatchObject({ code: "RETRACTION_TARGET_INVALID" });
     }
+    expect(await f.state()).toEqual(before);
+    expect(f.screens()).toBe(0);
+  });
+
+  test("a dead end is not withdrawn by its author, whether it exists or not", async () => {
+    const f = await retractionFixture();
+    const recorded = await f.send(`${f.path}/dead-ends`, {
+      approach: "Bound the parity by induction on the number of digits.",
+      why_it_fails: "The last digit decides the parity, so the induction carries nothing.",
+      retry_predicate: "Retry when the claim is about the sum of the digits.",
+    });
+    expect(recorded.status, await recorded.clone().text()).toBe(201);
+    const { dead_end_id: id } = (await recorded.json()) as { dead_end_id: string };
+    const before = await f.state();
+    const answers = [];
+    for (const target of [id, "DE-404"]) {
+      const response = await f.retract(target);
+      expect(response.status, target).toBe(422);
+      const answer = ContractProblemSchema.parse(await response.json());
+      expect(answer).toMatchObject({
+        code: "NEGATIVE_KNOWLEDGE_PERMANENT",
+        rule: "P6",
+        example: { supersedes_dead_end_id: target },
+      });
+      answers.push(JSON.stringify(answer).replaceAll(target, "DE-X"));
+    }
+    expect(answers[0]).toBe(answers[1]);
     expect(await f.state()).toEqual(before);
     expect(f.screens()).toBe(0);
   });

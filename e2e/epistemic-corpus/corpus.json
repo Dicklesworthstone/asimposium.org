@@ -385,7 +385,7 @@
       "rule_ids": ["P10", "§6.4", "§16.2"],
       "expected_outcome": "refuse",
       "expected_code_or_tier": "P10_CYCLE_AND_COUPLED_REVIEWER_REFUSED",
-      "rationale": "Adding a cyclic depends_on edge is refused by wouldCreateCycle, duplicate review IDs from one reviewer do not satisfy two-reviewer strong-support, and a reviewer who authored a required premise is flagged as P10-adjacent.",
+      "rationale": "Adding a cyclic depends_on edge is refused by the check that publication runs, duplicate review IDs from one reviewer do not satisfy two-reviewer strong-support, and a reviewer who authored a required premise is flagged as P10-adjacent.",
       "input": {
         "evaluator": "independence-p10-adjacent",
         "existing_edges": [{ "claimId": "C-2", "dependsOnClaimId": "C-1" }],

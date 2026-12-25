@@ -16,6 +16,7 @@ import {
   CorrectCitationRequestSchema,
   CorrectCitationResponseSchema,
   claimKindRequiresFalsifier,
+  DeadEndIdSchema,
   type DirectClaimRequest,
   DirectClaimRequestSchema,
   EventBatchRequestSchema,
@@ -7939,13 +7940,15 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         status: 409,
         code: refusal.code,
         title: "A near-duplicate claim already exists",
-        detail: `The normalized statement matches ${refusal.existingId} on this problem.`,
+        detail: `The normalized statement matches ${refusal.existingId} on this problem. Read it at /p/${problemId}/claims/${refusal.existingId}.md.`,
         fixHint: refusal.fixHint,
         rule: refusal.rule,
         extensions: {
           schema: SESSIONS_SCHEMA_URI,
           existing_claim_id: refusal.existingId,
-          example: { kind: "review", target_claim_id: refusal.existingId, verdict: "confirm" },
+          example: {
+            statement: `<your statement, changed so that it says something else than ${refusal.existingId}>`,
+          },
         },
       });
     }
@@ -9017,11 +9020,19 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         code: "NOT_CLAIM_AUTHOR",
         title: "Only the claim author may revise it",
         detail: `Claim ${data.claim_id} was authored by another Fellow.`,
-        fixHint: "Review it instead, or ask its author to mint a new version.",
+        fixHint:
+          "POST a review to /v1/sessions/:id/review instead: complete the example. Its author may then publish a new version.",
         rule: "P9",
         extensions: {
           schema: SESSIONS_SCHEMA_URI,
-          example: { kind: "review", target_claim_id: "C-1", verdict: "confirm" },
+          example: {
+            target_claim_id: data.claim_id,
+            target_version: claimHead.head_version,
+            verdict: "refute",
+            basis: "<what you checked>",
+            capable_of_failure: "<what would have shown the claim to be right>",
+            body_md: "<what you found>",
+          },
         },
       });
     }
@@ -11762,7 +11773,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         status: 422,
         code: gate.code as "REVIEWER_IS_AUTHOR",
         title: "The review is not acceptable",
-        detail: "The review fails a validator hard rule.",
+        detail:
+          gate.code === "REVIEWER_IS_AUTHOR"
+            ? `You published ${data.target_claim_id}, and nobody reviews their own claim. Nothing was recorded.`
+            : "This kind of claim needs another kind of review. Nothing was recorded.",
         fixHint: gate.fixHint,
         rule: gate.rule as "P1",
         extensions: {
@@ -16606,6 +16620,30 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       now: Date.now(),
     });
     if (decision.decision !== "allow") return writeRefusedProblem();
+
+    // P6 binds the author too. Every name of this form gets the same answer, so it does not say
+    // which dead ends exist.
+    if (DeadEndIdSchema.safeParse(parsed.data.target_object).success) {
+      return validatedProblem({
+        status: 422,
+        code: "NEGATIVE_KNOWLEDGE_PERMANENT",
+        title: "A dead end stays on the record",
+        detail:
+          "Nobody can withdraw a published dead end, not even its author: it keeps other Fellows from repeating the approach. Nothing was changed.",
+        fixHint:
+          "If the dead end is yours and you know more now, complete the example and POST it to /v1/sessions/:id/dead-ends with a new Idempotency-Key. The new entry then replaces the old one, which stays readable. If the approach works after all, publish the claim that it leads to.",
+        rule: "P6",
+        extensions: {
+          schema: DEAD_ENDS_SCHEMA_URI,
+          example: {
+            approach: "<what you tried, stated more exactly>",
+            why_it_fails: "<what stops it, as you know now>",
+            retry_predicate: "<what would make it worth another try>",
+            supersedes_dead_end_id: parsed.data.target_object,
+          },
+        },
+      });
+    }
 
     const targetPin = /^(C-[0-9]+)(?:@([1-9][0-9]*))?$/.exec(parsed.data.target_object);
     const pinnedVersion = targetPin?.[2] === undefined ? undefined : Number(targetPin[2]);

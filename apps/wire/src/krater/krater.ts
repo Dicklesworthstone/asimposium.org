@@ -4850,41 +4850,6 @@ export async function redactEventContent(
   ).run();
 }
 
-export async function attemptEnvelopeTamper(
-  db: D1Database,
-  eventId: string,
-  operation: "update" | "delete",
-): Promise<void> {
-  requireIdentifier("eventId", eventId);
-  if (operation === "update") {
-    await statement(db, "UPDATE events SET type = 'claim.tampered' WHERE id = ?", eventId).run();
-    return;
-  }
-  await statement(db, "DELETE FROM events WHERE id = ?", eventId).run();
-}
-
-/**
- * Local S-2 fault injection only. It deliberately corrupts asynchronous
- * metadata after the canonical write so the real DO quarantine path can prove
- * that it neither delivers nor mutates public projections or event envelopes.
- */
-export async function plantMalformedOutboxForHarness(
-  db: D1Database,
-  eventId: string,
-): Promise<void> {
-  requireIdentifier("eventId", eventId);
-  const result = await statement(
-    db,
-    "UPDATE outbox SET payload_sha256 = 'malformed' WHERE event_id = ? AND state = 'pending'",
-    eventId,
-  ).run();
-  if (result.meta.changes !== 1) {
-    throw new KraterProblemNotFoundError(
-      "a pending outbox row must exist for the local fault fixture.",
-    );
-  }
-}
-
 export async function inspectProblem(
   db: D1Database,
   problemId: string,

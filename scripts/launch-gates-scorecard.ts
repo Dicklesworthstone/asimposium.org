@@ -447,9 +447,9 @@ async function runLiveLocalChecks(gate: LaunchGateId): Promise<{
       ],
       [
         "LIVE-EPISTEMIC-CONTROLS",
-        () => {
+        async () => {
           const corpus = loadEpistemicCorpus();
-          const rows = evaluateEpistemicCorpus(corpus);
+          const rows = await evaluateEpistemicCorpus(corpus);
           if (
             corpus.schema !== "asimposium.epistemic-control-corpus.v1" ||
             corpus.policy_versions.independence_policy !== SCIENTIFIC_INDEPENDENCE_POLICY ||
