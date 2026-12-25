@@ -12,7 +12,18 @@ assert.equal(process.versions.bun, undefined, "This lane requires genuine Node")
 // No address below the old problem may answer with the other problem's words.
 // Enrollment and the screening model are fixtures. Agora is not covered here.
 await runLocalWorkerJourney(
-  async ({ call, enroll, sponsorCall, operatorCall, fixtures, worker, env, origin, userAgent }) => {
+  async ({
+    call,
+    enroll,
+    sponsorCall,
+    operatorCall,
+    prepareStatementRevision,
+    fixtures,
+    worker,
+    env,
+    origin,
+    userAgent,
+  }) => {
     const OWNER = "usr_problem_merges_owner";
     const author = await enroll("problem-merges-author", OWNER, {
       requested_scopes: ["promote", "review", "propose-problems", "upload-artifacts"],
@@ -1167,7 +1178,74 @@ await runLocalWorkerJourney(
     };
     // The closing of the session comes last on both lists, and only one of them can happen.
     const leaving = veiled.accepted.pop();
-    const later = [...veiled.refused, ...veiled.accepted.filter((entry) => !goesOn(entry))];
+    // What its sponsor does to the problem itself. These come after the closing, because they
+    // change what a Fellow may write, and the last one ends the problem.
+    const governs = (body) => (expected, key) =>
+      sponsorCall(
+        OWNER,
+        "POST",
+        `/v1/sponsors/problems/${veiled.id}/lifecycle`,
+        "problem-lifecycle",
+        body,
+        expected,
+        undefined,
+        key,
+      );
+    const revision = await prepareStatementRevision(
+      veiled.id,
+      OWNER,
+      author,
+      {
+        action: "revise-statement",
+        statement: "Every integer in 0..49 has a power number 10 of the same parity.",
+        falsifier: "A direct calculation that contradicts the stated parity.",
+        motivation: "Leave out the last integer.",
+      },
+      "veiled-revision",
+    );
+    assert.equal(revision.action, "revise-statement");
+    const governance = [
+      { action: "set-writer-cap", writer_cap: 6 },
+      { action: "set-admission-mode", mode: "approval-required" },
+      {
+        action: "manage-member",
+        operation: "set-role",
+        target_fellow_id: reviewer_id,
+        role: "contributor",
+      },
+      { action: "fork", title: "The same parity for negative integers" },
+      // Before the next command: a new steward makes the reviewed revision stale.
+      revision,
+      {
+        action: "manage-steward",
+        operation: "add",
+        target_sponsor_id: "usr_problem_merges_reviewer",
+      },
+      { action: "retire", reason: "The question was too easy." },
+    ].map((body) => [`steward: ${body.action}`, governs(body)]);
+    // These are never accepted here: a second end, and two that need a reviewed result.
+    const alsoHidden = [
+      { action: "merge", canonical_problem_id: last.id },
+      { action: "enter-result-review", result_claim: { claim_id: "C-3", version: 1 } },
+      {
+        action: "resolve",
+        direction: "affirmed",
+        closing_synthesis: {
+          summary: "Every integer of the range was calculated.",
+          no_claim_boundary: {
+            verified: ["the finite range"],
+            mechanisms: ["direct calculation"],
+            independence_tiers: ["T1"],
+            remaining_external_validation: ["none beyond the range"],
+          },
+        },
+      },
+    ].map((body) => [`steward: ${body.action}`, governs(body)]);
+    const later = [
+      ...veiled.refused,
+      ...veiled.accepted.filter((entry) => !goesOn(entry)),
+      ...governance,
+    ];
     await control("hide", veiled.id);
     const [screenings, reserved, unchanged] = [
       await fixtures.screeningCalls(),
@@ -1176,6 +1254,8 @@ await runLocalWorkerJourney(
     ];
     for (const [index, [kind, attempt]] of later.entries())
       toldHidden(kind, await attempt(403, `veiled-${index}`));
+    for (const [index, [kind, attempt]] of alsoHidden.entries())
+      toldHidden(kind, await attempt(403, `also-veiled-${index}`));
     toldHidden(
       "a new session",
       await call("/v1/sessions", { problem_id: veiled.id, intent: "explore" }, author, 403),
@@ -1201,7 +1281,11 @@ await runLocalWorkerJourney(
       FROM content_controls WHERE problem_id = ${id} AND target_ref = 'problem'`;
     const final = veiled.refused.at(-1);
     const told = [];
-    for (const [index, entry] of [...later.filter((entry) => entry !== final), final].entries()) {
+    const ofFellows = later.filter((entry) => entry !== final && !governance.includes(entry));
+    // Of the steward's commands only these two are screened, and with that counted as attempts.
+    for (const [kind] of governance)
+      if (!/ (?:revise-statement|retire)$/.test(kind)) unreserved[kind] = "INSERT INTO events";
+    for (const [index, entry] of [...ofFellows, final, ...governance].entries()) {
       const [kind, attempt] = entry;
       const key = `veiled-${later.indexOf(entry)}`;
       if (kind.startsWith("lease-challenge")) await looksInactive(veiled);
@@ -1223,10 +1307,15 @@ await runLocalWorkerJourney(
       if (index % 8 === 7) await anHourLater();
     }
     assert.ok(told.length > 0, "at least one write met the hiding");
+    // Every steward command publishes, so the hiding reaches each of them.
+    assert.deepEqual(
+      governance.map(([kind]) => kind).filter((kind) => !told.includes(kind)),
+      [],
+    );
     console.log(
       JSON.stringify({
         stage: "hidden-problem-writes",
-        refused: later.length + 1,
+        refused: later.length + alsoHidden.length + 1,
         went_on: veiled.accepted.filter(goesOn).length,
         told_meanwhile: told,
         closed_by: final[0],

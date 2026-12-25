@@ -193,6 +193,17 @@ test("unknown, authority and idempotency conflicts retain the attempt; typed sta
   expect(stale).toMatchObject({ ok: false, retryable: false, refreshRequired: true });
   if (!stale.ok) expect(stale.retainAttempt).toBeUndefined();
   expect(JSON.stringify(stale)).not.toContain("UNTRUSTED_WORKER_CANARY");
+  reply = { ok: false, reason: "refused", status: 403, problemCode: "CONTENT_HIDDEN" };
+  const hidden = await actions.changeProblemWorkspace(
+    workspaceSponsor,
+    workspaceProblem,
+    forkCommand,
+    "key",
+    true,
+  );
+  expect(hidden).toMatchObject({ ok: false, retryable: false, refreshRequired: true });
+  if (!hidden.ok) expect(hidden.retainAttempt).toBeUndefined();
+  expect(!hidden.ok && hidden.message).toContain("hides this problem");
   expect(invalidations).toHaveLength(0);
 });
 

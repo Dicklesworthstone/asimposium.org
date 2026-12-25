@@ -14,6 +14,7 @@ import {
   stoaChangeProblemAccess,
   stoaProblemGovernance,
 } from "@/lib/problem-governance";
+import { hiddenProblemRefusal } from "@/lib/problem-lifecycle";
 import { isCanonicalSponsorId } from "@/lib/sponsor-id";
 
 export type ProblemAccessActionResult =
@@ -59,6 +60,8 @@ export async function changeProblemAccess(
         return { ok: false, retryable: false, refreshRequired: true,
           message: "The problem state changed or this key belongs to another command. Reload the current settings and review them before making another change." };
       }
+      const hidden = hiddenProblemRefusal(result);
+      if (hidden) return { ok: false, retryable: false, refreshRequired: true, message: hidden };
       if (result.reason === "refused" && [401, 403, 404].includes(result.status ?? 0)) {
         return { ok: false, retryable: false, refreshRequired: true,
           message: "Stoa could not confirm your current owner or steward authority for this problem. Sign in to the intended account and reload." };

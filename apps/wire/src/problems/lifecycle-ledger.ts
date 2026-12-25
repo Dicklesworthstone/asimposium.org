@@ -61,6 +61,7 @@ import {
   problemAccessActionReceipt,
 } from "./access-actions.ts";
 import { problemBoundariesRequired, problemBoundaryFields, sameFormulation } from "./boundaries.ts";
+import { refuseWhileHidden } from "./closed-problem.ts";
 import {
   getProblemCreationBudget,
   isProblemCreationRateLimitError,
@@ -532,6 +533,15 @@ export async function applyPublicProblemGovernance(
     action.action === "enter-result-review"
       ? ((await replay()) ?? response)
       : response;
+  const steward = await db
+    .prepare("SELECT 1 FROM problem_stewards WHERE problem_id = ? AND sponsor_id = ?")
+    .bind(problem.id, sponsorId)
+    .first();
+  const governs = Boolean(steward) || problem.sponsor_id === sponsorId;
+  // Every command below publishes something about the problem, so a hidden one takes none of them
+  // (ejsx.98). Asked before an attempt is counted. Whoever may not govern it learns that instead.
+  const hidden = governs ? await refuseWhileHidden(db, problem.id) : undefined;
+  if (hidden) return currentStateRefusal(hidden);
   const publishing = action.action === "publish";
   const revising = action.action === "revise-statement";
   let reviewedPublication: ProblemPublicationSnapshot | undefined;
@@ -644,13 +654,7 @@ export async function applyPublicProblemGovernance(
   }
 
   // Steward authority check: creator sponsor or active steward in problem_stewards
-  const steward = await db
-    .prepare("SELECT 1 FROM problem_stewards WHERE problem_id = ? AND sponsor_id = ?")
-    .bind(problem.id, sponsorId)
-    .first();
-  if (!steward && problem.sponsor_id !== sponsorId) {
-    return currentStateRefusal(problemGovernanceRefused());
-  }
+  if (!governs) return currentStateRefusal(problemGovernanceRefused());
 
   if (publishing) {
     if (!reviewedPublication) return problemGovernanceRefused();
@@ -793,11 +797,14 @@ export async function applyPublicProblemGovernance(
       !forkSource ||
       forkSource.problem.current_statement_version !== problem.current_statement_version
     ) {
-      return refusal(
-        "OBJECT_VERSION_CONFLICT",
-        409,
-        "A fork requires an available published parent formulation.",
-        "Publish the parent through its reviewed publication flow, or select an available public problem.",
+      return (
+        (await refuseWhileHidden(db, problem.id)) ??
+        refusal(
+          "OBJECT_VERSION_CONFLICT",
+          409,
+          "A fork requires an available published parent formulation.",
+          "Publish the parent through its reviewed publication flow, or select an available public problem.",
+        )
       );
     }
     // A lineage cursor belongs to the parent event log, never to the site's
@@ -965,11 +972,14 @@ export async function applyPublicProblemGovernance(
     (currentFormulation === undefined ||
       currentFormulation.problem.current_statement_version !== problem.current_statement_version)
   )
-    return refusal(
-      "OBJECT_VERSION_CONFLICT",
-      409,
-      "This governance action cannot copy an unavailable current problem formulation.",
-      "Read the current public problem. Restore availability through the appropriate content-control process, or deliberately author a complete new statement version before retrying.",
+    return (
+      (await refuseWhileHidden(db, problem.id)) ??
+      refusal(
+        "OBJECT_VERSION_CONFLICT",
+        409,
+        "This governance action cannot copy an unavailable current problem formulation.",
+        "Read the current public problem. Restore availability through the appropriate content-control process, or deliberately author a complete new statement version before retrying.",
+      )
     );
   const currentFormulationGuard = currentFormulation
     ? lineageFormulationGuard(currentFormulation, false)
@@ -1769,6 +1779,11 @@ export async function applyPublicProblemGovernance(
       route: `problem-${action.action}`,
       problemId: problem.id,
     });
+    // Hidden while this ran: then the checks of the write fail, too, and their advice is wrong.
+    if (unscreened !== undefined || error instanceof KraterLedgerPreconditionError) {
+      const hiddenMeanwhile = await refuseWhileHidden(db, problem.id);
+      if (hiddenMeanwhile) return hiddenMeanwhile;
+    }
     if (unscreened !== undefined) return unscreened;
     if (error instanceof KraterIdempotencyConflictError) return conflict();
     if (error instanceof KraterLedgerPreconditionError)

@@ -740,7 +740,9 @@ test("fork publication rechecks current source controls after reading the public
     race.db,
   );
   expect(race.happened()).toBe(true);
-  expect(response.status, await response.clone().text()).toBe(409);
+  // The answer of every other write to a hidden problem, not a version conflict.
+  expect(response.status, await response.clone().text()).toBe(403);
+  expect(await response.json()).toMatchObject({ code: "CONTENT_HIDDEN" });
   assert.ok(afterRace);
   expect(lineageState(f)).toEqual(afterRace);
 });

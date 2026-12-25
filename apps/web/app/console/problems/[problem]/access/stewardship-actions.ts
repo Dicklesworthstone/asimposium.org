@@ -10,6 +10,7 @@ import {
 } from "@asimposium/contracts";
 import { auth } from "@/auth";
 import { stoaChangeProblemStewardship, stoaProblemGovernance } from "@/lib/problem-governance";
+import { hiddenProblemRefusal } from "@/lib/problem-lifecycle";
 import {
   type ProblemStewardshipCommand,
   parseProblemStewardshipCommand,
@@ -102,6 +103,8 @@ export async function changeProblemStewardship(
             message:
               "The reviewed stewardship changed or this retry key belongs to another command. Reload and inspect the current roster before making a new decision.",
           };
+        const hidden = hiddenProblemRefusal(result);
+        if (hidden) return { ok: false, recovery: "reload", message: hidden };
         if ([401, 403, 404].includes(result.status ?? 0))
           return {
             ok: false,

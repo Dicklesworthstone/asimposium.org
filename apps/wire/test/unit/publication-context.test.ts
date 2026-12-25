@@ -800,6 +800,47 @@ test("operator release binds the evaluated public context; changed context recei
   }
 });
 
+test("a batch that the store reports as failed is not read as a hidden problem", async () => {
+  const f = await fixture();
+  try {
+    let calls = 0;
+    const screen = (DB: Env["DB"]) =>
+      screenPublicCandidate(
+        async (input) => {
+          calls++;
+          return syntheticScreeningObservation(input, {
+            decision: "pass",
+            coarse_category: "benign-context",
+            provider_status: "ok",
+          });
+        },
+        { DB } as Env,
+        f.input("A complete candidate."),
+        { sponsorId: SPONSOR, route: "hypotheses" },
+      );
+    const failing = {
+      prepare: (sql: string) => f.db.prepare(sql),
+      batch: async (statements: Parameters<typeof f.db.batch>[0]) =>
+        (await f.db.batch(statements)).map((result) => ({
+          ...result,
+          success: false,
+          results: [],
+        })),
+    } as unknown as Env["DB"];
+    const refused = await screen(failing);
+    assert.ok(refused instanceof Response);
+    assert.equal(
+      ProblemDocumentSchema.parse(await refused.json()).code,
+      "SCREENING_CONTEXT_UNAVAILABLE",
+    );
+    assert.deepEqual([refused.status, calls], [503, 0]);
+    assert.ok(!((await screen(f.db)) instanceof Response));
+    assert.equal(calls, 1);
+  } finally {
+    f.sql.close();
+  }
+});
+
 test("combined input budget refuses before the model or case store and never truncates a candidate", async () => {
   const f = await fixture();
   try {

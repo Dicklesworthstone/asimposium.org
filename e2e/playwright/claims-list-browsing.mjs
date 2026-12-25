@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { ensureProblem } from "../../apps/wire/src/krater/krater.ts";
+import { appendClaimsListFixture } from "../../apps/wire/test/support/claims-list-fixture.ts";
 import { ClaimsListResponseSchema } from "../../packages/contracts/src/claims-list.ts";
 import { enrollSetupFellow, fellowPost, setUpProblem } from "../gauntlet/local-product-flow.mjs";
 import { USER_AGENT } from "../gauntlet/local-target.mjs";
@@ -117,6 +119,66 @@ export async function claimsListBrowsing({ page, agora, target, fixture, mode, r
   record(`${mode} claims: digest navigation resolves a readable claims page`,
     await page.getByRole("heading", { name: "Claims", level: 1, exact: true }).count() === 1 &&
       await page.locator("main .claim-card").count() > 0);
+}
+
+const COUNTED = "P-0000000000000000000000C0NT";
+
+/** 205 claims are more than one read of the directory counts. The page is complete all the same,
+ * and it says that the order is not of this moment yet, until the count is done (ejsx.101). */
+export async function directoryWhileCounting({ target, browser, agora, record }) {
+  const db = target.env.DB;
+  await ensureProblem(db, COUNTED, "2026-10-27T12:00:00.000Z");
+  await db.prepare("UPDATE problems SET status = 'active' WHERE id = ?").bind(COUNTED).run();
+  let claims = 0;
+  const oneMore = () => appendClaimsListFixture(db, COUNTED, (claims += 1));
+  while (claims < 205) await oneMore();
+
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    const look = async () => {
+      const response = await page.goto(`${agora.origin}/problems`, { waitUntil: "load" });
+      const notes = await page.locator("#index-omissions-heading + ul > li").allInnerTexts();
+      const links = await page
+        .locator("main a[href^='/p/']")
+        .evaluateAll((all) => all.map((link) => link.getAttribute("href").split("/")[2]));
+      return {
+        status: response?.status(),
+        shown: new Set(links),
+        counting: notes.filter((note) => /still being counted|not counted yet/.test(note)),
+      };
+    };
+    const busy = [];
+    for (let reads = 0; reads < 3; reads += 1) {
+      await oneMore();
+      busy.push(await look());
+    }
+    const canonical = await fetch(`${target.origin}/problems.json`, {
+      headers: { "user-agent": USER_AGENT },
+    });
+    assert.equal(canonical.status, 200, "canonical problem directory");
+    const listed = (await canonical.json()).problems.map(({ id }) => id);
+    record(
+      "problem directory: every public problem stays on the page while one is being counted",
+      listed.includes(COUNTED) &&
+        busy.every(({ status, shown }) => status === 200 && listed.every((id) => shown.has(id))),
+      JSON.stringify({ listed: listed.length, shown: busy.map(({ shown }) => shown.size) }),
+    );
+    record(
+      "problem directory: the page says each time that the order is not of this moment yet",
+      busy.every(({ counting }) => counting.length > 0),
+      JSON.stringify(busy.map(({ counting }) => counting)),
+    );
+    let last = await look();
+    for (let reads = 1; last.counting.length > 0 && reads < 16; reads += 1) last = await look();
+    record(
+      "problem directory: the note leaves the page once the count is complete",
+      last.status === 200 && last.shown.has(COUNTED) && last.counting.length === 0,
+      JSON.stringify(last.counting),
+    );
+  } finally {
+    await context.close();
+  }
 }
 
 export async function claimsListWithdrawal({ target, browser, agora, fixture, record }) {

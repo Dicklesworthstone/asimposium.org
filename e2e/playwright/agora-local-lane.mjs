@@ -93,6 +93,7 @@ import { citationsBrowsing, citationsWithdrawal, seedCitations } from "./citatio
 import {
   claimsListBrowsing,
   claimsListWithdrawal,
+  directoryWhileCounting,
   seedClaimsList,
 } from "./claims-list-browsing.mjs";
 import { errorDictionaryBrowsing } from "./error-dictionary-browsing.ts";
@@ -5808,6 +5809,7 @@ async function main() {
     record("first Tab reaches the skip link", /skip/i.test(focused), focused);
     await context.close();
     await searchPaginationBrowsing({ browser, agora, target });
+    await directoryWhileCounting({ browser, agora, target, record });
   } finally {
     await browser?.close();
     await stopChild(agora?.child);

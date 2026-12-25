@@ -31,6 +31,17 @@ export type ProblemWorkspaceResult =
       readonly signInRequired?: true;
     };
 
+/** Why a steward's command did nothing, when a visibility control hides the problem. The Worker
+ * looks for a stored receipt of the same key first, so this answer also settles a lost one. */
+export function hiddenProblemRefusal(result: {
+  readonly status?: number;
+  readonly problemCode?: string;
+}): string | undefined {
+  return result.status === 403 && result.problemCode === "CONTENT_HIDDEN"
+    ? "A visibility control hides this problem at present, so nothing about it can be changed or published. This command was not recorded. If the problem is shown again, you can send it then. The moderation log gives the date and the category."
+    : undefined;
+}
+
 export function validWorkspaceProblem(value: unknown): value is string {
   return (
     typeof value === "string" &&

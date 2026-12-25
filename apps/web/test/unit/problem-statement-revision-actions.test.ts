@@ -192,6 +192,17 @@ test("only known rejection outcomes release a pending acceptance, without surfac
   );
   if (!refused.ok) expect(refused.retainAttempt).toBeUndefined();
   expect(JSON.stringify(refused)).not.toContain("UNTRUSTED_RESPONSE_CONTENT");
+  result = { ok: false, reason: "refused", status: 403, problemCode: "CONTENT_HIDDEN" };
+  const hidden = await actions.acceptStatementRevision(
+    revisionSponsor,
+    revisionProblem,
+    revisionCommand,
+    "key",
+    true,
+  );
+  expect(hidden).toMatchObject({ ok: false, retryable: false, refreshRequired: true });
+  if (!hidden.ok) expect(hidden.retainAttempt).toBeUndefined();
+  expect(!hidden.ok && hidden.message).toContain("hides this problem");
   for (const failure of [
     { ok: false, reason: "unconfigured" },
     { ok: false, reason: "refused", status: 403 },

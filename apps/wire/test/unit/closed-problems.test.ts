@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   ContractProblemSchema,
   PackResponseSchema,
+  ProblemLifecycleActionRequestSchema,
   ProblemStatementReviewRequestSchema,
 } from "@asimposium/contracts";
 import {
@@ -13,8 +14,21 @@ import {
   PROBLEM_WRITE_KINDS,
   type ProblemWriteKind,
 } from "@asimposium/contracts/closed-problems";
+import {
+  applyPublicProblemGovernance,
+  type PublicProblemGovernanceAction,
+} from "../../src/problems/lifecycle-ledger.ts";
+import { screenPublicCandidate } from "../../src/screening/public-candidate.ts";
 import { createSessionRouter } from "../../src/sessions/router.ts";
-import { NEXT, PROBLEM, problemWithWork, type Write } from "../support/problem-with-work.ts";
+import {
+  admitStatement,
+  NEXT,
+  PROBLEM,
+  problemWithWork,
+  type Write,
+} from "../support/problem-with-work.ts";
+import { syntheticScreeningObservation } from "../support/screening.ts";
+import { reviewedStatementRevisionFixture } from "../support/statement-proposal.ts";
 
 /**
  * What a problem accepts after its end (Fable §6.2, ejsx.82). Every write below is first
@@ -250,6 +264,237 @@ describe("what a problem accepts while it is hidden (ejsx.98)", () => {
       expect(response.status, await response.text()).toBeLessThan(300);
     }
     expect(await publicSeq(f)).toBeGreaterThan(before);
+  });
+
+  /** The commands with which the sponsor of a public problem governs it. */
+  async function stewardOf(f: Awaited<ReturnType<typeof problemWithWork>>) {
+    await admitStatement(f);
+    const { sponsorId, fellowId } = f.binding;
+    await f.db
+      .prepare("UPDATE problems SET sponsor_id = ? WHERE id = ?")
+      .bind(sponsorId, PROBLEM)
+      .run();
+    const revision = await reviewedStatementRevisionFixture(
+      f.db,
+      sponsorId,
+      PROBLEM,
+      {
+        statement: "Every integer below one hundred has a square of the same parity.",
+        falsifier: "An integer below one hundred whose square has the other parity.",
+        motivation: "State the bound.",
+      },
+      "a-proposal",
+    );
+    const commands: Record<string, PublicProblemGovernanceAction> = {
+      "revise-statement": revision as PublicProblemGovernanceAction,
+      "enter-result-review": {
+        action: "enter-result-review",
+        result_claim: { claim_id: "C-1", version: 1 },
+      },
+      resolve: {
+        action: "resolve",
+        direction: "affirmed",
+        closing_synthesis: {
+          summary: "Every case was checked.",
+          no_claim_boundary: {
+            verified: ["the finite range"],
+            mechanisms: ["direct calculation"],
+            independence_tiers: ["T1"],
+            remaining_external_validation: ["none beyond the range"],
+          },
+        },
+      },
+      "set-admission-mode": { action: "set-admission-mode", mode: "approval-required" },
+      "manage-steward": {
+        action: "manage-steward",
+        operation: "add",
+        target_sponsor_id: "usr_sessionsponsor2",
+      },
+      "manage-member": {
+        action: "manage-member",
+        operation: "set-role",
+        target_fellow_id: fellowId,
+        role: "contributor",
+      },
+      "set-writer-cap": { action: "set-writer-cap", writer_cap: 5 },
+      fork: { action: "fork", title: "The same question for cubes" },
+      merge: { action: "merge", canonical_problem_id: NEXT },
+      retire: { action: "retire", reason: "The question was too easy." },
+    };
+    let screens = 0;
+    const send = async (
+      action: PublicProblemGovernanceAction,
+      key: string,
+      { by = sponsorId, during }: { by?: string; during?: () => Promise<unknown> } = {},
+    ) => {
+      const problem = await f.db
+        .prepare("SELECT * FROM problems WHERE id = ?")
+        .bind(PROBLEM)
+        .first<Parameters<typeof applyPublicProblemGovernance>[1]>();
+      const answer = await applyPublicProblemGovernance(
+        f.db,
+        problem!,
+        by,
+        action,
+        new Request(`https://a.asimposium.org/v1/sponsors/problems/${PROBLEM}/lifecycle`, {
+          method: "POST",
+          headers: { "idempotency-key": key },
+        }),
+        ["revise-statement", "resolve", "retire", "merge"].includes(action.action)
+          ? {
+              sponsorLimit: 60,
+              screen: () =>
+                screenPublicCandidate(
+                  async (candidate) => {
+                    screens += 1;
+                    await during?.();
+                    return syntheticScreeningObservation(candidate, {
+                      decision: "pass",
+                      coarse_category: "benign-context",
+                      provider_status: "ok",
+                    });
+                  },
+                  f.env,
+                  {
+                    problemId: PROBLEM,
+                    fellowId,
+                    kind: "problem-lifecycle",
+                    statement: JSON.stringify(action),
+                    falsifier: null,
+                  },
+                  { sponsorId, route: `problem-${action.action}`, authorKind: "sponsor" },
+                ),
+            }
+          : undefined,
+      );
+      const { instance: _, ...said } = (await answer.json()) as Record<string, unknown>;
+      return { status: answer.status, code: said.code, said: JSON.stringify(said) };
+    };
+    return { commands, send, screens: () => screens };
+  }
+
+  test("every command of a steward gets the same refusal before an attempt is counted", async () => {
+    const f = await problemWithWork();
+    const { commands, send, screens } = await stewardOf(f);
+    // Publishing and the areas belong to a private draft, which no control hides.
+    expect(["publish", "set-areas", ...Object.keys(commands)].sort()).toEqual(
+      ProblemLifecycleActionRequestSchema.options
+        .map(({ shape }) => shape.action.value as string)
+        .sort(),
+    );
+    // This one was accepted before the hiding, so its receipt stays.
+    const cap = await send(commands["set-writer-cap"]!, "before");
+    expect(cap.status, cap.said).toBe(200);
+    await control(f, "hidden");
+    const before = [await publicSeq(f), await reservations(f), screens()];
+    const [, first] = f.newWork.map(
+      ({ path, body, by }) =>
+        () =>
+          f.send(path, body, by),
+    );
+    const { instance: _, ...shared } = (await (await first!()).json()) as Record<string, unknown>;
+    expect(shared.code).toBe("CONTENT_HIDDEN");
+    for (const [name, command] of Object.entries(commands)) {
+      const refused = await send(command, `steward-${name}`);
+      expect([name, refused.status, refused.said]).toEqual([name, 403, JSON.stringify(shared)]);
+      // A sponsor who may not govern the problem learns that, not how to repeat the command.
+      const stranger = await send(command, `stranger-${name}`, { by: "usr_stranger" });
+      expect([name, stranger.code === "CONTENT_HIDDEN"]).toEqual([name, false]);
+      expect(stranger.status).toBeGreaterThanOrEqual(400);
+    }
+    expect([await publicSeq(f), await reservations(f), screens()]).toEqual(before);
+    expect(await send(commands["set-writer-cap"]!, "before")).toEqual(cap);
+
+    await control(f, "visible");
+    for (const name of ["set-writer-cap", "manage-steward", "set-admission-mode", "retire"]) {
+      const answer = await send(commands[name]!, `steward-${name}`);
+      expect([name, answer.status], answer.said).toEqual([name, 200]);
+    }
+    // The steward who was just added does not own the problem and learns the same.
+    await control(f, "hidden");
+    const added = await send(commands["set-writer-cap"]!, "added", { by: "usr_sessionsponsor2" });
+    expect([added.status, added.said]).toEqual([403, JSON.stringify(shared)]);
+  });
+
+  test("a command that is overtaken by the hiding says so, and its key works afterwards", async () => {
+    let hide: (() => Promise<unknown>) | undefined;
+    const f = await problemWithWork({
+      afterRead: async ({ sql }) => {
+        // The first look at the problem, which still finds it visible.
+        if (!hide || !sql.includes("AS hidden")) return;
+        const now = hide;
+        hide = undefined;
+        await now();
+      },
+    });
+    const { commands, send, screens } = await stewardOf(f);
+    // Between the first look and the record that the command copies.
+    for (const name of ["set-writer-cap", "fork"]) {
+      const before = [await publicSeq(f), await reservations(f)];
+      hide = () => control(f, "hidden");
+      const refused = await send(commands[name]!, `early-${name}`);
+      expect([name, refused.status, refused.code], refused.said).toEqual([
+        name,
+        403,
+        "CONTENT_HIDDEN",
+      ]);
+      expect([await publicSeq(f), await reservations(f)]).toEqual(before);
+      await control(f, "visible");
+    }
+    // During the paid screen, when nothing but the commit can still see it.
+    for (const name of ["revise-statement", "retire"]) {
+      const before = await publicSeq(f);
+      const paid = screens();
+      const refused = await send(commands[name]!, `late-${name}`, {
+        during: () => control(f, "hidden"),
+      });
+      expect([name, refused.status, refused.code], refused.said).toEqual([
+        name,
+        403,
+        "CONTENT_HIDDEN",
+      ]);
+      expect([await publicSeq(f), screens()]).toEqual([before, paid + 1]);
+      await control(f, "visible");
+      const accepted = await send(commands[name]!, `late-${name}`);
+      expect([name, accepted.status], accepted.said).toEqual([name, 200]);
+    }
+  });
+
+  test("when the look at the problem fails, nobody is told that it is hidden", async () => {
+    let failing = false;
+    const f = await problemWithWork({
+      afterRead: async ({ sql }) => {
+        if (failing && sql.includes("AS hidden"))
+          throw new Error("D1_ERROR: Network connection lost.");
+      },
+    });
+    const { commands, send } = await stewardOf(f);
+    const before = [await publicSeq(f), f.screened(), await reservations(f)];
+    failing = true;
+    const writes = [...f.newWork, ...f.stays].filter(({ kind }) => !acceptedWhileHidden(kind));
+    for (const { kind, path, body, by } of [
+      ...writes,
+      {
+        kind: "a new session",
+        path: "/v1/sessions",
+        body: { problem_id: PROBLEM, intent: "explore" },
+      } as const,
+    ].map((write) => ({ by: undefined, ...write }))) {
+      const response = await f.send(path, body, by);
+      const text = await response.text();
+      expect([kind, path, response.status, response.headers.get("retry-after")], text).toEqual([
+        kind,
+        path,
+        503,
+        "5",
+      ]);
+      expect(text).not.toContain("CONTENT_HIDDEN");
+    }
+    // The route turns this into the same 503.
+    for (const [name, command] of Object.entries(commands))
+      await expect(send(command, `lost-${name}`)).rejects.toThrow("Network connection lost.");
+    failing = false;
+    expect([await publicSeq(f), f.screened(), await reservations(f)]).toEqual(before);
   });
 });
 

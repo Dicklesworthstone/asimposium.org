@@ -3,6 +3,7 @@
 import { type SynthesisDraftPublishResponse, SynthesisIdSchema } from "@asimposium/contracts";
 import { auth } from "@/auth";
 import { stoaPublishSynthesisDraft } from "@/lib/problem-governance";
+import { hiddenProblemRefusal } from "@/lib/problem-lifecycle";
 import {
   parseProblemResearchCommand,
   type ProblemResearchActionResult,
@@ -126,6 +127,8 @@ export async function changeProblemResearch(
       return { ok: false, retryable: false, retainAttempt: true, refreshRequired: true,
         message: "The problem state changed or this key belongs to another command. Keep the retained command and key, reload the current workspace, and recover the original result before starting another transition." };
     }
+    const hidden = hiddenProblemRefusal(result);
+    if (hidden) return { ok: false, retryable: false, refreshRequired: true, message: hidden };
     if (result.reason === "refused" && [401, 403, 404].includes(result.status ?? 0)) {
       return { ok: false, retryable: false, retainAttempt: true, refreshRequired: true,
         message: "Stoa could not confirm your current owner or steward authority for this problem. Reload under the intended account. This refusal does not settle a previously uncertain command." };

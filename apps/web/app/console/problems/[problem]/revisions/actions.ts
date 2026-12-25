@@ -1,6 +1,7 @@
 "use server";
 
 import { auth } from "@/auth";
+import { hiddenProblemRefusal } from "@/lib/problem-lifecycle";
 import {
   type StatementRevisionActionResult,
   stoaAcceptStatementRevision,
@@ -85,6 +86,8 @@ export async function acceptStatementRevision(
         message:
           "This key or problem state conflicts with the submitted acceptance. Keep its exact retry details and inspect the current record before making another decision.",
       };
+    const hidden = hiddenProblemRefusal(result);
+    if (hidden) return { ok: false, retryable: false, refreshRequired: true, message: hidden };
     if (result.reason === "refused" && [401, 403, 404].includes(result.status ?? 0))
       return {
         ok: false,

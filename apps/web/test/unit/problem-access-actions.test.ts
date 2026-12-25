@@ -129,6 +129,11 @@ test("current-authority refusals, conflicts and invalid-target refusals require 
     const result = await actions.changeProblemAccess(accessSponsor, accessProblem, accessModeCommand, "key", true);
     expect(result).toMatchObject({ ok: false, retryable: false, refreshRequired: true });
   }
+  mutationResult = { ok: false, reason: "refused", status: 403, problemCode: "CONTENT_HIDDEN" };
+  const hidden = await actions.changeProblemAccess(accessSponsor, accessProblem, accessModeCommand, "key", true);
+  expect(hidden).toMatchObject({ ok: false, retryable: false, refreshRequired: true });
+  expect(!hidden.ok && hidden.message).toContain("hides this problem");
+  expect(!hidden.ok && hidden.message).not.toContain("authority");
   expect(reads).toHaveLength(0);
   mutationResult = { ok: false, reason: "unconfigured" };
   expect(await actions.changeProblemAccess(accessSponsor, accessProblem, accessModeCommand, "key", true))

@@ -182,6 +182,16 @@ test("transient or malformed refusals retain the original body/key while canonic
       ),
     ).toMatchObject({ ok: false, recovery: "reload" });
   }
+  result = { ok: false, reason: "refused", status: 403, problemCode: "CONTENT_HIDDEN" };
+  const hidden = await actions.changeProblemStewardship(
+    accessSponsor,
+    accessProblem,
+    stewardshipCommand,
+    "retained",
+    true,
+  );
+  expect(hidden).toMatchObject({ ok: false, recovery: "reload" });
+  expect(!hidden.ok && hidden.message).toContain("hides this problem");
   expect(reads).toHaveLength(0);
 });
 

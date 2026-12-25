@@ -181,6 +181,12 @@ test("only an authenticated typed contract refusal can settle a pending scientif
   expect(refused).toMatchObject({ ok: false, retryable: false, refreshRequired: true });
   if (!refused.ok) expect(refused.retainAttempt).toBeUndefined();
   expect(JSON.stringify(refused)).not.toContain("UNTRUSTED_WORKER_TEXT");
+  // The Worker looks for a stored receipt first, so this one is final.
+  mutationResult = { ok: false, reason: "refused", status: 403, problemCode: "CONTENT_HIDDEN" };
+  const hidden = await actions.changeProblemResearch(researchSponsor, researchProblem, researchResolveCommand, "refused", true);
+  expect(hidden).toMatchObject({ ok: false, retryable: false, refreshRequired: true });
+  if (!hidden.ok) expect(hidden.retainAttempt).toBeUndefined();
+  expect(!hidden.ok && hidden.message).toContain("hides this problem");
   for (const result of [
     { ok: false, reason: "unconfigured" },
     { ok: false, reason: "refused", status: 401 },

@@ -5,6 +5,7 @@ import { auth } from "@/auth";
 import {
   type ProblemWorkspaceCommand,
   type ProblemWorkspaceResult,
+  hiddenProblemRefusal,
   parseProblemWorkspaceCommand,
   validWorkspaceKey,
 } from "@/lib/problem-lifecycle";
@@ -91,6 +92,8 @@ export async function changeProblemWorkspace(
         message:
           "The problem, published formulation or merge target changed before this command committed. Refresh and inspect current state before confirming a new command.",
       };
+    const hidden = hiddenProblemRefusal(result);
+    if (hidden) return { ok: false, retryable: false, refreshRequired: true, message: hidden };
     if (result.reason === "refused" && [401, 403, 404, 409].includes(result.status ?? 0))
       return {
         ok: false,
