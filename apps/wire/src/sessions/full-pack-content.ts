@@ -79,6 +79,7 @@ const SUPPORTED = new Set([
   "synthesis.created",
   "problem.statement-reviewed",
   "problem.dormant",
+  "problem.result-review-failed",
   "problem.resolved",
   "protocol_conflict.recorded",
 ]);
@@ -243,6 +244,22 @@ function decodeContent(
         event.actor.sponsor_id === null &&
         event.actor.session_id === null
         ? parsed.data
+        : null;
+    }
+    case "problem.result-review-failed": {
+      const parsed = ProblemGovernanceEventSchema.safeParse(payload);
+      // As for a resolution: the decision only. The formulation has its own record.
+      return parsed.success &&
+        parsed.data.action === "result-review-failed" &&
+        event.object_id === scope.problem &&
+        parsed.data.problem.id === scope.problem &&
+        parsed.data.problem.current_statement_version === event.object_version
+        ? {
+            reason: parsed.data.reason,
+            ...(parsed.data.problem.result_claim === undefined
+              ? {}
+              : { result_claim: parsed.data.problem.result_claim }),
+          }
         : null;
     }
     case "problem.resolved": {

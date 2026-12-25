@@ -383,6 +383,9 @@ describe("what a problem accepts while it is hidden (ejsx.98)", () => {
       fork: { action: "fork", title: "The same question for cubes" },
       merge: { action: "merge", canonical_problem_id: NEXT },
       retire: { action: "retire", reason: "The question was too easy." },
+      "result-review-failed": { action: "result-review-failed", reason: "falsified" },
+      list: { action: "list" },
+      unlist: { action: "unlist" },
     };
     let screens = 0;
     const send = async (

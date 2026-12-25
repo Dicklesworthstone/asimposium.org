@@ -78,6 +78,10 @@ export function isObjectLevelEvent(input: EventClassificationInput): boolean {
       // During sharpening, statement work IS object-level; after active, it isn't.
       return problem_status === "sharpening";
 
+    // Decisions about a problem, not work on it.
+    case "problem.result-review-failed":
+    case "problem.listed":
+    case "problem.unlisted":
     case "synthesis.created":
     case "object.retracted":
     case "directive.sent":

@@ -444,6 +444,81 @@ export async function unlistedJourney({
   assert.equal(listedCard.promoted_contributions[0].problem_id, listedId);
   assert.ok((await call("/problems.json")).problems.some((problem) => problem.id === listedId));
 
+  // ejsx.23: a steward takes the published problem out of every list and lists
+  // it again. Its own address answers all the time.
+  const lists = [
+    "/problems.json",
+    "/problems.md",
+    "/area/combinatorics.json",
+    "/area/combinatorics.md",
+    "/now.json",
+    "/now.md",
+    "/reviews.json",
+    `/search.json?q=${listedId}`,
+    "/search.json?q=LISTED_CLAIM_CONTROL",
+    "/a/unlisted-reader-author.json",
+  ];
+  const naming = async () => {
+    const found = [];
+    for (const path of [...lists, "/moves.json", "/results.json"]) {
+      const response = await fetch(path);
+      assert.equal(response.status, 200, path);
+      const body = await response.text();
+      const content = path.startsWith("/search")
+        ? JSON.stringify(SearchResponseSchema.parse(JSON.parse(body)).items)
+        : body;
+      if (content.includes(listedId)) found.push(path);
+    }
+    return found;
+  };
+  const standing = async () =>
+    (await call(`/p/${listedId}/claims/${listedClaim.claim_id}.json`)).claim_state;
+  const govern = (action, expected = 200, actor = sponsor) =>
+    sponsorCall(
+      actor,
+      "POST",
+      `/v1/sponsors/problems/${listedId}/lifecycle`,
+      "problem-lifecycle",
+      action,
+      expected,
+    );
+  const before = { standing: await standing(), naming: await naming() };
+  for (const path of lists) assert.ok(before.naming.includes(path), `${path} names listed work`);
+  const listedEtag = (await fetch("/problems.json")).headers.get("etag");
+  assert.equal((await govern({ action: "list" }, 409)).code, "OBJECT_VERSION_CONFLICT");
+  await govern({ action: "unlist" }, 403, "usr_unlisted_reviewer");
+  assert.deepEqual(await naming(), before.naming, "a refused change alters no list");
+  await govern({ action: "set-admission-mode", mode: "approval-required" });
+
+  for (const [again, admission_mode, mode = "approval-required"] of [
+    [{ action: "list", keep_admission: true }, "approval-required"],
+    [{ action: "list" }, "open"],
+    [{ action: "list" }, "invite-only", "invite-only"],
+  ]) {
+    if (mode === "invite-only") await govern({ action: "set-admission-mode", mode });
+    const taken = await govern({ action: "unlist" });
+    assert.equal(taken.problem.unlisted, true);
+    assert.equal(taken.problem.admission_mode, mode);
+    assert.deepEqual(await naming(), [], "no list names the problem at the next read");
+    assert.equal((await fetch("/problems.json", "GET", listedEtag)).status, 200);
+    const direct = await fetch(`/p/${listedId}.json`);
+    assert.equal(direct.status, 200);
+    assert.equal(direct.headers.get("x-robots-tag"), "noindex, nofollow");
+    assert.equal((await govern({ action: "unlist" }, 409)).code, "OBJECT_VERSION_CONFLICT");
+    const shown = await govern(again);
+    assert.equal(shown.problem.unlisted, false);
+    assert.equal(shown.problem.admission_mode, admission_mode);
+    const row = await env.DB.prepare("SELECT unlisted, admission_mode FROM problems WHERE id = ?")
+      .bind(listedId)
+      .first();
+    assert.deepEqual({ ...row }, { unlisted: 0, admission_mode });
+    const after = await naming();
+    for (const path of lists) assert.ok(after.includes(path), `${path} names it again`);
+    assert.equal((await fetch(`/p/${listedId}.json`)).headers.get("x-robots-tag"), null);
+  }
+  assert.deepEqual(await standing(), before.standing, "listing decides nothing about a claim");
+  await assertProjectionsRebuild(env.DB, listedId, { requirePopulated: false });
+
   // Present-day content withdrawal must win over a cached successful response,
   // including an exact historical citation. This fixture only changes the control.
   const event = await env.DB.prepare(

@@ -1,0 +1,7 @@
+{
+  "action": "result-review-failed",
+  "result_claim": {
+    "claim_id": "C-1",
+    "version": 2
+  }
+}

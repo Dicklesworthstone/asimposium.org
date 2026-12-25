@@ -424,6 +424,8 @@ function problemFixtures(directory: "valid" | "invalid"): readonly ProblemFixtur
           merge_response: true,
           fork_response: true,
           areas_response: true,
+          review_failure_response: true,
+          listing_response: true,
         }),
       };
     const operationalSchema = operationalSchemas[filename];

@@ -1,18 +1,98 @@
 import {
+  type ClaimDependencyPin,
   PROBLEM_GOVERNANCE_MEMBER_PAGE_SIZE,
+  ProblemGovernanceEventSchema,
   type SponsorProblemGovernanceQuery,
   type SponsorProblemGovernanceResponse,
   SponsorProblemGovernanceResponseSchema,
   type SponsorProblemPublicPage,
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
-import { hiddenByContentControlSql } from "../krater/public-content.ts";
+import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
+import { checkedScientificPayload, ScientificInputError } from "../ledger/scientific-checks.ts";
 
 /** The public page's own rule: not a private draft, and not hidden by a current
  * control. Select it from `problems p`. */
 export const PUBLIC_PAGE_SQL = `CASE WHEN p.status = 'private-draft' THEN 'unpublished'
     WHEN ${hiddenByContentControlSql("p.id", "'problem'")} THEN 'hidden'
     ELSE 'readable' END AS public_page`;
+
+export interface ResultReviewSelection {
+  /** The latest review request, readable or not: it fences a concurrent one. */
+  readonly eventId: string | null;
+  /** The problem statement the claim was selected under. */
+  readonly statementVersion?: number;
+  readonly resultClaim?: ClaimDependencyPin;
+}
+
+/** Capture the selection envelope even when its content is unavailable. A
+ * replacement uses its own checked claim; hidden history is never consulted to
+ * reconstruct the prior result or allowed to erase the concurrency fence. */
+export async function readResultReviewSelection(
+  db: D1Database,
+  problemId: string,
+): Promise<ResultReviewSelection> {
+  const row = await db
+    .prepare(`SELECT e.id AS event_id,e.seq,p.public_seq,e.object_kind,e.object_id,e.object_version,
+      e.actor_fellow_id,e.actor_sponsor_id,e.actor_session_id,e.created_at,e.payload_sha256,
+      CASE WHEN c.redacted_at IS NULL AND NOT ${eventContentHiddenSql("e")}
+        AND length(CAST(c.payload_json AS BLOB)) <= 65536 THEN c.payload_json END AS payload_json
+      FROM events e JOIN problems p ON p.id = e.problem_id
+      LEFT JOIN event_content c ON c.event_id = e.id AND c.payload_sha256 = e.payload_sha256
+      WHERE e.problem_id = ? AND e.type = 'problem.result-review-started'
+      ORDER BY e.seq DESC LIMIT 1`)
+    .bind(problemId)
+    .first<{
+      event_id: string;
+      seq: number;
+      public_seq: number;
+      object_kind: string;
+      object_id: string;
+      object_version: number;
+      actor_fellow_id: string | null;
+      actor_sponsor_id: string | null;
+      actor_session_id: string | null;
+      created_at: string;
+      payload_sha256: string;
+      payload_json: string | null;
+    }>();
+  const selection = { eventId: row?.event_id ?? null };
+  if (
+    !row ||
+    row.seq > row.public_seq ||
+    row.object_kind !== "problem" ||
+    row.object_id !== problemId ||
+    row.actor_fellow_id !== null ||
+    row.actor_session_id !== null ||
+    row.payload_json === null
+  )
+    return selection;
+  try {
+    const parsed = ProblemGovernanceEventSchema.safeParse(
+      await checkedScientificPayload({
+        payload_json: row.payload_json,
+        payload_sha256: row.payload_sha256,
+      }),
+    );
+    if (
+      !parsed.success ||
+      parsed.data.action !== "enter-result-review" ||
+      parsed.data.problem.id !== problemId ||
+      parsed.data.problem.current_statement_version !== row.object_version ||
+      parsed.data.problem.updated_at !== row.created_at ||
+      parsed.data.acting_principal.id !== row.actor_sponsor_id
+    )
+      return selection;
+    return {
+      ...selection,
+      statementVersion: row.object_version,
+      resultClaim: parsed.data.problem.result_claim,
+    };
+  } catch (error) {
+    if (!(error instanceof ScientificInputError)) throw error;
+    return selection;
+  }
+}
 
 /** The authorization and all displayed membership state share one SQL snapshot. */
 export async function readSponsorProblemGovernance(
@@ -89,6 +169,11 @@ export async function readSponsorProblemGovernance(
   >["stewards"];
   const stewards = allStewards.slice(0, 50);
   const moreStewards = allStewards.length > 50;
+  // The command that ends a review names this claim, so an older read is refused there.
+  const underReview =
+    row.status === "under-result-review"
+      ? (await readResultReviewSelection(db, row.id)).resultClaim
+      : undefined;
   return SponsorProblemGovernanceResponseSchema.parse({
     problem: {
       id: row.id,
@@ -99,6 +184,9 @@ export async function readSponsorProblemGovernance(
       current_statement_version: row.current_statement_version,
       admission_mode: row.admission_mode,
       writer_cap: row.writer_cap,
+      ...(underReview === undefined
+        ? {}
+        : { result_claim: { claim_id: underReview.claim_id, version: underReview.version } }),
       updated_at: row.updated_at,
     },
     acting_sponsor_id: sponsorId,

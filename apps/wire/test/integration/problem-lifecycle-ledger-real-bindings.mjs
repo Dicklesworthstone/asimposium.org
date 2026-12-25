@@ -5,6 +5,7 @@ import {
   ProblemPublicationPreviewSchema,
 } from "@asimposium/contracts";
 import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
+import { assertProjectionsRebuild } from "./projection-rebuild-check.mjs";
 
 await runLocalWorkerJourney(
   async ({
@@ -797,6 +798,80 @@ await runLocalWorkerJourney(
       cursor: reviewState.cursor + 2 * sourceControls.length,
     });
 
+    // ejsx.23: the selected result does not hold. The review ends with a public
+    // reason, the problem is active again, and a new review can begin.
+    const claimState = async () =>
+      (await call(`/p/${id}/claims/${recordedTarget.claim_id}.json`)).claim_state;
+    const standingBefore = await claimState();
+    const failedReview = {
+      action: "result-review-failed",
+      result_claim: { claim_id: recordedTarget.claim_id, version: recordedTarget.version },
+      reason: "A reviewer found a path that visits one vertex twice; the count fails there.",
+    };
+    const underReview = await state();
+    for (const [label, named] of [
+      ["another-claim", { claim_id: foreignClaim.claim_id, version: 1 }],
+      [
+        "another-version",
+        { claim_id: recordedTarget.claim_id, version: recordedTarget.version + 1 },
+      ],
+      ["no-claim", undefined],
+    ]) {
+      const { result_claim: _named, ...unnamed } = failedReview;
+      const refused = await govern(
+        named === undefined ? unnamed : { ...failedReview, result_claim: named },
+        `failed-review-${label}`,
+        409,
+      );
+      assert.equal(refused.code, "OBJECT_VERSION_CONFLICT", label);
+      assert.ok(ProblemDocumentSchema.safeParse(refused).success, label);
+      assert.deepEqual(await state(), underReview, label);
+    }
+    // The reason is public prose: held or refused, it ends no review.
+    for (const [mode, status, code] of [
+      ["reject", 403, "POLICY_DENIED"],
+      ["quarantine", 202, "SCREENING_HOLD"],
+      ["unavailable", 202, "SCREENING_HOLD"],
+    ]) {
+      await fixtures.setScreenMode(mode);
+      const refused = await govern(failedReview, `failed-review-${mode}`, status);
+      await fixtures.setScreenMode("pass");
+      assert.equal(refused.code, code, mode);
+      assert.ok(!JSON.stringify(refused).includes(failedReview.reason), mode);
+      assert.deepEqual(await state(), underReview, mode);
+    }
+    const ended = await assertTransition(
+      failedReview,
+      "failed-review-key",
+      "problem.result-review-failed",
+      "active",
+    );
+    assert.equal(ended.reason, failedReview.reason);
+    assert.deepEqual(ended.problem.result_claim, recordedTarget);
+    assert.deepEqual(await claimState(), standingBefore, "no claim changes its standing");
+    await assertProjectionsRebuild(env.DB, id, { requirePopulated: false });
+    const endedEvent = (await state()).events.at(-1);
+    const endedFace = await call(`/p/${id}.json`);
+    const endedItem = endedFace.items.find((item) => item.kind === "result-review");
+    assert.equal(endedItem.id, `RR-${endedEvent.seq}`);
+    assert.ok(endedItem.body.endsWith(`Public reason: ${failedReview.reason}`));
+    const endedMarkdown = await worker.fetch(`${origin}/p/${id}.md`, {
+      headers: { "User-Agent": userAgent },
+    });
+    assert.ok((await endedMarkdown.text()).includes(failedReview.reason));
+    const again = await govern(
+      { ...failedReview, reason: "Once more." },
+      "failed-review-twice",
+      409,
+    );
+    assert.equal(again.code, "OBJECT_VERSION_CONFLICT");
+    await assertTransition(
+      entry,
+      "result-review-again-key",
+      "problem.result-review-started",
+      "under-result-review",
+    );
+
     // Fault after event insertion: SQLite must undo the complete status-only governance write.
     await env.DB.prepare(
       `CREATE TABLE governance_status_fault (problem_id TEXT NOT NULL, enabled INTEGER NOT NULL)`,
@@ -840,7 +915,7 @@ await runLocalWorkerJourney(
       [retirement, "result-review-key"],
     ])
       assert.equal((await govern(action, key, 409)).code, "IDEMPOTENCY_CONFLICT");
-    for (const action of [entry, retirement, terminalRevision, { action: "publish" }])
+    for (const action of [entry, failedReview, retirement, terminalRevision, { action: "publish" }])
       assert.equal(
         (await govern(action, `closed-${action.action}`, 409)).code,
         "OBJECT_VERSION_CONFLICT",

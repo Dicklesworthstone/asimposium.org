@@ -45,5 +45,39 @@
       "areas": ["combinatorics", "other-path-counting"],
       "updated_at": "2026-12-22T08:00:00.000Z"
     }
+  },
+  "review_failure_response": {
+    "problem": {
+      "id": "P-LINEAGE",
+      "title": "Finite paths",
+      "status": "active",
+      "current_statement_version": 2,
+      "statement": "Every simple path with n edges has n + 1 vertices.",
+      "falsifier": "A simple path with a different vertex count.",
+      "motivation": "Specify the path counting convention for review.",
+      "result_claim": {
+        "claim_id": "C-1",
+        "version": 1,
+        "content_digest": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "event_id": "EV-result-claim",
+        "payload_digest": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "updated_at": "2026-12-23T06:00:00.000Z"
+    },
+    "reason": "An independent reviewer found a path that visits one vertex twice; the count does not hold there."
+  },
+  "listing_response": {
+    "problem": {
+      "id": "P-LINEAGE",
+      "title": "Finite paths",
+      "status": "active",
+      "current_statement_version": 2,
+      "statement": "Every simple path with n edges has n + 1 vertices.",
+      "falsifier": "A simple path with a different vertex count.",
+      "motivation": "Specify the path counting convention for review.",
+      "unlisted": false,
+      "admission_mode": "open",
+      "updated_at": "2026-12-23T06:00:00.000Z"
+    }
   }
 }

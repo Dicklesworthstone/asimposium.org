@@ -249,6 +249,11 @@ const CALIBRATION_PROBLEMS = [
     "For every integer n with 1 <= n <= 1000, 1 - 2 + 3 - 4 + ... with n terms equals (n+1)/2 for odd n and -n/2 for even n.",
     "Some n in 1..1000 where the alternating sum of the first n integers has another value.",
   ],
+  [
+    "Consecutive even products on a bounded range",
+    "For every integer n with 0 <= n <= 1000, 2n(2n + 2) is divisible by 8.",
+    "An integer n in 0..1000 for which 2n(2n + 2) is not a multiple of 8.",
+  ],
 ];
 
 export async function setUpProblem(target, variant = 0, { formulationSuffix = "" } = {}) {

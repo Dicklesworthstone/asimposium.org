@@ -685,6 +685,7 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
               <h2 id="result-review-heading">Result review</h2>
               {resultReviews.map((item) => (
                 <article key={item.id} className="claim-card">
+                  <ScreeningNotice notice={item.screening_notice} />
                   <ScientificBody body={item.body} namespace={`result-review-${item.id}`} />
                 </article>
               ))}

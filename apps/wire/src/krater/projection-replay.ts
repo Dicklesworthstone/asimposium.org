@@ -354,6 +354,9 @@ const GOVERNANCE_EVENTS = new Set([
   "problem.admitted",
   "problem.statement-revised",
   "problem.result-review-started",
+  "problem.result-review-failed",
+  "problem.listed",
+  "problem.unlisted",
   "problem.resolved",
   "problem.retired",
   "problem.admission-mode-changed",
@@ -852,7 +855,6 @@ const REPLAYERS: Readonly<Record<string, Replayer>> = {
   "problem.admitted": async (state, event, p, problemId, context) => {
     const problem = (p.problem ?? {}) as Record<string, unknown>;
     applyHead(context, problem);
-    if (typeof problem.unlisted === "boolean") context.head.unlisted = problem.unlisted ? 1 : 0;
     const version = Number(event.objectVersion);
     const admitted = p.admitted_version as Record<string, unknown> | undefined;
     if (admitted !== undefined) {
@@ -958,6 +960,8 @@ const REPLAYERS: Readonly<Record<string, Replayer>> = {
 function applyHead(context: ReplayContext, problem: Record<string, unknown>): void {
   if (typeof problem.title === "string") context.head.title = problem.title;
   if (typeof problem.status === "string") context.head.status = problem.status;
+  // Carried by publication (48js) and by each later listing change.
+  if (typeof problem.unlisted === "boolean") context.head.unlisted = problem.unlisted ? 1 : 0;
   if (typeof problem.current_statement_version === "number") {
     context.head.current_statement_version = problem.current_statement_version;
   }

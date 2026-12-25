@@ -1023,6 +1023,39 @@ describe("full public ledger packs", () => {
     });
   }
 
+  test("a failed result review shows its reason and claim, and only its own record (ejsx.23)", async () => {
+    const event = await Bun.file(
+      new URL(
+        "../../../../packages/contracts/test/fixtures/valid/governance-result-review-failed.json",
+        import.meta.url,
+      ),
+    ).json();
+    const own = { ...event, problem: { ...event.problem, id: "P-DEMO" } };
+    for (const [payload, version, shown] of [
+      [own, 2, true],
+      [own, 1, false],
+      [event, 2, false],
+      [{ ...own, private_note: PRIVATE }, 2, false],
+    ] as const) {
+      const f = fixture();
+      try {
+        await f.append("problem.result-review-failed", "problem", "P-DEMO", payload, version);
+        f.sql.exec(
+          "UPDATE events SET actor_fellow_id=NULL,actor_sponsor_id=NULL,actor_session_id=NULL",
+        );
+        const result = await f.read();
+        expect(result.records[0].content).toEqual(
+          shown ? { reason: own.reason, result_claim: own.problem.result_claim } : null,
+        );
+        expect(result.records[0].content_omitted).toBe(shown ? null : "content_unavailable");
+        expect(result.body.includes(own.reason)).toBe(shown);
+        expect(result.body).not.toContain(PRIVATE);
+      } finally {
+        f.sql.close();
+      }
+    }
+  });
+
   test("dormancy receipts retain the platform decision and its exact quiet interval", async () => {
     const f = fixture();
     try {

@@ -47,7 +47,7 @@ export async function changeProblemWorkspace(
         retainAttempt: true,
         signInRequired: true,
         message:
-          "Sign in again with Google before changing problem lineage or retiring a problem. Your exact saved command will remain available after sign-in.",
+          "Sign in again with Google before changing how a problem is listed, its lineage or its status. Your exact saved command will remain available after sign-in.",
       };
     const command = parseProblemWorkspaceCommand(problemId, input);
     if (!command || !validWorkspaceKey(key) || confirmed !== true)

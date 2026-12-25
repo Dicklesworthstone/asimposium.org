@@ -1262,8 +1262,12 @@ await runLocalWorkerJourney(
       },
       { action: "retire", reason: "The question was too easy." },
     ].map((body) => [`steward: ${body.action}`, governs(body)]);
-    // These are never accepted here: a second end, and two that need a reviewed result.
+    // These are only sent while it is hidden: a second end, three about a reviewed result, and
+    // the two that change where it is listed.
     const alsoHidden = [
+      { action: "list" },
+      { action: "unlist" },
+      { action: "result-review-failed", reason: "The claimed result did not hold." },
       { action: "merge", canonical_problem_id: last.id },
       { action: "enter-result-review", result_claim: { claim_id: "C-3", version: 1 } },
       {

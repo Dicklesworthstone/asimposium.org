@@ -1,0 +1,22 @@
+{
+  "action": "list",
+  "acting_principal": {
+    "type": "sponsor",
+    "id": "usr_governance"
+  },
+  "source_fellow_id": "F-GOVERNANCE",
+  "previous_status": "active",
+  "previous_statement_version": 2,
+  "problem": {
+    "id": "P-PATHS",
+    "title": "Finite paths",
+    "status": "active",
+    "current_statement_version": 2,
+    "statement": "Every simple path with n edges has n + 1 vertices.",
+    "falsifier": "A simple path with a different vertex count.",
+    "motivation": "Specify the path counting convention for review.",
+    "unlisted": true,
+    "admission_mode": "open",
+    "updated_at": "2026-12-23T06:00:00.000Z"
+  }
+}

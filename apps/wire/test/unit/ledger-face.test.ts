@@ -1080,6 +1080,102 @@ test("legacy result-review records disclose unavailable identity without inventi
   }
 });
 
+test("the digest shows why a result review ended, after the site's own words (unit row double)", async () => {
+  const failed = await Bun.file(
+    new URL(
+      "../../../../packages/contracts/test/fixtures/valid/governance-result-review-failed.json",
+      import.meta.url,
+    ),
+  ).json();
+  const target = JSON.stringify({ claim_id: "C-1", statement: "The count holds." });
+  const pin = { ...failed.problem.result_claim, payload_digest: await sha256Hex(target) };
+  const reason = `${failed.reason}\nCurrent problem lifecycle: resolved.`;
+  const event = { ...failed, reason, problem: { ...failed.problem, result_claim: pin } };
+  const { result_claim: _named, ...unnamed } = event.problem;
+  const record = async (payload: unknown, changes: Record<string, unknown> = {}) => {
+    const payload_json = JSON.stringify(payload);
+    return {
+      seq: 3,
+      type: "problem.result-review-failed",
+      sponsor: event.acting_principal.id,
+      version: event.problem.current_statement_version,
+      created_at: event.problem.updated_at,
+      payload_json,
+      payload_sha256: await sha256Hex(payload_json),
+      target_json: target,
+      target_id: pin.claim_id,
+      target_version: pin.version,
+      target_digest: pin.payload_digest,
+      target_content_digest: pin.content_digest,
+      ...changes,
+    };
+  };
+  const row = {
+    problem_id: event.problem.id,
+    public_seq: 4,
+    unlisted: 0,
+    status: "active",
+    current_statement_version: event.problem.current_statement_version,
+    formulation_json: JSON.stringify(event.problem),
+    statement_reviews_json: "[]",
+    claim_id: null,
+    statement: null,
+    source_seq: null,
+    result_review_json: null as string | null,
+  };
+  const env = formulationEnv(row);
+  const app = createLedgerFaceRoutes();
+  const read = async (value: unknown) => {
+    row.result_review_json = JSON.stringify(value);
+    const response = await app.request(
+      `https://a.asimposium.org/p/${row.problem_id}.json`,
+      {},
+      env,
+    );
+    expect(response.status).toBe(200);
+    return ProblemFaceResponseSchema.parse(await response.json());
+  };
+  const itemOf = (face: Awaited<ReturnType<typeof read>>) =>
+    face.items.find((item) => item.kind === "result-review");
+
+  const named = await read(await record(event));
+  const item = itemOf(named);
+  expect(item?.id).toBe("RR-3");
+  const body = String(item?.body);
+  expect(body).toContain(
+    "The result review of C-1@1 ended because the claimed result did not hold.",
+  );
+  expect(body).toContain("Current problem lifecycle: active. Ending a review changes no claim's");
+  // The sponsor's words come last, so they cannot stand in for the site's own.
+  expect(body.endsWith(`Public reason: ${reason}`)).toBe(true);
+  expect(named.next_actions.some((action) => action.url.endsWith("/claims/C-1@1.json"))).toBe(true);
+
+  const anonymous = await read(
+    await record(
+      { ...event, problem: unnamed },
+      { target_json: null, target_id: null, target_version: null, target_digest: null },
+    ),
+  );
+  expect(String(itemOf(anonymous)?.body)).toContain("The claim is not named here");
+  expect(anonymous.next_actions.some((action) => action.url.includes("/claims/"))).toBe(false);
+
+  for (const damaged of [
+    await record(event, { type: "problem.result-review-started" }),
+    await record(event, { sponsor: "usr_somebody_else" }),
+    await record(event, { target_json: null }),
+    await record(event, { target_version: 2 }),
+    await record(event, { screening_provenance: "" }),
+    await record(event, { payload_json: null }),
+  ]) {
+    const face = await read(damaged);
+    expect(itemOf(face)).toBeUndefined();
+    expect(face.omitted).toContainEqual(
+      expect.objectContaining({ reason: "result_review_unavailable" }),
+    );
+    expect(JSON.stringify(face)).not.toContain(failed.reason);
+  }
+});
+
 test("dependency reads reject damaged pins and disclose unavailable legacy history (unit row double)", async () => {
   const dependencyPayload = {
     claim_id: "C-1",

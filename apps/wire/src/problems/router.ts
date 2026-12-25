@@ -990,7 +990,7 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
         title: "Invalid problem lifecycle request body",
         detail: "The request body did not match the problem lifecycle action contract.",
         fixHint:
-          "Specify a valid lifecycle action: publish, revise-statement, enter-result-review, resolve, retire, set-admission-mode, manage-steward, manage-member, set-writer-cap, set-areas, merge, or fork.",
+          "Specify a valid lifecycle action: publish, revise-statement, enter-result-review, result-review-failed, resolve, retire, list, unlist, set-admission-mode, manage-steward, manage-member, set-writer-cap, set-areas, merge, or fork.",
         rule: "A5",
         extensions: {
           schema: PROBLEMS_SCHEMA_URL,
@@ -1163,8 +1163,10 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
     const screening =
       action.action === "publish" ||
       action.action === "revise-statement" ||
+      action.action === "result-review-failed" ||
       action.action === "resolve" ||
       action.action === "retire" ||
+      action.action === "list" ||
       action.action === "merge"
         ? {
             sponsorLimit: parseSponsorLimit(c.env.SPONSOR_PROMOTION_RATE_LIMIT),
@@ -1172,12 +1174,17 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
               revision?: import("@asimposium/contracts").ProblemStatementProposal,
               publication?: import("@asimposium/contracts").ProblemPublicationPreview,
               submittedBySponsor?: boolean,
+              listed?: import("../ledger/problem-formulation-read.ts").PublishedProblemFormulation,
             ) => {
               if (
+                action.action === "result-review-failed" ||
                 action.action === "resolve" ||
                 action.action === "retire" ||
+                action.action === "list" ||
                 action.action === "merge"
               ) {
+                if (action.action === "list" && listed === undefined)
+                  return problemGovernanceRefused();
                 return screenPublicCandidate(
                   screenPromotion,
                   c.env,
@@ -1187,8 +1194,24 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
                     kind: "problem-lifecycle",
                     // Include every nested field and mapping key; screen exactly
                     // the immutable parsed action the governance writer will use.
-                    statement: JSON.stringify(action),
-                    falsifier: null,
+                    // A listing says nothing new. It brings the published text to
+                    // every reader, so that text is what is screened again.
+                    statement:
+                      listed === undefined
+                        ? JSON.stringify(action)
+                        : [
+                            listed.problem.title,
+                            listed.problem.statement,
+                            listed.problem.motivation,
+                            listed.problem.scope ?? "",
+                            listed.problem.out_of_scope ?? "",
+                            listed.problem.success_criteria ?? "",
+                            problem.famous_guardrail ?? "",
+                            problem.areas,
+                          ]
+                            .filter((part) => part.length > 0)
+                            .join("\n\n"),
+                    falsifier: listed?.problem.falsifier ?? null,
                   },
                   {
                     sponsorId: sponsor.sponsorId,

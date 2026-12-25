@@ -155,7 +155,7 @@ test("each lost reply is recovered with the identical command and key, and refre
       Array.from({ length: 2 }, () => [workspaceSponsor, workspaceProblem, command, "recover-one"]),
     );
   }
-  expect(invalidations).toEqual(Array.from({ length: 3 }, () => ["/", "layout"]));
+  expect(invalidations).toEqual(workspaceCases.map(() => ["/", "layout"]));
 });
 
 test("unknown, authority and idempotency conflicts retain the attempt; typed stale state permits fresh review", async () => {

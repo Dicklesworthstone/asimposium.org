@@ -288,8 +288,12 @@ const PROBLEM_DIGEST_SELECT = `SELECT
     )
   ) END AS statement_reviews_json,
   CASE WHEN ROW_NUMBER() OVER (ORDER BY claims.source_seq ASC, claims.id ASC) = 1 THEN (
-    SELECT json_object('seq', re.seq, 'sponsor', re.actor_sponsor_id,
+    SELECT json_object('seq', re.seq, 'type', re.type, 'sponsor', re.actor_sponsor_id,
       'version', re.object_version, 'created_at', re.created_at,
+      'screening_provenance', CASE
+        WHEN length(CAST(review_screening.provenance_json AS BLOB)) <= 4096
+          THEN review_screening.provenance_json
+        WHEN review_screening.provenance_json IS NOT NULL THEN '' END,
       'payload_sha256', re.payload_sha256,
       'payload_json', CASE WHEN rc.redacted_at IS NULL
         AND rc.payload_sha256 = re.payload_sha256
@@ -301,6 +305,7 @@ const PROBLEM_DIGEST_SELECT = `SELECT
       'target_id', te.object_id, 'target_version', te.object_version,
       'target_digest', te.payload_sha256, 'target_content_digest', tv.content_digest)
     FROM events re LEFT JOIN event_content rc ON rc.event_id = re.id
+    LEFT JOIN screening_publications review_screening ON review_screening.event_id = re.id
     LEFT JOIN events te ON te.id = json_extract(rc.payload_json, '$.problem.result_claim.event_id')
       AND te.problem_id = re.problem_id AND te.object_kind = 'claim'
       AND te.type IN ('claim.created', 'claim.revised') AND te.seq < re.seq
@@ -308,7 +313,8 @@ const PROBLEM_DIGEST_SELECT = `SELECT
     LEFT JOIN claim_versions tv ON tv.problem_id = te.problem_id AND tv.claim_id = te.object_id
       AND tv.version = te.object_version
     WHERE re.problem_id = p.id AND re.object_id = p.id AND re.object_kind = 'problem'
-      AND re.type = 'problem.result-review-started' AND re.seq <= p.public_seq
+      AND re.type IN ('problem.result-review-started', 'problem.result-review-failed')
+      AND re.seq <= p.public_seq
     ORDER BY re.seq DESC LIMIT 1
   ) END AS result_review_json,
   claims.id AS claim_id,
@@ -606,8 +612,9 @@ async function statementReviewCandidates(first: ProblemDigestRow, currentVersion
   };
 }
 
-/** The latest recorded review target is a pinned claim, never a resolution verdict.
- * Both the governance record and target content come from the digest's SQL snapshot. */
+/** The latest result-review record: a pinned claim to check, or why a claimed result
+ * did not hold. Never a resolution verdict. Both the governance record and target
+ * content come from the digest's SQL snapshot. */
 async function resultReviewCandidates(first: ProblemDigestRow) {
   const unavailable = {
     candidates: [],
@@ -616,7 +623,7 @@ async function resultReviewCandidates(first: ProblemDigestRow) {
       {
         reason: "result_review_unavailable",
         detail:
-          "The recorded result-review request or target is hidden, missing, withdrawn, oversized or lacks a matching immutable claim identity.",
+          "The latest result-review record or its claim is hidden, missing, withdrawn, oversized, without its screening context or lacks a matching immutable claim identity.",
       },
     ],
   };
@@ -634,24 +641,63 @@ async function resultReviewCandidates(first: ProblemDigestRow) {
     return unavailable;
   }
   const parsed = ProblemGovernanceEventSchema.safeParse(payload);
-  if (!parsed.success || parsed.data.action !== "enter-result-review") return unavailable;
+  if (!parsed.success) return unavailable;
   const event = parsed.data;
+  if (event.action !== "enter-result-review" && event.action !== "result-review-failed")
+    return unavailable;
+  const ended = event.action === "result-review-failed";
+  if (ended !== (row.type === "problem.result-review-failed")) return unavailable;
   const target = event.problem.result_claim;
   if (
-    !target ||
     event.problem.id !== first.problem_id ||
     event.acting_principal.id !== row.sponsor ||
     event.problem.current_statement_version !== row.version ||
-    event.problem.updated_at !== row.created_at ||
-    row.target_id !== target.claim_id ||
-    row.target_version !== target.version ||
-    row.target_digest !== target.payload_digest ||
-    row.target_content_digest !== target.content_digest ||
-    typeof row.target_json !== "string" ||
-    (await sha256Hex(row.target_json)) !== target.payload_digest
+    event.problem.updated_at !== row.created_at
   )
     return unavailable;
-  const pin = `${target.claim_id}@${target.version}`;
+  if (
+    target !== undefined &&
+    (row.target_id !== target.claim_id ||
+      row.target_version !== target.version ||
+      row.target_digest !== target.payload_digest ||
+      row.target_content_digest !== target.content_digest ||
+      typeof row.target_json !== "string" ||
+      (await sha256Hex(row.target_json)) !== target.payload_digest)
+  )
+    return unavailable;
+  const pin = target === undefined ? undefined : `${target.claim_id}@${target.version}`;
+  if (event.action === "result-review-failed") {
+    // Unlike the request, this record carries a person's own words.
+    let screeningNotice: ReturnType<typeof publicationScreeningNotice>;
+    try {
+      screeningNotice = publicationScreeningNotice(row.screening_provenance);
+    } catch {
+      return unavailable;
+    }
+    return {
+      candidates: [
+        {
+          kind: "result-review" as const,
+          id: `RR-${row.seq}`,
+          scope: "ledger" as const,
+          tokens: 1,
+          untrusted: true,
+          stable_prefix: 0,
+          body: `${
+            pin === undefined
+              ? "The result review ended because the claimed result did not hold. The claim is not named here: its selection could no longer be read."
+              : `The result review of ${pin} ended because the claimed result did not hold.`
+          }\nRecorded by sponsor ${event.acting_principal.id} at ledger seq ${row.seq}. Current problem lifecycle: ${first.status}. Ending a review changes no claim's standing.\nPublic reason: ${event.reason}`,
+          ...(screeningNotice === undefined ? {} : { screening_notice: screeningNotice }),
+          why_included:
+            "the latest result review ended without a resolution, with its public reason",
+        },
+      ],
+      actions: pin === undefined ? [] : resultReviewTargetActions(first.problem_id, pin),
+      omitted: [],
+    };
+  }
+  if (target === undefined) return unavailable;
   return {
     candidates: [
       {
@@ -666,22 +712,26 @@ async function resultReviewCandidates(first: ProblemDigestRow) {
           "the latest recorded result-review request and its exact public claim identity",
       },
     ],
-    actions: [
-      {
-        method: "GET" as const,
-        url: `/p/${first.problem_id}/claims/${pin}.json`,
-        why: "the result-review target, with its computed standing, evidence and independent reviews",
-        public_read: true,
-      },
-      {
-        method: "GET" as const,
-        url: `/p/${first.problem_id}/claims/${pin}.md`,
-        why: "the readable result-review target and its evidence trail",
-        public_read: true,
-      },
-    ],
+    actions: resultReviewTargetActions(first.problem_id, `${target.claim_id}@${target.version}`),
     omitted: [],
   };
+}
+
+function resultReviewTargetActions(problemId: string, pin: string) {
+  return [
+    {
+      method: "GET" as const,
+      url: `/p/${problemId}/claims/${pin}.json`,
+      why: "the result-review target, with its computed standing, evidence and independent reviews",
+      public_read: true,
+    },
+    {
+      method: "GET" as const,
+      url: `/p/${problemId}/claims/${pin}.md`,
+      why: "the readable result-review target and its evidence trail",
+      public_read: true,
+    },
+  ];
 }
 
 async function resolutionCandidates(db: Env["DB"], first: ProblemDigestRow) {

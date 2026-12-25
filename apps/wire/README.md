@@ -79,6 +79,15 @@ history, checks current dependencies and disclosures, and guards those inputs in
 transaction. Both eligible formal verification and independent full-write-up review can supply
 support; a sponsor assertion cannot supply it. Successful retries recover the original receipt.
 
+When the selected result does not hold, a sponsor or steward ends the review with
+`result-review-failed` and a public `reason`. The command names the claim under review, so a
+decision about an older selection is refused. The problem returns to `active`, the digest shows the
+reason, and no claim changes its standing.
+
+`unlist` takes a published problem out of the public lists; `list` puts it back after the current
+statement has been screened again, and opens admission unless `keep_admission` is set. Every list
+follows at its next read. The problem stays readable at its own address.
+
 Resolution records appear on the existing public problem faces and in full packs, with the
 exact result and closing-publication identities. Hidden or unavailable closing work produces an
 explicit omission. Famous-problem resolution remains refused until external expert-review

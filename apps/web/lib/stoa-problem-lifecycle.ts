@@ -2,8 +2,10 @@ import "server-only";
 
 import {
   ProblemForkResponseSchema,
+  ProblemListingResponseSchema,
   ProblemMergeResponseSchema,
   ProblemRetirementResponseSchema,
+  ProblemReviewFailureResponseSchema,
 } from "@asimposium/contracts";
 import {
   type ProblemWorkspaceCommand,
@@ -40,6 +42,24 @@ export function stoaChangeProblemWorkspace(
         if (result.problem.id !== problemId || result.problem.resolution_summary !== command.reason)
           throw new Error("Retirement receipt does not match this command");
         return { action: "retire", result };
+      }
+      if (command.action === "result-review-failed") {
+        const result = ProblemReviewFailureResponseSchema.parse(value);
+        const recorded = result.problem.result_claim;
+        if (
+          result.problem.id !== problemId ||
+          result.reason !== command.reason ||
+          recorded?.claim_id !== command.result_claim?.claim_id ||
+          recorded?.version !== command.result_claim?.version
+        )
+          throw new Error("Result review receipt does not match this command");
+        return { action: command.action, result };
+      }
+      if (command.action === "list" || command.action === "unlist") {
+        const result = ProblemListingResponseSchema.parse(value);
+        if (result.problem.id !== problemId || result.problem.unlisted !== (command.action === "unlist"))
+          throw new Error("Listing receipt does not match this command");
+        return { action: command.action, result };
       }
       if (command.action === "merge") {
         const result = ProblemMergeResponseSchema.parse(value);

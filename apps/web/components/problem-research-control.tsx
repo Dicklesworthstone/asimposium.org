@@ -515,7 +515,8 @@ export function ProblemResearchControl({
               If the result has been revised or replaced, select its exact current claim version
               here. The problem stays under review and earlier selections remain in its history.
               Complete disclosure for the new result and obtain a closing synthesis for that exact
-              selection before resolving.
+              selection before resolving. If the result did not hold and nothing replaces it,{" "}
+              <a href="#problem-workspace-heading">end this review with a public reason</a>.
             </p>
           ) : null}
           <p>

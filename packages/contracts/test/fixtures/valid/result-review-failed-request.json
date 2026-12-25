@@ -1,0 +1,8 @@
+{
+  "action": "result-review-failed",
+  "result_claim": {
+    "claim_id": "C-1",
+    "version": 2
+  },
+  "reason": "An independent reviewer found a path that visits one vertex twice; the count does not hold there."
+}

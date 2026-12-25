@@ -14,11 +14,13 @@ import {
   ProblemGovernanceEventSchema,
   ProblemGovernanceKeySchema,
   ProblemLifecycleActionRequestSchema,
+  ProblemListingResponseSchema,
   ProblemMergeResponseSchema,
   ProblemPublicationPreviewSchema,
   ProblemResolutionDirectionSchema,
   ProblemResolutionRecordSchema,
   ProblemRetirementResponseSchema,
+  ProblemReviewFailureResponseSchema,
   ProblemStatementReviewEventSchema,
   ProblemStatementReviewRequestSchema,
   ProblemStatementReviewResponseSchema,
@@ -59,6 +61,8 @@ test("workspace response contracts distinguish retirement, merge and private-for
   );
   for (const [property, schema] of [
     ["retirement_response", ProblemRetirementResponseSchema],
+    ["review_failure_response", ProblemReviewFailureResponseSchema],
+    ["listing_response", ProblemListingResponseSchema],
     ["merge_response", ProblemMergeResponseSchema],
     ["fork_response", ProblemForkResponseSchema],
     ["areas_response", ProblemAreasResponseSchema],
@@ -492,6 +496,88 @@ test("governance state changes cannot publish private drafts or reopen closed pr
         }).success,
       ).toBe(false);
     }
+  }
+});
+
+test("a failed review and a listing change record exactly their own transition", () => {
+  const schema = JSON.parse(
+    readFileSync(new URL("../../generated/problems.schema.json", import.meta.url), "utf8"),
+  );
+  const ajv = new Ajv2020({ strict: true });
+  const published = ajv.compile(schema.properties.governance_event);
+  const requested = ajv.compile(schema.properties.lifecycle_request);
+  const read = (directory: string, name: string) =>
+    JSON.parse(
+      readFileSync(new URL(`../fixtures/${directory}/${name}.json`, import.meta.url), "utf8"),
+    );
+  const accepted = (candidate: unknown) =>
+    ProblemGovernanceEventSchema.safeParse(candidate).success;
+  for (const name of ["result-review-failed-request", "list-problem-request"])
+    for (const directory of ["valid", "invalid"]) {
+      const request = read(directory, name);
+      expect(ProblemLifecycleActionRequestSchema.safeParse(request).success).toBe(
+        directory === "valid",
+      );
+      expect(requested(request)).toBe(directory === "valid");
+    }
+  expect(ProblemLifecycleActionRequestSchema.safeParse({ action: "unlist" }).success).toBe(true);
+  // A steward keeps a closed admission by saying so; there is no second way to say it.
+  expect(
+    ProblemLifecycleActionRequestSchema.safeParse({ action: "list", keep_admission: false })
+      .success,
+  ).toBe(false);
+
+  for (const name of [
+    "governance-result-review-failed",
+    "governance-listed",
+    "governance-unlisted",
+  ])
+    expect(accepted(read("invalid", name))).toBe(false);
+  const failed = read("valid", "governance-result-review-failed");
+  expect(accepted(failed)).toBe(true);
+  expect(published(failed)).toBe(true);
+  const { result_claim: _named, ...unnamed } = failed.problem;
+  expect(accepted({ ...failed, problem: unnamed })).toBe(true);
+  for (const previous_status of [
+    "private-draft",
+    "sharpening",
+    "active",
+    "dormant",
+    "resolved",
+    "retired",
+  ])
+    expect(accepted({ ...failed, previous_status })).toBe(false);
+  for (const status of ["under-result-review", "dormant", "resolved", "retired"])
+    expect(accepted({ ...failed, problem: { ...failed.problem, status } })).toBe(false);
+  expect(accepted({ ...failed, reason: undefined })).toBe(false);
+
+  for (const [name, unlisted] of [
+    ["governance-listed", false],
+    ["governance-unlisted", true],
+  ] as const) {
+    const event = read("valid", name);
+    expect(published(event)).toBe(true);
+    for (const status of [
+      "sharpening",
+      "active",
+      "dormant",
+      "under-result-review",
+      "resolved",
+      "retired",
+    ])
+      expect(
+        accepted({ ...event, previous_status: status, problem: { ...event.problem, status } }),
+      ).toBe(true);
+    expect(
+      accepted({
+        ...event,
+        previous_status: "private-draft",
+        problem: { ...event.problem, status: "private-draft" },
+      }),
+    ).toBe(false);
+    // Neither command may move the problem in its life or contradict its own name.
+    expect(accepted({ ...event, previous_status: "dormant" })).toBe(false);
+    expect(accepted({ ...event, problem: { ...event.problem, unlisted: !unlisted } })).toBe(false);
   }
 });
 

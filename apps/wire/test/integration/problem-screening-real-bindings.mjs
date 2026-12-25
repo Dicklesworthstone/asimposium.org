@@ -324,6 +324,39 @@ await runLocalWorkerJourney(
       if (action.action === "retire") assert.equal(after.resolution_summary, action.reason);
       else assert.equal(after.canonical_problem_id, canonical);
     }
+    // ejsx.23: unlisting shows nothing new and is not screened. Listing brings the
+    // published text to every reader, so the current policy sees it once more.
+    const listing = (id) =>
+      env.DB.prepare("SELECT unlisted, admission_mode FROM problems WHERE id=?").bind(id).first();
+    const callsBeforeListing = await fixtures.screeningCalls();
+    await lifecycle(canonical, { action: "unlist" }, 200);
+    assert.equal(await fixtures.screeningCalls(), callsBeforeListing);
+    const unlisted = await listing(canonical);
+    assert.equal(unlisted.unlisted, 1);
+    for (const [mode, status, code] of [
+      ["reject", 403, "POLICY_DENIED"],
+      ["quarantine", 202, "SCREENING_HOLD"],
+      ["unavailable", 202, "SCREENING_HOLD"],
+    ]) {
+      const before = await scientificState(canonical);
+      const calls = await fixtures.screeningCalls();
+      await fixtures.setScreenMode(mode);
+      const refused = await lifecycle(canonical, { action: "list" }, status);
+      await fixtures.setScreenMode("pass");
+      assert.equal(refused.code, code, `list, ${mode}`);
+      assert.equal(await fixtures.screeningCalls(), calls + 1, `list, ${mode}: screened`);
+      assert.deepEqual(await scientificState(canonical), before, `list, ${mode}: no write`);
+      assert.deepEqual(await listing(canonical), unlisted, `list, ${mode}: still unlisted`);
+      const screenedText = await fixtures.lastScreening();
+      assert.match(screenedText.statement, /^Screened merge destination\n\nEvery integer in 0\.\./);
+      assert.match(screenedText.publication_body, /whose square has the opposite parity\./);
+    }
+    const beforeListing = await scientificState(canonical);
+    await lifecycle(canonical, { action: "list" }, 200);
+    const afterListing = await scientificState(canonical);
+    assert.equal((await listing(canonical)).unlisted, 0);
+    assert.equal(afterListing.events, beforeListing.events + 1);
+    assert.equal(afterListing.screens, beforeListing.screens + 1);
     assert.deepEqual(
       await refusalCount(),
       fellowRefusals,
@@ -610,7 +643,7 @@ console.log(
     stage: "problem-screening-journey-passed",
     kind: "problem-screening-real-bindings",
     status: "pass",
-    actions: ["publish", "revise-statement", "retire", "merge", "resolve"],
+    actions: ["publish", "revise-statement", "retire", "merge", "unlist", "list", "resolve"],
     boundary:
       "real local Workerd/D1/R2; fixture screening decisions and sponsor identity; no hosted classifier or Google OAuth",
   }),

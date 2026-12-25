@@ -113,6 +113,22 @@ test("a 200 with the wrong source, retirement reason, merge destination or fork 
       });
     if (receipt.action === "merge")
       wrong.push({ problem: { ...receipt.result.problem, canonical_problem_id: "P-OTHER" } });
+    if (receipt.action === "result-review-failed") {
+      const { problem } = receipt.result;
+      wrong.push(
+        { problem, reason: "A different decision." },
+        { problem: { ...problem, status: "under-result-review" }, reason: receipt.result.reason },
+        {
+          problem: { ...problem, result_claim: { ...problem.result_claim, version: 1 } },
+          reason: receipt.result.reason,
+        },
+        { problem: { ...problem, result_claim: undefined }, reason: receipt.result.reason },
+      );
+    }
+    if (receipt.action === "list" || receipt.action === "unlist")
+      wrong.push({
+        problem: { ...receipt.result.problem, unlisted: receipt.action === "list" },
+      });
     if (receipt.action === "fork")
       wrong.push(
         { ...receipt.result, forked_problem_id: workspaceProblem },

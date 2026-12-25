@@ -1,4 +1,5 @@
 import { expect, mock, test } from "bun:test";
+import type { SponsorProblemGovernanceResponse } from "@asimposium/contracts";
 import { renderToStaticMarkup } from "react-dom/server";
 import { workspace, workspaceCases, workspaceSponsor } from "../fixtures/problem-lifecycle";
 
@@ -16,7 +17,7 @@ test("governance controls are present and safe before client recovery is initial
       reauthenticate={async () => {}}
     />,
   );
-  expect(html).toContain("Problem lineage and retirement");
+  expect(html).toContain("Listing, lineage and retirement");
   expect(html).toContain("Create a private fork");
   expect(html).toContain("Merge into another problem");
   expect(html).toContain("Retire this problem");
@@ -32,7 +33,7 @@ test("a sponsor without a role is offered the fork and nothing else (ejsx.97)", 
       <ProblemLifecycleControl
         sponsorId={workspaceSponsor}
         initial={{
-          problem: { id: "P-LINEAGE", status, public_page: "readable" },
+          problem: { id: "P-LINEAGE", status, public_page: "readable", unlisted: false },
           authority: { owner: false, steward: false },
         }}
         returnPath="/console/problems/P-LINEAGE"
@@ -69,6 +70,42 @@ test("a hidden problem has no link to its public pages in the control or a recei
   }
 });
 
+const controlFor = (changes: Partial<SponsorProblemGovernanceResponse["problem"]>) =>
+  renderToStaticMarkup(
+    <ProblemLifecycleControl
+      sponsorId={workspaceSponsor}
+      initial={{ ...workspace, problem: { ...workspace.problem, ...changes } }}
+      returnPath="/console/problems/P-LINEAGE"
+      reauthenticate={async () => {}}
+    />,
+  );
+
+test("the control offers the one listing change that is possible, and none while hidden (ejsx.23)", () => {
+  for (const status of ["sharpening", "active", "resolved", "retired"] as const) {
+    const unlisted = controlFor({ status, unlisted: true });
+    expect(unlisted).toContain('<option value="list">');
+    expect(unlisted).not.toContain('value="unlist"');
+    const listed = controlFor({ status, unlisted: false });
+    expect(listed).toContain('<option value="unlist">');
+    expect(listed).not.toContain('value="list"');
+  }
+  expect(controlFor({ unlisted: true, public_page: "hidden" })).toContain(
+    '<option value="list" disabled=""',
+  );
+  expect(controlFor({ unlisted: false, public_page: "hidden" })).toContain(
+    '<option value="unlist" disabled=""',
+  );
+});
+
+test("only a problem under result review can end one (ejsx.23)", () => {
+  expect(controlFor({ status: "under-result-review" })).toContain('value="result-review-failed"');
+  expect(controlFor({ status: "under-result-review", public_page: "hidden" })).not.toContain(
+    'value="result-review-failed"',
+  );
+  for (const status of ["sharpening", "active", "dormant", "resolved", "retired"] as const)
+    expect(controlFor({ status }), status).not.toContain('value="result-review-failed"');
+});
+
 test("closed problem controls do not offer a second retirement or merge", () => {
   for (const status of ["resolved", "retired"] as const) {
     const html = renderToStaticMarkup(
@@ -96,6 +133,16 @@ test("receipts expose actual stored destinations and preserve the scientific bou
     } else if (receipt.action === "merge") {
       expect(html).toContain("/p/P-CANONICAL");
       expect(html).toContain("no scientific equivalence");
+    } else if (receipt.action === "result-review-failed") {
+      expect(html).toContain("C-1@");
+      expect(html).toContain("is active again, and no claim changed its standing");
+      expect(html).toContain("The reviewer found a path that visits one vertex twice.");
+    } else if (receipt.action === "list") {
+      expect(html).toContain("Its admission mode is");
+      expect(html).toContain("approval-required");
+    } else if (receipt.action === "unlist") {
+      expect(html).toContain("out of the public lists");
+      expect(html).toContain("Its address stays readable");
     } else {
       expect(html).toContain("retirement is not a resolution");
       const hostile = renderToStaticMarkup(

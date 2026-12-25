@@ -27,6 +27,13 @@ export const mergeCommand = {
   canonical_problem_id: "P-CANONICAL",
   claim_mapping: { "C-1": "C-2@1" },
 } as const;
+export const reviewFailedCommand = {
+  action: "result-review-failed",
+  result_claim: { claim_id: "C-1", version: 2 },
+  reason: "The reviewer found a path that visits one vertex twice.",
+} as const;
+export const listCommand = { action: "list", keep_admission: true } as const;
+export const unlistCommand = { action: "unlist" } as const;
 export const forkCommand = { action: "fork", title: "Independent finite paths" } as const;
 export const workspaceCases = [
   {
@@ -64,6 +71,40 @@ export const workspaceCases = [
         problem: workspaceFormulation,
         forked_problem_id: "P-PRIVATEFORK",
       },
+    },
+  },
+  {
+    command: reviewFailedCommand,
+    receipt: {
+      action: "result-review-failed",
+      result: {
+        problem: {
+          ...workspaceFormulation,
+          result_claim: {
+            ...reviewFailedCommand.result_claim,
+            content_digest: `sha256:${"a".repeat(64)}`,
+            event_id: "EV-result",
+            payload_digest: "b".repeat(64),
+          },
+        },
+        reason: reviewFailedCommand.reason,
+      },
+    },
+  },
+  {
+    command: listCommand,
+    receipt: {
+      action: "list",
+      result: {
+        problem: { ...workspaceFormulation, unlisted: false, admission_mode: "approval-required" },
+      },
+    },
+  },
+  {
+    command: unlistCommand,
+    receipt: {
+      action: "unlist",
+      result: { problem: { ...workspaceFormulation, unlisted: true, admission_mode: "open" } },
     },
   },
 ] as const satisfies readonly {

@@ -677,9 +677,15 @@ export const SponsorProblemGovernanceResponseSchema = z
       .extend({
         admission_mode: ProblemAdmissionModeSchema,
         writer_cap: z.number().int().positive().nullable(),
+        /** The claim under review, while that selection can be read. */
+        result_claim: ClaimDependencyPinSchema.pick({ claim_id: true, version: true }).optional(),
       })
       .strict()
-      .refine(publicPageMatchesStatus.check, publicPageMatchesStatus.params),
+      .refine(publicPageMatchesStatus.check, publicPageMatchesStatus.params)
+      .refine(
+        (problem) => problem.result_claim === undefined || problem.status === "under-result-review",
+        { message: "Only a problem under result review has a claim under review" },
+      ),
     acting_sponsor_id: SponsorIdSchema,
     authority: z
       .object({
@@ -996,6 +1002,13 @@ export const WithdrawProblemBriefResponseSchema = z
   .strict();
 export type WithdrawProblemBriefResponse = z.infer<typeof WithdrawProblemBriefResponseSchema>;
 
+/** Public text by a sponsor: why the claimed result did not hold. */
+export const ProblemReviewFailureReasonSchema = z
+  .string()
+  .min(1)
+  .max(2048)
+  .regex(/\S/, "Say why the claimed result did not hold");
+
 /** Sponsor problem lifecycle transition: POST /v1/sponsors/problems/:id/lifecycle. */
 export const ProblemLifecycleActionRequestSchema = z.discriminatedUnion("action", [
   z
@@ -1025,6 +1038,15 @@ export const ProblemLifecycleActionRequestSchema = z.discriminatedUnion("action"
     .strict(),
   z
     .object({
+      // Ends a review whose result did not hold. The problem becomes active again.
+      action: z.literal("result-review-failed"),
+      // The claim under review now. Omit it only when that selection can no longer be read.
+      result_claim: ClaimDependencyPinSchema.pick({ claim_id: true, version: true }).optional(),
+      reason: ProblemReviewFailureReasonSchema,
+    })
+    .strict(),
+  z
+    .object({
       action: z.literal("resolve"),
       direction: ProblemResolutionDirectionSchema,
       closing_synthesis: ProblemClosingSynthesisSchema,
@@ -1037,6 +1059,15 @@ export const ProblemLifecycleActionRequestSchema = z.discriminatedUnion("action"
       reason: z.string().min(1).max(2048).regex(/\S/),
     })
     .strict(),
+  z
+    .object({
+      // Puts a published problem into the lists, feeds, search and sitemaps.
+      action: z.literal("list"),
+      // Listing opens an approval-required problem to everyone, as publication does.
+      keep_admission: z.literal(true).optional(),
+    })
+    .strict(),
+  z.object({ action: z.literal("unlist") }).strict(),
   z
     .object({
       action: z.literal("set-admission-mode"),
@@ -1169,6 +1200,7 @@ const PublicGovernanceStatusSchema = z.enum([
   "dormant",
   "under-result-review",
 ]);
+const PublishedProblemStatusSchema = ProblemStatusSchema.exclude(["private-draft"]);
 const GovernanceFormulationSchema = ProblemDetailObjectSchema.pick({
   id: true,
   title: true,
@@ -1204,6 +1236,32 @@ export const ProblemResultReviewResponseSchema = z
   })
   .strict();
 export type ProblemResultReviewResponse = z.infer<typeof ProblemResultReviewResponseSchema>;
+
+const ReviewFailedProblemSchema = governanceFormulation({
+  status: z.literal("active"),
+  /** The claim that was under review; absent when its selection could not be read. */
+  result_claim: ClaimDependencyPinSchema.optional(),
+});
+
+/** A result that did not hold. No claim's disposition changes with it. */
+export const ProblemReviewFailureResponseSchema = z
+  .object({ problem: ReviewFailedProblemSchema, reason: ProblemReviewFailureReasonSchema })
+  .strict();
+export type ProblemReviewFailureResponse = z.infer<typeof ProblemReviewFailureResponseSchema>;
+
+function listingFormulation<T extends z.ZodType<boolean>>(unlisted: T) {
+  return governanceFormulation({
+    status: PublishedProblemStatusSchema,
+    unlisted,
+    /** The mode after the change: listing can open an approval-required problem. */
+    admission_mode: ProblemAdmissionModeSchema,
+  });
+}
+
+export const ProblemListingResponseSchema = z
+  .object({ problem: listingFormulation(z.boolean()) })
+  .strict();
+export type ProblemListingResponse = z.infer<typeof ProblemListingResponseSchema>;
 
 const ResolvedProblemSchema = governanceFormulation({
   status: z.literal("resolved"),
@@ -1244,7 +1302,7 @@ export type ProblemMergeResponse = z.infer<typeof ProblemMergeResponseSchema>;
 
 export const ProblemForkResponseSchema = z
   .object({
-    problem: governanceFormulation({ status: ProblemStatusSchema.exclude(["private-draft"]) }),
+    problem: governanceFormulation({ status: PublishedProblemStatusSchema }),
     forked_problem_id: PublicLedgerProblemIdSchema,
   })
   .strict();
@@ -1347,6 +1405,12 @@ export const ProblemGovernanceEventSchema = z
       }),
     }),
     GovernanceRecordSchema.extend({
+      action: z.literal("result-review-failed"),
+      previous_status: z.literal("under-result-review"),
+      problem: ReviewFailedProblemSchema,
+      reason: ProblemReviewFailureReasonSchema,
+    }),
+    GovernanceRecordSchema.extend({
       action: z.literal("resolve"),
       previous_status: z.literal("under-result-review"),
       problem: ResolvedProblemSchema,
@@ -1358,6 +1422,16 @@ export const ProblemGovernanceEventSchema = z
         status: z.literal("retired"),
         resolution_summary: z.string().min(1).max(2048),
       }),
+    }),
+    GovernanceRecordSchema.extend({
+      action: z.literal("list"),
+      previous_status: PublishedProblemStatusSchema,
+      problem: listingFormulation(z.literal(false)),
+    }),
+    GovernanceRecordSchema.extend({
+      action: z.literal("unlist"),
+      previous_status: PublishedProblemStatusSchema,
+      problem: listingFormulation(z.literal(true)),
     }),
     GovernanceRecordSchema.extend({
       action: z.literal("set-admission-mode"),
@@ -1422,6 +1496,9 @@ export const ProblemGovernanceEventSchema = z
       (event.source_fellow_id === undefined) === (event.text_origin !== undefined) &&
       // A Fellow writes every revision and every closing synthesis.
       (event.text_origin === undefined || !(revising || event.action === "resolve")) &&
+      // Listing says where a problem is found, never how far its work is.
+      ((event.action !== "list" && event.action !== "unlist") ||
+        event.problem.status === event.previous_status) &&
       (event.scientific_author === undefined ||
         event.scientific_author.fellow_id === event.source_fellow_id) &&
       (!revising || event.scientific_author?.session_id !== null) &&
@@ -1523,6 +1600,8 @@ export const ProblemLifecycleContractsSchema = z
     resolution_response: ProblemResolutionResponseSchema,
     result_review_response: ProblemResultReviewResponseSchema,
     retirement_response: ProblemRetirementResponseSchema,
+    review_failure_response: ProblemReviewFailureResponseSchema,
+    listing_response: ProblemListingResponseSchema,
     merge_response: ProblemMergeResponseSchema,
     fork_response: ProblemForkResponseSchema,
     areas_response: ProblemAreasResponseSchema,

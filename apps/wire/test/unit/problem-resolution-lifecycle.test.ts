@@ -1,8 +1,11 @@
 import { expect, test } from "bun:test";
 import {
   type ClaimDependencyPin,
+  type ProblemAdmissionMode,
   ProblemGovernanceEventSchema,
   type ProblemLifecycleActionRequest,
+  ProblemListingResponseSchema,
+  ProblemReviewFailureResponseSchema,
 } from "@asimposium/contracts";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import {
@@ -125,6 +128,79 @@ async function fixture() {
     undefined,
     null,
   );
+  /** The first version of another problem, or the next one of this problem. */
+  const publishFormulation = async (problemId: string, version = 1) => {
+    const eventId = `EV-FORMULATION-${++serial}`;
+    const { title, status } = f.sql
+      .query("SELECT title, status FROM problems WHERE id = ?")
+      .get(problemId) as { title: string; status: string };
+    const statement =
+      version === 1 ? formulation.statement : `Exact public problem statement, version ${version}.`;
+    const body = canonicalJson({
+      action: version === 1 ? "publish" : "revise-statement",
+      acting_principal: { type: "sponsor", id: SPONSOR },
+      source_fellow_id: FELLOW,
+      previous_status: version === 1 ? "private-draft" : status,
+      previous_statement_version: version === 1 ? 1 : version - 1,
+      problem: {
+        ...formulation,
+        id: problemId,
+        title,
+        statement,
+        current_statement_version: version,
+        status: version === 1 ? "sharpening" : status,
+      },
+    });
+    await writeLedgerEvent(
+      f.db,
+      {
+        problemId,
+        eventId,
+        idempotencyKey: `seed-${eventId}`,
+        requestDigest: await sha256Hex(body),
+        eventType: version === 1 ? "problem.admitted" : "problem.statement-revised",
+        objectKind: "problem",
+        objectId: problemId,
+        objectVersion: version,
+        payloadJson: body,
+        createdAt: NOW(),
+        attribution: {
+          principalType: "sponsor",
+          sponsorId: SPONSOR,
+          fellowId: null,
+          sessionId: null,
+          modelSelfDeclared: null,
+          harness: null,
+        },
+      },
+      {
+        statementsAfterEvent: () =>
+          version === 1
+            ? []
+            : [
+                f.db
+                  .prepare(`INSERT INTO problem_statement_versions
+                    (problem_id,version,statement,norm_hash,falsifier,motivation,created_at)
+                    VALUES(?,?,?,?,?,?,?)`)
+                  .bind(
+                    problemId,
+                    version,
+                    statement,
+                    `sha256:statement-${version}`,
+                    formulation.falsifier,
+                    formulation.motivation,
+                    NOW(),
+                  ),
+                f.db
+                  .prepare("UPDATE problems SET current_statement_version = ? WHERE id = ?")
+                  .bind(version, problemId),
+                f.db
+                  .prepare("UPDATE claims SET statement_drift = 1 WHERE problem_id = ?")
+                  .bind(problemId),
+              ],
+      },
+    );
+  };
   const publishResult = async (
     claimId = CLAIM,
     version = 1,
@@ -435,6 +511,7 @@ async function fixture() {
     enter,
     resolve,
     publishClosing,
+    publishFormulation,
     publishResult,
     control,
     hide,
@@ -1120,5 +1197,357 @@ for (const unavailable of ["claim", "disclosure", "sponsor"] as const) {
       if (expected === undefined)
         throw new Error("Availability race did not capture its changed state");
       expect(ledgerState(f)).toEqual(expected);
+    }));
+}
+
+// ejsx.23: a result review that failed, and who decides where a problem is listed.
+
+type LifecycleAction = Parameters<typeof applyPublicProblemGovernance>[3];
+const FAILED: Extract<LifecycleAction, { action: "result-review-failed" }> = {
+  action: "result-review-failed",
+  result_claim: { claim_id: CLAIM, version: 1 },
+  reason: "The finite argument assumes what it sets out to show.",
+};
+const CANONICAL = "P-CANONICAL";
+const listingState = (f: Fixture) =>
+  f.sql.query("SELECT status, unlisted, admission_mode FROM problems WHERE id = ?").get(PROBLEM);
+const setListing = (f: Fixture, unlisted: 0 | 1, mode: ProblemAdmissionMode) =>
+  f.sql
+    .query("UPDATE problems SET unlisted = ?, admission_mode = ? WHERE id = ?")
+    .run(unlisted, mode, PROBLEM);
+const latestEvent = (f: Fixture) => {
+  const row = f.sql
+    .query(`SELECT e.type, c.payload_json FROM events e JOIN event_content c ON c.event_id = e.id
+      WHERE e.problem_id = ? ORDER BY e.seq DESC LIMIT 1`)
+    .get(PROBLEM) as { type: string; payload_json: string };
+  return {
+    type: row.type,
+    event: ProblemGovernanceEventSchema.parse(JSON.parse(row.payload_json)),
+  };
+};
+/** Everything a claim's standing is computed from. */
+const scientificRows = (f: Fixture) =>
+  ["claims", "claim_versions", "evidence", "reviews", "directive_disclosure_targets"].map((table) =>
+    f.sql.query(`SELECT * FROM ${table} ORDER BY 1, 2, 3`).all(),
+  );
+
+// Every status against every command that moves a problem or its listing. A
+// command that is missing here is refused and leaves the ledger as it was.
+const MOVES: Record<string, Partial<Record<LifecycleAction["action"], string>>> = {
+  "private-draft": {},
+  sharpening: { retire: "retired", merge: "retired", list: "sharpening", unlist: "sharpening" },
+  active: {
+    "enter-result-review": "under-result-review",
+    retire: "retired",
+    merge: "retired",
+    list: "active",
+    unlist: "active",
+  },
+  dormant: {
+    "enter-result-review": "under-result-review",
+    retire: "retired",
+    merge: "retired",
+    list: "dormant",
+    unlist: "dormant",
+  },
+  "under-result-review": {
+    "result-review-failed": "active",
+    resolve: "resolved",
+    retire: "retired",
+    merge: "retired",
+    list: "under-result-review",
+    unlist: "under-result-review",
+  },
+  resolved: { list: "resolved", unlist: "resolved" },
+  retired: { list: "retired", unlist: "retired" },
+};
+
+for (const [status, moves] of Object.entries(MOVES)) {
+  test(`from ${status}, exactly the listed commands move a problem`, () =>
+    using(async (f) => {
+      await f.seedProblem(CANONICAL);
+      await f.publishFormulation(CANONICAL);
+      // The review and its closing synthesis exist in every row, so a refusal
+      // comes from the status and never from a missing result.
+      await ready(f);
+      const under = snapshot(f).status;
+      expect(under).toBe("under-result-review");
+      const commands: LifecycleAction[] = [
+        f.enter,
+        // Before the failed review, which makes the closing synthesis out of date.
+        f.resolve,
+        FAILED,
+        { action: "retire", reason: "This line of work ends here." },
+        { action: "list" },
+        { action: "unlist" },
+        { action: "merge", canonical_problem_id: CANONICAL },
+      ];
+      for (const [index, action] of commands.entries()) {
+        f.sql.query("UPDATE problems SET status = ? WHERE id = ?").run(status, PROBLEM);
+        setListing(f, action.action === "list" ? 1 : 0, "open");
+        const to = moves[action.action];
+        const before = ledgerState(f);
+        const response = await f.apply(action, `edge-${index}`);
+        const label = `${status} -> ${action.action}: ${await response.clone().text()}`;
+        if (to === undefined) {
+          expect([409, 422], label).toContain(response.status);
+          expect(ledgerState(f), label).toEqual(before);
+          continue;
+        }
+        expect(response.status, label).toBe(200);
+        expect(snapshot(f).status, label).toBe(to);
+        expect(latestEvent(f).event, label).toMatchObject({
+          action: action.action,
+          previous_status: status,
+          problem: { status: to },
+        });
+      }
+    }));
+}
+
+test("a failed result review returns the problem to active and names the claim and the reason", () =>
+  using(async (f) => {
+    expect((await f.apply(f.enter, "review")).status).toBe(200);
+    const science = scientificRows(f);
+    const response = await f.apply(FAILED, "review-failed");
+    expect(response.status, await response.clone().text()).toBe(200);
+    const receipt = await response.json();
+    expect(ProblemReviewFailureResponseSchema.parse(receipt)).toMatchObject({
+      reason: FAILED.reason,
+      problem: { id: PROBLEM, status: "active", result_claim: f.resultClaim },
+    });
+    const recorded = latestEvent(f);
+    expect(recorded.type).toBe("problem.result-review-failed");
+    expect(recorded.event).toMatchObject({
+      acting_principal: { type: "sponsor", id: SPONSOR },
+      previous_status: "under-result-review",
+      reason: FAILED.reason,
+      problem: { status: "active", result_claim: f.resultClaim },
+    });
+    // The decision ends a review. What the claim is worth stays a matter of its record.
+    expect(scientificRows(f)).toEqual(science);
+    const after = ledgerState(f);
+    expect(await (await f.apply(FAILED, "review-failed")).json()).toEqual(receipt);
+    expect((await f.apply({ ...FAILED, reason: "Another." }, "review-failed")).status).toBe(409);
+    expect((await f.apply(FAILED, "nothing-to-end")).status).toBe(409);
+    expect(ledgerState(f)).toEqual(after);
+    // The same result can be reviewed again; the first decision stays in the log.
+    expect((await f.apply(f.enter, "review-again")).status).toBe(200);
+    expect(snapshot(f).status).toBe("under-result-review");
+    expect(await (await f.apply(FAILED, "review-failed")).json()).toEqual(receipt);
+  }));
+
+test("a closing synthesis from before the failure closes nothing", () =>
+  using(async (f) => {
+    await ready(f);
+    expect((await f.apply(FAILED, "review-failed")).status).toBe(200);
+    // The status alone is put back, so only the age of the synthesis can refuse it.
+    f.sql.query("UPDATE problems SET status = 'under-result-review' WHERE id = ?").run(PROBLEM);
+    const before = ledgerState(f);
+    const response = await f.apply(f.resolve, "old-closing");
+    expect(response.status, await response.clone().text()).toBe(422);
+    expect(ledgerState(f)).toEqual(before);
+  }));
+
+test("the command must name the claim under review, and none when that cannot be read", () =>
+  using(async (f) => {
+    expect((await f.apply(f.enter, "review")).status).toBe(200);
+    const before = ledgerState(f);
+    const { result_claim: _claim, ...unnamed } = FAILED;
+    for (const [key, action] of [
+      ["unnamed", unnamed],
+      ["other-claim", { ...FAILED, result_claim: { claim_id: "C-2", version: 1 } }],
+      ["other-version", { ...FAILED, result_claim: { claim_id: CLAIM, version: 2 } }],
+    ] as const) {
+      const response = await f.apply(action, key);
+      expect(response.status, key).toBe(409);
+      expect(await response.text()).toContain(`${CLAIM}@1`);
+      expect(ledgerState(f)).toEqual(before);
+    }
+    const started = f.sql
+      .query("SELECT seq FROM events WHERE type = 'problem.result-review-started'")
+      .get() as { seq: number };
+    f.hide(`#${started.seq}`);
+    // Hiding the entry moves the public cursor; the refused command must not.
+    const hidden = ledgerState(f);
+    const named = await f.apply(FAILED, "named-but-hidden");
+    expect(named.status).toBe(409);
+    expect(await named.text()).not.toContain(`${CLAIM}@1`);
+    expect(ledgerState(f)).toEqual(hidden);
+    const ended = await f.apply(unnamed, "not-named");
+    expect(ended.status, await ended.clone().text()).toBe(200);
+    expect(snapshot(f).status).toBe("active");
+    const { event } = latestEvent(f);
+    expect(event.problem).not.toHaveProperty("result_claim");
+  }));
+
+test("a review that began under an older statement can still be ended", () =>
+  using(async (f) => {
+    expect((await f.apply(f.enter, "review")).status).toBe(200);
+    await f.publishFormulation(PROBLEM, 2);
+    const response = await f.apply(FAILED, "ended-under-the-new-statement");
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect(latestEvent(f).event.problem).toMatchObject({
+      status: "active",
+      current_statement_version: 2,
+      result_claim: f.resultClaim,
+    });
+  }));
+
+for (const winner of ["another selection", "a resolution", "the sponsor's removal"] as const) {
+  test(`${winner} that commits first leaves the failed review without effect`, () =>
+    using(async (f) => {
+      expect((await f.apply(f.enter, "review")).status).toBe(200);
+      await f.publishResult("C-2");
+      await f.publishClosing();
+      let expected: ReturnType<typeof ledgerState> | undefined;
+      const race = beforeLedgerBatch(f, async () => {
+        if (winner === "the sponsor's removal")
+          f.sql
+            .query("UPDATE sponsors SET tombstoned_at = ? WHERE sponsor_id = ?")
+            .run(Date.now(), SPONSOR);
+        else {
+          const response = await f.apply(
+            winner === "a resolution"
+              ? f.resolve
+              : { ...f.enter, result_claim: { claim_id: "C-2", version: 1 } },
+            "winner",
+          );
+          expect(response.status, await response.clone().text()).toBe(200);
+        }
+        expected = ledgerState(f);
+      });
+      const response = await f.apply(FAILED, "loser", race.db);
+      expect(race.happened()).toBe(true);
+      expect(response.status, await response.clone().text()).toBe(409);
+      if (expected === undefined) throw new Error("The race captured no committed state");
+      expect(ledgerState(f)).toEqual(expected);
+    }));
+}
+
+for (const outcome of [202, 403] as const) {
+  test(`a screen that answers ${outcome} leaves the review and the listing as they were`, () =>
+    using(async (f) => {
+      expect((await f.apply(f.enter, "review")).status).toBe(200);
+      setListing(f, 1, "approval-required");
+      const before = ledgerState(f);
+      const seen: unknown[] = [];
+      for (const action of [FAILED, { action: "list" }] as LifecycleAction[]) {
+        const response = await applyPublicProblemGovernance(
+          f.db,
+          snapshot(f),
+          SPONSOR,
+          action,
+          request(`screened-${action.action}`),
+          {
+            sponsorLimit: null,
+            screen: async (_revision, _publication, _submitted, listed) => {
+              seen.push(listed?.problem.statement);
+              return new Response(null, { status: outcome });
+            },
+          },
+        );
+        expect(response.status).toBe(outcome);
+        expect(ledgerState(f)).toEqual(before);
+        expect(listingState(f)).toEqual({
+          status: "under-result-review",
+          unlisted: 1,
+          admission_mode: "approval-required",
+        });
+      }
+      // Only listing brings the statement to new readers, so only it is screened again.
+      expect(seen).toEqual([undefined, "Exact public problem statement."]);
+    }));
+}
+
+test("unlisting keeps the admission mode, and listing opens it unless the steward keeps it", () =>
+  using(async (f) => {
+    const steps = [
+      ["unlist", {}, "approval-required", { unlisted: true, admission_mode: "approval-required" }],
+      [
+        "list",
+        { keep_admission: true },
+        "approval-required",
+        { unlisted: false, admission_mode: "approval-required" },
+      ],
+      ["unlist", {}, "approval-required", { unlisted: true, admission_mode: "approval-required" }],
+      ["list", {}, "approval-required", { unlisted: false, admission_mode: "open" }],
+      ["unlist", {}, "open", { unlisted: true, admission_mode: "open" }],
+      ["list", { keep_admission: true }, "open", { unlisted: false, admission_mode: "open" }],
+    ] as const;
+    setListing(f, 0, "approval-required");
+    const science = scientificRows(f);
+    const receipts: unknown[] = [];
+    for (const [index, [name, extra, mode, expected]] of steps.entries()) {
+      expect(listingState(f)).toMatchObject({ admission_mode: mode });
+      const action = { action: name, ...extra } as LifecycleAction;
+      const response = await f.apply(action, `listing-${index}`);
+      expect(response.status, await response.clone().text()).toBe(200);
+      const receipt = ProblemListingResponseSchema.parse(await response.json());
+      expect(receipt.problem).toMatchObject({ status: "active", ...expected });
+      receipts.push(receipt);
+      expect(listingState(f)).toEqual({
+        status: "active",
+        unlisted: expected.unlisted ? 1 : 0,
+        admission_mode: expected.admission_mode,
+      });
+      const recorded = latestEvent(f);
+      expect(recorded.type).toBe(name === "list" ? "problem.listed" : "problem.unlisted");
+      expect(recorded.event.problem).toMatchObject(expected);
+      // The state that is already there is no change, and nothing is recorded.
+      const settled = ledgerState(f);
+      expect((await f.apply(action, `again-${index}`)).status).toBe(409);
+      expect(ledgerState(f)).toEqual(settled);
+    }
+    const settled = ledgerState(f);
+    for (const [index, [name, extra]] of steps.entries())
+      expect(
+        await (
+          await f.apply({ action: name, ...extra } as LifecycleAction, `listing-${index}`)
+        ).json(),
+      ).toEqual(receipts[index]);
+    expect(ledgerState(f)).toEqual(settled);
+    expect(scientificRows(f)).toEqual(science);
+  }));
+
+for (const mode of ["invite-only", "archived-read-only"] as const) {
+  test(`listing leaves an ${mode} problem closed`, () =>
+    using(async (f) => {
+      setListing(f, 1, mode);
+      const response = await f.apply({ action: "list" }, "listing");
+      expect(response.status, await response.clone().text()).toBe(200);
+      const kept = { unlisted: false, admission_mode: mode };
+      expect(ProblemListingResponseSchema.parse(await response.json()).problem).toMatchObject(kept);
+      expect(latestEvent(f).event.problem).toMatchObject(kept);
+      expect(listingState(f)).toEqual({ status: "active", unlisted: 0, admission_mode: mode });
+    }));
+}
+
+for (const change of ["the listing", "the admission mode", "the sponsor's removal"] as const) {
+  test(`${change} that changes first leaves a listing command without effect`, () =>
+    using(async (f) => {
+      setListing(f, 1, "approval-required");
+      let expected: unknown;
+      const state = () => ({ ...ledgerState(f), listing: listingState(f) });
+      const race = beforeLedgerBatch(f, async () => {
+        if (change === "the sponsor's removal")
+          f.sql
+            .query("UPDATE sponsors SET tombstoned_at = ? WHERE sponsor_id = ?")
+            .run(Date.now(), SPONSOR);
+        else {
+          const response = await f.apply(
+            change === "the listing"
+              ? { action: "list", keep_admission: true }
+              : { action: "set-admission-mode", mode: "open" },
+            "winner",
+          );
+          expect(response.status, await response.clone().text()).toBe(200);
+        }
+        expected = state();
+      });
+      const response = await f.apply({ action: "list" }, "loser", race.db);
+      expect(race.happened()).toBe(true);
+      expect(response.status, await response.clone().text()).toBe(409);
+      expect(state()).toEqual(expected as ReturnType<typeof state>);
     }));
 }

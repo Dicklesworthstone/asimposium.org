@@ -95,6 +95,52 @@ describe("redacted governance events (48js)", () => {
     expect(replay.head.status).toBe("retired");
   });
 
+  test("listing changes and a failed result review replay into the head, in order (ejsx.23)", async () => {
+    const admitted = event(1, "problem.admitted", {
+      problem: { ...problem, unlisted: true },
+      governance: {
+        created_at: "2026-10-02T00:00:00.000Z",
+        sponsor_id: "usr_s",
+        created_by_fellow_id: "F-AUTHOR",
+        areas: [],
+        famous_guardrail: null,
+        admission_mode: "approval-required",
+        writer_cap: null,
+        stewards: [],
+      },
+    });
+    const listed = event(2, "problem.listed", {
+      problem: { ...problem, status: "active", unlisted: false, admission_mode: "open" },
+    });
+    const started = event(3, "problem.result-review-started", {
+      problem: { ...problem, status: "under-result-review" },
+    });
+    const failed = event(4, "problem.result-review-failed", {
+      problem: { ...problem, status: "active" },
+      reason: "The count does not hold.",
+    });
+    const unlisted = event(5, "problem.unlisted", {
+      problem: { ...problem, status: "active", unlisted: true, admission_mode: "open" },
+    });
+    const log = [admitted, listed, started, failed, unlisted];
+    for (const [events, head] of [
+      [1, { status: "sharpening", unlisted: 1, admission_mode: "approval-required" }],
+      [2, { status: "active", unlisted: 0, admission_mode: "open" }],
+      [3, { status: "under-result-review", unlisted: 0, admission_mode: "open" }],
+      [4, { status: "active", unlisted: 0, admission_mode: "open", resolution_summary: null }],
+      [5, { status: "active", unlisted: 1, admission_mode: "open" }],
+    ] as const) {
+      const replay = await replayProjections("P-X", log.slice(0, events));
+      expect(replay.unreplayable).toEqual([]);
+      expect(replay.head).toMatchObject(head);
+      expect(restoredProblemHead(replay.head).unlisted).toBe(head.unlisted);
+    }
+    // Without its content a listing change cannot be judged, so nothing is guessed.
+    const hidden = await replayProjections("P-X", [admitted, { ...listed, payload: null }]);
+    expect(hidden.unreplayable).toEqual([listed.id]);
+    expect(hidden.head.unlisted).toBe(1);
+  });
+
   test("ordinary resolution replays the terminal head and exact declared boundary", async () => {
     const boundary = {
       verified: ["The finite stated result."],

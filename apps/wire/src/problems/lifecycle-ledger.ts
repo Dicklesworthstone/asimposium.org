@@ -36,7 +36,6 @@ import {
   readPublishedProblemGovernance,
 } from "../ledger/problem-formulation-read.ts";
 import {
-  checkedScientificPayload,
   findScientificClaim,
   type ScientificClaim,
   ScientificInputError,
@@ -71,6 +70,7 @@ import {
   problemCreationQuotaUnavailableProblem,
   problemCreationRateLimitedProblem,
 } from "./creation-quota.ts";
+import { readResultReviewSelection } from "./governance-read.ts";
 import { unknownMappedClaim } from "./merges-read.ts";
 import {
   forkOriginHidden,
@@ -114,8 +114,11 @@ const governanceEventTypes = {
   publish: "problem.admitted",
   "revise-statement": "problem.statement-revised",
   "enter-result-review": "problem.result-review-started",
+  "result-review-failed": "problem.result-review-failed",
   resolve: "problem.resolved",
   retire: "problem.retired",
+  list: "problem.listed",
+  unlist: "problem.unlisted",
   "set-admission-mode": "problem.admission-mode-changed",
   "manage-steward": "problem.steward-updated",
   "manage-member": "problem.member-updated",
@@ -133,72 +136,6 @@ export type PublicProblemGovernanceAction = Extract<
 
 const MERGE_TARGET_STATUSES_SQL =
   "('sharpening', 'active', 'dormant', 'under-result-review', 'resolved')";
-
-/** Capture the selection envelope even when its content is unavailable. A
- * replacement uses its own checked claim; hidden history is never consulted to
- * reconstruct the prior result or allowed to erase the concurrency fence. */
-async function readResultReviewSelection(
-  db: D1Database,
-  problem: ProblemSnapshot,
-): Promise<{ readonly eventId: string | null; readonly resultClaim?: ClaimDependencyPin }> {
-  const row = await db
-    .prepare(`SELECT e.id AS event_id,e.seq,p.public_seq,e.object_kind,e.object_id,e.object_version,
-      e.actor_fellow_id,e.actor_sponsor_id,e.actor_session_id,e.created_at,e.payload_sha256,
-      CASE WHEN c.redacted_at IS NULL AND NOT ${eventContentHiddenSql("e")}
-        AND length(CAST(c.payload_json AS BLOB)) <= 65536 THEN c.payload_json END AS payload_json
-      FROM events e JOIN problems p ON p.id = e.problem_id
-      LEFT JOIN event_content c ON c.event_id = e.id AND c.payload_sha256 = e.payload_sha256
-      WHERE e.problem_id = ? AND e.type = 'problem.result-review-started'
-      ORDER BY e.seq DESC LIMIT 1`)
-    .bind(problem.id)
-    .first<{
-      event_id: string;
-      seq: number;
-      public_seq: number;
-      object_kind: string;
-      object_id: string;
-      object_version: number;
-      actor_fellow_id: string | null;
-      actor_sponsor_id: string | null;
-      actor_session_id: string | null;
-      created_at: string;
-      payload_sha256: string;
-      payload_json: string | null;
-    }>();
-  const selection = { eventId: row?.event_id ?? null };
-  if (
-    !row ||
-    row.seq > row.public_seq ||
-    row.object_kind !== "problem" ||
-    row.object_id !== problem.id ||
-    row.object_version !== problem.current_statement_version ||
-    row.actor_fellow_id !== null ||
-    row.actor_session_id !== null ||
-    row.payload_json === null
-  )
-    return selection;
-  try {
-    const parsed = ProblemGovernanceEventSchema.safeParse(
-      await checkedScientificPayload({
-        payload_json: row.payload_json,
-        payload_sha256: row.payload_sha256,
-      }),
-    );
-    if (
-      !parsed.success ||
-      parsed.data.action !== "enter-result-review" ||
-      parsed.data.problem.id !== problem.id ||
-      parsed.data.problem.current_statement_version !== problem.current_statement_version ||
-      parsed.data.problem.updated_at !== row.created_at ||
-      parsed.data.acting_principal.id !== row.actor_sponsor_id
-    )
-      return selection;
-    return { ...selection, resultClaim: parsed.data.problem.result_claim };
-  } catch (error) {
-    if (!(error instanceof ScientificInputError)) throw error;
-    return selection;
-  }
-}
 
 /** Bind a checked public formulation to the governance transaction. Visibility
  * controls can change without advancing a problem's scientific cursor, so a
@@ -400,6 +337,7 @@ export async function applyPublicProblemGovernance(
       revision?: ProblemStatementProposal,
       publication?: ProblemPublicationPreview,
       submittedBySponsor?: boolean,
+      listed?: PublishedProblemFormulation,
     ) => Promise<Response | ScreenedPublication>;
   },
 ): Promise<Response> {
@@ -477,8 +415,8 @@ export async function applyPublicProblemGovernance(
       receipt.type !== governanceEventTypes[event.action]
     )
       throw new Error("Problem governance receipt does not match its event envelope.");
-    // The event records unlisted for replay (48js); the response contract
-    // (ProblemPublicationResponseSchema) does not carry it.
+    // The event records unlisted for replay (48js); of the responses, only
+    // the one to a listing change carries it.
     const { unlisted: _unlisted, ...responseProblem } = event.problem as typeof event.problem & {
       unlisted?: boolean;
     };
@@ -505,7 +443,10 @@ export async function applyPublicProblemGovernance(
                   current_statement_version: event.problem.current_statement_version,
                   updated_at: event.problem.updated_at,
                 }
-              : responseProblem,
+              : event.action === "list" || event.action === "unlist"
+                ? event.problem
+                : responseProblem,
+        ...(event.action === "result-review-failed" ? { reason: event.reason } : {}),
         ...(accessAction
           ? {
               governance_action: problemAccessActionReceipt(
@@ -536,12 +477,15 @@ export async function applyPublicProblemGovernance(
 
   const previous = await replay();
   if (previous) return previous;
+  const listing = action.action === "list" || action.action === "unlist";
   // A concurrent identical command may change authority or the selected result
   // after the first lookup. Its receipt wins over later mutable refusals.
   const currentStateRefusal = async (response: Response): Promise<Response> =>
     action.action === "manage-steward" ||
     action.action === "revise-statement" ||
-    action.action === "enter-result-review"
+    action.action === "enter-result-review" ||
+    action.action === "result-review-failed" ||
+    listing
       ? ((await replay()) ?? response)
       : response;
   const steward = await db
@@ -636,6 +580,38 @@ export async function applyPublicProblemGovernance(
           409,
           "The current problem state does not permit this transition.",
           "Read the current problem before choosing a new lifecycle action.",
+        ),
+      );
+    }
+  } else if (action.action === "result-review-failed") {
+    if (problem.status !== "under-result-review") {
+      return currentStateRefusal(
+        refusal(
+          "OBJECT_VERSION_CONFLICT",
+          409,
+          "Only a problem under result review has a review to end.",
+          "Read the current problem before choosing a new lifecycle action.",
+        ),
+      );
+    }
+  } else if (listing) {
+    if (problem.status === "private-draft") {
+      return refusal(
+        "OBJECT_VERSION_CONFLICT",
+        409,
+        "A private draft is in no public list yet.",
+        "Publish the draft through its reviewed publication flow first, then change its listing.",
+      );
+    }
+    if ((problem.unlisted === 1) === (action.action === "unlist")) {
+      return currentStateRefusal(
+        refusal(
+          "OBJECT_VERSION_CONFLICT",
+          409,
+          action.action === "unlist"
+            ? "This problem is already out of the public lists. Nothing was recorded."
+            : "This problem is already in the public lists. Nothing was recorded.",
+          "Read the current problem. To change it back, send the opposite action with a new key.",
         ),
       );
     }
@@ -858,6 +834,7 @@ export async function applyPublicProblemGovernance(
   let resultClaim: ClaimDependencyPin | undefined;
   let resultDisclosureLineage: string | undefined;
   let resultReviewSelection: Awaited<ReturnType<typeof readResultReviewSelection>> | undefined;
+  let failedClaim: ClaimDependencyPin | undefined;
   let resolution: ProblemResolutionSnapshot | undefined;
   if (action.action === "resolve") {
     const admission = await prepareProblemResolution(db, problem, action);
@@ -887,8 +864,27 @@ export async function applyPublicProblemGovernance(
     resultClaim = resolution.resultClaim;
     resultDisclosureLineage = resolution.disclosureLineage;
   }
+  if (action.action === "result-review-failed") {
+    // The review may have started under an older statement; ending it stays possible.
+    resultReviewSelection = await readResultReviewSelection(db, problem.id);
+    failedClaim = resultReviewSelection.resultClaim;
+    const named = action.result_claim;
+    if (named?.claim_id !== failedClaim?.claim_id || named?.version !== failedClaim?.version)
+      return currentStateRefusal(
+        refusal(
+          "OBJECT_VERSION_CONFLICT",
+          409,
+          failedClaim === undefined
+            ? "The claim selected for this result review can no longer be read, so the command must not name one."
+            : `The result under review is ${failedClaim.claim_id}@${failedClaim.version}, and the command must name exactly that claim.`,
+          failedClaim === undefined
+            ? "Omit result_claim. The record then says that the claim is not named."
+            : "Read the problem again, check that this is the result that did not hold, and send its claim_id and version as result_claim.",
+        ),
+      );
+  }
   if (action.action === "enter-result-review") {
-    resultReviewSelection = await readResultReviewSelection(db, problem);
+    resultReviewSelection = await readResultReviewSelection(db, problem.id);
     const reference = action.result_claim;
     const current = await db
       .prepare(`SELECT claims.id FROM claims
@@ -945,7 +941,10 @@ export async function applyPublicProblemGovernance(
       );
     }
     resultDisclosureLineage = disclosure.lineage_digest;
-    const selected = resultReviewSelection.resultClaim;
+    const selected =
+      resultReviewSelection.statementVersion === problem.current_statement_version
+        ? resultReviewSelection.resultClaim
+        : undefined;
     if (
       problem.status === "under-result-review" &&
       selected?.claim_id === resultClaim.claim_id &&
@@ -1052,6 +1051,16 @@ export async function applyPublicProblemGovernance(
     };
   }
 
+  // Listing opens an approval-required problem, as publication does, unless the steward
+  // keeps the approval. An invite-only or archived problem stays closed, and taking a
+  // problem out of the lists never changes its mode.
+  const listedAdmission =
+    action.action === "list" &&
+    action.keep_admission !== true &&
+    problem.admission_mode === "approval-required"
+      ? "open"
+      : (problem.admission_mode ?? "open");
+
   // Every action carries a text whose origin was read above. Either a Fellow
   // wrote it, or a sponsor changed it while forking and no Fellow is named.
   const copied = currentFormulation ?? forkSource;
@@ -1096,11 +1105,13 @@ export async function applyPublicProblemGovernance(
         ? "sharpening"
         : action.action === "enter-result-review"
           ? "under-result-review"
-          : action.action === "resolve"
-            ? "resolved"
-            : action.action === "retire" || action.action === "merge"
-              ? "retired"
-              : problem.status,
+          : action.action === "result-review-failed"
+            ? "active"
+            : action.action === "resolve"
+              ? "resolved"
+              : action.action === "retire" || action.action === "merge"
+                ? "retired"
+                : problem.status,
       current_statement_version: problem.current_statement_version + (revising ? 1 : 0),
       statement: formulation?.statement,
       falsifier: formulation?.falsifier,
@@ -1135,7 +1146,9 @@ export async function applyPublicProblemGovernance(
       ...(action.action === "set-admission-mode" ? { admission_mode: action.mode } : {}),
       ...(action.action === "set-writer-cap" ? { writer_cap: action.writer_cap } : {}),
       ...(resultClaim ? { result_claim: resultClaim } : {}),
+      ...(failedClaim ? { result_claim: failedClaim } : {}),
       ...(publishing ? { unlisted: problem.unlisted === 1 } : {}),
+      ...(listing ? { unlisted: action.action === "unlist", admission_mode: listedAdmission } : {}),
       updated_at: now,
     },
     // 48js: the admitted version's draft-time record, which no event carried.
@@ -1171,6 +1184,8 @@ export async function applyPublicProblemGovernance(
   } else if (action.action === "merge") {
     rawEventPayload.canonical_problem_id = action.canonical_problem_id;
     if (action.claim_mapping) rawEventPayload.claim_mapping = action.claim_mapping;
+  } else if (action.action === "result-review-failed") {
+    rawEventPayload.reason = action.reason;
   } else if (action.action === "fork") {
     rawEventPayload.forked_problem_id = forkedProblemId;
     rawEventPayload.parent_problem_id = problem.id;
@@ -1192,7 +1207,9 @@ export async function applyPublicProblemGovernance(
     isProblemAccessAction(action) ||
     action.action === "fork" ||
     action.action === "resolve" ||
-    action.action === "enter-result-review";
+    action.action === "enter-result-review" ||
+    action.action === "result-review-failed" ||
+    listing;
   const eventId = `PG-${crypto.randomUUID()}`;
   const statementHash = revising ? `sha256:${await normHash(next.statement)}` : null;
   let screened: ScreenedPublication | undefined;
@@ -1236,6 +1253,7 @@ export async function applyPublicProblemGovernance(
         reviewedRevision?.preview.proposal,
         reviewedPublication?.preview,
         reviewedPublication?.submittedBySponsor,
+        action.action === "list" ? currentFormulation : undefined,
       );
       if (outcome instanceof Response) {
         await settleQuotaReservation(
@@ -1314,6 +1332,7 @@ export async function applyPublicProblemGovernance(
           AND NOT EXISTS (SELECT 1 FROM suspended_sponsors WHERE sponsor_id = ?)`
             : ""
         }
+        ${listing ? "AND unlisted = ? AND admission_mode IS ?" : ""}
         ${
           removingSteward
             ? `AND (NOT EXISTS (SELECT 1 FROM problem_stewards WHERE problem_id = ? AND sponsor_id = ?)
@@ -1380,6 +1399,7 @@ export async function applyPublicProblemGovernance(
           ...(publicationGuard?.bindings ?? []),
           ...(revisionGuard?.bindings ?? []),
           ...(needsStanding ? [sponsorId, sponsorId] : []),
+          ...(listing ? [problem.unlisted ?? 0, problem.admission_mode ?? null] : []),
           ...(removingSteward ? [problem.id, removedSteward, problem.id] : []),
           ...(admitsWriter(action) ? [problem.id, action.target_fellow_id] : []),
           ...(action.action === "manage-steward" &&
@@ -1505,6 +1525,22 @@ export async function applyPublicProblemGovernance(
                   `UPDATE problems SET admission_mode = ?, updated_at = ? WHERE id = ? AND EXISTS (SELECT 1 FROM events WHERE id = ?)`,
                 )
                 .bind(action.mode, now, problem.id, eventId),
+            );
+          }
+
+          if (listing) {
+            stmts.push(
+              db
+                .prepare(
+                  `UPDATE problems SET unlisted = ?, admission_mode = ?, updated_at = ? WHERE id = ? AND EXISTS (SELECT 1 FROM events WHERE id = ?)`,
+                )
+                .bind(
+                  action.action === "unlist" ? 1 : 0,
+                  listedAdmission,
+                  now,
+                  problem.id,
+                  eventId,
+                ),
             );
           }
 

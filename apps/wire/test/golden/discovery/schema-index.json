@@ -487,7 +487,7 @@
       "id": "problems",
       "url": "https://a.asimposium.org/schemas/problems.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 258788,
+      "body_bytes": 289213,
       "slice_url_template": "https://a.asimposium.org/schemas/problems.v1/{property}.json",
       "slices": [
         "status",
@@ -499,6 +499,8 @@
         "resolution_response",
         "result_review_response",
         "retirement_response",
+        "review_failure_response",
+        "listing_response",
         "merge_response",
         "fork_response",
         "areas_response",

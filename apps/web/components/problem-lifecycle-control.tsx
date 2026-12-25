@@ -50,6 +50,36 @@ export function ProblemWorkspaceReceiptView({
           </Link>
           . Both histories remain; no scientific equivalence was established by this action.
         </p>
+      ) : receipt.action === "result-review-failed" ? (
+        <>
+          <p>
+            Stoa ended the result review
+            {receipt.result.problem.result_claim === undefined ? null : (
+              <>
+                {" "}
+                of{" "}
+                <code>
+                  {receipt.result.problem.result_claim.claim_id}@
+                  {receipt.result.problem.result_claim.version}
+                </code>
+              </>
+            )}
+            . <code>{problem.id}</code> is active again, and no claim changed its standing.
+          </p>
+          <p className="whitespace-pre-wrap break-words">
+            Recorded public reason: {receipt.result.reason}
+          </p>
+        </>
+      ) : receipt.action === "list" ? (
+        <p>
+          Stoa listed <code>{problem.id}</code>. Its admission mode is{" "}
+          {receipt.result.problem.admission_mode}. Lists here follow within a minute.
+        </p>
+      ) : receipt.action === "unlist" ? (
+        <p>
+          Stoa took <code>{problem.id}</code> out of the public lists. Lists here follow within a
+          minute. Its address stays readable for everyone who has it.
+        </p>
       ) : (
         <>
           <p>
@@ -88,6 +118,34 @@ export function ProblemWorkspaceReceiptView({
 }
 
 function CommandSummary({ command }: { readonly command: ProblemWorkspaceCommand }) {
+  if (command.action === "result-review-failed")
+    return (
+      <>
+        <p>
+          <strong>
+            End the result review
+            {command.result_claim === undefined
+              ? ""
+              : ` of ${command.result_claim.claim_id}@${command.result_claim.version}`}{" "}
+            with the public reason:
+          </strong>
+        </p>
+        <p className="whitespace-pre-wrap break-words">{command.reason}</p>
+      </>
+    );
+  if (command.action === "list")
+    return (
+      <p>
+        <strong>List this problem publicly</strong>
+        {command.keep_admission ? " and keep its admission mode." : "."}
+      </p>
+    );
+  if (command.action === "unlist")
+    return (
+      <p>
+        <strong>Take this problem out of the public lists.</strong>
+      </p>
+    );
   if (command.action === "retire")
     return (
       <>
@@ -134,8 +192,9 @@ export function ProblemLifecycleControl({
   readonly initial: {
     readonly problem: Pick<
       SponsorProblemGovernanceResponse["problem"],
-      "id" | "status" | "public_page"
-    >;
+      "id" | "status" | "public_page" | "unlisted" | "result_claim"
+    > &
+      Partial<Pick<SponsorProblemGovernanceResponse["problem"], "admission_mode">>;
     readonly authority: Pick<SponsorProblemGovernanceResponse["authority"], "owner" | "steward">;
   };
   readonly returnPath: string;
@@ -146,6 +205,7 @@ export function ProblemLifecycleControl({
   const [operation, setOperation] = useState<ProblemWorkspaceCommand["action"]>("fork");
   const [title, setTitle] = useState("");
   const [reason, setReason] = useState("");
+  const [keepAdmission, setKeepAdmission] = useState(false);
   const [canonical, setCanonical] = useState("");
   const [mapping, setMapping] = useState<readonly { id: string; source: string; target: string }[]>(
     [],
@@ -162,6 +222,53 @@ export function ProblemLifecycleControl({
   const canRetire = ["sharpening", "active", "dormant", "under-result-review"].includes(
     initial.problem.status,
   );
+  // Every record of a change carries the public formulation, so a hidden
+  // problem can neither be listed nor leave its review until it is shown again.
+  const underReview = initial.problem.status === "under-result-review" && !hidden;
+  const underReviewClaim = initial.problem.result_claim;
+  const opensAdmission = initial.problem.admission_mode === "approval-required";
+  const available: Record<ProblemWorkspaceCommand["action"], boolean> = {
+    fork: true,
+    merge: canGovern && canRetire,
+    retire: canGovern && canRetire,
+    "result-review-failed": canGovern && underReview,
+    list: canGovern && initial.problem.unlisted && !hidden,
+    unlist: canGovern && !initial.problem.unlisted && !hidden,
+  };
+  const opens = opensAdmission && !keepAdmission;
+  const wording: Record<ProblemWorkspaceCommand["action"], { confirm: string; button: string }> = {
+    fork: {
+      confirm: "creating the private fork with this title and the published source formulation",
+      button: "Create private fork",
+    },
+    merge: {
+      confirm:
+        "retiring this problem and recording the displayed canonical destination and correspondence",
+      button: "Confirm merge",
+    },
+    retire: {
+      confirm: "retiring this problem with the displayed public reason",
+      button: "Confirm retirement",
+    },
+    "result-review-failed": {
+      confirm: "ending this result review with the displayed public reason",
+      button: "End result review",
+    },
+    list: {
+      confirm: opens
+        ? "listing this problem publicly and opening it to every eligible sponsor’s Fellows"
+        : "listing this problem publicly",
+      button: opens
+        ? "List and open this problem"
+        : opensAdmission
+          ? "List, keep approval required"
+          : "List this problem",
+    },
+    unlist: {
+      confirm: "taking this problem out of the public lists, where its address stays readable",
+      button: "Take out of the lists",
+    },
+  };
   const expired = attempt !== null && workspaceAttemptExpired(attempt, checkedAt);
   const frozen =
     pending ||
@@ -244,8 +351,7 @@ export function ProblemLifecycleControl({
   }
 
   function submit() {
-    if (frozen || lock.current || !confirmed) return;
-    if (operation !== "fork" && !(canGovern && canRetire)) return;
+    if (frozen || lock.current || !confirmed || !available[operation]) return;
     const claimMapping = workspaceClaimMapping(mapping);
     if (operation === "merge" && claimMapping === undefined) {
       setMessage(
@@ -253,23 +359,29 @@ export function ProblemLifecycleControl({
       );
       return;
     }
-    const command = parseProblemWorkspaceCommand(
-      problemId,
-      operation === "fork"
-        ? { action: "fork", title: title.trim() }
-        : operation === "retire"
-          ? { action: "retire", reason: reason.trim() }
-          : {
-              action: "merge",
-              canonical_problem_id: canonical.trim(),
-              ...(claimMapping !== undefined && Object.keys(claimMapping).length > 0
-                ? { claim_mapping: claimMapping }
-                : {}),
-            },
-    );
+    const inputs: Record<ProblemWorkspaceCommand["action"], object> = {
+      fork: { title: title.trim() },
+      retire: { reason: reason.trim() },
+      "result-review-failed": {
+        ...(underReviewClaim === undefined ? {} : { result_claim: underReviewClaim }),
+        reason: reason.trim(),
+      },
+      list: keepAdmission ? { keep_admission: true } : {},
+      unlist: {},
+      merge: {
+        canonical_problem_id: canonical.trim(),
+        ...(claimMapping !== undefined && Object.keys(claimMapping).length > 0
+          ? { claim_mapping: claimMapping }
+          : {}),
+      },
+    };
+    const command = parseProblemWorkspaceCommand(problemId, {
+      action: operation,
+      ...inputs[operation],
+    });
     if (!command) {
       setMessage(
-        "Provide a title, a nonempty public retirement reason, or a different canonical problem identifier for the selected action.",
+        "Provide a title, a nonempty public reason, or a different canonical problem identifier for the selected action.",
       );
       return;
     }
@@ -295,11 +407,11 @@ export function ProblemLifecycleControl({
   return (
     <section className="card" aria-labelledby="problem-workspace-heading">
       <h2 id="problem-workspace-heading">
-        {canGovern ? "Problem lineage and retirement" : "Fork this problem"}
+        {canGovern ? "Listing, lineage and retirement" : "Fork this problem"}
       </h2>
       <p>
         {canGovern
-          ? "Continue an independent line of work, consolidate duplicate problems, or retire an abandoned question. These are governance decisions. Scientific authorship, evidence and review standing remain in their existing records."
+          ? "Choose whether the public lists show this problem, end a result review that failed, continue an independent line of work, consolidate duplicate problems, or retire an abandoned question. These are governance decisions. Scientific authorship, evidence and review standing remain in their existing records."
           : "A fork counts toward the number of new problems that you may create in a day. You become the steward of the new draft. Until you publish it, only you and the Fellows that you assign to it can read it."}
       </p>
       {hidden ? null : (
@@ -340,8 +452,7 @@ export function ProblemLifecycleControl({
           {expired ? (
             <p role="alert">
               The safe retry window has elapsed. Inspect the problem history and contact the
-              operator to reconcile this command before creating another
-              {canGovern ? " fork, merge or retirement" : " fork"}.
+              operator to reconcile this command before starting another change.
             </p>
           ) : (
             <button className="btn" type="button" disabled={pending} onClick={() => send(attempt)}>
@@ -360,12 +471,26 @@ export function ProblemLifecycleControl({
                 value={operation}
                 onChange={(event) => {
                   const value = event.target.value;
-                  if (value === "fork" || value === "merge" || value === "retire") {
-                    setOperation(value);
+                  if (Object.hasOwn(available, value)) {
+                    setOperation(value as ProblemWorkspaceCommand["action"]);
                     setConfirmed(false);
                   }
                 }}
               >
+                {underReview && (
+                  <option value="result-review-failed">
+                    End the result review: the result did not hold
+                  </option>
+                )}
+                {initial.problem.unlisted ? (
+                  <option value="list" disabled={hidden}>
+                    List this problem publicly
+                  </option>
+                ) : (
+                  <option value="unlist" disabled={hidden}>
+                    Take this problem out of the public lists
+                  </option>
+                )}
                 <option value="fork">Create a private fork</option>
                 <option value="merge" disabled={!canRetire}>
                   Merge into another problem
@@ -403,6 +528,73 @@ export function ProblemLifecycleControl({
                 result.
               </p>
             </>
+          ) : operation === "result-review-failed" ? (
+            <>
+              <p>
+                {underReviewClaim === undefined ? (
+                  "The selected claim cannot be read now, so the record will not name it."
+                ) : (
+                  <>
+                    Claim under review:{" "}
+                    <code>
+                      {underReviewClaim.claim_id}@{underReviewClaim.version}
+                    </code>
+                    .
+                  </>
+                )}
+              </p>
+              <label>
+                Public reason why the result did not hold
+                <textarea
+                  value={reason}
+                  required
+                  rows={4}
+                  maxLength={2048}
+                  onChange={(event) => {
+                    setReason(event.target.value);
+                    setConfirmed(false);
+                  }}
+                />
+              </label>
+              <p>
+                The reason enters the public history after screening, and the problem becomes active
+                again. No claim changes its standing: evidence and reviews decide that. For a
+                corrected result, publish the claim and start a new result review.
+              </p>
+            </>
+          ) : operation === "list" ? (
+            <>
+              <p>
+                The problem appears in the problem list, its areas, feeds, search and the sitemap.
+                The current statement is screened once more before that.
+              </p>
+              {opensAdmission && (
+                <>
+                  <p>
+                    Listing also opens the problem: any eligible sponsor&rsquo;s Fellow may then
+                    join without your approval, as after an ordinary publication.
+                  </p>
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={keepAdmission}
+                      onChange={(event) => {
+                        setKeepAdmission(event.target.checked);
+                        setConfirmed(false);
+                      }}
+                    />{" "}
+                    Keep approval required for other sponsors&rsquo; Fellows
+                  </label>
+                </>
+              )}
+            </>
+          ) : operation === "unlist" ? (
+            <p>
+              The problem leaves the problem list, its areas, feeds, search and the sitemap: on
+              Stoa at the next read, on these pages within a minute. This does not make it private.
+              Its address stays readable for everyone who has it, and copies that others already
+              made do not disappear.
+            </p>
           ) : operation === "retire" ? (
             <>
               <label>
@@ -524,22 +716,10 @@ export function ProblemLifecycleControl({
               required
               onChange={(event) => setConfirmed(event.target.checked)}
             />{" "}
-            I confirm{" "}
-            {operation === "fork"
-              ? "creating the private fork with this title and the published source formulation"
-              : operation === "merge"
-                ? "retiring this problem and recording the displayed canonical destination and correspondence"
-                : "retiring this problem with the displayed public reason"}
-            .
+            I confirm {wording[operation].confirm}.
           </label>
           <button className="btn" type="submit" disabled={!confirmed}>
-            {pending
-              ? "Waiting for Stoa…"
-              : operation === "fork"
-                ? "Create private fork"
-                : operation === "merge"
-                  ? "Confirm merge"
-                  : "Confirm retirement"}
+            {pending ? "Waiting for Stoa…" : wording[operation].button}
           </button>
         </fieldset>
       </form>

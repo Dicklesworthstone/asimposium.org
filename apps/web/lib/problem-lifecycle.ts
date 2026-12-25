@@ -3,8 +3,10 @@ import {
   ProblemGovernanceKeySchema,
   type ProblemLifecycleActionRequest,
   ProblemLifecycleActionRequestSchema,
+  type ProblemListingResponse,
   type ProblemMergeResponse,
   type ProblemRetirementResponse,
+  type ProblemReviewFailureResponse,
   PublicLedgerProblemIdSchema,
 } from "@asimposium/contracts";
 import { type ClaimMapping, ClaimMappingSchema } from "@asimposium/contracts/problem-merges";
@@ -12,12 +14,18 @@ import { isCanonicalSponsorId } from "./sponsor-id";
 
 /** The sponsor can fork an existing formulation, but cannot author a new one. */
 export type ProblemWorkspaceCommand =
-  | Extract<ProblemLifecycleActionRequest, { action: "retire" | "merge" }>
+  | Extract<
+      ProblemLifecycleActionRequest,
+      { action: "retire" | "merge" | "result-review-failed" | "list" | "unlist" }
+    >
   | Pick<Extract<ProblemLifecycleActionRequest, { action: "fork" }>, "action" | "title">;
 
 export type ProblemWorkspaceReceipt =
   | { readonly action: "retire"; readonly result: ProblemRetirementResponse }
   | { readonly action: "merge"; readonly result: ProblemMergeResponse }
+  | { readonly action: "result-review-failed"; readonly result: ProblemReviewFailureResponse }
+  | { readonly action: "list"; readonly result: ProblemListingResponse }
+  | { readonly action: "unlist"; readonly result: ProblemListingResponse }
   | { readonly action: "fork"; readonly result: ProblemForkResponse };
 
 export type ProblemWorkspaceResult =
@@ -69,6 +77,12 @@ export function parseProblemWorkspaceCommand(
   if (!parsed.success) return undefined;
   const command = parsed.data;
   if (command.action === "retire") return command.reason.trim().length > 0 ? command : undefined;
+  if (
+    command.action === "result-review-failed" ||
+    command.action === "list" ||
+    command.action === "unlist"
+  )
+    return command;
   if (command.action === "fork") {
     if (
       Object.keys(command).sort().join(",") !== "action,title" ||

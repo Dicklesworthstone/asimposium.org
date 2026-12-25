@@ -40,6 +40,7 @@ export function synthesisMaterialEventSql(alias: string): string {
       ...SYNTHESIS_ANCHOR_EVENT_TYPES.statement,
       "problem.statement-reviewed",
       "problem.result-review-started",
+      "problem.result-review-failed",
       "problem.resolved",
       "problem.retired",
     ],

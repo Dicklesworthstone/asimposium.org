@@ -544,7 +544,7 @@ test("a published problem is called public, and linked, only while its page can 
     expect(hidden, status).not.toContain(page);
     // Published work cannot be read, so there is nothing to select it from.
     expect(hidden, status).not.toContain("problem-research-heading");
-    expect(hidden, status).toContain("Problem lineage and retirement");
+    expect(hidden, status).toContain("Listing, lineage and retirement");
     expect(hidden, status).toContain(`/console/problems/${publicationProblem}/access`);
 
     // A Worker that does not say it yet: no claim either way.
