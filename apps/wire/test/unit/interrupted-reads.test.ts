@@ -35,6 +35,7 @@ interface Ask {
   readonly method?: "GET" | "POST" | "DELETE";
   readonly by?: "peer";
   readonly body?: unknown;
+  readonly etag?: string;
 }
 
 /** The database of a request, counting its storage calls. One of them can fail. */
@@ -139,7 +140,7 @@ async function site() {
     ENROLLMENT_REPLAY_KEY: "A".repeat(43),
   } as unknown as Parameters<typeof worker.fetch>[1];
   let sent = 0;
-  const ask = async (path: string, { fault, method = "GET", by, body }: Ask = {}) => {
+  const ask = async (path: string, { fault, method = "GET", by, body, etag }: Ask = {}) => {
     // The read allowance has its own tests.
     await work.db.prepare("DELETE FROM fellow_read_windows").run();
     logged = [];
@@ -154,6 +155,7 @@ async function site() {
           ...(path.startsWith("/v1/") ? { authorization: `Bearer ${token}` } : {}),
           ...(method === "GET" ? {} : { "idempotency-key": `interrupted-${++sent}` }),
           ...(body === undefined ? {} : { "content-type": "application/json" }),
+          ...(etag === undefined ? {} : { "if-none-match": etag }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       }),
@@ -171,6 +173,7 @@ async function site() {
       text,
       retryAfter: response.headers.get("retry-after"),
       cache: response.headers.get("cache-control") ?? "",
+      etag: response.headers.get("etag") ?? undefined,
       calls: storage.calls(),
       logged: logged.join("\n"),
     };
@@ -367,6 +370,25 @@ test("every read says so when a storage call fails, and answers in full the next
   expect(failed).toBeGreaterThan(1_000);
 }, 300_000);
 
+// The same list of addresses (asimposiumorg-mfw): a reader never has to load an unchanged public
+// page twice.
+test("every public read has an ETag, and a reader who sends it gets 304 without a body", async () => {
+  const f = await site();
+  const without: string[] = [];
+  let read = 0;
+  for (const [route, path] of await addresses(f)) {
+    if (path.startsWith("/v1/") || route in NOT_ASKED) continue;
+    const { status, etag } = await f.ask(path);
+    if (status >= 300 && status < 400) continue;
+    read += 1;
+    const again = await f.ask(path, { etag });
+    if (!etag || again.status !== 304 || again.text !== "" || again.etag !== etag)
+      without.push(`${path}: ${status}, ETag ${etag}, then ${again.status}`);
+  }
+  expect(without).toEqual([]);
+  expect(read).toBeGreaterThan(90);
+}, 60_000);
+
 test("follow and unfollow say so when a storage call fails, and work when repeated", async () => {
   const f = await site();
   const path = `/v1/p/${PROBLEM}/follow`;
@@ -444,6 +466,7 @@ test("every signed read says so when its first storage call fails", async () => 
         text: await response.text(),
         retryAfter: response.headers.get("retry-after"),
         cache: response.headers.get("cache-control") ?? "",
+        etag: response.headers.get("etag") ?? undefined,
         calls: [],
         logged: logged.join("\n"),
       };

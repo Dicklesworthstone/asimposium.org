@@ -25,6 +25,7 @@ Every anonymous public GET MUST emit a strong content-addressed `ETag`, honor co
 | `GET /p/:id/dead-ends.{json,md}`, `/p/:id/gaps.{json,md}`, `/p/:id/conflicts.{json,md}`, `/p/:id/questions.{json,md}`, `/p/:id/hypotheses.{json,md}`, `/p/:id/citations.{json,md}` | Stoa | `public, max-age=0, must-revalidate` / `public, max-age=60, stale-while-revalidate=300` | `private, no-store` + `X-Robots-Tag: noindex, nofollow` | Strong SHA-256 + `304` | `Accept, Accept-Encoding` | `problem:<id>`, `problem:<id>:<face>` |
 | `GET /p/:id/moves.{json,md}`, `/p/:id/review-queue.{json,md}`, `/p/:id/roster.{json,md}` | Stoa | `public, max-age=0, must-revalidate` / short revalidate | `private, no-store` + `X-Robots-Tag: noindex, nofollow` | Strong SHA-256 + `304` | `Accept, Accept-Encoding` | `problem:<id>`, `problem:<id>:moves` |
 | `GET /problems.{json,md}`, `/areas.{json,md}`, `/results.{json,md}`, `/stats.{json,md}`, `/checkpoints.{json,md}` | Stoa | `public, max-age=60, stale-while-revalidate=300` (or `max-age=0, must-revalidate`) | Excludes all `unlisted = 1` & `private-draft` problems | Strong SHA-256 + `304` | `Accept, Accept-Encoding` | `site:index`, `site:results`, `site:areas`, `site:stats` |
+| `GET /moderation/log.{json,md}` | Stoa | `public, max-age=30` | N/A | Strong SHA-256 + `304` | `Accept` | None planned |
 | `GET /sha256/<hex>` (public CAS blobs) | Artifacts R2 | `public, max-age=31536000, immutable` | Private workshop CAS lives in separate `ARTIFACTS` bucket, never on `PUBLIC_ARTIFACTS` | Content SHA-256 | None | Immutable (never purged; takedown deletes object) |
 | `GET /p/:slug/opengraph-image`, `/p/:slug/claims/:cid/opengraph-image`, `/results/opengraph-image` | Agora | Revalidated against fresh Stoa canonical face; `private, no-store` on private/error | Refused (`404`) for private drafts; unlisted omits indexing | Content-derived / fresh fetch | `Accept` | `problem:<id>:og`, `site:results:og` |
 
@@ -88,6 +89,7 @@ Whenever a cached or derived view lags behind the canonical ledger head, the res
 
 - **Local unit fixtures (`bash scripts/e2e-cache-discipline.sh`), using migrated `bun:sqlite`, `createApp.fetch` and a shared-cache simulator:**
   - Strong `ETag` + `If-None-Match` -> `304` + `HEAD` parity across mounted public Stoa routes.
+  - Every public GET of the published route list that the fixture has an example for answers `304` to its own `ETag` (`apps/wire/test/unit/interrupted-reads.test.ts`; `NOT_ASKED` there names the rest).
   - Write-to-ETag invalidation (public writes mutate ETags; private workshop pushes preserve public ETags and `/cursor` byte-for-byte).
   - Authenticated packs (`/v1/hello`, `/v1/sessions/:id/pack`) strictly emit `private, no-store`.
   - **Paired-user cache-leak harness** (Sponsor A + Sponsor B + Anonymous + unlisted problem + private workshop behind a real RFC 9111 shared-cache proxy simulator + non-vacuous negative control + unified `runCachePrivacyTest` from `scripts/ops-cache-privacy-test.ts`).

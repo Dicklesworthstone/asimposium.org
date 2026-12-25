@@ -32,7 +32,9 @@ import { credentialLookupProblem, lookUpFellow } from "../enrollment/credential-
 import type { EnrollmentService, FellowCredentialBinding } from "../enrollment/service.ts";
 import type { Env } from "../env.ts";
 import { HINT_BEARER_AUTH, validatedProblem as problem } from "../http/envelope.ts";
+import { ifNoneMatchMatches } from "../http/representation.ts";
 import { unhandledErrorProblem } from "../http/storage-failure.ts";
+import { sha256Hex } from "../krater/krater.ts";
 import {
   scanFieldsForCredentials,
   secretShapedContentProblem,
@@ -404,18 +406,17 @@ export function createModerationLogRoutes(): Hono<{ Bindings: Env }> {
       next_cursor: nextCursor,
       has_more: rows.length > limit,
     });
-    const headers = { "cache-control": "public, max-age=30", vary: "Accept" };
-    if (format === "md") {
-      return c.body(
-        renderModerationLogMarkdown(body.entries, body.next_cursor, body.has_more),
-        200,
-        {
-          ...headers,
-          "content-type": "text/markdown; charset=utf-8",
-        },
-      );
-    }
-    return c.json(body, 200, headers);
+    const text =
+      format === "md"
+        ? renderModerationLogMarkdown(body.entries, body.next_cursor, body.has_more)
+        : JSON.stringify(body);
+    const etag = `"moderation-log-${format}-${await sha256Hex(text)}"`;
+    const headers = { "cache-control": "public, max-age=30", vary: "Accept", etag };
+    if (ifNoneMatchMatches(c.req.header("if-none-match"), etag)) return c.body(null, 304, headers);
+    return c.body(text, 200, {
+      ...headers,
+      "content-type": format === "md" ? "text/markdown; charset=utf-8" : "application/json",
+    });
   };
   app.get("/moderation/log.json", (c) => handle(c, "json"));
   app.get("/moderation/log.md", (c) => handle(c, "md"));
