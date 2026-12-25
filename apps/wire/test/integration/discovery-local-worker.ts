@@ -64,6 +64,7 @@ import {
 import {
   type KraterOutboxEnv,
   KraterOutboxDrainer as ProductionKraterOutboxDrainer,
+  requestKraterOutbox,
 } from "../../src/krater/outbox-do.ts";
 import {
   applyDeletionJournal,
@@ -99,6 +100,7 @@ import { checkAndReserveQuota, parseSponsorLimit } from "../../src/sessions/quot
 import { createSessionRouter } from "../../src/sessions/router.ts";
 import { normHash } from "../../src/split/policy.ts";
 import { archiveStorage, type StorageFault } from "../support/backup-faults.ts";
+import { CountedStorage, type Disturbance } from "../support/counted-storage.ts";
 import { syntheticScoreBands, syntheticScreeningObservation } from "../support/screening.ts";
 
 export { HeraldRoom } from "../../src/herald/room.ts";
@@ -121,7 +123,7 @@ export class KraterOutboxDrainer extends ProductionKraterOutboxDrainer {
   }
 }
 
-import { deliverHeraldRooms } from "../../src/herald/outbox.ts";
+import { deliverHeraldRooms, deliverWorkshopRooms } from "../../src/herald/outbox.ts";
 import { heraldSseFetch } from "../../src/herald/room-sse.ts";
 import {
   type HeraldRuntimeEnv,
@@ -339,6 +341,11 @@ let raceAfterNextRead: {
  * This changes scheduling only: both the old result and the competing
  * transition come from actual D1 and the ordinary production handlers. */
 let heldRead: { readonly matchSql: string; blocked: boolean } | null = null;
+
+/** The next request takes this one: its storage calls are counted and at most one is
+ * disturbed (ejsx.62). A rival that a lane sends meanwhile runs undisturbed. */
+let storageForNextRequest: CountedStorage | null = null;
+let countedStorage: CountedStorage | null = null;
 
 /**
  * A real event the competing write commits instead of the stand-in, so the
@@ -617,6 +624,25 @@ export default class DiscoveryLocalWorker extends WorkerEntrypoint<Env> {
 
   releaseRead(): void {
     heldRead = null;
+  }
+
+  countStorage(disturbance: Disturbance | null = null): void {
+    storageForNextRequest = new CountedStorage(disturbance);
+    countedStorage = storageForNextRequest;
+  }
+
+  storageHeld(): boolean {
+    return countedStorage?.waiting === true;
+  }
+
+  releaseStorage(): void {
+    countedStorage?.release();
+  }
+
+  storageReport() {
+    if (countedStorage === null) throw new Error("No request was counted");
+    const { calls, disturbed } = countedStorage;
+    return { taken: storageForNextRequest === null, calls: [...calls], disturbed };
   }
 
   holdPrivateBodyRead(key: string): void {
@@ -1023,8 +1049,10 @@ export default class DiscoveryLocalWorker extends WorkerEntrypoint<Env> {
         ) as unknown as WorkerResponse;
       }
     }
-    // An armed race applies to every route, the artifact routes in front of the app included.
-    const DB =
+    // Counting and an armed race apply to every route, the artifact routes in front included.
+    const counted = storageForNextRequest;
+    storageForNextRequest = null;
+    const racedDb =
       raceBeforeNextBatch === null &&
       raceAfterNextRead === null &&
       heldRead === null &&
@@ -1032,7 +1060,17 @@ export default class DiscoveryLocalWorker extends WorkerEntrypoint<Env> {
       !captureDependencyGuardErrors
         ? this.env.DB
         : racingDb(this.env.DB);
-    const artifactEnv = { ...this.env, DB };
+    const DB = counted?.database(racedDb) ?? racedDb;
+    const plainArtifacts =
+      heldPrivateBodyRead === null ? this.env.ARTIFACTS : heldPrivateBodyBucket(this.env.ARTIFACTS);
+    const ARTIFACTS = counted?.bucket(plainArtifacts, "private") ?? plainArtifacts;
+    const PUBLIC_ARTIFACTS =
+      counted?.bucket(this.env.PUBLIC_ARTIFACTS, "public") ?? this.env.PUBLIC_ARTIFACTS;
+    const artifactEnv = {
+      ...this.env,
+      DB,
+      ...(counted === null ? {} : { ARTIFACTS, PUBLIC_ARTIFACTS }),
+    };
     const response = await heraldRoomFetch(raw, this.env, () =>
       publicWatchFetch(raw, () =>
         heraldSseFetch(raw, this.env, () =>
@@ -1046,10 +1084,8 @@ export default class DiscoveryLocalWorker extends WorkerEntrypoint<Env> {
                   {
                     ...this.env,
                     AI: commentaryFixtureAI as unknown as Env["AI"],
-                    ARTIFACTS:
-                      heldPrivateBodyRead === null
-                        ? this.env.ARTIFACTS
-                        : heldPrivateBodyBucket(this.env.ARTIFACTS),
+                    ARTIFACTS,
+                    PUBLIC_ARTIFACTS,
                     DB,
                   },
                   this.ctx,
@@ -1061,7 +1097,8 @@ export default class DiscoveryLocalWorker extends WorkerEntrypoint<Env> {
         ),
       ),
     );
-    scheduleHeraldDelivery(raw, response, this.env, this.ctx);
+    counted?.answered();
+    scheduleHeraldDelivery(raw, response, counted === null ? this.env : artifactEnv, this.ctx);
     return response as unknown as WorkerResponse;
   }
 
@@ -1263,6 +1300,15 @@ export default class DiscoveryLocalWorker extends WorkerEntrypoint<Env> {
   /** One cron tick of the production Herald room delivery (index.ts scheduled). */
   async deliverHeraldTick() {
     return deliverHeraldRooms(this.env.DB, (this.env as HeraldRuntimeEnv).HERALD_ROOMS);
+  }
+
+  /** The jobs of the next cron tick that finish what a request left behind, retries included. */
+  async finishLaterWork() {
+    const later = () => Date.now() + 10 * 60_000;
+    const rooms = (this.env as HeraldRuntimeEnv).HERALD_ROOMS;
+    await requestKraterOutbox(this.env as KraterOutboxEnv, "/drain-now");
+    await deliverHeraldRooms(this.env.DB, rooms, later);
+    await deliverWorkshopRooms(this.env.DB, rooms, later);
   }
 
   /** One cron tick of the production idle-session sweep at `now`, limited to one Fellow. */
