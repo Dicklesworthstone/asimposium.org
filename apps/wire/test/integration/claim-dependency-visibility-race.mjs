@@ -188,9 +188,10 @@ export async function claimDependencyVisibilityRace({ call, enroll, fixtures, en
         controlBindings(problem, "hidden"),
         "INSERT INTO events",
       );
-      const refused = await call(`${path}/${mode}`, request, token, 422, `problem-hide-${mode}`);
+      // The guard refuses the publication; the answer then names the reason: the problem is hidden.
+      const refused = await call(`${path}/${mode}`, request, token, 403, `problem-hide-${mode}`);
       assert.equal(await fixtures.raceStillArmed(), false);
-      assert.equal(refused.code, "DEPENDENCY_NOT_FOUND");
+      assert.equal(refused.code, "CONTENT_HIDDEN");
       const diagnostics = await fixtures.endDependencyGuardDiagnostics();
       assert.ok(
         diagnostics.some((markers) => markers.includes("history-admission")),
