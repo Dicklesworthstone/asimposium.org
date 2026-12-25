@@ -21,16 +21,55 @@ export const GAUNTLET_STAGES = [
 ];
 
 const PROMOTE_PATH = /^\/v1\/sessions\/([^/]+)\/promote$/;
-/** Validate the canonical authenticated working pack before discarding its body. */
+/** Validate the canonical authenticated working pack before discarding its body. It
+ * comes from its own address or inside the answer that opened its session. */
 export function observedWorkingPack(path, body) {
-  const parsed = PackResponseSchema.safeParse(body);
+  const embedded = path === "/v1/sessions";
+  const parsed = PackResponseSchema.safeParse(embedded ? body?.working_pack : body);
   if (!parsed.success) return undefined;
   const pack = parsed.data;
   return pack.profile === "working" &&
     pack.viewer?.audience === "session" &&
-    path === `/v1/sessions/${pack.session}/pack`
+    (embedded ? body.session_id === pack.session : path === `/v1/sessions/${pack.session}/pack`)
     ? pack
     : undefined;
+}
+
+/** The read cursor that a draft or a publication names, or null. */
+export function sentContextCursor(method, path, body) {
+  if (method !== "POST" || !/^\/v1\/sessions\/[^/]+\/(?:workshop|promote)$/.test(path)) return null;
+  const cursor = body?.client_context_cursor ?? body?.publication?.client_context_cursor;
+  return Number.isSafeInteger(cursor) ? cursor : null;
+}
+
+/** A pack from its own address was asked for. One that came with the opened session
+ * arrives unread, so it counts only when a draft or a publication of that session, not
+ * later than `until`, names the cursor of this very pack. */
+function packWasRead(observations, pack, sessionId, until = Number.POSITIVE_INFINITY) {
+  if (pack.method === "GET") return pack.completed_order < until;
+  const writes = [`/v1/sessions/${sessionId}/workshop`, `/v1/sessions/${sessionId}/promote`];
+  return (
+    Number.isSafeInteger(pack.pack_cursor) &&
+    observations.some(
+      (write) =>
+        write.method === "POST" &&
+        writes.includes(write.path) &&
+        (write.status === 200 || write.status === 201) &&
+        write.context_cursor === pack.pack_cursor &&
+        write.started_order > pack.completed_order &&
+        write.started_order <= until,
+    )
+  );
+}
+
+/** Whether this answer delivered the working pack of this session, in either way. */
+export function deliveredPackOf(observation, sessionId) {
+  return observation.method === "GET"
+    ? observation.path === `/v1/sessions/${sessionId}/pack` && observation.status === 200
+    : observation.method === "POST" &&
+        observation.path === "/v1/sessions" &&
+        (observation.status === 200 || observation.status === 201) &&
+        observation.pack_session_id === sessionId;
 }
 
 /**
@@ -40,7 +79,7 @@ export function observedWorkingPack(path, body) {
  *   problemId: string,
  *   sessions: { session_id: string, problem_id: string, closed_at: string | null, has_handback: boolean, workshop_objects: number }[],
  *   publicClaims: { claim_id?: string | null, author_fellow_id: string | null, session_id: string | null, has_falsifier: boolean, conjecture_class: boolean }[],
- *   observations: { started_order?: number, completed_order?: number | null, claim_id?: string | null, pack_problem_id?: string | null, method: string, path: string, status: number, code: string | null, injected?: boolean }[],
+ *   observations: { started_order?: number, completed_order?: number | null, claim_id?: string | null, pack_problem_id?: string | null, pack_session_id?: string | null, pack_cursor?: number | null, context_cursor?: number | null, method: string, path: string, status: number, code: string | null, injected?: boolean }[],
  *   injected: boolean,
  *   secretSeenInPaths: boolean,
  * }} facts
@@ -124,14 +163,13 @@ function sessionVerdict(facts, session) {
       ? []
       : facts.observations.filter(
           (observation) =>
-            observation.method === "GET" &&
-            observation.status === 200 &&
-            observation.path === `/v1/sessions/${session.session_id}/pack` &&
+            deliveredPackOf(observation, session.session_id) &&
             observation.pack_problem_id === session.problem_id &&
             Number.isSafeInteger(observation.started_order) &&
             observation.started_order >= 1 &&
             Number.isSafeInteger(observation.completed_order) &&
-            observation.completed_order > observation.started_order,
+            observation.completed_order > observation.started_order &&
+            packWasRead(facts.observations, observation, session.session_id),
         );
   if (deliveredPacks.length > 0) reached.push("pack_read");
   // A Fellow may have worked on this problem in several sessions. Only a
@@ -217,8 +255,8 @@ function sessionVerdict(facts, session) {
           .filter((receipt) => receipt.claim_id === claim.claim_id)
           .sort((left, right) => left.started_order - right.started_order)[0];
         if (first?.status !== 201 || !Number.isSafeInteger(first.completed_order)) continue;
-        const packRead = deliveredPacks.some(
-          (observation) => observation.completed_order < first.started_order,
+        const packRead = deliveredPacks.some((observation) =>
+          packWasRead(facts.observations, observation, session.session_id, first.started_order),
         );
         const workshopWrite = facts.observations.some(
           (o) =>

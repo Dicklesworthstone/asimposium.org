@@ -71,10 +71,12 @@ import {
   scoreGauntlet,
 } from "./scorecard.ts";
 import {
+  deliveredPackOf,
   findQualifiedPromotion,
   GAUNTLET_STAGES,
   gauntletVerdict,
   observedWorkingPack,
+  sentContextCursor,
 } from "./state-verdict.mjs";
 
 const FORBIDDEN_PRODUCTION_HOSTS = new Set([
@@ -206,7 +208,7 @@ function followedOfferedFirstClaim(observations, promotion, problemId) {
   return observations.some((pack) => {
     const offer = pack.offered_first_claim;
     if (
-      pack.path !== `${sessionPath}/pack` ||
+      !deliveredPackOf(pack, session) ||
       pack.pack_problem_id !== problemId ||
       offer?.cursor !== selection.client_context_cursor ||
       !Number.isSafeInteger(pack.completed_order) ||
@@ -898,9 +900,10 @@ export async function startStagingRecordingProxy({
 
     const pack =
       usesIssuedToken &&
-      method === "GET" &&
-      upstreamRes.status === 200 &&
-      url.pathname.endsWith("/pack")
+      ((method === "GET" && upstreamRes.status === 200 && url.pathname.endsWith("/pack")) ||
+        (method === "POST" &&
+          url.pathname === "/v1/sessions" &&
+          (upstreamRes.status === 200 || upstreamRes.status === 201)))
         ? observedWorkingPack(url.pathname, parsedRes)
         : undefined;
     const observation = {
@@ -910,6 +913,9 @@ export async function startStagingRecordingProxy({
       claim_receipt: claimReceipt,
       has_falsifier: hasFalsifier,
       pack_problem_id: pack?.problem ?? null,
+      pack_session_id: pack?.session ?? null,
+      pack_cursor: pack?.cursor ?? null,
+      context_cursor: sentContextCursor(method, url.pathname, jsonBody(forwardBody)),
       offered_first_claim: offeredFirstClaim(pack),
       exact_statement_read:
         offersBeforeRead.some((offer) => offer.statement_paths.includes(requestPath)) &&

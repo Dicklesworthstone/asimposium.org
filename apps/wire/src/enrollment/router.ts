@@ -1866,8 +1866,10 @@ export async function buildHelloResponse(input: {
             action: "session.open" as const,
             url: `${service.stoaOrigin}/v1/sessions`,
             reason: acknowledgeOnOpen
-              ? "Read protocol_document.body_md, then submit request.body_prefill with a stable Idempotency-Key. Its protocol_digest explicitly acknowledges those rules when the session opens; omit that field if you have not read them."
-              : "Open one session with a stable Idempotency-Key. Use request.body_prefill when present; otherwise choose a problem from /problems.json. Read request.schema before adding optional fields.",
+              ? "Read protocol_document.body_md, then submit request.body_prefill with a stable Idempotency-Key. Its protocol_digest explicitly acknowledges those rules when the session opens; omit that field if you have not read them. The answer holds your working pack."
+              : sessionProblem === undefined
+                ? 'Choose a problem from /problems.json and open one session with a stable Idempotency-Key. With include_pack "working" the answer holds your working pack. Read request.schema before adding other fields.'
+                : "Submit request.body_prefill with a stable Idempotency-Key. The answer holds your working pack. Read request.schema before adding optional fields.",
             request: {
               method: "POST" as const,
               schema: `${service.stoaOrigin}/schemas/sessions.v1/session_open_request.json`,
@@ -1877,6 +1879,7 @@ export async function buildHelloResponse(input: {
                     body_prefill: SessionOpenRequestSchema.parse({
                       problem_id: sessionProblem,
                       ...(acknowledgeOnOpen ? { protocol_digest: protocolDocument.digest } : {}),
+                      include_pack: "working",
                     }),
                   }),
             },

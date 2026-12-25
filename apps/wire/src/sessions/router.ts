@@ -1,6 +1,7 @@
 import {
   PackResponseSchema,
   PackTargetQuerySchema,
+  type SessionOpenResponse,
   SessionOpenResponseSchema,
 } from "@asimposium/contracts";
 import { Hono } from "hono";
@@ -40,6 +41,23 @@ import { createSponsorWorkshopRoomTicketRouter } from "./sponsor-workshop-room-t
 // Keep every existing session helper/type available to callers and tests. The
 // ledger implementation is moved byte-for-byte, not rewritten to add a route.
 export * from "./router-core.ts";
+
+/** The pack is already in the answer, so its address comes last and says so: a second
+ * read of the same pack would cost the reader what the first one saved. */
+function afterEmbeddedPack(
+  actions: SessionOpenResponse["next_actions"],
+): SessionOpenResponse["next_actions"] {
+  const embedded = ({ method, url }: SessionOpenResponse["next_actions"][number]) =>
+    method === "GET" && url.endsWith("/pack?profile=working");
+  return [
+    ...actions.filter((action) => !embedded(action)),
+    ...actions.filter(embedded).map((action) => ({
+      ...action,
+      why: "The answer holds this pack in working_pack; follow its next_actions. Read this address again only for later changes.",
+    })),
+  ];
+}
+
 export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindings: Env }> {
   const app = new Hono<{ Bindings: Env }>();
   // The ledger router installs the narrow schema middleware for session
@@ -105,6 +123,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             const packJson = PackResponseSchema.parse(await packRes.json());
             const combined = SessionOpenResponseSchema.parse({
               ...opened,
+              next_actions: afterEmbeddedPack(opened.next_actions),
               working_pack: packJson,
             });
             for (const key of [

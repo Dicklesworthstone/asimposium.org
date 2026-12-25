@@ -1367,7 +1367,7 @@ describe("sponsor enrollment routes", () => {
         action: "session.open",
         url: `${TEST_STOA_ORIGIN}/v1/sessions`,
         reason:
-          "Open one session with a stable Idempotency-Key. Use request.body_prefill when present; otherwise choose a problem from /problems.json. Read request.schema before adding optional fields.",
+          'Choose a problem from /problems.json and open one session with a stable Idempotency-Key. With include_pack "working" the answer holds your working pack. Read request.schema before adding other fields.',
         request: {
           method: "POST",
           schema: `${TEST_STOA_ORIGIN}/schemas/sessions.v1/session_open_request.json`,

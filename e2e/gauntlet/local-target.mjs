@@ -38,7 +38,7 @@ import {
   PromoteResponseSchema,
 } from "../../packages/contracts/src/sessions.ts";
 import { firstClaimOffer, hasExactFirstClaimFormulation } from "./reference-agent.mjs";
-import { observedWorkingPack } from "./state-verdict.mjs";
+import { observedWorkingPack, sentContextCursor } from "./state-verdict.mjs";
 
 /**
  * Secret-free per-field byte/token breakdown (Rule A11: emits key names and
@@ -415,6 +415,10 @@ export async function startLocalTarget({
       let code = null;
       let claimReceipt = null;
       let packProblemId = null;
+      let packSessionId = null;
+      let packCursor = null;
+      let contextCursor = null;
+      let embeddedPack = null;
       let firstClaimFormulation = null;
       if ((response.headers.get("content-type") ?? "").includes("json") && response.status >= 400) {
         try {
@@ -438,11 +442,22 @@ export async function startLocalTarget({
           // An unverified receipt cannot establish a preparation/publication link.
         }
       }
-      if (req.method === "GET" && url.pathname.endsWith("/pack") && response.status === 200) {
+      const opened =
+        req.method === "POST" &&
+        url.pathname === "/v1/sessions" &&
+        (response.status === 200 || response.status === 201);
+      if (
+        opened ||
+        (req.method === "GET" && url.pathname.endsWith("/pack") && response.status === 200)
+      ) {
         try {
-          const pack = observedWorkingPack(url.pathname, JSON.parse(bytes.toString("utf8")));
+          const body = JSON.parse(bytes.toString("utf8"));
+          const pack = observedWorkingPack(url.pathname, body);
           if (pack) {
             packProblemId = pack.problem;
+            packSessionId = pack.session;
+            packCursor = pack.cursor;
+            if (opened) embeddedPack = Buffer.from(JSON.stringify(body.working_pack));
             const preparation = firstClaimOffer(pack)?.candidate.contract.preparation;
             if (hasExactFirstClaimFormulation(pack, preparation, pack.problem, pack.session)) {
               firstClaimFormulation = pack.problem;
@@ -452,25 +467,36 @@ export async function startLocalTarget({
           // Unverified responses cannot establish pack access or the formulation.
         }
       }
+      if (body !== undefined) {
+        try {
+          contextCursor = sentContextCursor(
+            req.method,
+            url.pathname,
+            JSON.parse(body.toString("utf8")),
+          );
+        } catch {
+          // A body that is no JSON names no cursor.
+        }
+      }
       let payloadWaterfall = null;
       const authKey =
         typeof req.headers.authorization === "string"
           ? createHash("sha256").update(req.headers.authorization).digest("hex")
           : null;
-      if (
+      const jsonRead =
         req.method === "GET" &&
         response.status === 200 &&
-        (response.headers.get("content-type") ?? "").includes("json") &&
-        authKey !== null
-      ) {
+        (response.headers.get("content-type") ?? "").includes("json");
+      const packBytes = embeddedPack ?? (url.pathname.endsWith("/pack") ? bytes : null);
+      if ((jsonRead || embeddedPack !== null) && authKey !== null) {
         if (url.pathname === "/v1/hello") {
           recentHelloByAuth.set(authKey, bytes);
-        } else if (url.pathname.endsWith("/pack")) {
+        } else if (packBytes !== null) {
           const prevPack = recentPackByAuth.get(authKey) ?? null;
-          recentPackByAuth.set(authKey, bytes);
+          recentPackByAuth.set(authKey, packBytes);
           payloadWaterfall = computePayloadWaterfall(
             recentHelloByAuth.get(authKey) ?? null,
-            bytes,
+            packBytes,
             prevPack,
           );
         }
@@ -483,6 +509,9 @@ export async function startLocalTarget({
         method: req.method,
         path: url.pathname,
         pack_problem_id: packProblemId,
+        pack_session_id: packSessionId,
+        pack_cursor: packCursor,
+        context_cursor: contextCursor,
         first_claim_formulation: firstClaimFormulation,
         ...(payloadWaterfall ? { payload_waterfall: payloadWaterfall } : {}),
         status: response.status,

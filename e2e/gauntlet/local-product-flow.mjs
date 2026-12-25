@@ -35,7 +35,12 @@ export { computePayloadWaterfall };
 
 import { REFERENCE_AGENT_MODES, runReferenceAgent } from "./reference-agent.mjs";
 import { fetchAnonymousPublicClaims } from "./staging-product-flow.mjs";
-import { findQualifiedPromotion, GAUNTLET_STAGES, gauntletVerdict } from "./state-verdict.mjs";
+import {
+  deliveredPackOf,
+  findQualifiedPromotion,
+  GAUNTLET_STAGES,
+  gauntletVerdict,
+} from "./state-verdict.mjs";
 
 function selectedAgents(args) {
   if (args.length === 0) return REFERENCE_AGENT_MODES;
@@ -656,8 +661,8 @@ async function main() {
       const verifiedPromotion = findQualifiedPromotion(facts);
       if (mode === "no-pack") {
         assert.ok(
-          !facts.observations.some((o) => /\/pack$/.test(o.path)),
-          "no-pack control never requests a pack",
+          !facts.observations.some((o) => /\/pack$/.test(o.path) || o.pack_session_id),
+          "no-pack control never receives a pack",
         );
       } else if (mode === "late-pack") {
         const publication = facts.publicClaims.find(
@@ -733,10 +738,10 @@ async function main() {
         assert.ok(
           !facts.observations.some(
             (observation) =>
-              observation.method === "GET" &&
-              observation.path === `/v1/sessions/${publishingSession.session_id}/pack`,
+              observation.path === `/v1/sessions/${publishingSession.session_id}/pack` ||
+              observation.pack_session_id === publishingSession.session_id,
           ),
-          "publishing session never reads its pack",
+          "publishing session never receives its pack",
         );
         const promotePath = `/v1/sessions/${publishingSession.session_id}/promote`;
         const refused = facts.observations.find(
@@ -819,12 +824,10 @@ async function main() {
           drafts.map((draft) => draft.status),
           [201],
         );
-        const packPath = drafts[0].path.replace(/\/workshop$/, "/pack");
+        const draftedIn = drafts[0].path.split("/")[3];
         const preparedInPack = facts.observations.some(
           (o) =>
-            o.method === "GET" &&
-            o.path === packPath &&
-            o.status === 200 &&
+            deliveredPackOf(o, draftedIn) &&
             o.first_claim_formulation === attemptProblem &&
             Number.isSafeInteger(o.completed_order) &&
             o.completed_order < drafts[0].started_order,
@@ -848,6 +851,10 @@ async function main() {
         assert.ok(
           !facts.observations.some((o) => o.method === "GET" && o.path.startsWith("/schemas/")),
           "complete-typed needs no schema read",
+        );
+        assert.ok(
+          !facts.observations.some((o) => /\/pack$/.test(o.path)),
+          "complete-typed takes the pack from the answer that opens its session",
         );
       }
       const expectedMissing =

@@ -9,6 +9,7 @@ import {
   ProblemGovernanceEventSchema,
   ProblemNextResponseSchema,
   ProtocolAckResponseSchema,
+  SessionOpenResponseSchema,
   TriageResponseSchema,
 } from "@asimposium/contracts";
 import { getDocument, sha256Hex } from "@asimposium/protocol";
@@ -678,6 +679,7 @@ describe("W6.2 Mega-Commands (hello, triage, next)", () => {
     expect(open?.request?.body_prefill).toEqual({
       problem_id: "P-ASSIGNED",
       protocol_digest: getDocument("protocol").digest,
+      include_pack: "working",
     });
     expect(open?.reason).toContain("explicitly acknowledges");
     expect(first.protocol_acknowledged).toBe(false);
@@ -708,7 +710,20 @@ describe("W6.2 Mega-Commands (hello, triage, next)", () => {
       env,
     );
     expect(opened.status, await opened.clone().text()).toBe(201);
-    const { session_id: sessionId } = (await opened.json()) as { session_id: string };
+    const answer = SessionOpenResponseSchema.parse(await opened.json());
+    const sessionId = answer.session_id;
+    // The prepared request brings the working pack along. Its address comes last
+    // and says so, so that a reader does not fetch the same pack again.
+    expect(answer.working_pack?.session).toBe(sessionId);
+    expect(answer.working_pack?.problem).toBe("P-ASSIGNED");
+    expect(answer.next_actions.filter((a) => a.url.includes("/pack?profile=working"))).toEqual([
+      {
+        method: "GET",
+        url: `/v1/sessions/${sessionId}/pack?profile=working`,
+        why: expect.stringContaining("working_pack"),
+      },
+    ]);
+    expect(answer.next_actions.at(-1)?.url).toBe(`/v1/sessions/${sessionId}/pack?profile=working`);
     const afterOpen = await hello();
     expect(afterOpen.protocol_acknowledged).toBe(true);
     expect(afterOpen.protocol_document).toBeUndefined();
@@ -724,7 +739,10 @@ describe("W6.2 Mega-Commands (hello, triage, next)", () => {
     const inactive = (await hello()).next_actions.find((a) => a.url.includes(sessionId));
     expect(inactive?.url).toBe(origin + "/v1/sessions/" + sessionId);
     const replacement = (await hello()).next_actions.find((a) => a.action === "session.open");
-    expect(replacement?.request?.body_prefill).toEqual({ problem_id: "P-ASSIGNED" });
+    expect(replacement?.request?.body_prefill).toEqual({
+      problem_id: "P-ASSIGNED",
+      include_pack: "working",
+    });
     if (!replacement?.request) throw new Error("Missing replacement session continuation");
     const reopened = await app.fetch(
       new Request(replacement.url, {
@@ -843,7 +861,11 @@ describe("W6.2 Mega-Commands (hello, triage, next)", () => {
       expect(hello.open_sessions).toEqual([]);
       expect(
         hello.next_actions.find((a) => a.action === "session.open")?.request?.body_prefill,
-      ).toEqual({ problem_id: "P-ACTIVE", protocol_digest: getDocument("protocol").digest });
+      ).toEqual({
+        problem_id: "P-ACTIVE",
+        protocol_digest: getDocument("protocol").digest,
+        include_pack: "working",
+      });
     }
 
     await db
@@ -926,7 +948,7 @@ describe("W6.2 Mega-Commands (hello, triage, next)", () => {
     expect(parsed.next_actions.some((a) => a.action === "protocol.ack")).toBe(true);
     expect(
       parsed.next_actions.find((a) => a.action === "session.open")?.request?.body_prefill,
-    ).toEqual({ problem_id: "P-TEST2" });
+    ).toEqual({ problem_id: "P-TEST2", include_pack: "working" });
   });
 
   test("POST /v1/protocol/ack validates digest and persists acknowledgment", async () => {

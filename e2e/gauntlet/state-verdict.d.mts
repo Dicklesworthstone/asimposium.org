@@ -3,15 +3,31 @@ import type { PackResponse } from "../../packages/contracts/src/sessions.ts";
 
 export declare const GAUNTLET_STAGES: readonly string[];
 export declare function observedWorkingPack(path: string, body: unknown): PackResponse | undefined;
+export declare function sentContextCursor(
+  method: string,
+  path: string,
+  body: unknown,
+): number | null;
+export declare function deliveredPackOf(
+  observation: Pick<GauntletObservation, "method" | "path" | "status" | "pack_session_id">,
+  sessionId: string,
+): boolean;
 
 export interface GauntletObservation {
   readonly at?: number;
   readonly started_order?: number;
   readonly completed_order?: number | null;
   readonly claim_id?: string | null;
-  readonly claim_receipt?: { readonly claim_id: string; readonly version: number; readonly seq: number } | null;
+  readonly claim_receipt?: {
+    readonly claim_id: string;
+    readonly version: number;
+    readonly seq: number;
+  } | null;
   readonly has_falsifier?: boolean;
   readonly pack_problem_id?: string | null;
+  readonly pack_session_id?: string | null;
+  readonly pack_cursor?: number | null;
+  readonly context_cursor?: number | null;
   readonly method: string;
   readonly path: string;
   readonly status: number;

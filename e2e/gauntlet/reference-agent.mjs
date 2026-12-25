@@ -275,7 +275,12 @@ export async function runReferenceAgent(
     });
     if (acknowledged.status !== 200) return { stage: "protocol-ack", ok: false };
   }
-  const session = await request("POST", open.url, openBody);
+  // The typed flow takes the pack that hello offers with the session. The other modes
+  // read it from its own address, and two controls publish without any.
+  const { include_pack: offeredPack, ...withoutPack } = openBody;
+  if (offeredPack !== "working") return { stage: "pack-offer", ok: false };
+  const separatePack = mode !== "complete-typed";
+  const session = await request("POST", open.url, separatePack ? withoutPack : openBody);
   if (session.status !== 201 && session.status !== 200) return { stage: "session", ok: false };
   const sessionActions = session.body.next_actions ?? [];
   const closeRequest = sessionActions.find((action) => action.url?.endsWith("/close"))?.request;
@@ -304,7 +309,9 @@ export async function runReferenceAgent(
     promoteUrl = `/v1/sessions/${session.body.session_id}/promote`;
     closeUrl = served(sessionActions, "/close");
   } else {
-    const pack = await request("GET", packUrl);
+    const embedded = session.body.working_pack;
+    if (separatePack === (embedded !== undefined)) return { stage: "pack-delivery", ok: false };
+    const pack = embedded ? { body: embedded } : await request("GET", packUrl);
     const packActions = pack.body.next_actions ?? [];
     workshopUrl = served(packActions, "/workshop");
     promoteUrl = served(packActions, "/promote");

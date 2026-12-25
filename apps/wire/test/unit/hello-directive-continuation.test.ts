@@ -122,7 +122,11 @@ describe("authenticated hello sponsor-directive continuation", () => {
     expect(hello.next_actions.find((item) => item.action === "session.open")?.request).toEqual({
       method: "POST",
       schema: ORIGIN + "/schemas/sessions.v1/session_open_request.json",
-      body_prefill: { problem_id: "P-HELLO", protocol_digest: CURRENT_PROTOCOL.digest },
+      body_prefill: {
+        problem_id: "P-HELLO",
+        protocol_digest: CURRENT_PROTOCOL.digest,
+        include_pack: "working",
+      },
     });
     expect(JSON.stringify(action)).not.toContain(owner.directive);
     expect(JSON.stringify(action)).not.toContain(owner.binding.fellowId);
@@ -147,6 +151,7 @@ describe("authenticated hello sponsor-directive continuation", () => {
       ORIGIN + "/schemas/sessions.v1/session_open_request.json",
     );
     expect(sessionAction?.request).not.toHaveProperty("body_prefill");
+    expect(sessionAction?.reason).toContain('include_pack "working"');
   });
 
   test("bound hello still requires a read when live directive authority is unavailable", async () => {
@@ -209,7 +214,11 @@ describe("authenticated hello sponsor-directive continuation", () => {
     expect(hello.next_actions.find((item) => item.action === "session.open")?.request).toEqual({
       method: "POST",
       schema: ORIGIN + "/schemas/sessions.v1/session_open_request.json",
-      body_prefill: { problem_id: "P-OTHER", protocol_digest: CURRENT_PROTOCOL.digest },
+      body_prefill: {
+        problem_id: "P-OTHER",
+        protocol_digest: CURRENT_PROTOCOL.digest,
+        include_pack: "working",
+      },
     });
     const injected = await f.get("/v1/hello?fellow_id=" + owner.binding.fellowId, other.token);
     expect(injected.status).toBe(400);
