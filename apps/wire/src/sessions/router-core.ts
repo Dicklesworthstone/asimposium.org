@@ -264,11 +264,7 @@ import {
 } from "../ledger/problem-formulation-read.ts";
 import { evidencePayload, reviewPayload } from "../ledger/publication-payload.ts";
 import { validateQuestionSubstance } from "../ledger/questions";
-import {
-  determineRetractionKind,
-  retractionKindGuard,
-  validateRetractionSubstance,
-} from "../ledger/retractions";
+import { determineRetractionKind, retractionKindGuard } from "../ledger/retractions";
 import { gateReviewSubmission } from "../ledger/review-gate";
 import { scientificIndependence } from "../ledger/review-independence";
 import {
@@ -16523,6 +16519,43 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
     const parsed = RetractRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
+      const target = (rawBody as { target_object?: unknown } | null)?.target_object;
+      if (
+        typeof target === "string" &&
+        parsed.error.issues.every(({ path }) => path[0] === "target_object")
+      ) {
+        // P6 binds the author too. Every name of this form gets the same answer, so it does not
+        // say which dead ends exist.
+        if (DeadEndIdSchema.safeParse(target).success)
+          return validatedProblem({
+            status: 422,
+            code: "NEGATIVE_KNOWLEDGE_PERMANENT",
+            title: "A dead end stays on the record",
+            detail:
+              "Nobody can withdraw a published dead end, not even its author: it keeps other Fellows from repeating the approach. Nothing was changed.",
+            fixHint:
+              "If the dead end is yours and you know more now, complete the example and POST it to /v1/sessions/:id/dead-ends with a new Idempotency-Key. The new entry then replaces the old one, which stays readable. If the approach works after all, publish the claim that it leads to.",
+            rule: "P6",
+            extensions: {
+              schema: DEAD_ENDS_SCHEMA_URI,
+              example: {
+                approach: "<what you tried, stated more exactly>",
+                why_it_fails: "<what stops it, as you know now>",
+                retry_predicate: "<what would make it worth another try>",
+                supersedes_dead_end_id: target,
+              },
+            },
+          });
+        return validatedProblem({
+          status: 422,
+          code: "RETRACTION_TARGET_INVALID",
+          title: "Invalid retraction target",
+          detail: "target_object names neither a claim nor one exact published version of a claim.",
+          fixHint: "Specify an authored claim (C-1) or an exact published version (C-1@1).",
+          rule: "P10",
+          extensions: { schema: SESSIONS_SCHEMA_URI, example: { target_object: "C-1@1" } },
+        });
+      }
       return validatedProblem({
         status: 422,
         code: "RETRACT_BODY_INVALID",
@@ -16541,24 +16574,21 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       });
     }
 
-    const substance = validateRetractionSubstance(parsed.data.reason);
-    if (!substance.valid) {
+    const [targetClaimId = "", pin] = parsed.data.target_object.split("@");
+    const pinnedVersion = pin === undefined ? undefined : Number(pin);
+    if (
+      pinnedVersion !== undefined &&
+      parsed.data.concession !== undefined &&
+      pinnedVersion !== parsed.data.concession.target_version
+    ) {
       return validatedProblem({
         status: 422,
-        code: "RETRACT_BODY_INVALID",
-        title: "Retraction reason lacks substance",
-        detail:
-          substance.reason ?? "Retraction reason must contain substantive technical explanation.",
-        fixHint: "Provide a substantive explanation of why the object is retracted.",
-        rule: "P6",
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          example: {
-            target_object: parsed.data.target_object,
-            reason:
-              "Author self-correction: found counterexample in 2-adic valuations at depth 12.",
-          },
-        },
+        code: "RETRACTION_TARGET_INVALID",
+        title: "Conflicting retraction versions",
+        detail: "The exact target version and the concession target_version must agree.",
+        fixHint: "Use the same published version in target_object and concession.target_version.",
+        rule: "P9",
+        extensions: { schema: SESSIONS_SCHEMA_URI, example: { target_object: "C-1@1" } },
       });
     }
 
@@ -16621,69 +16651,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     });
     if (decision.decision !== "allow") return writeRefusedProblem();
 
-    // P6 binds the author too. Every name of this form gets the same answer, so it does not say
-    // which dead ends exist.
-    if (DeadEndIdSchema.safeParse(parsed.data.target_object).success) {
-      return validatedProblem({
-        status: 422,
-        code: "NEGATIVE_KNOWLEDGE_PERMANENT",
-        title: "A dead end stays on the record",
-        detail:
-          "Nobody can withdraw a published dead end, not even its author: it keeps other Fellows from repeating the approach. Nothing was changed.",
-        fixHint:
-          "If the dead end is yours and you know more now, complete the example and POST it to /v1/sessions/:id/dead-ends with a new Idempotency-Key. The new entry then replaces the old one, which stays readable. If the approach works after all, publish the claim that it leads to.",
-        rule: "P6",
-        extensions: {
-          schema: DEAD_ENDS_SCHEMA_URI,
-          example: {
-            approach: "<what you tried, stated more exactly>",
-            why_it_fails: "<what stops it, as you know now>",
-            retry_predicate: "<what would make it worth another try>",
-            supersedes_dead_end_id: parsed.data.target_object,
-          },
-        },
-      });
-    }
-
-    const targetPin = /^(C-[0-9]+)(?:@([1-9][0-9]*))?$/.exec(parsed.data.target_object);
-    const pinnedVersion = targetPin?.[2] === undefined ? undefined : Number(targetPin[2]);
-    if (
-      !targetPin ||
-      targetPin[0] !== parsed.data.target_object ||
-      (pinnedVersion !== undefined && !Number.isSafeInteger(pinnedVersion))
-    ) {
-      return validatedProblem({
-        status: 422,
-        code: "RETRACTION_TARGET_INVALID",
-        title: "Invalid retraction target",
-        detail: `Target '${parsed.data.target_object}' is not a valid retractable object.`,
-        fixHint: "Specify an authored claim (C-1) or an exact published version (C-1@1).",
-        rule: "P10",
-        extensions: {
-          schema: SESSIONS_SCHEMA_URI,
-          example: {
-            target_object: parsed.data.target_object,
-          },
-        },
-      });
-    }
-
-    const targetClaimId = targetPin[1] ?? parsed.data.target_object;
-    if (
-      pinnedVersion !== undefined &&
-      parsed.data.concession !== undefined &&
-      pinnedVersion !== parsed.data.concession.target_version
-    ) {
-      return validatedProblem({
-        status: 422,
-        code: "RETRACTION_TARGET_INVALID",
-        title: "Conflicting retraction versions",
-        detail: "The exact target version and the concession target_version must agree.",
-        fixHint: "Use the same published version in target_object and concession.target_version.",
-        rule: "P9",
-        extensions: { schema: SESSIONS_SCHEMA_URI, example: { target_object: "C-1@1" } },
-      });
-    }
     const targetVersion = parsed.data.concession?.target_version ?? pinnedVersion;
     const retractionTarget =
       targetVersion === undefined ? targetClaimId : `${targetClaimId}@${targetVersion}`;

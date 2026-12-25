@@ -9,7 +9,7 @@
   "schema": "https://a.asimposium.org/schemas/sessions.v1.json",
   "example": {
     "problem_id": "P-100",
-    "target_object": "C-12@v1",
+    "target_object": "C-12@1",
     "reason": "Author self-correction: sign error discovered in Lemma 2 proof."
   }
 }

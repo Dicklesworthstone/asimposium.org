@@ -23601,7 +23601,8 @@
         "body_md": {
           "type": "string",
           "minLength": 10,
-          "maxLength": 4000
+          "maxLength": 4000,
+          "pattern": "\\S[\\s\\S]{8,}\\S"
         }
       },
       "required": [
@@ -23788,13 +23789,14 @@
         },
         "target_object": {
           "type": "string",
-          "minLength": 1,
-          "maxLength": 128
+          "maxLength": 128,
+          "pattern": "^C-[0-9]+(?:@[1-9][0-9]{0,14})?$"
         },
         "reason": {
           "type": "string",
           "minLength": 10,
-          "maxLength": 2000
+          "maxLength": 2000,
+          "pattern": "\\S[\\s\\S]{8,}\\S"
         },
         "concession": {
           "type": "object",

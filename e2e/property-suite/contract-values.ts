@@ -276,7 +276,9 @@ function edgesOf(node: SchemaNode): (Json | undefined)[] {
         ? ["x".repeat(part.minLength), "x".repeat(part.minLength - 1)]
         : []),
       // The rule that a published schema loses most easily, so it is drawn more often.
-      ...(part.minLength !== undefined ? [" ", " ", " ", "\u00a0\ufeff\n"] : []),
+      ...(part.minLength !== undefined
+        ? [" ", " ", " ", "\u00a0\ufeff\n", " ".repeat(part.minLength)]
+        : []),
       ...(part.maximum !== undefined && part.maximum < Number.MAX_SAFE_INTEGER
         ? [part.maximum, part.maximum + 1]
         : []),

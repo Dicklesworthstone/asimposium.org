@@ -1168,7 +1168,7 @@ await runLocalWorkerJourney(async (context) => {
     422,
   );
   assert.equal(whitespaceRetractRes.code, "RETRACT_BODY_INVALID");
-  assert.equal(whitespaceRetractRes.rule, "P6");
+  assert.equal(whitespaceRetractRes.rule, "A5", "blanks are no reason, so it is too short");
 
   // 12. Non-author authority check (Rule P9)
   const forbiddenRetractRes = await call(

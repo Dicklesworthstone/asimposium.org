@@ -83,7 +83,7 @@ export const AskQuestionRequestSchema = z
     problem_id: QuestionProblemIdSchema.optional(),
     target_refs: z.array(z.string().min(1).max(128)).max(32).optional().default([]),
     blocking: z.string().min(1).max(128).nullable().optional(),
-    body_md: z.string().min(10).max(4000),
+    body_md: z.string().trim().min(10).max(4000),
   })
   .strict();
 

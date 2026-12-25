@@ -7,7 +7,6 @@ import {
 import {
   renderRetractionsHtmlFragment,
   renderRetractionsMarkdown,
-  validateRetractionSubstance,
 } from "../../src/ledger/retractions";
 
 describe("W5.8d Questions unit tests", () => {
@@ -128,16 +127,6 @@ describe("W5.8d Questions unit tests", () => {
 });
 
 describe("W5.8d Retractions unit tests", () => {
-  test("validateRetractionSubstance accepts substantive reasons and rejects short ones", () => {
-    const valid = validateRetractionSubstance(
-      "Author self-correction: sign error in the residue summation formula.",
-    );
-    expect(valid.valid).toBe(true);
-
-    const invalid = validateRetractionSubstance("Too short");
-    expect(invalid.valid).toBe(false);
-  });
-
   test("renderRetractionsMarkdown renders self-corrected and externally-refuted retractions", () => {
     const md = renderRetractionsMarkdown("P-100", [
       {

@@ -814,6 +814,12 @@ fn beyond_schema(kind: &WriteKind, request: &Value) -> Option<&'static str> {
             let address = address.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
             url::Url::parse(address).is_err().then_some("/locator")
         }
+        // A target with a version and the concession speak of the same version.
+        "retract" => {
+            let (_, pin) = request["target_object"].as_str()?.split_once('@')?;
+            let conceded = whole_number(&request["concession"]["target_version"])?;
+            (pin.parse() != Ok(conceded)).then_some("/target_object")
+        }
         _ => None,
     }
 }
@@ -1040,7 +1046,7 @@ fn member_refusal(
 /// What the route of `kind` answers to a body of the wrong shape.
 ///
 /// Enrollment reads the credential and what comes with it first, and never says what is wrong
-/// there. Then it reads the name, then everything else.
+/// there. Then it reads the name, then everything else. A retraction names a wrong target last.
 fn wrong_shape(
     kind: &WriteKind,
     contracts: &Value,
@@ -1054,6 +1060,24 @@ fn wrong_shape(
         let whole = extract_slice_schema(contracts, Some(kind.slice))?;
         if !compile_offline_validator(&whole["properties"]["name"])?.is_valid(&request["name"]) {
             return Ok(("NAME_INVALID", Some("P-EN-NAME")));
+        }
+    }
+    // A target is refused under its own code when everything else is in order.
+    if kind.alias == "retract" && request["target_object"].is_string() {
+        let whole = compile_offline_validator(&extract_slice_schema(contracts, Some(kind.slice))?)?;
+        let mut other = request.clone();
+        other["target_object"] = json!("C-1");
+        if whole.is_valid(&other) {
+            let dead_end =
+                "/properties/record_dead_end_request/anyOf/0/properties/supersedes_dead_end_id";
+            let dead_end = contracts
+                .pointer(dead_end)
+                .ok_or("Schema slice not found.")?;
+            if compile_offline_validator(dead_end)?.is_valid(&request["target_object"]) {
+                return Ok(("NEGATIVE_KNOWLEDGE_PERMANENT", Some("P6")));
+            }
+            let rule = if whole.is_valid(request) { "P9" } else { "P10" };
+            return Ok(("RETRACTION_TARGET_INVALID", Some(rule)));
         }
     }
     Ok((kind.code, Some(kind.rule)))
@@ -1166,7 +1190,11 @@ pub fn validate_document(
             Some(kind) => wrong_shape(kind, &root_schema, &value)?,
             None => ("SCHEMA_INVALID", Some("A5")),
         };
-        let fix_hint = if schema_id == "sessions" && slice == Some("promote_request") {
+        let fix_hint = if code == "RETRACTION_TARGET_INVALID" {
+            "Name an authored claim (C-1) or one exact published version of it (C-1@1), the same version as in concession.target_version."
+        } else if code == "NEGATIVE_KNOWLEDGE_PERMANENT" {
+            "Nobody can withdraw a published dead end. If it is yours and you know more now, record a new one with supersedes_dead_end_id."
+        } else if schema_id == "sessions" && slice == Some("promote_request") {
             "To publish a saved typed draft, send {workshop_id, expected_workshop_version?, client_context_cursor?}. For inline publication, also send kind, statement and the falsifier required by your claim kind."
         } else {
             "Align the JSON fields and types with the selected @asimposium/contracts schema."
@@ -1971,6 +1999,58 @@ mod tests {
                 "{locator}"
             );
         }
+    }
+
+    #[test]
+    fn a_retraction_names_a_claim_or_the_version_that_it_concedes() {
+        let retract = |target: Value, reason: &str, conceded: Value| {
+            let mut body = json!({"target_object": target, "reason": reason});
+            if !conceded.is_null() {
+                body["concession"] = json!({
+                    "target_version": conceded,
+                    "target_digest": format!("sha256:{}", "a".repeat(64)),
+                    "evidence": {"evidence_id": "E-1", "digest": format!("sha256:{}", "b".repeat(64))},
+                });
+            }
+            answer("retract", &body)
+        };
+        let reason = "The boundary case with one vertex refutes it.";
+        let body = (Some("RETRACT_BODY_INVALID"), Some("A5"));
+        for (target, conceded) in [
+            ("C-1", Value::Null),
+            ("C-1@2", Value::Null),
+            ("C-1", json!(2)),
+            ("C-1@2", json!(2)),
+            ("C-1@2", json!(2.0)),
+        ] {
+            let said = retract(json!(target), reason, conceded);
+            assert_eq!(said, (None, None), "{target}");
+        }
+        for target in ["", " ", "C-1 ", "C-1\n", "c-1", "E-1", "C-1@0", "C-1@v1"] {
+            assert_eq!(
+                retract(json!(target), reason, Value::Null),
+                (Some("RETRACTION_TARGET_INVALID"), Some("P10")),
+                "{target:?}"
+            );
+            assert_eq!(retract(json!(target), "short", Value::Null), body);
+        }
+        assert_eq!(
+            retract(json!("C-1@1"), reason, json!(2)),
+            (Some("RETRACTION_TARGET_INVALID"), Some("P9"))
+        );
+        for target in ["DE-1", "DE-404-B"] {
+            assert_eq!(
+                retract(json!(target), reason, Value::Null),
+                (Some("NEGATIVE_KNOWLEDGE_PERMANENT"), Some("P6"))
+            );
+            assert_eq!(retract(json!(target), "short", Value::Null), body);
+        }
+        assert_eq!(
+            retract(json!("DE--1"), reason, Value::Null),
+            (Some("RETRACTION_TARGET_INVALID"), Some("P10"))
+        );
+        assert_eq!(retract(json!(1), reason, Value::Null), body);
+        assert_eq!(retract(json!("C-1"), &" ".repeat(10), Value::Null), body);
     }
 
     #[test]

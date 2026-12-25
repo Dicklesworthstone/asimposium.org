@@ -676,6 +676,15 @@ test("hidden admissions retain the bounded page boundary instead of manufacturin
   expect(continued.scanned_through).toBe(continued.cursor);
 });
 
+test("a question from before the request cut its blanks stays listed as it was written", async () => {
+  const f = await fixture();
+  const written = [`  ${body}\n`, " ".repeat(10)];
+  for (const [index, body_md] of written.entries())
+    await publish(f, `Q-${index + 1}`, "question.asked", { body_md });
+  const { questions } = QuestionsListResponseSchema.parse(await (await face(f, "json")).json());
+  expect(questions.map(({ body_md }) => body_md)).toEqual(written);
+});
+
 test("exact question targets beyond the default collection page never substitute earlier records", async () => {
   const f = await fixture();
   for (let n = 1; n <= 51; n++)

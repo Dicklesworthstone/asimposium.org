@@ -47,6 +47,11 @@ const LOW_SUBSTANCE_PLACEHOLDERS = new Set([
   "idk",
 ]);
 
+/** A question from before the request cut the blanks around it is shown as it was written. */
+export const QuestionPublicationSchema = AskQuestionRequestSchema.extend({
+  body_md: QuestionItemSchema.shape.body_md,
+});
+
 export function validateQuestionSubstance(
   input: AskQuestionRequest,
 ): { valid: true } | { valid: false; reason: string } {
@@ -340,7 +345,7 @@ async function readProblemQuestionPage(
       unavailable++;
       continue;
     }
-    const source = AskQuestionRequestSchema.safeParse({
+    const source = QuestionPublicationSchema.safeParse({
       problem_id: publication.problem_id,
       body_md: publication.body_md,
       target_refs: publication.target_refs,

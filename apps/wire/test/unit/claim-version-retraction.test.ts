@@ -420,6 +420,33 @@ describe("exact-version claim retraction", () => {
     expect(f.screens()).toBe(2);
   });
 
+  test("a wrong target has a code of its own, once the rest of the request is in order", async () => {
+    const f = await retractionFixture();
+    const before = await f.state();
+    const wrong = { code: "RETRACTION_TARGET_INVALID", rule: "P10" };
+    const shape = { code: "RETRACT_BODY_INVALID", rule: "A5" };
+    const target_object = f.claim.claim_id;
+    const sound = f.body(target_object);
+    for (const [change, refusal] of [
+      [{ target_object: " " }, wrong],
+      [{ target_object: `${target_object} ` }, wrong],
+      [{ target_object: `${target_object}@v1` }, wrong],
+      [{ target_object: `${target_object}@0` }, wrong],
+      [{ target_object: "E-1" }, wrong],
+      [{ target_object: " ", reason: "short" }, shape],
+      [{ target_object: 1 }, shape],
+      [{ target_object: undefined }, shape],
+      [{ reason: " ".repeat(10) }, shape],
+      [{ reason: ` ${"x".repeat(9)} ` }, shape],
+    ] as const) {
+      const response = await f.send(`${f.path}/retract`, { ...sound, ...change });
+      expect(response.status, JSON.stringify(change)).toBe(422);
+      expect(await response.json(), JSON.stringify(change)).toMatchObject(refusal);
+    }
+    expect(await f.state()).toEqual(before);
+    expect(f.screens()).toBe(0);
+  });
+
   test("a concession cannot silently redirect an explicit pin to another version", async () => {
     const f = await retractionFixture();
     const response = await f.send(`${f.path}/retract`, {

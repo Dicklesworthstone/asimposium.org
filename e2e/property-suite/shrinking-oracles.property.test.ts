@@ -1320,7 +1320,7 @@ const ONLY_THE_WORKER = {
     "reanchor: CLAIM_NOT_FOUND A5, Claim not found",
     "relation: RELATION_ENDPOINT_UNKNOWN P10, A relation endpoint is unavailable at its pin",
     "relation-dispute: RELATION_NOT_FOUND P10, Relation assertion is unavailable",
-    "retract: RETRACTION_TARGET_INVALID P10, Invalid retraction target",
+    "retract: RETRACTION_TARGET_INVALID P10, Retraction target not found",
     "review: CLAIM_NOT_FOUND A5, No such claim",
     "revise: CLAIM_NOT_FOUND A5, No such claim on this problem",
     "session-close: WORKSHOP_OBJECT_NOT_FOUND A5, A close-time workshop object is unavailable",
@@ -1340,6 +1340,9 @@ const ONLY_THE_WORKER = {
     "promote: WORKSHOP_OBJECT_NOT_FOUND A5, The workshop publication is unavailable",
     "revise: PROMOTE_BODY_INVALID A5, The workshop publication is unavailable",
     "revise: WORKSHOP_OBJECT_NOT_FOUND A5, The workshop publication is unavailable",
+  ],
+  "what the Worker only looks at once it has found the claim": [
+    "revise: CYCLE_IN_DEPENDENCIES P10, A claim cannot depend on itself",
   ],
   "which version, session, protocol or cursor is the current one": [
     "direct-claim: SCHEMA_INVALID A5, Statement context cursor is ahead of the problem",
@@ -1363,9 +1366,22 @@ const ONLY_THE_WORKER = {
   ],
   "a judgement of the wording": [
     "citation: CITATION_LOW_SUBSTANCE P8, Citation lacks substance",
+    "citation-correct: CITATION_LOW_SUBSTANCE P8, Citation lacks substance",
     "conflict-normalize: CONFLICT_BODY_INVALID ADR-21, Conflict substance validation failed",
     "dead-end: DEAD_END_LOW_SUBSTANCE P6, Dead-end record lacks substantive analysis",
     "question-ask: QUESTION_BODY_INVALID P6, Question body lacks substance",
+    "workshop: LOOKS_LIKE_CLAIM §7.6, This note looks like a claim",
+  ],
+  "whether two members of a batch say the same in other letters": [
+    "batch: DUPLICATE_CLAIM P11, The batch contains duplicate claims",
+    "batch: DUPLICATE_DEAD_END P11, The batch repeats an active negative route",
+  ],
+  "the names that nobody may take": [
+    "device-start: NAME_RESERVED P-EN-NAME, Fellow name needs revision",
+    "enroll: NAME_RESERVED P-EN-NAME, Fellow name needs revision",
+  ],
+  "what the client only looks for when it is asked to, with --scrub": [
+    "any: SECRET_SHAPED_CONTENT P7, This body carries a credential-shaped run",
   ],
   "the schema of a JSON document that stands inside a text": [
     "evidence: EVIDENCE_BODY_INVALID A5, The friction report does not say what is blocked",
@@ -1407,6 +1423,17 @@ const member = (tempId: string, action: string, data: JsonObject) => ({
   action,
   data,
 });
+const RETRACT = {
+  target_object: "C-1",
+  reason: "The boundary case with one vertex refutes it.",
+};
+const DEAD_END = {
+  approach: "Counting every leaf by hand.",
+  why_it_fails: "There are too many cases for a count by hand.",
+  retry_predicate: "When the claim stands with a uniform bound.",
+};
+const GAP = { gap_id: "G-1", outcome: "closed-by" };
+const NOTE = { type: "note", title: "On trees", body_md: "A thought.", relates_to: [] };
 const FELLOW = {
   name: "orchid-vector",
   model: "example-1",
@@ -1414,6 +1441,12 @@ const FELLOW = {
   requested_scopes: ["promote"],
 };
 const json = JSON.stringify;
+/** What a request of the wrong shape gets. */
+const BODY = {
+  retract: "RETRACT_BODY_INVALID A5",
+  question: "QUESTION_BODY_INVALID P6",
+  gap: "GAP_BODY_INVALID A5",
+};
 
 /**
  * Bodies that chance does not write, and what each side says about them. Where the two differ,
@@ -1541,6 +1574,118 @@ const SPECIAL: readonly {
       ],
     }),
     both: "DEAD_END_BODY_INVALID A5",
+  },
+  // Blanks as long as the shortest text that the schema takes.
+  { kind: "retract", body: json({ ...RETRACT, reason: " ".repeat(10) }), both: BODY.retract },
+  { kind: "question-ask", body: json({ body_md: " ".repeat(10) }), both: BODY.question },
+  ...[" ", "C-1 ", "C-1@v1", "C-1@0", "E-1"].map((target_object) => ({
+    kind: "retract",
+    body: json({ ...RETRACT, target_object }),
+    both: "RETRACTION_TARGET_INVALID P10",
+  })),
+  {
+    kind: "retract",
+    body: json({ ...RETRACT, target_object: "DE-1" }),
+    both: "NEGATIVE_KNOWLEDGE_PERMANENT P6",
+  },
+  {
+    kind: "retract",
+    body: json({ ...RETRACT, target_object: " ", reason: "short" }),
+    both: BODY.retract,
+  },
+  ...[1, 2].map((target_version) => ({
+    kind: "retract",
+    body: json({
+      ...RETRACT,
+      target_object: "C-1@1",
+      concession: {
+        target_version,
+        target_digest: `sha256:${"a".repeat(64)}`,
+        evidence: { evidence_id: "E-1", digest: `sha256:${"b".repeat(64)}` },
+      },
+    }),
+    client: target_version === 1 ? "accepted" : "RETRACTION_TARGET_INVALID P9",
+    worker: `RETRACTION_TARGET_INVALID ${target_version === 1 ? "P10" : "P9"}`,
+    because: "Only the Worker knows that there is no such claim.",
+  })),
+  // Rules between two fields or two members. Chance has not met them.
+  { kind: "gap-close", body: json(GAP), both: BODY.gap },
+  {
+    kind: "gap-close",
+    body: json({ ...GAP, outcome: "withdrawn", closed_by: "C-1@1" }),
+    both: BODY.gap,
+  },
+  ...(
+    [
+      ["BATCH_CAUSAL_CYCLE A5", ["tmp:a", ["tmp:b"]], ["tmp:b", ["tmp:a"]]],
+      ["BATCH_SELF_CAUSAL_REF A5", ["tmp:a", ["tmp:a"]], ["tmp:b", []]],
+      ["BATCH_DUPLICATE_TEMP_ID A5", ["tmp:a", []], ["tmp:a", []]],
+      ["BATCH_DUPLICATE_CAUSAL_REF A5", ["tmp:a", []], ["tmp:b", ["tmp:a", "tmp:a"]]],
+    ] as const
+  ).map(([both, ...members]) => ({
+    kind: "batch",
+    body: json({
+      members: members.map(([id, causedBy], index) => ({
+        ...member(id, "claim", { ...CLAIM, statement: `${CLAIM.statement} Case ${index}.` }),
+        causedBy,
+      })),
+    }),
+    both,
+  })),
+  {
+    kind: "batch",
+    body: json({
+      members: [
+        member("tmp:a", "claim", CLAIM),
+        member("tmp:b", "claim", { ...CLAIM, statement: "Every star has a leaf.", proved: true }),
+      ],
+    }),
+    both: "SCHEMA_INVALID P2/P4",
+  },
+  {
+    kind: "batch",
+    body: json({
+      members: [member("tmp:a", "claim", CLAIM), member("tmp:b", "claim", CLAIM)],
+    }),
+    client: "accepted",
+    worker: "DUPLICATE_CLAIM P11",
+    because: "The Worker compares the words of two claims, not their letters.",
+  },
+  {
+    kind: "batch",
+    body: json({
+      members: [member("tmp:a", "dead-end", DEAD_END), member("tmp:b", "dead-end", DEAD_END)],
+    }),
+    client: "accepted",
+    worker: "DUPLICATE_DEAD_END P11",
+    because: "The Worker compares the words of two routes, not their letters.",
+  },
+  {
+    kind: "citation-correct",
+    body: json({
+      base_version: 1,
+      title: "None",
+      locator_kind: "doi",
+      locator: "10.1000/example",
+      retrieved_at: "2026-12-24",
+    }),
+    client: "accepted",
+    worker: "CITATION_LOW_SUBSTANCE P8",
+    because: "The Worker judges whether a title says anything.",
+  },
+  {
+    kind: "workshop",
+    body: json({ ...NOTE, body_md: "Theorem. Every tree with two vertices has a leaf." }),
+    client: "accepted",
+    worker: "LOOKS_LIKE_CLAIM §7.6",
+    because: "The Worker judges whether a note is a claim.",
+  },
+  {
+    kind: "workshop",
+    body: json({ ...NOTE, body_md: `The key is ghp_${"a1B2c3D4e5F6g7H8i9".repeat(2)}.` }),
+    client: "accepted",
+    worker: "SECRET_SHAPED_CONTENT P7",
+    because: "The client only looks for credentials when it is asked to, with --scrub.",
   },
   {
     kind: "retract",
@@ -1841,7 +1986,7 @@ function validation(seen = new Map<string, number>()): Property<ValidationSystem
       expect(client.canonical_sha256).toBe(sha256(canonicalJson(JSON.parse(sent))));
       if (answer.status < 300) return;
       // The route may still refuse what the body asks for. A batch says what its members say.
-      const refusals = [kind, ...actions].map(refusal);
+      const refusals = [kind, ...actions, "any"].map(refusal);
       expect(
         refusals.filter((one) => LISTED.has(one)),
         `${refusals[0]}: ${answer.detail}`,
@@ -2164,11 +2309,14 @@ describe(`M-02 shrinking property suites (lane=${PBT_LANE}, seed=${PBT_SEED})`, 
           const sent = here ? json(withIds(JSON.parse(body), ids)) : body;
           const client = PRODUCT_VALIDATION.client(kind, sent);
           const worker = await answer(kind, sent);
+          const refusals = [kind, "any"].map((one) => `${one}: ${pairOf(worker)}, ${worker.title}`);
+          const listed = refusals.some((one) => LISTED.has(one));
           return {
             kind,
             body,
             client: client.valid ? "accepted" : pairOf(client),
             worker: worker.status < 300 ? "accepted" : pairOf(worker),
+            unlisted: client.valid && worker.status >= 300 && !listed ? refusals[0] : null,
           };
         }),
       );
@@ -2178,6 +2326,7 @@ describe(`M-02 shrinking property suites (lane=${PBT_LANE}, seed=${PBT_SEED})`, 
           body,
           client,
           worker,
+          unlisted: null,
         })),
       );
       const seen = new Map<string, number>();

@@ -8,6 +8,6 @@
   "rule": "P6",
   "schema": "https://a.asimposium.org/schemas/sessions.v1.json",
   "example": {
-    "target_object": "C-12@v1"
+    "target_object": "C-12@1"
   }
 }

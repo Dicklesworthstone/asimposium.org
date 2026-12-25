@@ -548,6 +548,31 @@ const settlementPublications: readonly {
     },
     expected: { ...scientificWithdrawal, ...affinity },
   })),
+  // Published before the request refused blanks and other targets: shown as it was written.
+  ...[
+    { body_md: "  Does the parity argument cover the zero residue?\n" },
+    { body_md: " ".repeat(10) },
+  ].map((content, index) => ({
+    type: "question.asked",
+    kind: "question",
+    id: `Q-OLD-${index}`,
+    payload: { question_id: `Q-OLD-${index}`, problem_id: "P-DEMO", ...content },
+    expected: content,
+  })),
+  ...[
+    { target_object: "C-1@v1", reason: "\nThe parity argument omitted the zero residue. " },
+    { target_object: "DE-1", reason: " ".repeat(10) },
+  ].map((content, index) => ({
+    type: "object.retracted",
+    kind: "retraction",
+    id: `R-OLD-${index}`,
+    payload: {
+      retraction_id: `R-OLD-${index}`,
+      retraction_kind: "self-corrected",
+      ...content,
+    },
+    expected: { retraction_kind: "self-corrected", ...content },
+  })),
 ];
 
 // Executes the production selectors against actual SQLite. This is a local

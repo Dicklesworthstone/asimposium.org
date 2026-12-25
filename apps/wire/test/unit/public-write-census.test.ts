@@ -2275,6 +2275,29 @@ describe("P7 public-write census (kqz5)", async () => {
         ? node.expression.name.text
         : "";
 
+  /** A call whose statements go nowhere: it stands alone, or in a variable that nobody reads. */
+  function isDropped(call: ts.Node): boolean {
+    let node = call;
+    while (
+      ts.isParenthesizedExpression(node.parent) ||
+      ts.isAwaitExpression(node.parent) ||
+      ts.isVoidExpression(node.parent)
+    )
+      node = node.parent;
+    const { parent } = node;
+    if (ts.isExpressionStatement(parent)) return true;
+    if (!ts.isVariableDeclaration(parent) || !ts.isIdentifier(parent.name)) return false;
+    const { text } = parent.name;
+    let read = false;
+    const look = (inner: ts.Node): void => {
+      if (ts.isIdentifier(inner) && inner.text === text && inner !== parent.name)
+        read ||= !ts.isExpressionStatement(inner.parent);
+      ts.forEachChild(inner, look);
+    };
+    look(parent.parent.parent.parent);
+    return !read;
+  }
+
   /** Whether a part of the source takes the list, by itself or through the shared companion. */
   function takesList(part: ts.Node): boolean {
     let found = false;
@@ -2283,11 +2306,12 @@ describe("P7 public-write census (kqz5)", async () => {
       if (ts.isCallExpression(node)) {
         const callee = calleeOf(node);
         found =
-          /^(?:sponsorS|s)creeningPublicationStatements$/.test(callee) ||
-          (callee === COMPANION &&
-            node.arguments.some(
-              (argument) => ts.isObjectLiteralExpression(argument) && hasScreen(argument),
-            ));
+          !isDropped(node) &&
+          (/^(?:sponsorS|s)creeningPublicationStatements$/.test(callee) ||
+            (callee === COMPANION &&
+              node.arguments.some(
+                (argument) => ts.isObjectLiteralExpression(argument) && hasScreen(argument),
+              )));
       }
       if (!found) ts.forEachChild(node, look);
     };
@@ -2582,6 +2606,30 @@ describe("P7 public-write census (kqz5)", async () => {
         ),
         statements,
       ).toEqual([`${actions} | problem.noted: 1 take the list on a condition, known 0`]);
+    // A list that is made and then goes nowhere.
+    const noted = (statements: string) =>
+      planted(
+        actions,
+        (text) =>
+          `${text}\nawait writeLedgerEvent(db, { eventType: "problem.noted" }, { after: ${statements} });`,
+      );
+    for (const statements of [
+      `() => { ${list}; return []; }`,
+      `() => { (${list}); return []; }`,
+      `() => { void ${list}; return []; }`,
+      `async () => { await ${list}; return []; }`,
+      `() => { const taken = ${list}; return []; }`,
+      `() => { const taken = ${list}; taken; return []; }`,
+    ])
+      expect(noted(statements), statements).toEqual([
+        `${actions} | problem.noted: 1 without the list, known 0`,
+      ]);
+    for (const statements of [
+      `() => ${list}`,
+      `() => { const taken = ${list}; return taken; }`,
+      `() => { const all = []; all.push(...${list}); return all; }`,
+    ])
+      expect(noted(statements), statements).toEqual([]);
     // The same for the shared companion.
     const shared = 'atomicLedgerReplayCompanion({ scope: "evidence", screening })';
     for (const companion of [`screening ? ${shared} : plain`, `(screening && ${shared}) || plain`])

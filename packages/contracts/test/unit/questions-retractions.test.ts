@@ -370,29 +370,31 @@ describe("W5.8d Questions & Retractions contracts", () => {
     test("RetractRequestSchema validates substantive reasons and targets", () => {
       const valid = {
         problem_id: "P-100",
-        target_object: "C-12@v1",
+        target_object: "C-12@1",
         reason:
           "Author self-retraction: calculation in section 4 contains an uncorrected sign error in the residue summation.",
       };
-      expect(RetractRequestSchema.safeParse(valid).success).toBe(true);
-
-      // Rejects reason too short (< 10 chars)
-      expect(
-        RetractRequestSchema.safeParse({
-          problem_id: "P-100",
-          target_object: "C-12@v1",
-          reason: "Too short",
-        }).success,
-      ).toBe(false);
-
-      // Rejects empty target
-      expect(
-        RetractRequestSchema.safeParse({
-          problem_id: "P-100",
-          target_object: "",
-          reason: "Valid detailed reason that meets the length threshold.",
-        }).success,
-      ).toBe(false);
+      const accepts = (change: object) =>
+        RetractRequestSchema.safeParse({ ...valid, ...change }).success;
+      for (const target_object of ["C-12", "C-12@1", "C-0", "C-1@999999999999999"])
+        expect([target_object, accepts({ target_object })]).toEqual([target_object, true]);
+      for (const target_object of [
+        "",
+        " ",
+        "C-12 ",
+        "C-12\n",
+        "C-12@v1",
+        "C-12@0",
+        "C-12@1.0",
+        "C-1@9007199254740993",
+        "c-12",
+        "E-1",
+        `C-${"1".repeat(127)}`,
+      ])
+        expect([target_object, accepts({ target_object })]).toEqual([target_object, false]);
+      for (const reason of ["Too short", " ".repeat(10), ` ${"x".repeat(9)} `])
+        expect([reason, accepts({ reason })]).toEqual([reason, false]);
+      expect(AskQuestionRequestSchema.safeParse({ body_md: " ".repeat(10) }).success).toBe(false);
     });
 
     test("RetractionItemSchema enforces Rule A3 total attribution", () => {

@@ -106,8 +106,12 @@ export type RetractionItem = z.infer<typeof RetractionItemSchema>;
 export const RetractRequestSchema = z
   .object({
     problem_id: RetractionProblemIdSchema.optional(),
-    target_object: z.string().min(1).max(128),
-    reason: z.string().min(10).max(2000),
+    /** An authored claim, or one exact published version of it. */
+    target_object: z
+      .string()
+      .max(128)
+      .regex(/^C-[0-9]+(?:@[1-9][0-9]{0,14})?$/),
+    reason: z.string().trim().min(10).max(2000),
     concession: AuthorConcessionSchema.optional(),
   })
   .strict();

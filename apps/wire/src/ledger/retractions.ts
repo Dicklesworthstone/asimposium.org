@@ -26,19 +26,6 @@ import { listedScreeningNotice } from "../screening/publication-notice.ts";
  * Records whether it was self-corrected before external refutation or externally refuted.
  */
 
-export function validateRetractionSubstance(
-  reason: string,
-): { valid: true } | { valid: false; reason: string } {
-  const normalized = reason.trim();
-  if (normalized.length < 10) {
-    return {
-      valid: false,
-      reason: "Retraction reason must be at least 10 characters.",
-    };
-  }
-  return { valid: true };
-}
-
 // Preserve the existing external-review criterion at admission and settlement.
 // It classifies correction credit, not scientific support or a new independence tier.
 const EXTERNAL_REFUTATION_SQL = `SELECT 1 FROM reviews

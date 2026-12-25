@@ -1917,7 +1917,7 @@ export async function scientificJourney({
   const oldReviewKey = "science-old-review";
   async function sendOldReview() {
     assert.equal(JSON.stringify(oldReviewBody), oldReviewRaw);
-    return worker.fetch(`${origin}${alias.path}/review`, {
+    const response = await worker.fetch(`${origin}${alias.path}/review`, {
       method: "POST",
       headers: {
         "User-Agent": userAgent,
@@ -1927,6 +1927,8 @@ export async function scientificJourney({
       },
       body: oldReviewRaw,
     });
+    // Read at once: the local server drops an unread body when memory is collected.
+    return { status: response.status, headers: response.headers, body: await response.json() };
   }
   const aliasReviewEvents = async () =>
     (
@@ -1971,7 +1973,7 @@ export async function scientificJourney({
   let oldReviewResponse = firstOldReview;
   const reviewNeedsFreshContext = firstOldReview.status === 422;
   if (reviewNeedsFreshContext) {
-    const refusal = ProblemDocumentSchema.parse(await firstOldReview.json());
+    const refusal = ProblemDocumentSchema.parse(firstOldReview.body);
     assert.equal(refusal.status, 422);
     assert.equal(refusal.code, "REVIEW_BODY_INVALID");
     assert.equal(refusal.rule, "P9");
@@ -1994,7 +1996,7 @@ export async function scientificJourney({
     oldReviewResponse = await sendOldReview();
   }
   assert.equal(oldReviewResponse.status, 201, "The exact old-pin review must publish");
-  const oldReview = ReviewResponseSchema.parse(await oldReviewResponse.json());
+  const oldReview = ReviewResponseSchema.parse(oldReviewResponse.body);
   assert.equal(oldReview.target_claim_id, claim.claim_id);
   assert.equal(await aliasReviewEvents(), reviewsBeforeRace + 1);
   assert.equal(await oldReviewReplays(), 1);

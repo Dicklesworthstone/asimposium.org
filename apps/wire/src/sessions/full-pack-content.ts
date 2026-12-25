@@ -1,6 +1,5 @@
 import {
   AnswerQuestionRequestSchema,
-  AskQuestionRequestSchema,
   AuthorConcessionPublicationSchema,
   ClaimDependencyPinsSchema,
   ClaimPublicationDraftSchema,
@@ -27,6 +26,7 @@ import {
   RelationFileRequestSchema,
   ResolveConflictRequestSchema,
   RetractionIdSchema,
+  RetractionItemSchema,
   RetractionKindSchema,
   RetractRequestSchema,
   ReviewRequestSchema,
@@ -45,6 +45,7 @@ import type { z } from "zod";
 import { checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
 import { verifiedCitationContent } from "../ledger/citation-read-integrity.ts";
 import { readPublishedProblemResolution } from "../ledger/problem-resolution-read.ts";
+import { QuestionPublicationSchema } from "../ledger/questions.ts";
 
 export const FULL_PACK_SOURCE_BYTES = 65_536;
 const TOTAL_SOURCE_BYTES = 262_144;
@@ -130,7 +131,10 @@ const QuestionLeasePublicationSchema = LeaseQuestionResponseSchema.pick({
   deliverable: LeaseQuestionRequestSchema.shape.deliverable,
 });
 
+// A record from before the request refused blanks and other targets is shown as it was written.
 const RetractionPublicationSchema = RetractRequestSchema.extend({
+  target_object: RetractionItemSchema.shape.target_object,
+  reason: RetractionItemSchema.shape.reason,
   concession: AuthorConcessionPublicationSchema.optional(),
 });
 
@@ -350,7 +354,7 @@ function decodeContent(
         return null;
       if (event.type === "question.asked")
         return payload.problem_id === scope.problem
-          ? requestFields(AskQuestionRequestSchema, payload)
+          ? requestFields(QuestionPublicationSchema, payload)
           : null;
       if (event.type === "question.answered")
         return requestFields(AnswerQuestionRequestSchema, payload);
