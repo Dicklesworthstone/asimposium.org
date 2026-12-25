@@ -198,14 +198,19 @@ async function exercise({ origin, token, problem }, local, run) {
       status: response.status,
       elapsed_ms: Math.ceil(performance.now() - at),
       bytes: Buffer.byteLength(text),
-      retry: Number(response.headers.get("retry-after")),
+      retry: response.headers.has("retry-after")
+        ? Number(response.headers.get("retry-after"))
+        : null,
     };
   }
   const read = async (path) => (await request(path, 200, { auth: false })).data;
   function refusal(result, code, opaque = false) {
     const doc = (opaque ? OpaqueProblemSchema : ContractProblemSchema).parse(result.data);
     check(doc.code === code && doc.status === result.status, "problem_contract");
-    if (result.status === 429 || result.status === 503)
+    // Waiting does not set up a service, so an answer that says so names no waiting time.
+    if (result.status === 503 && doc.detail.includes("not set up"))
+      check(result.retry === null, "retry_after_without_setup");
+    else if (result.status === 429 || result.status === 503)
       check(Number.isSafeInteger(result.retry) && result.retry > 0, "retry_after");
     return doc;
   }
@@ -229,7 +234,7 @@ async function exercise({ origin, token, problem }, local, run) {
         expected: result.expected,
         observed: status,
         attempt: (result.started + 1) / 2,
-        retry_after_seconds: result.retry || null,
+        retry_after_seconds: result.retry,
         retry_status: follow?.status ?? null,
         rule: data.rule ?? null,
         teaching_digest: data.schema
