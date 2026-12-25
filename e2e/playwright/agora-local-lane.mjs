@@ -1813,6 +1813,119 @@ async function guardedPublicationJourney({ browser, target, agora }) {
       listed === 1 && (await publicStatus()) === 200,
       { listed },
     );
+    return { problemId: guardedId, owner };
+  } finally {
+    await context.close();
+  }
+}
+
+/** ejsx.97: the only steward deletes the account. The public page then leads a sponsor without a
+ * role in the problem to a fork, and the console offers that sponsor nothing else there. */
+async function problemWithoutStewardJourney({ browser, target, agora, problemId, owner }) {
+  const stranger = "usr_agora_steward_stranger";
+  await enrollSetupFellow(target, stranger, "steward-stranger", ["propose-problems"]);
+  const context = await browser.newContext({ userAgent: USER_AGENT });
+  try {
+    await setLocalSponsor(context, agora, stranger);
+    const page = await context.newPage();
+    page.setDefaultTimeout(30_000);
+    const participants = page.getByRole("heading", { name: "Current participants", exact: true });
+    const toFork = page.getByRole("link", {
+      name: "Fork this problem in the sponsor console",
+      exact: true,
+    });
+    await page.goto(`${agora.origin}/p/${problemId}`, { waitUntil: "load" });
+    await participants.waitFor();
+    const before = await toFork.count();
+    const preview = await target.sponsor(
+      owner,
+      "GET",
+      "/v1/sponsors/account/delete-preview",
+      "sponsor.account.delete-preview",
+    );
+    assert.equal(preview.status, 200);
+    const deleted = await target.sponsor(
+      owner,
+      "POST",
+      "/v1/sponsors/account/delete",
+      "sponsor.account.delete",
+      {
+        confirm: "delete-sponsor-account-and-revoke-all-fellows",
+        expected_preview: preview.body.review,
+        step_up_authenticated_at: Math.floor(Date.now() / 1000),
+      },
+    );
+    assert.equal(deleted.status, 200, deleted.body.code);
+    await page.reload({ waitUntil: "load" });
+    await participants.waitFor();
+    await toFork.waitFor();
+    record(
+      "problem without a steward: its public page says so only after the last one is gone",
+      before === 0 &&
+        (await page.getByText("This problem has no active steward", { exact: false }).count()) ===
+          1,
+      { before },
+    );
+
+    await toFork.click();
+    await page.waitForURL(`${agora.origin}/console/problems/${problemId}`);
+    await page.getByRole("heading", { name: "Fork this problem", exact: true }).waitFor();
+    const create = page.getByRole("button", { name: "Create private fork", exact: true });
+    const title = page.getByLabel("Title for the new private draft", { exact: true });
+    await title.waitFor();
+    const offered = {
+      choices: await page.locator("main select").count(),
+      publish: await page
+        .getByRole("button", { name: "Publish reviewed statement", exact: true })
+        .count(),
+      // The page for drafts of a synthesis stays: it also serves the sponsor of their author.
+      steward_pages: await page
+        .locator(
+          ["access", "revisions"]
+            .map((name) => `main a[href^="/console/problems/${problemId}/${name}"]`)
+            .join(", "),
+        )
+        .count(),
+      ready: await create.isEnabled(),
+    };
+    record(
+      "problem without a steward: another sponsor is offered the fork and no steward control",
+      offered.choices === 0 &&
+        offered.publish === 0 &&
+        offered.steward_pages === 0 &&
+        offered.ready === false,
+      offered,
+    );
+    await title.fill("Epstein family, continued");
+    await page.getByRole("checkbox", { name: /^I confirm/ }).check();
+    await create.click();
+    const draftLink = page.getByRole("link", {
+      name: "Inspect the new private draft and its publication requirements",
+      exact: true,
+    });
+    await draftLink.waitFor();
+    const forks = (
+      await target.env.DB.prepare(
+        `SELECT p.id, p.title, p.status, p.sponsor_id FROM problem_forks f
+           JOIN problems p ON p.id = f.problem_id WHERE f.parent_problem_id = ?`,
+      )
+        .bind(problemId)
+        .all()
+    ).results;
+    record(
+      "problem without a steward: the fork becomes a private draft of the sponsor who asked for it",
+      forks.length === 1 &&
+        forks[0].status === "private-draft" &&
+        forks[0].sponsor_id === stranger &&
+        forks[0].title === "Epstein family, continued",
+      { forks: forks.length, status: forks[0]?.status },
+    );
+    await draftLink.click();
+    await page.waitForURL(`${agora.origin}/console/problems/${forks[0].id}`);
+    await page
+      .getByRole("heading", { name: "Publication terms and scientific standing", exact: true })
+      .waitFor();
+    record("problem without a steward: the new steward reaches the review of the draft", true);
   } finally {
     await context.close();
   }
@@ -4799,7 +4912,8 @@ async function main() {
           ).includes(DIRECTIVE_TEXT),
       );
       await commentaryJourney({ target, agora, sponsorPage, signedIn, encode, problemId, claimId });
-      await guardedPublicationJourney({ browser, target, agora });
+      const guarded = await guardedPublicationJourney({ browser, target, agora });
+      await problemWithoutStewardJourney({ browser, target, agora, ...guarded });
 
       await sponsorPage.goto(`${agora.origin}/console`, { waitUntil: "load" });
       const signOut = sponsorPage

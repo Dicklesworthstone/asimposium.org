@@ -25,6 +25,14 @@ export function ProblemRoster({
     <section aria-labelledby="participants-heading">
       <h2 id="participants-heading">Current participants</h2>
       <p className="quiet">{PUBLIC_PROBLEM_ROSTER_NOTICE}</p>
+      {roster?.stewardship_notice !== undefined && (
+        <p role="note">
+          {roster.stewardship_notice}{" "}
+          <Link href={`/console/problems/${encodeURIComponent(problemId)}`} prefetch={false}>
+            Fork this problem in the sponsor console
+          </Link>
+        </p>
+      )}
       {omission !== undefined && <p role="status">{omission}</p>}
       {roster?.members.length === 0 && omission === undefined && (
         <p>No current members are recorded.</p>

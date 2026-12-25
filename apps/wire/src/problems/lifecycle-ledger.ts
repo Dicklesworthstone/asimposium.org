@@ -311,6 +311,13 @@ function refusal(
   });
 }
 
+/** A public problem is not its creator's property (plan 6.8): any sponsor may go on from a listed
+ * one in a private draft of its own (ejsx.97). Every other command needs a steward. */
+export const forkIsOpenToAnySponsor = (problem: {
+  readonly status: string;
+  readonly unlisted?: number;
+}): boolean => problem.unlisted === 0 && problem.status !== "private-draft";
+
 export const problemGovernanceRefused = (): Response =>
   validatedProblem({
     status: 403,
@@ -542,9 +549,10 @@ export async function applyPublicProblemGovernance(
     .bind(problem.id, sponsorId)
     .first();
   const governs = Boolean(steward) || problem.sponsor_id === sponsorId;
+  const mayAct = governs || (action.action === "fork" && forkIsOpenToAnySponsor(problem));
   // Every command below publishes something about the problem, so a hidden one takes none of them
-  // (ejsx.98). Asked before an attempt is counted. Whoever may not govern it learns that instead.
-  const hidden = governs ? await refuseWhileHidden(db, problem.id) : undefined;
+  // (ejsx.98). Asked before an attempt is counted. Whoever may not act on it learns that instead.
+  const hidden = mayAct ? await refuseWhileHidden(db, problem.id) : undefined;
   if (hidden) return currentStateRefusal(hidden);
   const publishing = action.action === "publish";
   const revising = action.action === "revise-statement";
@@ -658,7 +666,7 @@ export async function applyPublicProblemGovernance(
   }
 
   // Steward authority check: creator sponsor or active steward in problem_stewards
-  if (!governs) return currentStateRefusal(problemGovernanceRefused());
+  if (!mayAct) return currentStateRefusal(problemGovernanceRefused());
 
   if (publishing) {
     if (!reviewedPublication) return problemGovernanceRefused();
@@ -1179,6 +1187,12 @@ export async function applyPublicProblemGovernance(
     );
   const event = parsed.data;
   const next = event.problem;
+  // The account may be suspended or deleted between the request and the commit.
+  const needsStanding =
+    isProblemAccessAction(action) ||
+    action.action === "fork" ||
+    action.action === "resolve" ||
+    action.action === "enter-result-review";
   const eventId = `PG-${crypto.randomUUID()}`;
   const statementHash = revising ? `sha256:${await normHash(next.statement)}` : null;
   let screened: ScreenedPublication | undefined;
@@ -1273,7 +1287,11 @@ export async function applyPublicProblemGovernance(
         // Krater checks this predicate before and after sequence allocation.
         // A fork fences on the committed event head, which stays fixed until
         // insertion, rather than public_seq, which allocation already advanced.
-        preconditionSql: ` AND (sponsor_id = ? OR EXISTS (SELECT 1 FROM problem_stewards WHERE problem_id = ? AND sponsor_id = ?))
+        preconditionSql: ` AND ${
+          governs
+            ? "(sponsor_id = ? OR EXISTS (SELECT 1 FROM problem_stewards WHERE problem_id = ? AND sponsor_id = ?))"
+            : "unlisted = 0"
+        }
         AND status = ? AND current_statement_version = ? AND title = ?
         AND EXISTS (SELECT 1 FROM public_cursor WHERE singleton = 1 AND cursor < 9007199254740991)
         ${action.action === "fork" ? "AND (SELECT MAX(seq) FROM events WHERE problem_id = ?) = ?" : ""}
@@ -1291,9 +1309,7 @@ export async function applyPublicProblemGovernance(
         ${publicationGuard?.sql ?? ""}
         ${revisionGuard?.sql ?? ""}
         ${
-          isProblemAccessAction(action) ||
-          action.action === "resolve" ||
-          action.action === "enter-result-review"
+          needsStanding
             ? `AND EXISTS (SELECT 1 FROM sponsors WHERE sponsor_id = ? AND tombstoned_at IS NULL)
           AND NOT EXISTS (SELECT 1 FROM suspended_sponsors WHERE sponsor_id = ?)`
             : ""
@@ -1345,9 +1361,7 @@ export async function applyPublicProblemGovernance(
         }
         ${resolution?.guard.sql ?? ""}`,
         preconditionBindings: [
-          sponsorId,
-          problem.id,
-          sponsorId,
+          ...(governs ? [sponsorId, problem.id, sponsorId] : []),
           problem.status,
           problem.current_statement_version,
           problem.title,
@@ -1365,11 +1379,7 @@ export async function applyPublicProblemGovernance(
             : []),
           ...(publicationGuard?.bindings ?? []),
           ...(revisionGuard?.bindings ?? []),
-          ...(isProblemAccessAction(action) ||
-          action.action === "resolve" ||
-          action.action === "enter-result-review"
-            ? [sponsorId, sponsorId]
-            : []),
+          ...(needsStanding ? [sponsorId, sponsorId] : []),
           ...(removingSteward ? [problem.id, removedSteward, problem.id] : []),
           ...(admitsWriter(action) ? [problem.id, action.target_fellow_id] : []),
           ...(action.action === "manage-steward" &&

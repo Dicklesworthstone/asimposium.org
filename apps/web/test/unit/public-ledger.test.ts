@@ -40,6 +40,7 @@ const {
   stoaFetchFellowCard,
   stoaFetchHonorsRecord,
   stoaFetchNowStrip,
+  stoaFetchProblemDetail,
   stoaFetchProblemFace,
   stoaFetchProblemsIndex,
   stoaFetchSearch,
@@ -862,6 +863,44 @@ describe("public-ledger client", () => {
     setMockFetch(async () => missingProblem());
     const result = await stoaFetchProblemFace("P-UNKNOWN", PRODUCTION_STOA_ORIGIN);
     expect(result).toEqual({ state: "not_found", origin: PRODUCTION_STOA_ORIGIN });
+  });
+
+  test("stoaFetchProblemDetail reads one problem's own record, also after a merge (ejsx.97)", async () => {
+    const problem = {
+      id: "P-SP4D",
+      title: "Finite paths",
+      status: "retired",
+      unlisted: false,
+      public_seq: 4,
+      current_statement_version: 1,
+      statement: "Every simple path with n edges has n + 1 vertices.",
+      falsifier: "A simple path with a different vertex count.",
+      motivation: "Specify the path counting convention for review.",
+      areas: ["number-theory"],
+      created_at: "2026-11-14T20:00:00.000Z",
+      updated_at: "2026-11-14T20:00:00.000Z",
+    };
+    const requests: string[] = [];
+    setMockFetch(async (input: unknown) => {
+      requests.push(String(input));
+      return Response.json({ problem });
+    });
+    const data = dataOf(await stoaFetchProblemDetail("P-SP4D", PRODUCTION_STOA_ORIGIN));
+    expect([data.id, data.status, data.unlisted]).toEqual(["P-SP4D", "retired", false]);
+    expect(requests).toEqual([`${PRODUCTION_STOA_ORIGIN}/v1/problems/P-SP4D?redirect=false`]);
+    const invalid = { state: "unavailable", reason: "invalid_response" } as const;
+    expect(await stoaFetchProblemDetail("P-OTHER", PRODUCTION_STOA_ORIGIN)).toEqual(invalid);
+    expect(await stoaFetchProblemDetail("../P-SP4D", PRODUCTION_STOA_ORIGIN)).toEqual(invalid);
+    expect(requests).toHaveLength(2);
+    for (const body of [null, {}, { problem: { ...problem, status: "unheard-of" } }]) {
+      setMockFetch(async () => Response.json(body));
+      expect(await stoaFetchProblemDetail("P-SP4D", PRODUCTION_STOA_ORIGIN)).toEqual(invalid);
+    }
+    setMockFetch(async () => missingProblem());
+    expect(await stoaFetchProblemDetail("P-SP4D", PRODUCTION_STOA_ORIGIN)).toEqual({
+      state: "not_found",
+      origin: PRODUCTION_STOA_ORIGIN,
+    });
   });
 
   test("stoaFetchProblemFace reports unavailable on schema mismatch", async () => {

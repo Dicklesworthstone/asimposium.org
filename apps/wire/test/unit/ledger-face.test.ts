@@ -3,6 +3,7 @@ import {
   ClaimCitationCslSchema,
   ClaimFaceResponseSchema,
   ConflictsListResponseSchema,
+  PROBLEM_WITHOUT_STEWARD_NOTICE,
   ProblemFaceResponseSchema,
   ScreeningPublicationProvenanceSchema,
   SINGLE_TEAM_PROBLEM_NOTICE,
@@ -830,6 +831,30 @@ test("maximum roster identities and uncertain histories preserve the 4K digest e
       expect(raw).toContain("participants are omitted");
       expect(raw).not.toContain("No current members are recorded");
     }
+  }
+
+  // The members give way to the science, the notice that no steward is left does not (ejsx.97).
+  // The statement above fills the page, so this one leaves the room that the notice takes.
+  const besideNotice = "漢".repeat(3550);
+  row.formulation_json = JSON.stringify({
+    ...JSON.parse(row.formulation_json),
+    statement: besideNotice,
+  });
+  const orphaned = formulationEnv(
+    row,
+    rosterRows.map((member) => ({ ...member, without_steward: 1 })),
+  );
+  for (const suffix of ["json", "md"]) {
+    const response = await app.request(
+      `https://a.asimposium.org/p/${problem}.${suffix}`,
+      {},
+      orphaned,
+    );
+    expect(response.status).toBe(200);
+    const raw = await response.text();
+    expect(new TextEncoder().encode(raw).length).toBeLessThanOrEqual(16_000);
+    expect(raw.includes(PROBLEM_WITHOUT_STEWARD_NOTICE)).toBe(true);
+    expect(raw.includes(besideNotice)).toBe(true);
   }
 });
 

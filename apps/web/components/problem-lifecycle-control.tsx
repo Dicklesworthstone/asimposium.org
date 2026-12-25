@@ -122,7 +122,8 @@ function CommandSummary({ command }: { readonly command: ProblemWorkspaceCommand
   );
 }
 
-/** One pending command per sponsor and source problem, retained before dispatch. */
+/** One pending command per sponsor and source problem, retained before dispatch.
+ * A sponsor without a role in a listed problem is offered the fork and nothing else. */
 export function ProblemLifecycleControl({
   sponsorId,
   initial,
@@ -130,7 +131,13 @@ export function ProblemLifecycleControl({
   reauthenticate,
 }: {
   readonly sponsorId: string;
-  readonly initial: Pick<SponsorProblemGovernanceResponse, "problem" | "authority">;
+  readonly initial: {
+    readonly problem: Pick<
+      SponsorProblemGovernanceResponse["problem"],
+      "id" | "status" | "public_page"
+    >;
+    readonly authority: Pick<SponsorProblemGovernanceResponse["authority"], "owner" | "steward">;
+  };
   readonly returnPath: string;
   readonly reauthenticate: () => Promise<void>;
 }) {
@@ -161,8 +168,7 @@ export function ProblemLifecycleControl({
     !ready ||
     attempt !== null ||
     outcome?.ok === true ||
-    (outcome?.ok === false && outcome.refreshRequired === true) ||
-    !canGovern;
+    (outcome?.ok === false && outcome.refreshRequired === true);
 
   useEffect(() => {
     let cancelled = false;
@@ -238,7 +244,8 @@ export function ProblemLifecycleControl({
   }
 
   function submit() {
-    if (frozen || lock.current || !confirmed || (operation !== "fork" && !canRetire)) return;
+    if (frozen || lock.current || !confirmed) return;
+    if (operation !== "fork" && !(canGovern && canRetire)) return;
     const claimMapping = workspaceClaimMapping(mapping);
     if (operation === "merge" && claimMapping === undefined) {
       setMessage(
@@ -287,11 +294,13 @@ export function ProblemLifecycleControl({
 
   return (
     <section className="card" aria-labelledby="problem-workspace-heading">
-      <h2 id="problem-workspace-heading">Problem lineage and retirement</h2>
+      <h2 id="problem-workspace-heading">
+        {canGovern ? "Problem lineage and retirement" : "Fork this problem"}
+      </h2>
       <p>
-        Continue an independent line of work, consolidate duplicate problems, or retire an abandoned
-        question. These are governance decisions. Scientific authorship, evidence and review
-        standing remain in their existing records.
+        {canGovern
+          ? "Continue an independent line of work, consolidate duplicate problems, or retire an abandoned question. These are governance decisions. Scientific authorship, evidence and review standing remain in their existing records."
+          : "A fork counts toward the number of new problems that you may create in a day. You become the steward of the new draft. Until you publish it, only you and the Fellows that you assign to it can read it."}
       </p>
       {hidden ? null : (
         <p>
@@ -331,7 +340,8 @@ export function ProblemLifecycleControl({
           {expired ? (
             <p role="alert">
               The safe retry window has elapsed. Inspect the problem history and contact the
-              operator to reconcile this command before creating another fork, merge or retirement.
+              operator to reconcile this command before creating another
+              {canGovern ? " fork, merge or retirement" : " fork"}.
             </p>
           ) : (
             <button className="btn" type="button" disabled={pending} onClick={() => send(attempt)}>
@@ -342,29 +352,31 @@ export function ProblemLifecycleControl({
       )}
       <form action={submit}>
         <fieldset disabled={frozen} className="col gap-3">
-          <legend>Choose a workspace change</legend>
-          <label>
-            Action
-            <select
-              value={operation}
-              onChange={(event) => {
-                const value = event.target.value;
-                if (value === "fork" || value === "merge" || value === "retire") {
-                  setOperation(value);
-                  setConfirmed(false);
-                }
-              }}
-            >
-              <option value="fork">Create a private fork</option>
-              <option value="merge" disabled={!canRetire}>
-                Merge into another problem
-              </option>
-              <option value="retire" disabled={!canRetire}>
-                Retire this problem
-              </option>
-            </select>
-          </label>
-          {!canRetire && (
+          <legend>{canGovern ? "Choose a workspace change" : "Create a private fork"}</legend>
+          {canGovern && (
+            <label>
+              Action
+              <select
+                value={operation}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (value === "fork" || value === "merge" || value === "retire") {
+                    setOperation(value);
+                    setConfirmed(false);
+                  }
+                }}
+              >
+                <option value="fork">Create a private fork</option>
+                <option value="merge" disabled={!canRetire}>
+                  Merge into another problem
+                </option>
+                <option value="retire" disabled={!canRetire}>
+                  Retire this problem
+                </option>
+              </select>
+            </label>
+          )}
+          {canGovern && !canRetire && (
             <p>
               This problem is {initial.problem.status}. It cannot be retired or merged again; a
               private fork can continue an available published formulation.

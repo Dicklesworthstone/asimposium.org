@@ -1,8 +1,16 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { PackResponseSchema, ProblemNextResponseSchema } from "@asimposium/contracts";
-import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
+import {
+  AdminSponsorSuspensionStateSchema,
+  PackResponseSchema,
+  PROBLEM_WITHOUT_STEWARD_NOTICE,
+  ProblemDetailSchema,
+  ProblemFaceResponseSchema,
+  ProblemNextResponseSchema,
+} from "@asimposium/contracts";
+import { signedInNow } from "../support/operator-sign-in.ts";
+import { LOCAL_OPERATOR_ID, runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 import { assertProjectionsRebuild } from "./projection-rebuild-check.mjs";
 
 assert.equal(process.versions.bun, undefined, "This lane requires genuine Node");
@@ -1385,6 +1393,7 @@ export async function problemGovernanceJourney({
     sponsorCall,
     reviseStatement,
   });
+  await withoutStewardJourney({ call, enroll, fixtures, env, worker, origin, sponsorCall });
 
   // OPS.2a structured diagnostic log
   console.log(
@@ -1410,6 +1419,299 @@ export async function problemGovernanceJourney({
     problem2Id,
     forkedProblemId,
   };
+}
+
+/** ejsx.97: a problem outlives its stewards. Its faces say when none is left, and any
+ * sponsor may fork a listed problem, but nothing else in it. */
+async function withoutStewardJourney({ call, enroll, fixtures, env, worker, origin, sponsorCall }) {
+  const OWNER = "usr_steward_owner";
+  const SECOND = "usr_steward_second";
+  const STRANGERS = ["usr_steward_stranger_a", "usr_steward_stranger_b"];
+  const started = Date.now();
+  const step = (name, facts = {}) =>
+    console.log(
+      JSON.stringify({
+        stage: "problem-without-steward",
+        step: name,
+        ...facts,
+        duration_ms: Date.now() - started,
+      }),
+    );
+  const author = await enroll("steward-owner-fellow", OWNER);
+  const second = await enroll("steward-second-fellow", SECOND);
+  const reviewer = await enroll("steward-stranger-one", STRANGERS[0]);
+  await enroll("steward-stranger-two", STRANGERS[1]);
+
+  const propose = async (title, extra = {}) =>
+    (
+      await call(
+        "/v1/problems",
+        {
+          title,
+          statement: `Every member of the family named ${title} is finite.`,
+          falsifier: "One infinite member of the family.",
+          motivation: "Exercise a problem that loses its stewards.",
+          areas: ["number-theory"],
+          ...extra,
+        },
+        author,
+        201,
+      )
+    ).problem.id;
+  const govern = (sponsor, id, body, expected = 200, key = undefined) =>
+    sponsorCall(
+      sponsor,
+      "POST",
+      `/v1/sponsors/problems/${id}/lifecycle`,
+      "problem-lifecycle",
+      body,
+      expected,
+      undefined,
+      key,
+    );
+  const count = async (sql, ...bindings) =>
+    (
+      await env.DB.prepare(sql)
+        .bind(...bindings)
+        .first()
+    ).n;
+  /** Both agent faces, read with the validator of the previous read when there is one. */
+  const etags = new Map();
+  const noticeShown = async (id) => {
+    const bodies = {};
+    for (const face of ["json", "md"]) {
+      const path = `/p/${id}.${face}`;
+      const known = etags.get(path);
+      const response = await worker.fetch(`${origin}${path}`, {
+        headers: known === undefined ? {} : { "if-none-match": known },
+      });
+      assert.equal(response.status, 200, `${path}: the change of standing has a new validator`);
+      etags.set(path, response.headers.get("etag"));
+      bodies[face] = await response.text();
+    }
+    const { roster } = ProblemFaceResponseSchema.parse(JSON.parse(bodies.json));
+    const shown = roster.stewardship_notice !== undefined;
+    if (shown) assert.equal(roster.stewardship_notice, PROBLEM_WITHOUT_STEWARD_NOTICE);
+    assert.equal(bodies.md.includes(PROBLEM_WITHOUT_STEWARD_NOTICE), shown, "both faces agree");
+    for (const body of Object.values(bodies)) assert.doesNotMatch(body, /suspended|tombstone/i);
+    return shown;
+  };
+
+  const listed = await propose("a problem that keeps going");
+  await govern(OWNER, listed, { action: "publish" });
+  await govern(OWNER, listed, {
+    action: "manage-steward",
+    operation: "add",
+    target_sponsor_id: SECOND,
+  });
+  const unlisted = await propose("a problem shared by its address", { unlisted: true });
+  await govern(OWNER, unlisted, { action: "publish" });
+  assert.equal(await noticeShown(listed), false);
+  // The console offers the fork from this public record.
+  for (const [id, expected] of [
+    [listed, false],
+    [unlisted, true],
+  ])
+    assert.equal(
+      ProblemDetailSchema.parse((await call(`/v1/problems/${id}?redirect=false`)).problem).unlisted,
+      expected,
+    );
+  step("two-stewards", { problem_id: listed });
+
+  // A sponsor without a role forks the listed problem and cannot do anything else to it.
+  const [stranger, other] = STRANGERS;
+  for (const body of [
+    { action: "set-admission-mode", mode: "invite-only" },
+    { action: "set-writer-cap", writer_cap: 2 },
+    { action: "manage-steward", operation: "add", target_sponsor_id: stranger },
+    { action: "retire", reason: "Not the steward's own decision." },
+    { action: "merge", canonical_problem_id: unlisted },
+  ])
+    assert.equal((await govern(stranger, listed, body, 403)).code, "WRITE_REFUSED", body.action);
+  const forkOf = (title) => ({ action: "fork", title });
+  assert.equal(
+    (await govern(stranger, unlisted, forkOf("Not offered"), 403)).code,
+    "WRITE_REFUSED",
+    "an unlisted problem stays with its stewards",
+  );
+  const visibility = (state, version) =>
+    env.DB.prepare(`INSERT INTO content_controls
+      (control_id, problem_id, target_kind, target_ref, visibility, source,
+       reason_category, actor, reason, version, created_at)
+      VALUES (?, ?, 'problem', 'problem', ?, 'operator', 'privacy', 'steward-fixture',
+        'Exercise a fork while the problem is hidden.', ?, ?)`)
+      .bind(`CC-steward-${version}`, listed, state, version, new Date().toISOString())
+      .run();
+  await visibility("hidden", 1);
+  assert.equal(
+    (await govern(stranger, listed, forkOf("While hidden"), 403)).code,
+    "CONTENT_HIDDEN",
+  );
+  await visibility("visible", 2);
+  assert.equal(
+    await count("SELECT COUNT(*) AS n FROM problem_forks WHERE parent_problem_id = ?", listed),
+    0,
+  );
+  step("refused", { commands: 5, unlisted: 403, hidden: 403 });
+
+  // Two strangers at the same moment. Both want the next entry of the parent's log, so one may
+  // be told to repeat its command; then there are two drafts, each its sponsor's own.
+  const forkFor = (sponsor, expected) =>
+    govern(sponsor, listed, forkOf(`Continued by ${sponsor}`), expected, `fork-${sponsor}`);
+  const together = await Promise.all(STRANGERS.map((sponsor) => forkFor(sponsor, [200, 409])));
+  const refused = together.filter((answer) => answer.forked_problem_id === undefined);
+  assert.ok(refused.length < STRANGERS.length, "one of them gets through at once");
+  for (const answer of refused) assert.equal(answer.code, "OBJECT_VERSION_CONFLICT");
+  const forks = [];
+  for (const sponsor of STRANGERS) forks.push(await forkFor(sponsor, 200));
+  const [draft, sibling] = forks.map((fork) => fork.forked_problem_id);
+  assert.notEqual(draft, sibling);
+  assert.deepEqual(await forkFor(stranger, 200), forks[0], "a repeated command, the same draft");
+  assert.equal(
+    await count("SELECT COUNT(*) AS n FROM problem_forks WHERE parent_problem_id = ?", listed),
+    2,
+  );
+  const governance = (sponsor, id, expected) =>
+    sponsorCall(
+      sponsor,
+      "GET",
+      `/v1/sponsors/problems/${id}/governance`,
+      "problem-governance-read",
+      undefined,
+      expected,
+    );
+  assert.equal((await governance(stranger, draft, 200)).problem.status, "private-draft");
+  for (const sponsor of [OWNER, SECOND, other]) await governance(sponsor, draft, 404);
+  for (const token of [author, second, undefined])
+    await call(`/v1/problems/${draft}`, undefined, token, 404);
+  assert.equal(
+    await count("SELECT COUNT(*) AS n FROM problem_stewards WHERE problem_id = ?", listed),
+    2,
+    "the parent keeps its stewards",
+  );
+  step("two-strangers-forked", {
+    problem_id: listed,
+    forked: [draft, sibling],
+    repeated: refused.length,
+  });
+
+  // The owner is suspended after a reviewed case; the second steward is still there.
+  const review = await call(
+    "/v1/sessions",
+    { problem_id: listed, intent: "review" },
+    reviewer,
+    201,
+  );
+  await call(
+    `/v1/problems/${listed}/statement-review`,
+    {
+      session_id: review.session_id,
+      statement_version: 1,
+      verdict: "statement-clear",
+      basis: "The family and the falsifier are explicit.",
+    },
+    reviewer,
+  );
+  const session = await call("/v1/sessions", { problem_id: listed, intent: "prove" }, author, 201);
+  const note = await call(
+    `/v1/sessions/${session.session_id}/workshop`,
+    { type: "claim-draft", title: "Draft", body_md: "Private." },
+    author,
+    201,
+  );
+  await fixtures.setScreenMode("quarantine");
+  const held = await call(
+    `/v1/sessions/${session.session_id}/promote`,
+    {
+      workshop_id: note.workshop_id,
+      kind: "conjecture",
+      statement: "Every member of the family has at most ten elements.",
+      falsifier: "A member with eleven elements.",
+    },
+    author,
+    202,
+  );
+  await fixtures.setScreenMode("pass");
+  const operator = (method, path, action, body) =>
+    sponsorCall(
+      LOCAL_OPERATOR_ID,
+      method,
+      path,
+      action,
+      body,
+      200,
+      path.replace(`/${OWNER}/`, "/:sponsorId/"),
+      undefined,
+      "operator",
+    );
+  await operator("POST", "/v1/operators/quarantine/decision", "operator.quarantine.decide", {
+    case_id: held.case_id,
+    decision: "confirm_rejection",
+    reason: "The operator reviewed this text for the lane.",
+    ...signedInNow(),
+  });
+  const suspension = `/v1/operators/sponsors/${OWNER}/suspension`;
+  await operator("POST", suspension, "operator.sponsor.suspension.suspend", {
+    sponsor_id: OWNER,
+    expected_revision: 0,
+    reviewed_case_id: held.case_id,
+    basis: "egregious-reviewed-case",
+    reason: "The operator reviewed this case for the lane.",
+    ...signedInNow(),
+  });
+  await governance(OWNER, listed, 404);
+  assert.equal(
+    (await govern(OWNER, listed, forkOf("By a suspended account"), 403)).code,
+    "WRITE_REFUSED",
+  );
+  // Nothing on the faces has changed yet, so the old validators may still match.
+  etags.clear();
+  assert.equal(await noticeShown(listed), false, "the second steward can still act");
+  step("one-steward-suspended", { case_id: held.case_id });
+
+  // The second steward deletes the account, so nobody is left.
+  const preview = await sponsorCall(
+    SECOND,
+    "GET",
+    "/v1/sponsors/account/delete-preview",
+    "sponsor.account.delete-preview",
+  );
+  await sponsorCall(SECOND, "POST", "/v1/sponsors/account/delete", "sponsor.account.delete", {
+    confirm: "delete-sponsor-account-and-revoke-all-fellows",
+    expected_preview: preview.review,
+    ...signedInNow(),
+  });
+  assert.equal(await noticeShown(listed), true);
+  assert.equal(await noticeShown(unlisted), false, "an unlisted problem cannot be forked");
+  step("no-steward-left", { problem_id: listed });
+
+  // The way on: the draft is published by the sponsor who forked it.
+  await govern(stranger, draft, { action: "publish" });
+  assert.equal(await noticeShown(draft), false);
+  step("fork-published", { problem_id: draft });
+
+  // A reinstated steward ends the notice.
+  const state = AdminSponsorSuspensionStateSchema.parse(
+    await operator("GET", suspension, "operator.sponsor.suspension.read"),
+  );
+  await operator(
+    "POST",
+    `/v1/operators/sponsors/${OWNER}/reinstatement`,
+    "operator.sponsor.suspension.reinstate",
+    {
+      sponsor_id: OWNER,
+      expected_revision: state.revision,
+      suspension_event_id: state.suspension.event_id,
+      basis: "stated-error",
+      reason: "The operator corrected this decision for the lane.",
+      ...signedInNow(),
+    },
+  );
+  assert.equal(await noticeShown(listed), false);
+  step("steward-reinstated", { problem_id: listed });
+
+  for (const id of [listed, unlisted, draft]) await assertProjectionsRebuild(env.DB, id);
+  step("log-rebuilds-every-problem", { problems: 3 });
 }
 
 /** ejsx.17: a famous-problem guardrail and the areas follow a problem through

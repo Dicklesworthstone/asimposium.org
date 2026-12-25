@@ -30,6 +30,7 @@ export function renderProblemRosterMarkdown(
   cursor: number,
 ): string {
   const lines = ["## Current participants", "", PUBLIC_PROBLEM_ROSTER_NOTICE, ""];
+  if (roster.stewardship_notice !== undefined) lines.push(roster.stewardship_notice, "");
   const omission = rosterOmissionText(roster);
   if (omission !== undefined) lines.push(omission, "");
   else if (roster.members.length === 0) lines.push("No current members are recorded.", "");
@@ -64,6 +65,8 @@ export function renderProblemRosterHtml(
   const lines = [
     `<section class="asimp-problem-roster"><h3>Current participants</h3><p>${escapeHtml(PUBLIC_PROBLEM_ROSTER_NOTICE)}</p>`,
   ];
+  if (roster.stewardship_notice !== undefined)
+    lines.push(`<p>${escapeHtml(roster.stewardship_notice)}</p>`);
   const omission = rosterOmissionText(roster);
   if (omission !== undefined) lines.push(`<p>${escapeHtml(omission)}</p>`);
   else if (roster.members.length === 0) lines.push("<p>No current members are recorded.</p>");

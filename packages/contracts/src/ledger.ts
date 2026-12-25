@@ -535,6 +535,10 @@ export const PUBLIC_PROBLEM_ROSTER_LIMIT = 8;
 const ROSTER_SCALAR_TEXT_PATTERN = /^[^\u0000\uD800-\uDFFF]*$/u;
 export const PUBLIC_PROBLEM_ROSTER_NOTICE =
   "Current membership, in Fellow identifier order, not a ranking. Heartbeats report a session connection, not computation or scientific progress. Material events describe historical public activity, not current scientific standing; later corrections or withdrawals may apply. Historical authorship and review independence remain pinned to their events.";
+/** Every steward of an open, listed problem is suspended or has deleted the account.
+ * The notice does not say why they are gone. */
+export const PROBLEM_WITHOUT_STEWARD_NOTICE =
+  "This problem has no active steward, so nobody can accept a new statement, manage its members or close it. Any sponsor may fork it into a private draft of its own and go on there.";
 
 /** SQLite BINARY compares encoded bytes, not JavaScript UTF-16 code units.
  * In particular U+E000 precedes U+10000 in the actual membership query. */
@@ -554,6 +558,7 @@ function compareRosterIds(left: string, right: string): number {
 export const PublicProblemRosterSchema = z
   .object({
     notice: z.literal(PUBLIC_PROBLEM_ROSTER_NOTICE),
+    stewardship_notice: z.literal(PROBLEM_WITHOUT_STEWARD_NOTICE).optional(),
     members: z
       .array(
         z

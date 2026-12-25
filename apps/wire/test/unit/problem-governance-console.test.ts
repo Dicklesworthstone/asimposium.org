@@ -1423,7 +1423,7 @@ const BOUNDARIES = {
   success_criteria: "A proof or a counterexample.",
 };
 /** The parent's current text was written by one Fellow in one session. A second
- * sponsor is a steward, because only a steward can fork. */
+ * sponsor is a steward of the parent. */
 async function publishAuthoredParent(f: Fixture) {
   await publishLineageProblem(f);
   await reviseStatement(f, "Every bounded sequence of the narrower class converges.");
@@ -1507,6 +1507,227 @@ const pauseFellow = (f: Fixture, fellowId: string) =>
     requestId: "a".repeat(64),
     effectiveAt: Date.now(),
   });
+
+/** A sponsor with an account and no part in the problem. */
+async function publishForStranger() {
+  const f = await fixture();
+  await publishLineageProblem(f);
+  f.sql
+    .query("INSERT INTO sponsors(sponsor_id,created_at,last_seen_at) VALUES(?,?,?)")
+    .run(FORKER, Date.now(), Date.now());
+  return f;
+}
+const actAs = (
+  f: Fixture,
+  sponsor: string,
+  action: PublicProblemGovernanceAction,
+  key: string,
+  db = f.db,
+) => applyPublicProblemGovernance(db, lineageProblem(f, PROBLEM), sponsor, action, request(key));
+/** A suspension as the operator records it, with the reviewed case that it needs. */
+function suspendSponsor(f: Fixture, sponsor: string) {
+  const now = Date.now(),
+    decided = new Date(now - 1_000).toISOString();
+  f.sql
+    .query(
+      `INSERT INTO enrollment_fellows(fellow_id,sponsor_id,name,model,harness,created_at)
+       VALUES('F-suspended',?,'suspended','m','h',?)`,
+    )
+    .run(sponsor, now - 2_000);
+  f.sql
+    .query(
+      `INSERT INTO screening_cases(case_id,problem_id,fellow_id,sponsor_id,route,input_digest,context_digest,
+        candidate_json,coarse_category,outcome,decision_path,provider_status,model_version,policy_version,
+        configuration_digest,state,created_at,decided_at,decided_by,decision_reason)
+       VALUES('QC-00000000000000000000000001',?,'F-suspended',?,'promote',?,?,
+        '{"kind":"claim","statement":"x","falsifier":null}','harassment','quarantine','provider','ok','m','p',?,
+        'rejected',?,?,'op_test','A reviewed case that justifies a suspension.')`,
+    )
+    .run(PROBLEM, sponsor, "a".repeat(64), "b".repeat(64), "c".repeat(64), decided, decided);
+  f.sql
+    .query(
+      `INSERT INTO sponsor_suspension_events(event_id,sponsor_id,operator_id,reviewed_case_id,basis,reason,
+        created_at,step_up_authenticated_at,idempotency_key_hash,request_digest,
+        paused_fellows,revoked_credentials,cancelled_enrollments,cancelled_transfers)
+       VALUES('SS-00000000000000000000000001',?,'op_test','QC-00000000000000000000000001',
+        'egregious-reviewed-case','Suspended for this test.',?,?,?,?,1,0,0,0)`,
+    )
+    .run(sponsor, now, Math.floor(now / 1_000), "d".repeat(64), "e".repeat(64));
+}
+
+test("any sponsor may fork a listed problem into a draft that only it can read (ejsx.97)", async () => {
+  const f = await publishForStranger();
+  const { call } = await signedApp(f);
+  const activity = () =>
+    f.sql
+      .query("SELECT last_material_event_id,last_material_at,status FROM problems WHERE id=?")
+      .get(PROBLEM);
+  const before = activity();
+  const response = await call(
+    `/v1/sponsors/problems/${PROBLEM}/lifecycle`,
+    "problem-lifecycle",
+    FORKER,
+    { action: "fork", title: "A stranger's variant" },
+    "stranger-fork",
+  );
+  expect(response.status, await response.clone().text()).toBe(200);
+  const { forked_problem_id: id } = (await response.json()) as { forked_problem_id: string };
+  expect(lineageProblem(f, id)).toMatchObject({
+    sponsor_id: FORKER,
+    status: "private-draft",
+    forked_from_problem_id: PROBLEM,
+  });
+  expect(f.sql.query("SELECT sponsor_id FROM problem_stewards WHERE problem_id=?").all(id)).toEqual(
+    [{ sponsor_id: FORKER }],
+  );
+  // The fork gives no authority over the parent and does not count as work on it.
+  expect(
+    f.sql
+      .query("SELECT 1 FROM problem_stewards WHERE problem_id=? AND sponsor_id=?")
+      .get(PROBLEM, FORKER),
+  ).toBeNull();
+  expect(activity()).toEqual(before);
+  // The parent's steward learns neither the draft's text nor its settings.
+  expect(await readSponsorProblemGovernance(f.db, id, FORKER)).toBeDefined();
+  expect(await readSponsorProblemGovernance(f.db, id, SPONSOR)).toBeUndefined();
+  expect(await readProblemPublicationPreview(f.db, id, FORKER)).toBeTruthy();
+  expect(await readProblemPublicationPreview(f.db, id, SPONSOR)).toBeFalsy();
+  // The new steward can publish it without the Fellow of the parent.
+  const published = await publishAs(f, FORKER, id);
+  expect(published.status, await published.clone().text()).toBe(200);
+});
+
+test("a sponsor who is no steward gets nothing but the fork of a listed problem (ejsx.97)", async () => {
+  const f = await publishForStranger();
+  const before = lineageState(f);
+  const commands: PublicProblemGovernanceAction[] = [
+    { action: "retire", reason: "Not my problem to retire." },
+    { action: "merge", canonical_problem_id: "P-ELSEWHERE" },
+    { action: "resolve", resolution: "The question is answered." },
+    { action: "set-admission-mode", mode: "open" },
+    { action: "manage-steward", operation: "add", target_sponsor_id: FORKER },
+    { action: "manage-member", operation: "add", fellow_id: FELLOW, role: "steward" },
+  ] as PublicProblemGovernanceAction[];
+  for (const command of commands) {
+    const response = await actAs(f, FORKER, command, `stranger-${command.action}`);
+    expect(response.status, command.action).toBe(403);
+    expect(await response.json(), command.action).toMatchObject({ code: "WRITE_REFUSED" });
+  }
+  const fork = { action: "fork", title: "Not offered" } as const;
+  f.sql.query("UPDATE problems SET unlisted=1 WHERE id=?").run(PROBLEM);
+  const unlisted = await actAs(f, FORKER, fork, "stranger-unlisted");
+  expect(unlisted.status).toBe(403);
+  expect(await unlisted.json()).toMatchObject({ code: "WRITE_REFUSED" });
+  f.sql.query("UPDATE problems SET unlisted=0 WHERE id=?").run(PROBLEM);
+  expect(lineageState(f)).toEqual(before);
+
+  hideLineageSource(f, PROBLEM);
+  const whileHidden = lineageState(f);
+  const hidden = await actAs(f, FORKER, fork, "stranger-hidden");
+  expect(hidden.status).toBe(403);
+  expect(await hidden.json()).toMatchObject({ code: "CONTENT_HIDDEN" });
+  expect(lineageState(f)).toEqual(whileHidden);
+});
+
+test("a stranger learns nothing about a private draft or an unlisted problem from the signed route (ejsx.97)", async () => {
+  const f = await fixture();
+  const { call } = await signedApp(f);
+  f.sql
+    .query("INSERT INTO sponsors(sponsor_id,created_at,last_seen_at) VALUES(?,?,?)")
+    .run(FORKER, Date.now(), Date.now());
+  const ask = async (key: string) => {
+    const response = await call(
+      `/v1/sponsors/problems/${PROBLEM}/lifecycle`,
+      "problem-lifecycle",
+      FORKER,
+      { action: "fork", title: "Not offered" },
+      key,
+    );
+    return { status: response.status, body: await response.json() };
+  };
+  const draft = await ask("stranger-draft");
+  expect(draft).toMatchObject({ status: 403, body: { code: "WRITE_REFUSED" } });
+  await publishLineageProblem(f);
+  f.sql.query("UPDATE problems SET unlisted=1 WHERE id=?").run(PROBLEM);
+  expect(await ask("stranger-unlisted")).toEqual(draft);
+  expect(f.sql.query("SELECT COUNT(*) AS n FROM problem_forks").get()).toEqual({ n: 0 });
+});
+
+test("the signed route answers a stranger's other commands before it looks at the problem (ejsx.97)", async () => {
+  const f = await publishForStranger();
+  const { call } = await signedApp(f);
+  const before = lineageState(f);
+  // The ledger would say that the reviewed draft is gone, or that the problem is closed. Only
+  // somebody who may act on the problem should have to deal with that.
+  const ask = async (command: Parameters<typeof call>[3] & { action: string }) => {
+    const response = await call(
+      `/v1/sponsors/problems/${PROBLEM}/lifecycle`,
+      "problem-lifecycle",
+      FORKER,
+      command,
+      `stranger-${command.action}`,
+    );
+    return { status: response.status, body: await response.json() };
+  };
+  const refused = { status: 403, body: { code: "WRITE_REFUSED" } };
+  expect(
+    await ask({
+      action: "publish",
+      reviewed_statement_version: 1,
+      reviewed_digest: "0".repeat(64),
+    }),
+  ).toMatchObject(refused);
+  f.sql.query("UPDATE problems SET status='retired' WHERE id=?").run(PROBLEM);
+  expect(await ask({ action: "set-writer-cap", writer_cap: 2 })).toMatchObject(refused);
+  f.sql.query("UPDATE problems SET status='sharpening' WHERE id=?").run(PROBLEM);
+  expect(lineageState(f)).toEqual(before);
+});
+
+for (const [change, mutate] of Object.entries({
+  "the problem is unlisted": (f: Fixture) =>
+    f.sql.query("UPDATE problems SET unlisted=1 WHERE id=?").run(PROBLEM),
+  "the account is deleted": (f: Fixture) =>
+    f.sql.query("UPDATE sponsors SET tombstoned_at=? WHERE sponsor_id=?").run(Date.now(), FORKER),
+  "the account is suspended": (f: Fixture) => suspendSponsor(f, FORKER),
+}))
+  test(`a stranger's fork is refused when ${change} before the commit (ejsx.97)`, async () => {
+    const f = await publishForStranger();
+    let afterChange: ReturnType<typeof lineageState> | undefined;
+    const race = beforeLineageBatch(f, () => {
+      mutate(f);
+      afterChange = lineageState(f);
+    });
+    const response = await actAs(
+      f,
+      FORKER,
+      { action: "fork", title: "Too late" },
+      "stranger-race",
+      race.db,
+    );
+    expect(race.happened()).toBe(true);
+    expect(response.status, await response.clone().text()).toBe(409);
+    expect(await response.json()).toMatchObject({ code: "OBJECT_VERSION_CONFLICT" });
+    assert.ok(afterChange);
+    expect(lineageState(f)).toEqual(afterChange);
+  });
+
+test("two strangers fork the same problem, each within its own allowance (ejsx.97)", async () => {
+  const f = await publishForStranger();
+  f.sql
+    .query("INSERT INTO sponsors(sponsor_id,created_at,last_seen_at) VALUES('usr_second',?,?)")
+    .run(Date.now(), Date.now());
+  const fork = (sponsor: string, key: string) =>
+    actAs(f, sponsor, { action: "fork", title: `Variant ${key}` }, key);
+  for (const [sponsor, key, status] of [
+    [FORKER, "first-1", 200],
+    [FORKER, "first-2", 200],
+    [FORKER, "first-3", 429],
+    ["usr_second", "second-1", 200],
+  ] as const)
+    expect((await fork(sponsor, key)).status, key).toBe(status);
+  // The parent's own sponsor pays for none of them.
+  expect(await getProblemCreationBudget(f.db, SPONSOR)).toMatchObject({ remaining: 2 });
+});
 
 for (const sponsor of [SPONSOR, FORKER])
   test(`an unchanged fork by ${sponsor === SPONSOR ? "the author's own sponsor" : "another steward"} keeps its author and can be judged by a third sponsor`, async () => {

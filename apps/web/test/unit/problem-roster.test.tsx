@@ -1,5 +1,9 @@
 import { expect, test } from "bun:test";
-import { PUBLIC_PROBLEM_ROSTER_NOTICE, type PublicProblemRoster } from "@asimposium/contracts";
+import {
+  PROBLEM_WITHOUT_STEWARD_NOTICE,
+  PUBLIC_PROBLEM_ROSTER_NOTICE,
+  type PublicProblemRoster,
+} from "@asimposium/contracts";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ProblemRoster } from "../../components/problem-roster.tsx";
 
@@ -37,6 +41,16 @@ test("participants are server-rendered with exact history links, escaped identit
   expect(html).toContain("historical public activity, not current scientific standing");
   expect(html).not.toContain("<script>");
   expect(html).toContain("&lt;script&gt;");
+});
+
+test("a problem without an active steward says so and leads to the fork (ejsx.97)", () => {
+  const shown = (value: PublicProblemRoster) =>
+    renderToStaticMarkup(<ProblemRoster roster={value} problemId="P-ROSTER" cursor={9} />);
+  const html = shown({ ...roster, stewardship_notice: PROBLEM_WITHOUT_STEWARD_NOTICE });
+  expect(html).toContain(PROBLEM_WITHOUT_STEWARD_NOTICE);
+  expect(html).toContain('href="/console/problems/P-ROSTER"');
+  expect(shown(roster)).not.toContain("no active steward");
+  expect(shown(roster)).not.toContain("/console/problems/");
 });
 
 test("old deployments and failed roster reads remain visibly unknown, not no members", () => {

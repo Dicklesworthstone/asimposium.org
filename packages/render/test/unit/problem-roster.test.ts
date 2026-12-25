@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { ProblemFaceResponseSchema, PublicProblemRosterSchema } from "@asimposium/contracts";
+import {
+  PROBLEM_WITHOUT_STEWARD_NOTICE,
+  ProblemFaceResponseSchema,
+  PublicProblemRosterSchema,
+} from "@asimposium/contracts";
 import { RenderContractError } from "../../src/errors.ts";
 import { renderAllFaces } from "../../src/render.ts";
 import type { Projection } from "../../src/types.ts";
@@ -45,6 +49,21 @@ test("JSON, Markdown and HTML share roster facts and changes invalidate fingerpr
     });
     expect(changed.json.fingerprint).not.toBe(faces.json.fingerprint);
   }
+});
+
+test("every face says when a problem has no active steward, and only then", () => {
+  const without = renderAllFaces({ ...face, roster });
+  const orphaned = renderAllFaces({
+    ...face,
+    roster: { ...roster, stewardship_notice: PROBLEM_WITHOUT_STEWARD_NOTICE },
+  });
+  for (const output of Object.values(orphaned))
+    expect(output.body).toContain(PROBLEM_WITHOUT_STEWARD_NOTICE);
+  for (const output of Object.values(without)) {
+    expect(output.body).not.toContain("no active steward");
+    expect(output.body).not.toContain("stewardship_notice");
+  }
+  expect(orphaned.json.fingerprint).not.toBe(without.json.fingerprint);
 });
 
 test("roster names cannot forge instructions, active HTML or additional members", () => {

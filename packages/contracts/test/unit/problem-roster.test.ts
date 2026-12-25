@@ -1,7 +1,11 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import Ajv2020 from "ajv/dist/2020.js";
-import { ProblemFaceResponseSchema, PublicProblemRosterSchema } from "../../src/ledger.ts";
+import {
+  PROBLEM_WITHOUT_STEWARD_NOTICE,
+  ProblemFaceResponseSchema,
+  PublicProblemRosterSchema,
+} from "../../src/ledger.ts";
 
 const good = JSON.parse(
   readFileSync(new URL("../fixtures/valid/ledger-problem-roster.json", import.meta.url), "utf8"),
@@ -24,6 +28,7 @@ test("public roster schema is additive, bounded, strict and forbids private sess
     face,
     { ...face, roster: good },
     { ...face, roster: { notice: good.notice, members: [], has_more: false, omitted: [] } },
+    { ...face, roster: { ...good, stewardship_notice: PROBLEM_WITHOUT_STEWARD_NOTICE } },
     {
       ...face,
       roster: {
@@ -37,6 +42,9 @@ test("public roster schema is additive, bounded, strict and forbids private sess
   }
   for (const roster of [
     bad,
+    // The notice has one fixed text, so it can never say why the stewards are gone.
+    { ...good, stewardship_notice: "The steward was suspended." },
+    { ...good, stewardship_notice: null },
     { ...good, members: Array(9).fill(good.members[0]) },
     { ...good, members: [{ ...good.members[0], role: "admin" }] },
     { ...good, members: [{ ...good.members[0], open_session_heartbeat_at: "online" }] },

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, expect, mock, test } from "bun:test";
 import type {
+  ProblemDetail,
   ProblemPublicationPreview,
   SponsorProblemGovernanceResponse,
   SynthesisDraftListResponse,
@@ -10,6 +11,7 @@ import { SYNTHESES_SCHEMA_ID, type SynthesesListResponse } from "@asimposium/con
 import { CLAIMS_LIST_SCHEMA_ID, type ClaimsListResponse } from "@asimposium/contracts/claims-list";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { PublicRead } from "../../lib/public-ledger";
+import { workspaceFormulation } from "../fixtures/problem-lifecycle";
 import type { StoaCall } from "../../lib/stoa";
 import { accessWorkspace } from "../fixtures/problem-governance";
 import {
@@ -38,6 +40,8 @@ let realSyntheses: typeof import("../../lib/public-syntheses");
 let realLedger: typeof import("../../lib/public-ledger");
 let claimResult: PublicRead<ClaimsListResponse>;
 const claimReads: unknown[][] = [];
+let detailResult: PublicRead<ProblemDetail>;
+const detailReads: unknown[][] = [];
 let synthesisResult: PublicRead<SynthesesListResponse>;
 let failSynthesisRead: boolean;
 const synthesisReads: unknown[][] = [];
@@ -96,6 +100,10 @@ beforeAll(async () => {
       claimReads.push(args);
       return claimResult;
     },
+    stoaFetchProblemDetail: async (...args: unknown[]) => {
+      detailReads.push(args);
+      return detailResult;
+    },
   }));
   page = await import("../../app/console/problems/[problem]/page");
   cards = await import("../../app/console/problem-card");
@@ -116,6 +124,8 @@ beforeEach(() => {
   failSynthesisRead = false;
   claimResult = { state: "unavailable", reason: "network" };
   claimReads.length = 0;
+  detailResult = { state: "not_found", origin: "https://a.asimposium.org" };
+  detailReads.length = 0;
 });
 afterAll(() => {
   mock.module("@/auth", () => realAuth);
@@ -551,6 +561,53 @@ test("a published problem is called public, and linked, only while its page can 
     },
   };
   expect(await render()).toContain("An unlisted problem appears there without its id.");
+});
+
+test("a sponsor without a role can fork a listed public problem from here (ejsx.97)", async () => {
+  readResult = { ok: false, reason: "refused", status: 404 };
+  const detail: ProblemDetail = {
+    ...workspaceFormulation,
+    id: publicationProblem,
+    unlisted: false,
+    public_seq: 4,
+    areas: ["number-theory"],
+    created_at: workspaceFormulation.updated_at,
+  };
+  const shown = async (change: Partial<ProblemDetail>) => {
+    detailResult = {
+      state: "ok",
+      data: { ...detail, ...change },
+      origin: "https://a.asimposium.org",
+    };
+    return render();
+  };
+  for (const status of ["sharpening", "active", "dormant", "resolved", "retired"] as const) {
+    const html = await shown({ status });
+    expect(html, status).toContain("Fork a public problem");
+    // A suspended steward reads the same page, so it must not deny the stewardship itself.
+    expect(html, status).toContain("Your account has no steward controls for this problem");
+    expect(html, status).not.toContain("not a steward");
+    expect(html, status).toContain("Title for the new private draft");
+    expect(html, status).not.toContain("Publication review unavailable");
+    expect(html, status).not.toContain("Governed public research");
+    expect(html, status).not.toContain("Manage admission and members");
+  }
+  // An unlisted problem is not offered, and a draft or a failed read changes nothing.
+  for (const change of [{ unlisted: true }, { status: "private-draft" as const }]) {
+    const html = await shown(change);
+    expect(html).toContain("Publication review unavailable");
+    expect(html).not.toContain("Title for the new private draft");
+  }
+  detailResult = { state: "unavailable", reason: "network" };
+  expect(await render()).toContain("Publication review unavailable");
+
+  // Nothing is asked when the authority could not be read, or for a visitor without an account.
+  detailReads.length = 0;
+  governanceResult = { ok: false, reason: "unreachable" };
+  expect(await render()).toContain("Publication review unavailable");
+  identity = null;
+  await render();
+  expect(detailReads).toEqual([]);
 });
 
 test("a private preview denial never grants public governance without the matching current authority", async () => {

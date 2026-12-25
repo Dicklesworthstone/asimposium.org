@@ -2268,6 +2268,10 @@
               "type": "string",
               "const": "Current membership, in Fellow identifier order, not a ranking. Heartbeats report a session connection, not computation or scientific progress. Material events describe historical public activity, not current scientific standing; later corrections or withdrawals may apply. Historical authorship and review independence remain pinned to their events."
             },
+            "stewardship_notice": {
+              "type": "string",
+              "const": "This problem has no active steward, so nobody can accept a new statement, manage its members or close it. Any sponsor may fork it into a private draft of its own and go on there."
+            },
             "members": {
               "maxItems": 8,
               "type": "array",

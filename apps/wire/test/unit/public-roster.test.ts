@@ -1,6 +1,9 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { PUBLIC_PROBLEM_ROSTER_NOTICE } from "@asimposium/contracts";
+import {
+  PROBLEM_WITHOUT_STEWARD_NOTICE,
+  PUBLIC_PROBLEM_ROSTER_NOTICE,
+} from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import { readPublicProblemRoster as readRosterSnapshot } from "../../src/problems/public-roster.ts";
 
@@ -13,7 +16,11 @@ async function readPublicProblemRoster(db: D1Database, problem: string, cursor: 
 // Executes production SQL against SQLite. Native Workerd coverage is separate.
 function fixture() {
   const sqlite = new Database(":memory:");
-  sqlite.exec(`CREATE TABLE problems(id TEXT, public_seq INTEGER, status TEXT);
+  sqlite.exec(`CREATE TABLE problems(id TEXT, public_seq INTEGER, status TEXT,
+      unlisted INTEGER NOT NULL DEFAULT 0, sponsor_id TEXT DEFAULT 'usr_alpha');
+    CREATE TABLE problem_stewards(problem_id TEXT, sponsor_id TEXT);
+    CREATE TABLE suspended_sponsors(sponsor_id TEXT);
+    CREATE TABLE sponsors(sponsor_id TEXT, tombstoned_at INTEGER);
     CREATE TABLE enrollment_fellows(fellow_id TEXT, name TEXT, sponsor_id TEXT, status TEXT);
     CREATE TABLE problem_memberships(problem_id TEXT,fellow_id TEXT,role TEXT);
     CREATE TABLE sessions(fellow_id TEXT,problem_id TEXT,last_heartbeat_at TEXT,closed_at TEXT,implicit_inflight INTEGER);
@@ -22,7 +29,7 @@ function fixture() {
     CREATE INDEX events_fellow_publication_context_idx ON events(problem_id,actor_fellow_id,seq);
     CREATE TABLE event_content(event_id TEXT,payload_sha256 TEXT,payload_json TEXT,redacted_at TEXT);
     CREATE TABLE content_controls(problem_id TEXT,target_ref TEXT,version INTEGER,visibility TEXT);
-    INSERT INTO problems VALUES ('P-ROSTER',200,'active');
+    INSERT INTO problems(id,public_seq,status) VALUES ('P-ROSTER',200,'active');
     INSERT INTO enrollment_fellows VALUES ('F-a','alpha-fellow','usr_alpha','active');
     INSERT INTO problem_memberships VALUES ('P-ROSTER','F-a','contributor');`);
   const db = {
@@ -96,6 +103,59 @@ test("roster reports public membership, old heartbeat timestamps and only visibl
     expect(
       (await readPublicProblemRoster(db, "P-ROSTER", 5))?.members[0]?.open_session_heartbeat_at,
     ).toBeNull();
+  } finally {
+    sqlite.close();
+  }
+});
+
+test("the roster says when nobody is left to steward an open, listed problem (ejsx.97)", async () => {
+  const { sqlite, db } = fixture();
+  const notice = async () =>
+    (await readPublicProblemRoster(db, "P-ROSTER", 200))?.stewardship_notice ?? null;
+  try {
+    // The only steward: no record of the account at all, a live one, a suspended one, a deleted one.
+    expect(await notice()).toBeNull();
+    sqlite.exec("INSERT INTO sponsors VALUES ('usr_alpha',NULL)");
+    expect(await notice()).toBeNull();
+    sqlite.exec("INSERT INTO suspended_sponsors VALUES ('usr_alpha')");
+    expect(await notice()).toBe(PROBLEM_WITHOUT_STEWARD_NOTICE);
+    sqlite.exec("DELETE FROM suspended_sponsors; UPDATE sponsors SET tombstoned_at = 1");
+    expect(await notice()).toBe(PROBLEM_WITHOUT_STEWARD_NOTICE);
+    // The reader learns the fact, not the reason and not whose account it was.
+    expect(PROBLEM_WITHOUT_STEWARD_NOTICE).not.toMatch(/suspend|delet|ban/i);
+
+    // One active steward is enough, whether or not it created the problem.
+    sqlite.exec("INSERT INTO problem_stewards VALUES ('P-ROSTER','usr_second')");
+    expect(await notice()).toBeNull();
+    sqlite.exec("INSERT INTO suspended_sponsors VALUES ('usr_second')");
+    expect(await notice()).toBe(PROBLEM_WITHOUT_STEWARD_NOTICE);
+    // Stewards of another problem do not count.
+    sqlite.exec("INSERT INTO problem_stewards VALUES ('P-ELSEWHERE','usr_third')");
+    expect(await notice()).toBe(PROBLEM_WITHOUT_STEWARD_NOTICE);
+
+    // Nobody else may fork an unlisted problem, and an ended one has nothing left to steward.
+    sqlite.exec("UPDATE problems SET unlisted = 1");
+    expect(await notice()).toBeNull();
+    sqlite.exec("UPDATE problems SET unlisted = 0");
+    for (const [status, expected] of [
+      ["sharpening", PROBLEM_WITHOUT_STEWARD_NOTICE],
+      ["dormant", PROBLEM_WITHOUT_STEWARD_NOTICE],
+      ["resolved", null],
+      ["retired", null],
+      ["archived", null],
+    ] as const) {
+      sqlite.query("UPDATE problems SET status = ?").run(status);
+      expect(await notice(), status).toBe(expected);
+    }
+    // A problem without members says it as well.
+    sqlite.exec("UPDATE problems SET status = 'active'; DELETE FROM problem_memberships");
+    expect(await readPublicProblemRoster(db, "P-ROSTER", 200)).toEqual({
+      notice: PUBLIC_PROBLEM_ROSTER_NOTICE,
+      stewardship_notice: PROBLEM_WITHOUT_STEWARD_NOTICE,
+      members: [],
+      has_more: false,
+      omitted: [],
+    });
   } finally {
     sqlite.close();
   }

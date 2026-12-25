@@ -28,6 +28,8 @@ import {
   NowStripQuerySchema,
   type NowStripResponse,
   NowStripResponseSchema,
+  type ProblemDetail,
+  ProblemDetailSchema,
   type ProblemFaceResponse,
   ProblemFaceResponseSchema,
   type ProblemsIndexResponse,
@@ -323,6 +325,32 @@ export async function stoaFetchEventHistory(
   return eventHistoryMatchesQuery(result.data, problemId, parsed)
     ? result
     : { state: "unavailable", reason: "invalid_response" };
+}
+
+/** The public record of one problem, also after a merge. A private draft reads as missing. */
+export async function stoaFetchProblemDetail(
+  problemId: string,
+  stoaOrigin: string | undefined = configuredStoaOrigin(),
+): Promise<PublicRead<ProblemDetail>> {
+  if (!PublicLedgerProblemIdSchema.safeParse(problemId).success) {
+    return { state: "unavailable", reason: "invalid_response" };
+  }
+  return readPublic<ProblemDetail>(
+    `/v1/problems/${encodeURIComponent(problemId)}?redirect=false`,
+    stoaOrigin,
+    {
+      safeParse(value: unknown) {
+        const detail = ProblemDetailSchema.safeParse(
+          (value as { readonly problem?: unknown } | null)?.problem,
+        );
+        return detail.success && detail.data.id === problemId
+          ? { success: true as const, data: detail.data }
+          : { success: false as const };
+      },
+    },
+    0,
+    "PROBLEM_NOT_FOUND",
+  );
 }
 
 /**

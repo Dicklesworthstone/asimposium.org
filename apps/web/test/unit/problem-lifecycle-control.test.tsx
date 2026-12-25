@@ -26,6 +26,27 @@ test("governance controls are present and safe before client recovery is initial
   expect(html).not.toContain("Stoa created private draft");
 });
 
+test("a sponsor without a role is offered the fork and nothing else (ejsx.97)", () => {
+  for (const status of ["active", "resolved"] as const) {
+    const html = renderToStaticMarkup(
+      <ProblemLifecycleControl
+        sponsorId={workspaceSponsor}
+        initial={{
+          problem: { id: "P-LINEAGE", status, public_page: "readable" },
+          authority: { owner: false, steward: false },
+        }}
+        returnPath="/console/problems/P-LINEAGE"
+        reauthenticate={async () => {}}
+      />,
+    );
+    expect(html).toContain("Fork this problem");
+    expect(html).toContain("Title for the new private draft");
+    expect(html).toContain('href="/p/P-LINEAGE"');
+    expect(html).not.toContain("<select");
+    expect(html).not.toMatch(/retire|merge/i);
+  }
+});
+
 test("a hidden problem has no link to its public pages in the control or a receipt (ejsx.77)", () => {
   const control = (public_page: "readable" | "hidden") =>
     renderToStaticMarkup(

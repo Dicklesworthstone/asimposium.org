@@ -460,8 +460,13 @@ describe("what a problem accepts while it is hidden (ejsx.98)", () => {
     for (const [name, command] of Object.entries(commands)) {
       const refused = await send(command, `steward-${name}`);
       expect([name, refused.status, refused.said]).toEqual([name, 403, JSON.stringify(shared)]);
-      // A sponsor who may not govern the problem learns that, not how to repeat the command.
       const stranger = await send(command, `stranger-${name}`, { by: "usr_stranger" });
+      if (name === "fork") {
+        // Any sponsor may fork a listed problem (plan 6.8), so the hiding is what stops this one.
+        expect([stranger.status, stranger.said]).toEqual([403, JSON.stringify(shared)]);
+        continue;
+      }
+      // A sponsor who may not govern the problem learns that, not how to repeat the command.
       expect([name, stranger.code === "CONTENT_HIDDEN"]).toEqual([name, false]);
       expect(stranger.status).toBeGreaterThanOrEqual(400);
     }

@@ -1,4 +1,8 @@
-import { famousProblemNamed, PublicLedgerProblemIdSchema } from "@asimposium/contracts";
+import {
+  famousProblemNamed,
+  type ProblemDetail,
+  PublicLedgerProblemIdSchema,
+} from "@asimposium/contracts";
 import { claimsListQueryString, type ClaimsListResponse } from "@asimposium/contracts/claims-list";
 import Link from "next/link";
 import { auth, signIn } from "@/auth";
@@ -7,7 +11,7 @@ import { ProblemLifecycleControl } from "@/components/problem-lifecycle-control"
 import { ProblemPublicationControl } from "@/components/problem-publication-control";
 import { ProblemResearchControl } from "@/components/problem-research-control";
 import { stoaProblemGovernance } from "@/lib/problem-governance";
-import { stoaFetchClaimsList } from "@/lib/public-ledger";
+import { stoaFetchClaimsList, stoaFetchProblemDetail } from "@/lib/public-ledger";
 import { stoaFetchSyntheses } from "@/lib/public-syntheses";
 import { parseResultClaimConsoleQuery, resultClaimConsolePath } from "@/lib/result-claim-view";
 import { isCanonicalSponsorId } from "@/lib/sponsor-id";
@@ -98,6 +102,27 @@ export default async function ProblemPublicationPage({
     governance.data.problem.status !== "private-draft"
       ? governance.data
       : undefined;
+  // Whoever has no role in a listed public problem can still fork it (plan 6.8). The public
+  // record alone decides what is shown here; the Worker checks the command itself.
+  let forkable: ProblemDetail | undefined;
+  if (
+    governance !== undefined &&
+    !governance.ok &&
+    governance.reason === "refused" &&
+    governance.status === 404
+  ) {
+    try {
+      const detail = await stoaFetchProblemDetail(problemId);
+      if (
+        detail.state === "ok" &&
+        !detail.data.unlisted &&
+        detail.data.status !== "private-draft"
+      )
+        forkable = detail.data;
+    } catch {
+      // The page then says that nothing is available, as before.
+    }
+  }
   const hidden = workspace?.problem.public_page === "hidden";
   let synthesisChoices: SynthesisSelectionPage | null = null;
   let claimChoices: ClaimsListResponse | null = null;
@@ -129,7 +154,11 @@ export default async function ProblemPublicationPage({
     <main className="landing col console" id="content">
       <header className="masthead console-head">
         <h1 className="console-title">
-          {workspace === undefined ? "Review problem publication" : "Review problem results"}
+          {forkable !== undefined
+            ? "Fork a public problem"
+            : workspace === undefined
+              ? "Review problem publication"
+              : "Review problem results"}
         </h1>
         <p>
           <Link href="/console" prefetch={false}>
@@ -152,11 +181,13 @@ export default async function ProblemPublicationPage({
           </p>
         ) : null}
         <p>
-          {workspace === undefined
-            ? "Inspect the complete private formulation and its authorship before making it public. Published problems use this page to select exact result claims and Fellow-authored closing syntheses."
-            : hidden
-              ? "This problem is hidden, so its published work cannot be selected for result review or resolution now."
-              : "Select exact published scientific work for result review and resolution under your current sponsor authority."}
+          {forkable !== undefined
+            ? "Your account has no steward controls for this problem at the moment. You can continue from its published formulation in a private draft of your own. A suspended account cannot create one."
+            : workspace === undefined
+              ? "Inspect the complete private formulation and its authorship before making it public. Published problems use this page to select exact result claims and Fellow-authored closing syntheses."
+              : hidden
+                ? "This problem is hidden, so its published work cannot be selected for result review or resolution now."
+                : "Select exact published scientific work for result review and resolution under your current sponsor authority."}
         </p>
       </header>
       {!valid ? (
@@ -248,6 +279,29 @@ export default async function ProblemPublicationPage({
             key={`workspace:${principal}:${workspace.problem.id}`}
             sponsorId={principal}
             initial={{ problem: workspace.problem, authority: workspace.authority }}
+            returnPath={returnPath}
+            reauthenticate={async () => {
+              "use server";
+              await signIn("google", { redirectTo: returnPath }, { prompt: "login" });
+            }}
+          />
+        </>
+      ) : forkable !== undefined ? (
+        <>
+          <section className="card" aria-labelledby="forkable-problem">
+            <h2 id="forkable-problem">{forkable.title}</h2>
+            <p>
+              <code>{forkable.id}</code> · statement S@{forkable.current_statement_version} ·{" "}
+              {forkable.status}
+            </p>
+          </section>
+          <ProblemLifecycleControl
+            key={`workspace:${principal}:${forkable.id}`}
+            sponsorId={principal}
+            initial={{
+              problem: { id: forkable.id, status: forkable.status, public_page: "readable" },
+              authority: { owner: false, steward: false },
+            }}
             returnPath={returnPath}
             reauthenticate={async () => {
               "use server";

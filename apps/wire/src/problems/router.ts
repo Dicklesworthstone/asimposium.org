@@ -65,6 +65,7 @@ import {
 } from "./governance-read.ts";
 import {
   applyPublicProblemGovernance,
+  forkIsOpenToAnySponsor,
   governanceTargetRefusal,
   problemGovernanceRefused,
 } from "./lifecycle-ledger";
@@ -1062,7 +1063,12 @@ export function createProblemRouter(options: ProblemRouterOptions): Hono<{ Bindi
         return applyPrivateProblemAccessAction(db, problemId, sponsor.sponsorId, action, c.req.raw);
       }
     }
-    if (!isSteward && action.action !== "revise-statement") return problemGovernanceRefused();
+    if (
+      !isSteward &&
+      action.action !== "revise-statement" &&
+      !(action.action === "fork" && forkIsOpenToAnySponsor(problem))
+    )
+      return problemGovernanceRefused();
 
     if (
       problem.status === "private-draft" &&

@@ -690,6 +690,7 @@ export {
   LedgerContractsSchema,
   type LedgerObjectKind,
   LedgerObjectKindSchema,
+  PROBLEM_WITHOUT_STEWARD_NOTICE,
   type ProblemEventTailControl,
   ProblemEventTailControlSchema,
   type ProblemEventTailQuery,

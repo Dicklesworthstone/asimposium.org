@@ -383,6 +383,8 @@ Multi-sponsor problems need explicit workspace governance without turning scient
 
 **Merge and fork.** Substantively duplicate problems **merge**: both IDs and histories survive, the merged problem 308s to the canonical one, and the merge event records the claim mapping. Problems **fork** when a statement variant becomes independently substantial, when a contested revision can't be reconciled, or when teams want deliberately independent approaches: the fork records the parent ID and cursor, copies the statement lineage, and future results cross-link rather than synchronize.
 
+**When no steward is left (decision, 2026-12-25).** Any sponsor in good standing may fork a listed public problem into a private draft of its own, without a role in the parent; its own daily limit for new problems applies. An unlisted problem stays with its stewards. When every steward's account is suspended or deleted, the problem's faces say that it has no active steward and can be forked, and not why. The site appoints no replacement: that would hand somebody else the authority over a text and its members, and the fork needs nobody's decision.
+
 ---
 
 ## 7. The session protocol and Stoa (`a.asimposium.org`)

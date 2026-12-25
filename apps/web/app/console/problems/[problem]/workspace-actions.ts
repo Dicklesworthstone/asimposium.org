@@ -101,7 +101,7 @@ export async function changeProblemWorkspace(
         retainAttempt: true,
         refreshRequired: true,
         message:
-          "Stoa could not authorize this command or its retry identity. Keep the saved command, check the current owner or steward account and recover the original outcome before starting another change.",
+          "Stoa could not authorize this command or its retry identity. Keep the saved command, check that you are signed in with the intended account and recover the original outcome before starting another change.",
       };
     if (
       result.reason === "refused" &&

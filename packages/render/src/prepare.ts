@@ -682,6 +682,12 @@ function projectionStrings(projection: Projection): ProjectionString[] {
       value: projection.roster.notice,
       reject_control_comment: true,
     });
+    if (projection.roster.stewardship_notice !== undefined)
+      fields.push({
+        field: "roster.stewardship_notice",
+        value: projection.roster.stewardship_notice,
+        reject_control_comment: true,
+      });
     for (const [index, member] of projection.roster.members.entries()) {
       const path = `roster.members[${index}]`;
       for (const [key, value] of Object.entries(member)) {

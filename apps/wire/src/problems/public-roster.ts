@@ -1,4 +1,5 @@
 import {
+  PROBLEM_WITHOUT_STEWARD_NOTICE,
   ProblemStatusSchema,
   PUBLIC_PROBLEM_ROSTER_LIMIT,
   PUBLIC_PROBLEM_ROSTER_NOTICE,
@@ -34,6 +35,7 @@ const targetVersion = `CASE WHEN json_valid(c.payload_json) THEN COALESCE(
 
 interface RosterRow {
   problem_id: string;
+  without_steward: number;
   roster_sponsorship_json: string | null;
   fellow_id: string | null;
   name: string | null;
@@ -73,12 +75,24 @@ const unavailable = (): PublicProblemRosterSnapshot => ({
   sponsorshipJson: null,
 });
 
+/** An open, listed problem whose sponsors with authority over it are all suspended or have
+ * deleted their account. A sponsor without either record still counts as active. */
+const WITHOUT_STEWARD_SQL = `(p.unlisted = 0 AND p.status NOT IN ('resolved','retired','archived')
+  AND NOT EXISTS (
+    SELECT 1 FROM (SELECT p.sponsor_id AS sponsor_id
+      UNION SELECT sponsor_id FROM problem_stewards WHERE problem_id = p.id) governor
+    WHERE governor.sponsor_id IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM suspended_sponsors gone
+        WHERE gone.sponsor_id = governor.sponsor_id)
+      AND NOT EXISTS (SELECT 1 FROM sponsors gone
+        WHERE gone.sponsor_id = governor.sponsor_id AND gone.tombstoned_at IS NOT NULL)))`;
+
 /** One bounded snapshot of membership and public event metadata. The existing
  * per-Fellow event index bounds each tail at 65 rows; workshop tables and
  * private session fields are never read. The sentinel preserves an empty
  * roster while current visibility changes make the whole read disappear. */
 export const PUBLIC_PROBLEM_ROSTER_SQL = `WITH head AS MATERIALIZED (
-  SELECT p.id, (SELECT json_group_array(sponsor_id) FROM (
+  SELECT p.id, ${WITHOUT_STEWARD_SQL} AS without_steward, (SELECT json_group_array(sponsor_id) FROM (
     SELECT CASE WHEN typeof(f.sponsor_id) = 'text'
       AND length(CAST(f.sponsor_id AS BLOB)) BETWEEN 1 AND 128
       THEN f.sponsor_id END AS sponsor_id
@@ -95,7 +109,7 @@ export const PUBLIC_PROBLEM_ROSTER_SQL = `WITH head AS MATERIALIZED (
   LEFT JOIN enrollment_fellows f ON f.fellow_id = m.fellow_id
   ORDER BY m.fellow_id LIMIT ${PUBLIC_PROBLEM_ROSTER_LIMIT + 1}
 )
-SELECT h.id AS problem_id, m.fellow_id,
+SELECT h.id AS problem_id, h.without_steward, m.fellow_id,
   CASE WHEN ROW_NUMBER() OVER (ORDER BY m.fellow_id) = 1
     THEN h.roster_sponsorship_json END AS roster_sponsorship_json,
   CASE WHEN length(CAST(m.name AS BLOB)) <= 512 THEN m.name END AS name,
@@ -162,9 +176,15 @@ export async function readPublicProblemRoster(
       return unavailable();
     const sponsorshipJson =
       typeof rows[0]?.roster_sponsorship_json === "string" ? rows[0].roster_sponsorship_json : null;
+    const notices: Pick<PublicProblemRoster, "notice" | "stewardship_notice"> = {
+      notice: PUBLIC_PROBLEM_ROSTER_NOTICE,
+      ...(rows[0]?.without_steward === 1
+        ? { stewardship_notice: PROBLEM_WITHOUT_STEWARD_NOTICE }
+        : {}),
+    };
     if (rows.length === 1 && rows[0]!.fellow_id === null)
       return {
-        roster: { notice: PUBLIC_PROBLEM_ROSTER_NOTICE, members: [], has_more: false, omitted: [] },
+        roster: { ...notices, members: [], has_more: false, omitted: [] },
         sponsorshipJson,
       };
     const members: PublicProblemRoster["members"] = [];
@@ -252,7 +272,7 @@ export async function readPublicProblemRoster(
     }
     return {
       roster: PublicProblemRosterSchema.parse({
-        notice: PUBLIC_PROBLEM_ROSTER_NOTICE,
+        ...notices,
         members,
         has_more: rows.length > PUBLIC_PROBLEM_ROSTER_LIMIT,
         omitted: rows.length > PUBLIC_PROBLEM_ROSTER_LIMIT ? ["member_limit"] : [],
