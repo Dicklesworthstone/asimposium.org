@@ -11,9 +11,11 @@ name (`asimposiumorg-rc1222-epic-ejsx.35`) and asks for a new count of every pro
 `0173` keeps its form and accepts only the new name, so an older Worker can neither finish its count
 nor publish a weight of the old rule. No stored weight stays published: until its first new count a
 problem stands at the end of the order. Deploy the new Worker first, then apply this migration. The
-new Worker writes no weight before it and keeps serving the last complete counts. A Worker from before
-`asimposiumorg-rc1222-epic-ejsx.101` answers `/problems` with 503 while a count is pending, so do not go
-back to one after this migration.
+new Worker writes no weight before it and keeps serving the last complete counts. An older Worker tries
+to finish a pending count under the former name, the trigger refuses it, and `/problems` answers 500
+until a new Worker has counted. So wait after the switch until no server runs the previous version any
+more (`/privacy.md` tells them apart in the release of 2026-12-25), and do not go back to one after this
+migration.
 
 Migration `0196_end_a_prohibition.sql` lets a sponsor end a prohibition that it gave to a Fellow
 (`asimposiumorg-rc1222-epic-ejsx.94`). `sponsor_directives` is copied under its own name, with the
