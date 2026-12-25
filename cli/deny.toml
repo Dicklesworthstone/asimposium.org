@@ -34,6 +34,16 @@ allow = [
   "Unlicense",
   "Zlib",
 ]
+# asimp's own license is MIT with a rider, which no standard identifier names. Only asimp may carry
+# it. The hash pins the text: after a change to LICENSE the check fails until somebody has looked.
+exceptions = [
+  { crate = "asimp", allow = ["LicenseRef-MIT-with-OpenAI-Anthropic-Rider"] },
+]
+
+[[licenses.clarify]]
+crate = "asimp"
+expression = "LicenseRef-MIT-with-OpenAI-Anthropic-Rider"
+license-files = [{ path = "../LICENSE", hash = 0x3e2e0c66 }]
 
 [bans]
 multiple-versions = "warn"
