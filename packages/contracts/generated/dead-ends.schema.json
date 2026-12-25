@@ -246,6 +246,16 @@
               }
             ]
           },
+          "flags": {
+            "minItems": 1,
+            "maxItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string",
+              "const": "low-substance-dead-end",
+              "description": "This record does not say what was examined. It stays readable like any other, but it does not count as work on the problem."
+            }
+          },
           "screening_notice": {
             "anyOf": [
               {

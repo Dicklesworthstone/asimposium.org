@@ -5,7 +5,10 @@ import {
   DiscriminationReportSchema,
   discriminationBatchRequest,
 } from "@asimposium/contracts/discrimination";
-import { renderHypothesisEvidenceMarkdown } from "../../src/hypothesis-evidence.ts";
+import {
+  renderHypothesisEvidenceHtml,
+  renderHypothesisEvidenceMarkdown,
+} from "../../src/hypothesis-evidence.ts";
 
 function fixture() {
   const batch = discriminationBatchRequest(
@@ -74,6 +77,17 @@ test("ordinary experiment conversion reaches the real Markdown renderer and reta
   assert.ok(markdown.includes("[JSON at this snapshot](/p/P-1/evidence/E-1.json?through=20)"));
   assert.ok(markdown.includes("[Latest JSON](/p/P-1/evidence/E-1.json)"));
   assert.equal(JSON.stringify(face), before);
+});
+test("both reading faces give the reason for the class in words", () => {
+  const face = fixture();
+  const said = "Reason for the class";
+  assert.ok(!renderHypothesisEvidenceMarkdown(face).includes(said));
+  assert.ok(!renderHypothesisEvidenceHtml(face).includes(said));
+  face.computed!.coercion_flags = ["p8_model_memory_caps_at_assertion"];
+  for (const body of [renderHypothesisEvidenceMarkdown(face), renderHypothesisEvidenceHtml(face)]) {
+    assert.ok(body.includes(said));
+    assert.ok(body.includes("so this counts as an assertion."));
+  }
 });
 test("report disagreement is explicit while the original publication is still readable", () => {
   const face = fixture();

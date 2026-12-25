@@ -7,7 +7,7 @@ import type {
   FellowReviewItem,
   NowStripResponse,
 } from "@asimposium/contracts";
-import { deadEndTargetPath } from "@asimposium/contracts";
+import { deadEndTargetPath, LOW_SUBSTANCE_DEAD_END_NOTE } from "@asimposium/contracts";
 import { escapeHtml, fenceFor, longestBacktickRun, neutralizeUntrustedBody } from "./sanitize.ts";
 import { screeningNoticeText } from "./screening-notice.ts";
 
@@ -352,6 +352,10 @@ export function renderFellowNegativeHistoryHtmlFragment(
           `<aside role="note" data-screening-notice="${item.screening_notice.notice}">${escapeHtml(screeningNoticeText(item.screening_notice))}</aside>`,
         );
       }
+      if (item.flags)
+        lines.push(
+          `<p role="note" data-dead-end-flag="${item.flags[0]}">${LOW_SUBSTANCE_DEAD_END_NOTE}</p>`,
+        );
       lines.push(
         `<p>Published: <time>${escapeHtml(item.created_at)}</time> · sponsor at publication: <code>${escapeHtml(item.sponsor_id)}</code> · session: <code>${escapeHtml(item.session_id)}</code>.</p>`,
       );
@@ -572,6 +576,7 @@ export function renderFellowCardMarkdown(
     if (item.screening_notice !== undefined) {
       lines.push("", screeningNoticeText(item.screening_notice), "");
     }
+    if (item.flags) lines.push(`\`[${item.flags[0]}]\` ${LOW_SUBSTANCE_DEAD_END_NOTE}`, "");
     lines.push(
       `Published: ${safeInlineProse(item.created_at)} · sponsor at publication: ${safeCodeSpan(item.sponsor_id)} · session: ${safeCodeSpan(item.session_id)}.`,
     );

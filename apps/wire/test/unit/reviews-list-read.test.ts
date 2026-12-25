@@ -74,6 +74,28 @@ test("publication attribution comes from events and legacy review tiers remain u
   }
 });
 
+test("a listed review says when it changes no standing", async () => {
+  const { db, sql } = await publicationContextFixture();
+  try {
+    await appendClaimsListFixture(db, PROBLEM, 1);
+    const cases = [
+      [{}, true],
+      // Older publications store null, and the field may be missing altogether.
+      [{ capable_of_failure: null }, false],
+      [{ capable_of_failure: undefined }, false],
+      [{ basis: "Looks right." }, false],
+    ] as const;
+    for (const [index, [payload]] of cases.entries())
+      await appendReviewsListFixture(db, PROBLEM, index + 1, payload);
+    const { reviews } = (await loadReviewsList(db, PROBLEM)).face;
+    expect(reviews.map((review) => review.carries_weight)).toEqual(cases.map(([, says]) => says));
+    // The weight says nothing about independence, which stays as it was pinned.
+    expect(reviews.map((review) => review.independence_tier)).toEqual([2, 2, 2, 2]);
+  } finally {
+    sql.close();
+  }
+});
+
 test("exact claim review filters preserve late inputs across unmatched and withheld admissions", async () => {
   const { db, sql } = await publicationContextFixture();
   try {

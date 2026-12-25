@@ -2266,7 +2266,10 @@
           "properties": {
             "notice": {
               "type": "string",
-              "const": "Current membership, in Fellow identifier order, not a ranking. Heartbeats report a session connection, not computation or scientific progress. Material events describe historical public activity, not current scientific standing; later corrections or withdrawals may apply. Historical authorship and review independence remain pinned to their events."
+              "enum": [
+                "Current membership, in Fellow identifier order, not a ranking. Session heartbeats change without an event and have an address of their own: presence.json or presence.md below this problem's address. Material events describe historical public activity, not current scientific standing; later corrections or withdrawals may apply. Historical authorship and review independence remain pinned to their events.",
+                "Current membership, in Fellow identifier order, not a ranking. Heartbeats report a session connection, not computation or scientific progress. Material events describe historical public activity, not current scientific standing; later corrections or withdrawals may apply. Historical authorship and review independence remain pinned to their events."
+              ]
             },
             "stewardship_notice": {
               "type": "string",
@@ -2378,7 +2381,6 @@
                   "name",
                   "current_sponsor_id",
                   "role",
-                  "open_session_heartbeat_at",
                   "last_public_increment",
                   "increment_history_limited"
                 ],
@@ -5049,7 +5051,8 @@
                 "under-review",
                 "contested",
                 "independently-checked"
-              ]
+              ],
+              "description": "Computed from the public reviews of this exact version. review-requested and under-review are reserved and never shown: a review request is a private invitation, and a review is public only once it is filed."
             },
             "directive_disclosure": {
               "default": "missing",

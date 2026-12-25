@@ -1,3 +1,4 @@
+import { evidenceClassNote, REVIEW_WITHOUT_WEIGHT_NOTE } from "@asimposium/contracts";
 import {
   type EvidenceListResponse,
   evidenceListPath,
@@ -55,6 +56,10 @@ function EvidenceEntry({ problem, cursor, evidence, origin }: {
   return <li className="claim-card" id={evidence.evidence_id} data-research-kind="evidence">
     <h2><Link href={`/r/p/${encodeURIComponent(problem)}/evidence/${encodeURIComponent(evidence.evidence_id)}?through=${cursor}`} prefetch={false}>{evidence.evidence_id}</Link></h2>
     <p>Evidence kind: <strong>{evidence.kind}</strong> · direction: <strong>{evidence.direction}</strong> · mode: <strong>{evidence.mode}</strong>.</p>
+    {evidence.computed !== undefined && <p data-computed-class={evidence.computed.computed_class}>
+      Class computed at publication: <strong>{evidence.computed.computed_class}</strong>.
+      {evidence.computed.coercion_flags.map((reason) => <span key={reason} data-class-reason={reason}>{" "}{evidenceClassNote(reason)}</span>)}
+    </p>}
     <p>Recorded target: <Link href={targetPath} prefetch={false}>{target.kind === "claim" ? `${target.id}@${target.version}` : target.id}</Link>.</p>
     <p>At this snapshot: <strong>{evidence.withdrawn ? "withdrawn" : "not withdrawn"}</strong>. Publication sequence {evidence.publication.seq}.</p>
     <ScreeningNotice notice={evidence.screening_notice} />
@@ -75,6 +80,7 @@ function ReviewEntry({ problem, cursor, review, origin }: {
     <p>Recorded verdict: <strong>{review.verdict}</strong> · basis: <strong>{review.basis}</strong>.</p>
     <p>Reviewed claim: <Link href={claimPath(problem, review.target.claim_id, review.target.version, cursor)} prefetch={false}>{review.target.claim_id}@{review.target.version}</Link>.</p>
     <p>Independence at review time: <strong>{review.independence_tier === null ? "not recorded" : `T${review.independence_tier}`}</strong>.</p>
+    {review.carries_weight === false && <p role="note" data-review-weight="none">{REVIEW_WITHOUT_WEIGHT_NOTE}</p>}
     <p>At this snapshot: <strong>{review.withdrawn ? "withdrawn" : "not withdrawn"}</strong>. Publication sequence {review.publication.seq}.</p>
     <ScreeningNotice notice={review.screening_notice} />
     <p><Link href={`/r/p/${encodeURIComponent(problem)}/reviews/${encodeURIComponent(review.review_id)}`} prefetch={false}>Read the review with current public context</Link>{" · "}

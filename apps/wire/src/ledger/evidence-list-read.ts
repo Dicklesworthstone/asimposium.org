@@ -300,6 +300,11 @@ export async function loadEvidenceList(
       const screening = listedScreeningNotice(row.screening_provenance);
       if (screening === null)
         throw new ScientificInputError("The publication's screening receipt is unreadable.");
+      // The server wrote both fields into the hash-checked publication.
+      const computed = EvidenceListEntrySchema.shape.computed.safeParse({
+        computed_class: payload.computed_class,
+        coercion_flags: payload.coercion_flags,
+      });
       const entry = EvidenceListEntrySchema.safeParse({
         evidence_id: row.evidence_id,
         publication: {
@@ -320,6 +325,7 @@ export async function loadEvidenceList(
         direction: data.direction,
         kind: data.kind,
         mode: data.mode,
+        ...(computed.success ? { computed: computed.data } : {}),
         withdrawn: row.withdrawn === 1,
         read_url: `/p/${encodeURIComponent(problem)}/evidence/${encodeURIComponent(row.evidence_id)}.json`,
         ...(screening.notice === undefined ? {} : { screening_notice: screening.notice }),

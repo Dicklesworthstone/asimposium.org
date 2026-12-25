@@ -9,6 +9,7 @@ import {
   researchListMatchesQuery,
   reviewsListPath,
 } from "../../src/research-lists.ts";
+import { EVIDENCE_CLASS_NOTES, evidenceClassNote } from "../../src/sessions.ts";
 import fixtures from "../fixtures/research-lists.json";
 
 const { evidence: evidenceFixture, reviews: reviewsFixture, query: queryFixture } = fixtures.valid;
@@ -27,6 +28,45 @@ test("research directory fixtures preserve exact targets, attribution and record
   expect(reviews.reviews.map((entry) => entry.independence_tier)).toEqual([2, null]);
   expect(EvidenceListResponseSchema.safeParse(invalidEvidence).success).toBe(false);
   expect(ReviewListResponseSchema.safeParse(invalidReviews).success).toBe(false);
+});
+
+test("a listed publication may carry its computed class and a listed review its weight", () => {
+  const evidence = EvidenceListResponseSchema.parse(evidenceFixture);
+  const reviews = ReviewListResponseSchema.parse(reviewsFixture);
+  expect(evidence.evidence.map((entry) => entry.computed)).toEqual([
+    {
+      computed_class: "heuristic",
+      coercion_flags: ["p5_no_detection_floor_coerced_to_heuristic"],
+    },
+    undefined,
+  ]);
+  expect(reviews.reviews.map((entry) => entry.carries_weight)).toEqual([true, false]);
+  const [first] = evidenceFixture.evidence;
+  for (const computed of [
+    null,
+    { computed_class: "heuristic" },
+    { computed_class: "proved", coercion_flags: [] },
+    { computed_class: "assertion", coercion_flags: [""] },
+    { computed_class: "assertion", coercion_flags: [], drives_promotion: true },
+  ])
+    expect(
+      EvidenceListResponseSchema.safeParse({
+        ...evidenceFixture,
+        count: 1,
+        evidence: [{ ...first, computed }],
+      }).success,
+      JSON.stringify(computed),
+    ).toBe(false);
+});
+
+test("every reason for a class has one sentence, and an unknown reason is named", () => {
+  for (const [reason, note] of Object.entries(EVIDENCE_CLASS_NOTES)) {
+    expect(evidenceClassNote(reason)).toBe(note);
+    expect(note).toMatch(/\.$/);
+    expect(note).not.toContain("_");
+  }
+  for (const reason of ["a_later_reason", "toString", "__proto__"])
+    expect(evidenceClassNote(reason)).toBe(`Recorded reason: ${reason}.`);
 });
 
 test("continuations retain one cut and reject ambiguous or unsupported input", () => {

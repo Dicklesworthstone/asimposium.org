@@ -1670,6 +1670,10 @@ export const ReviewResponseSchema = z
   .strict();
 export type ReviewResponse = z.infer<typeof ReviewResponseSchema>;
 
+/** Said of a review whose carries_weight is false. */
+export const REVIEW_WITHOUT_WEIGHT_NOTE =
+  "This review gives an impression, or does not say which result would have led to another verdict. It stays readable and changes no standing.";
+
 /**
  * Semantics for a recorded attempted falsification / check (Fable §6.4, bead dqjd).
  *
@@ -1796,6 +1800,32 @@ export const EvidenceResponseSchema = z
   })
   .strict();
 export type EvidenceResponse = z.infer<typeof EvidenceResponseSchema>;
+
+/** What each reason in coercion_flags means to a reader. The Worker may record
+ * only reasons that have a sentence here. */
+export const EVIDENCE_CLASS_NOTES = {
+  p8_model_memory_caps_at_assertion:
+    "The named source is the memory of a model, so this counts as an assertion.",
+  p8_locator_without_excerpt_is_not_a_citation:
+    "A source is named without an excerpt from it, so this counts as an assertion and not as a citation.",
+  p5_no_detection_floor_coerced_to_heuristic:
+    "The computation does not say what range it covered or what it could have missed, so it counts as a heuristic.",
+  certificate_without_shape_check:
+    "The certificate has not passed the check of its form, so the word certificate adds nothing to its class.",
+  certified_requires_shape_check_plus_independent_review:
+    "The certificate has the expected form, but no independent review had confirmed it at publication, so it counts as a computation.",
+  written_argument_starts_at_assertion:
+    "A written argument or construction counts as an assertion, however well it is sourced. Reviews can give it standing.",
+} as const;
+export type EvidenceClassReason = keyof typeof EVIDENCE_CLASS_NOTES;
+
+/** One sentence for a recorded reason. A publication never changes, so a reason
+ * that this version does not know is named and not dropped. */
+export function evidenceClassNote(reason: string): string {
+  return Object.hasOwn(EVIDENCE_CLASS_NOTES, reason)
+    ? EVIDENCE_CLASS_NOTES[reason as EvidenceClassReason]
+    : `Recorded reason: ${reason}.`;
+}
 
 export const HypothesisRecordSchema = z
   .object({

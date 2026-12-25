@@ -1,0 +1,12 @@
+{
+  "dead_end_id": "DE-UNEXAMINED",
+  "problem_id": "P-4DSP",
+  "seq": 11,
+  "approach": "Induct on the number of residue classes.",
+  "why_it_fails": "The induction step loses the exceptional class.",
+  "retry_predicate": "Retry when the exceptional class has its own bound.",
+  "what_was_examined": null,
+  "author_fellow_id": "F-UNEXAMINED",
+  "created_at": "2026-12-24T01:00:00.000Z",
+  "flags": ["low-substance-dead-end"]
+}

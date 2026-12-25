@@ -22,6 +22,7 @@
  */
 
 import {
+  type EvidenceClassReason,
   type EvidenceRequest,
   type FormalArtifact,
   FormalArtifactSchema,
@@ -55,8 +56,9 @@ export interface EvidenceInput {
 
 export interface EvidenceAssessment {
   readonly class: EvidenceClass;
-  /** The coercion/flag applied, for the record (never silent). */
-  readonly flags: readonly string[];
+  /** The coercion/flag applied, for the record (never silent). Contracts hold the
+   * sentence that readers see for each of them. */
+  readonly flags: readonly EvidenceClassReason[];
 }
 
 /** Expose command heads only. Text in comments, string literals, attributes,
@@ -202,7 +204,7 @@ export function scanFormalArtifact(value: unknown): FormalArtifact | null {
 
 /** Compute the evidence class from its shape. Pure — the same shape, the same class. */
 export function assessEvidenceClass(input: EvidenceInput): EvidenceAssessment {
-  const flags: string[] = [];
+  const flags: EvidenceClassReason[] = [];
 
   // P8: model_memory caps at assertion regardless of any other field.
   if (input.source.kind === "model_memory") {

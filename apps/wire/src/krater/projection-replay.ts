@@ -733,6 +733,8 @@ const REPLAYERS: Readonly<Record<string, Replayer>> = {
       excerpt: nullable(p.excerpt),
       retrieved_at: nullable(p.retrieved_at),
       source_provenance: p.source_provenance,
+      // Each correction says it anew; the earlier ones repeated what they found.
+      unanchored: p.unanchored === false ? 0 : 1,
       norm_hash: p.norm_hash,
       declared_model: event.actorModel,
       sponsor_id: event.actorSponsorId,
@@ -745,7 +747,6 @@ const REPLAYERS: Readonly<Record<string, Replayer>> = {
       ...fields,
       citation_id: id,
       problem_id: problemId,
-      unanchored: current.unanchored,
       editor_fellow_id: event.actorFellowId,
       created_at: event.createdAt,
     });

@@ -1,3 +1,4 @@
+import { evidenceClassNote, REVIEW_WITHOUT_WEIGHT_NOTE } from "@asimposium/contracts";
 import {
   type EvidenceListResponse,
   EvidenceListResponseSchema,
@@ -55,6 +56,14 @@ function evidenceCollection(input: EvidenceListResponse): Collection {
         ["Evidence kind", entry.kind],
         ["Authored direction", entry.direction],
         ["Mode", entry.mode],
+        ...(entry.computed === undefined
+          ? []
+          : [
+              ["Class computed at publication", entry.computed.computed_class] as const,
+              ...entry.computed.coercion_flags.map(
+                (reason) => ["Reason for the class", evidenceClassNote(reason)] as const,
+              ),
+            ]),
       ],
       publication: entry.publication,
       withdrawn: entry.withdrawn,
@@ -79,6 +88,9 @@ function reviewCollection(input: ReviewListResponse): Collection {
           "Recorded independence at publication",
           entry.independence_tier === null ? "Not recorded" : "T" + entry.independence_tier,
         ],
+        ...(entry.carries_weight === false
+          ? [["Weight", REVIEW_WITHOUT_WEIGHT_NOTE] as const]
+          : []),
       ],
       publication: entry.publication,
       withdrawn: entry.withdrawn,

@@ -218,6 +218,7 @@ await runLocalWorkerJourney(async (context) => {
   await fixtures.setScreenMode("pass");
   const cit2Id = recordedArxiv.citation_id;
   assert.equal(recordedArxiv.canonical_locator, "1301.0001");
+  assert.equal(recordedArxiv.unanchored, false, "an address with a quoted passage is an anchor");
 
   // 8. Rule P8: model_memory citation (201)
   const validMemoryPayload = {
@@ -234,6 +235,7 @@ await runLocalWorkerJourney(async (context) => {
   );
   const cit3Id = recordedMemory.citation_id;
   assert.equal(recordedMemory.source_provenance, "model_memory");
+  assert.equal(recordedMemory.unanchored, true, "model memory is no anchor, also with a passage");
   assert.equal(recordedMemory.canonical_locator, null);
 
   // 9. Rule P8 enforcement: model_memory with external locator refused (422)
@@ -889,7 +891,14 @@ await runLocalWorkerJourney(async (context) => {
   const basePayload = JSON.parse(baseSource.payload_json);
   for (let version = 3; version <= 205; version++) {
     const title = `Bibliographic source metadata revision ${version}`;
-    const payload = JSON.stringify({ ...basePayload, version, base_version: version - 1, title });
+    // As written before the anchor was worked out: every event and row said true.
+    const payload = JSON.stringify({
+      ...basePayload,
+      version,
+      base_version: version - 1,
+      title,
+      unanchored: true,
+    });
     const createdAt = new Date().toISOString();
     const write = await writeLedgerEvent(
       env.DB,
@@ -919,14 +928,14 @@ await runLocalWorkerJourney(async (context) => {
         preconditionBindings: [problemId, cit1Id, version - 1],
         statementsAfterEvent: ({ sequence }) => [
           env.DB.prepare(
-            "UPDATE citations SET version=?,seq=?,title=?,updated_at=? WHERE problem_id=? AND citation_id=? AND version=?",
+            "UPDATE citations SET version=?,seq=?,title=?,unanchored=1,updated_at=? WHERE problem_id=? AND citation_id=? AND version=?",
           ).bind(version, sequence, title, createdAt, problemId, cit1Id, version - 1),
           env.DB.prepare(`INSERT INTO citation_versions
           (citation_id,problem_id,version,seq,title,authors_json,year,locator_kind,locator,
            canonical_locator,excerpt,retrieved_at,source_provenance,unanchored,norm_hash,
            editor_fellow_id,declared_model,sponsor_id,session_id,harness,created_at)
           SELECT citation_id,problem_id,?,?,?,authors_json,year,locator_kind,locator,
-           canonical_locator,excerpt,retrieved_at,source_provenance,unanchored,norm_hash,
+           canonical_locator,excerpt,retrieved_at,source_provenance,1,norm_hash,
            editor_fellow_id,declared_model,sponsor_id,session_id,harness,?
           FROM citation_versions WHERE problem_id=? AND citation_id=? AND version=2`).bind(
             version,
@@ -951,6 +960,7 @@ await runLocalWorkerJourney(async (context) => {
     assert.equal(response.status, 200);
     const exact = SingleCitationResponseSchema.parse(await response.json());
     assert.equal(exact.citation.version, version);
+    assert.equal(exact.citation.unanchored, false, "an old record is judged by what it holds");
     assert.equal(exact.versions.length, 200);
     assert.ok(exact.omitted.some((detail) => detail.includes("bounded to 200")));
     assert.ok(exact.cursor >= exact.citation.seq);
@@ -966,6 +976,64 @@ await runLocalWorkerJourney(async (context) => {
   console.log(
     JSON.stringify({ stage: "citation-snapshot-pagination-and-deep-history", versions: 205 }),
   );
+
+  // The anchor follows each version: gained with a passage, lost without one.
+  const anchorSource = {
+    locator_kind: "doi",
+    locator: "10.1000/anchor-rule",
+    title: "A source recorded with its address only",
+    authors: ["Example Author"],
+    year: 2020,
+    retrieved_at: "2026-09-03T10:00:00.000Z",
+  };
+  const anchored = [await call(`/v1/sessions/${sessionIdA}/citations`, anchorSource, authorA, 201)];
+  for (const excerpt of ["The bound holds for every even modulus.", null])
+    anchored.push(
+      await call(
+        `/v1/sessions/${sessionIdA}/citations/correct`,
+        {
+          ...anchorSource,
+          excerpt,
+          citation_id: anchored[0].citation_id,
+          base_version: anchored.length,
+          correction_rationale: "Change what a reader can compare.",
+        },
+        authorA,
+        200,
+      ),
+    );
+  assert.deepEqual(
+    anchored.map((receipt) => receipt.unanchored),
+    [true, false, true],
+  );
+  for (const [index, receipt] of anchored.entries()) {
+    const target = `${receipt.citation_id}@${index + 1}`;
+    const response = await worker.fetch(`${origin}/p/${problemId}/citations/${target}.json`);
+    const { citation } = SingleCitationResponseSchema.parse(await response.json());
+    assert.equal(citation.unanchored, receipt.unanchored, target);
+    const markdown = await (
+      await worker.fetch(`${origin}/p/${problemId}/citations/${target}.md`)
+    ).text();
+    assert.equal(markdown.includes("**Status**: Unanchored."), receipt.unanchored, target);
+    const stored = await env.DB.prepare(
+      `SELECT v.unanchored, json_extract(ec.payload_json, '$.unanchored') AS logged
+         FROM citation_versions v JOIN events e ON e.problem_id = v.problem_id AND e.seq = v.seq
+         JOIN event_content ec ON ec.event_id = e.id
+        WHERE v.problem_id = ? AND v.citation_id = ? AND v.version = ?`,
+    )
+      .bind(problemId, receipt.citation_id, index + 1)
+      .first();
+    const flag = receipt.unanchored ? 1 : 0;
+    assert.deepEqual(stored, { unanchored: flag, logged: flag }, target);
+  }
+  const anchorHead = () =>
+    env.DB.prepare(
+      "SELECT version, unanchored FROM citations WHERE problem_id = ? AND citation_id = ?",
+    )
+      .bind(problemId, anchored[0].citation_id)
+      .first();
+  assert.deepEqual(await anchorHead(), { version: 3, unanchored: 1 });
+  console.log(JSON.stringify({ stage: "citation-anchor-follows-each-version" }));
 
   // W2.6: every projection row this journey built is reproducible from the log.
   const rebuilt = await assertProjectionsRebuild(context.env.DB, problemId);

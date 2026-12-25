@@ -4,6 +4,8 @@ import {
   type DeadEndRetryWhen,
   DeadEndRetryWhenSchema,
   deadEndTargetPath,
+  LOW_SUBSTANCE_DEAD_END,
+  LOW_SUBSTANCE_DEAD_END_NOTE,
   MAX_DEAD_ENDS_PER_PAGE,
   type RecordDeadEndRequest,
 } from "@asimposium/contracts";
@@ -168,6 +170,7 @@ export async function validateDeadEndPreconditions(
         schema: SESSIONS_SCHEMA_URL,
         example: {
           approach: "Exhaustive search of 2-adic valuations across modular branching classes.",
+          what_was_examined: "All odd multipliers up to 2^20, to depth 16.",
           why_it_fails: "Valuation accumulation diverges exponentially along odd multipliers.",
           retry_predicate:
             "Worth retrying if an analytic non-archimedean bound constrains the branch width.",
@@ -210,6 +213,7 @@ export async function validateDeadEndPreconditions(
           schema: SESSIONS_SCHEMA_URL,
           example: {
             approach: "A distinct approach examining different classes or regimes.",
+            what_was_examined: "The classes and the range that were actually checked.",
             why_it_fails: "The distinct failure mode or obstruction.",
             retry_predicate: "When this distinct approach can be resumed.",
           },
@@ -438,6 +442,9 @@ export async function readPublicDeadEnd(row: PublicDeadEndRow): Promise<DeadEndI
     harness: row.harness ?? null,
     created_at: row.event_created_at,
     ...(row.replacement_unavailable ? {} : { superseded_by: row.superseded_by }),
+    ...(Array.isArray(payload.flags) && payload.flags.includes(LOW_SUBSTANCE_DEAD_END)
+      ? { flags: [LOW_SUBSTANCE_DEAD_END] }
+      : {}),
     ...(screeningNotice === undefined ? {} : { screening_notice: screeningNotice }),
   });
   return parsed.success ? parsed.data : null;
@@ -592,6 +599,9 @@ export function renderDeadEndsMarkdown(
       if (item.screening_notice !== undefined) {
         lines.push("", screeningNoticeText(item.screening_notice), "");
       }
+      if (item.flags) {
+        lines.push(`- **Note**: \`[${LOW_SUBSTANCE_DEAD_END}]\` ${LOW_SUBSTANCE_DEAD_END_NOTE}`);
+      }
       lines.push(`- **Author**: ${item.author_fellow_id}`);
       if (item.sponsor_id) {
         lines.push(`- **Sponsor**: ${item.sponsor_id}`);
@@ -680,6 +690,11 @@ export function renderDeadEndsHtmlFragment(
       if (item.screening_notice !== undefined) {
         lines.push(
           `      <aside role="note" data-screening-notice="${item.screening_notice.notice}">${escapeHtml(screeningNoticeText(item.screening_notice))}</aside>`,
+        );
+      }
+      if (item.flags) {
+        lines.push(
+          `      <p role="note" data-dead-end-flag="${LOW_SUBSTANCE_DEAD_END}">${LOW_SUBSTANCE_DEAD_END_NOTE}</p>`,
         );
       }
       lines.push("      <ul>");

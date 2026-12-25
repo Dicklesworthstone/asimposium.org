@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { ClaimReviewStateSchema } from "@asimposium/contracts";
 
 import {
   CLAIM_DISPOSITIONS,
@@ -893,6 +894,26 @@ describe("review-state facet", () => {
         { status: "in-progress", verified: false, tier: "T1", finding: "support" },
       ]),
     ).toBe("under-review");
+  });
+  test("public reviews never give one of the two reserved states, and the served schema says so", () => {
+    for (const verdict of [
+      "confirm",
+      "refute",
+      "inform",
+      "bounds",
+      "reproduces",
+      "fails-to-reproduce",
+      "cannot-verify",
+    ])
+      for (const tier of ["T0", "T1", "T2", "T3"] as const)
+        for (const carriesWeight of [true, false])
+          for (const statementDefect of [true, false])
+            expect(["unreviewed", "contested", "independently-checked"]).toContain(
+              reviewStateFromRecordedReviews([{ verdict, tier, carriesWeight, statementDefect }]),
+            );
+    expect(ClaimReviewStateSchema.description).toContain(
+      "review-requested and under-review are reserved and never shown",
+    );
   });
   test("independently-checked requires a completed, verified, tier ≥ T1 review", () => {
     expect(computeReviewStateFacet({ review_requested: false }, [checked])).toBe(

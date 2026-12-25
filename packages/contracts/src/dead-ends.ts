@@ -84,6 +84,12 @@ export const RecordDeadEndResponseSchema = z
 
 export type RecordDeadEndResponse = z.infer<typeof RecordDeadEndResponseSchema>;
 
+/** Noted by the server on a dead end that does not say what was examined (Fable §5.4, §9.6). */
+export const LOW_SUBSTANCE_DEAD_END = "low-substance-dead-end";
+/** What the note means, in the same words on every face. */
+export const LOW_SUBSTANCE_DEAD_END_NOTE =
+  "This record does not say what was examined. It stays readable like any other, but it does not count as work on the problem.";
+
 /** Canonical representation of a public dead end (Rule A1 Diptych & Rule A3 Total Attribution). */
 export const DeadEndItemSchema = z
   .object({
@@ -103,6 +109,10 @@ export const DeadEndItemSchema = z
     harness: z.string().max(256).nullable().optional(),
     created_at: z.string(),
     superseded_by: DeadEndIdSchema.nullable().optional(),
+    flags: z
+      .array(z.literal(LOW_SUBSTANCE_DEAD_END).describe(LOW_SUBSTANCE_DEAD_END_NOTE))
+      .length(1)
+      .optional(),
     screening_notice: ScreeningPublicationNoticeSchema.optional(),
   })
   .strict();

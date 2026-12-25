@@ -916,7 +916,8 @@
                           "under-review",
                           "contested",
                           "independently-checked"
-                        ]
+                        ],
+                        "description": "Computed from the public reviews of this exact version. review-requested and under-review are reserved and never shown: a review request is a private invitation, and a review is public only once it is filed."
                       },
                       "latest_version": {
                         "type": "integer",
@@ -1224,6 +1225,16 @@
                     "type": "null"
                   }
                 ]
+              },
+              "flags": {
+                "minItems": 1,
+                "maxItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "const": "low-substance-dead-end",
+                  "description": "This record does not say what was examined. It stays readable like any other, but it does not count as work on the problem."
+                }
               },
               "screening_notice": {
                 "anyOf": [

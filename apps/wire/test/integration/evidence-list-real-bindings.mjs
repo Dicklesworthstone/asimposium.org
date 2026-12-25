@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { ContractProblemSchema, HypothesisEvidenceItemResponseSchema } from "@asimposium/contracts";
+import {
+  ContractProblemSchema,
+  EVIDENCE_CLASS_NOTES,
+  HypothesisEvidenceItemResponseSchema,
+} from "@asimposium/contracts";
 import { EvidenceListResponseSchema } from "@asimposium/contracts/research-lists";
 import { ensureProblem } from "../../src/krater/krater.ts";
 import { appendClaimsListFixture } from "../support/claims-list-fixture.ts";
@@ -74,9 +78,15 @@ async function evidenceListJourney({ call, worker, env, origin, userAgent }) {
       (entry) => entry.kind === "negative-result" && entry.mode === "exploratory",
     ),
   );
-  assert.ok(
-    first.evidence.every((entry) => !("computed_class" in entry) && !("standing" in entry)),
-  );
+  // The class and its reasons are what the publication recorded. The list adds no
+  // assessment of its own: no standing and no eligibility for a promotion.
+  for (const entry of first.evidence) {
+    assert.deepEqual(entry.computed, {
+      computed_class: "assertion",
+      coercion_flags: ["p8_model_memory_caps_at_assertion"],
+    });
+    assert.ok(!("standing" in entry) && !("drives_promotion" in entry));
+  }
 
   const exact = HypothesisEvidenceItemResponseSchema.parse(await call(first.evidence[1].read_url));
   assert.equal(exact.evidence_id, first.evidence[1].evidence_id);
@@ -123,6 +133,11 @@ async function evidenceListJourney({ call, worker, env, origin, userAgent }) {
     assert.equal(response.status, 200);
     const body = await response.text();
     assert.ok(body.includes("E-1"));
+    const reason =
+      format === "json"
+        ? "p8_model_memory_caps_at_assertion"
+        : EVIDENCE_CLASS_NOTES.p8_model_memory_caps_at_assertion;
+    assert.equal(body.split(reason).length - 1, first.count, `${format}: a reason per publication`);
     assert.ok(
       response.headers.get("link").includes(directory + "." + format + "?through=207&after=10"),
     );

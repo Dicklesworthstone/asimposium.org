@@ -3,6 +3,7 @@ import {
   EnrollmentHelloResponseSchema,
   InboxResponseSchema,
   PackResponseSchema,
+  REVIEW_WITHOUT_WEIGHT_NOTE,
   ReviewResponseSchema,
   TriageResponseSchema,
 } from "@asimposium/contracts";
@@ -444,12 +445,27 @@ await runLocalWorkerJourney(async (context) => {
     assert.ok(entry, "every completed review is discoverable, including assertion-only feedback");
     assert.deepEqual(entry.target, { claim_id: claimId, version: 1 });
     assert.equal(entry.independence_tier, Number(submitted.tier.slice(1)));
+    assert.equal(
+      entry.carries_weight,
+      submitted.carries_weight,
+      "the list and the write receipt agree on a review's weight",
+    );
     assert.equal(entry.withdrawn, false);
     assert.equal(entry.read_url, `/p/${problemId}/reviews/${submitted.review_id}.json`);
     assert.equal(
       entry.read_url.includes("?"),
       false,
       "exact review readers do not take a list cursor",
+    );
+  }
+  // The face of one review says it too, and only where it holds.
+  for (const submitted of [revT2, revNoWeight]) {
+    const face = await call(`/p/${problemId}/reviews/${submitted.review_id}.json`);
+    const item = face.items.find((entry) => entry.kind === "claim-review");
+    assert.equal(
+      JSON.parse(item.body).carries_weight,
+      submitted.carries_weight ? undefined : false,
+      submitted.review_id,
     );
   }
   assert.equal(JSON.stringify(initialCollection).includes(privateWorkshopNotes), false);
@@ -473,6 +489,11 @@ await runLocalWorkerJourney(async (context) => {
     const bytes = await response.text();
     assert.ok(bytes.includes(revT2.review_id));
     assert.equal(bytes.includes(privateWorkshopNotes), false);
+    assert.equal(
+      bytes.split(REVIEW_WITHOUT_WEIGHT_NOTE).length - 1,
+      initialCollection.reviews.filter((review) => !review.carries_weight).length,
+      `${format}: the note stands at the reviews without weight and nowhere else`,
+    );
   }
 
   // Diptych census over this journey's item faces (lu59 / 92x).

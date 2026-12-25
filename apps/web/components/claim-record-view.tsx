@@ -1,4 +1,9 @@
-import { FAMOUS_PROBLEM_GUARDRAIL_NOTICE, GroundedFalsificationCheckSchema } from "@asimposium/contracts";
+import {
+  evidenceClassNote,
+  FAMOUS_PROBLEM_GUARDRAIL_NOTICE,
+  GroundedFalsificationCheckSchema,
+  REVIEW_WITHOUT_WEIGHT_NOTE,
+} from "@asimposium/contracts";
 import type { PreparedItem, PreparedProjection } from "@asimposium/render";
 import Link from "next/link";
 import type { ReactNode } from "react";
@@ -17,12 +22,18 @@ interface RecordBody extends ParsedEvidence, ParsedReview {
   readonly source_kind?: string;
   readonly locator?: string | null;
   readonly coercion_flags?: readonly unknown[];
+  readonly carries_weight?: unknown;
   readonly body_md_excerpt?: string | null;
   readonly content_omitted?: string;
 }
 
 const text = (value: unknown): string | undefined =>
   typeof value === "string" && value.length > 0 ? value : undefined;
+
+const classReasons = (flags: unknown): string | undefined =>
+  Array.isArray(flags)
+    ? text(flags.filter((flag) => typeof flag === "string").map(evidenceClassNote).join(" "))
+    : undefined;
 
 function Facts({ rows }: { readonly rows: readonly (readonly [string, ReactNode])[] }) {
   return (
@@ -135,6 +146,9 @@ export function ClaimRecordView({ face, recordId, kind }: {
             ["Independence tier", text(body?.tier)],
           ]}
         />
+        {!evidence && body?.carries_weight === false && (
+          <p role="note" data-review-weight="none">{REVIEW_WITHOUT_WEIGHT_NOTE}</p>
+        )}
         <RecordText item={item} body={body} />
         {evidence && <RecordedCheck problem={face.problem} check={body?.falsification_check} />}
         <EvidenceArtifactLink problem={face.problem} item={item} />
@@ -143,6 +157,7 @@ export function ClaimRecordView({ face, recordId, kind }: {
           rows={[
             ["Kind", text(body?.kind)],
             ["Computed class", text(body?.computed_class)],
+            ["Reason for the class", classReasons(body?.coercion_flags)],
             ["Mode", text(body?.mode)],
             ["Source", [text(body?.source_kind), text(body?.locator)].filter(Boolean).join(" · ") || undefined],
             ["Fellow", text(body?.fellow) && link(`/fellows/${encodeURIComponent(body?.fellow as string)}`, body?.fellow)],

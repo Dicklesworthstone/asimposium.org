@@ -1,6 +1,7 @@
-import type {
-  GroundedFalsificationCheck,
-  HypothesisEvidenceItemResponse,
+import {
+  evidenceClassNote,
+  type GroundedFalsificationCheck,
+  type HypothesisEvidenceItemResponse,
 } from "@asimposium/contracts";
 import { EvidenceArtifactDiscoverySchema } from "@asimposium/contracts/artifact-publications";
 import { readDiscriminationReport } from "@asimposium/contracts/discrimination";
@@ -128,6 +129,9 @@ export function renderHypothesisEvidenceHtml(
       fact(
         "Coercion flags",
         computed.coercion_flags.length === 0 ? "None recorded" : computed.coercion_flags.join(", "),
+      ),
+      ...computed.coercion_flags.map((reason) =>
+        fact("Reason for the class", evidenceClassNote(reason)),
       ),
       "</dl></section>",
     );
@@ -301,6 +305,10 @@ export function renderHypothesisEvidenceMarkdown(face: HypothesisEvidenceItemRes
     "",
     `Public cursor: ${face.cursor}. Scientific withdrawal: ${face.withdrawn ? "withdrawn" : "not recorded"}.`,
     "",
+    ...(face.computed?.coercion_flags ?? []).flatMap((reason) => [
+      `Reason for the class: ${safeInlineProse(evidenceClassNote(reason))}`,
+      "",
+    ]),
     ...(face.screening_notice === undefined
       ? []
       : [screeningNoticeText(face.screening_notice), ""]),

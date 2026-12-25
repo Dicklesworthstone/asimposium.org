@@ -664,6 +664,28 @@ await runLocalWorkerJourney(async (context) => {
   assert.ok(deadEndsHtml.includes("<strong>Harness:</strong> local-problem-lifecycle-proof"));
   assertNoVolume("dead-ends.html", deadEndsHtml, deadEndsJson);
 
+  // 10a. The second record does not say what was examined. Every face says so, and
+  // only the first record, which does, is the problem's last work (Fable §9.6).
+  const unexamined = "low-substance-dead-end";
+  assert.deepEqual(deadEndsJson.dead_ends[0].flags, [unexamined]);
+  assert.ok(deadEndsMd.includes(`\`[${unexamined}]\` This record does not say what was examined.`));
+  assert.ok(deadEndsHtml.includes(`data-dead-end-flag="${unexamined}"`));
+  assert.equal(publishedBody.flags, undefined);
+  for (const profile of ["orient", "graveyard"]) {
+    const item = (await readPack(profile)).items.find(
+      (entry) => entry.id === supersedeRes.dead_end_id,
+    );
+    assert.ok(item, profile);
+    assert.deepEqual(JSON.parse(item.body).flags, [unexamined], profile);
+  }
+  const lastWork = await env.DB.prepare(
+    `SELECT e.object_id FROM problems p JOIN events e ON e.id = p.last_material_event_id
+     WHERE p.id = ?`,
+  )
+    .bind(problemId)
+    .first();
+  assert.equal(lastWork.object_id, deadEnd1.dead_end_id);
+
   // 10b. Chronological superseded history: ?include_superseded=true returns all entries
   const historyJson = await call(`/p/${problemId}/dead-ends.json?include_superseded=true`);
   assert.equal(historyJson.dead_ends.length, 2);
@@ -2554,6 +2576,35 @@ await runLocalWorkerJourney(async (context) => {
   // W2.6: every projection row this journey built is reproducible from the log.
   const rebuilt = await assertProjectionsRebuild(context.env.DB, problemId);
   console.log(JSON.stringify({ stage: "projection-rebuild", ...rebuilt }));
+  // Without its content the last dead end of the log no longer says that nothing was
+  // examined, and the check above allows for that. It allows for nothing more: an
+  // earlier event that counts as work is still drift.
+  assert.equal(rebuilt.lastWorkExplained, true);
+  const lastWorkNow = await env.DB.prepare(
+    "SELECT last_material_event_id AS id, last_material_at AS at FROM problems WHERE id = ?",
+  )
+    .bind(problemId)
+    .first();
+  const firstDeadEnd = await env.DB.prepare(
+    "SELECT id, created_at AS at FROM events WHERE problem_id = ? AND object_id = ? AND type = 'dead_end.recorded'",
+  )
+    .bind(problemId, deadEnd1.dead_end_id)
+    .first();
+  assert.notEqual(firstDeadEnd.id, lastWorkNow.id);
+  const setLastWork = ({ id, at }) =>
+    env.DB.prepare(
+      "UPDATE problems SET last_material_event_id = ?, last_material_at = ? WHERE id = ?",
+    )
+      .bind(id, new Date(at).toISOString(), problemId)
+      .run();
+  await setLastWork(firstDeadEnd);
+  await assert.rejects(
+    assertProjectionsRebuild(env.DB, problemId, { requirePopulated: false }),
+    (error) =>
+      error instanceof assert.AssertionError && error.message.includes("last_material_event_id"),
+    "an earlier last work is not excused",
+  );
+  await setLastWork(lastWorkNow);
 
   console.log(
     JSON.stringify({

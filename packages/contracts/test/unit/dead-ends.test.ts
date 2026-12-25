@@ -150,16 +150,22 @@ describe("W5.8a dead-ends contracts", () => {
   });
 
   test("published notices are coherent platform output and cannot be supplied by authors", async () => {
-    for (const [directory, valid] of [
-      ["valid", true],
-      ["invalid", false],
-    ] as const) {
-      const item = await fixture(
-        new URL(`../fixtures/${directory}/dead-end-screening-notice.json`, import.meta.url),
-      );
-      expect(DeadEndItemSchema.safeParse(item).success).toBe(valid);
+    for (const name of ["dead-end-screening-notice", "dead-end-low-substance"]) {
+      for (const [directory, valid] of [
+        ["valid", true],
+        ["invalid", false],
+      ] as const) {
+        const item = await fixture(
+          new URL(`../fixtures/${directory}/${name}.json`, import.meta.url),
+        );
+        expect(DeadEndItemSchema.safeParse(item).success).toBe(valid);
+      }
     }
     const request = RecordDeadEndRequestSchema.parse(await fixture(VALID_REQUEST));
+    expect(
+      RecordDeadEndRequestSchema.safeParse({ ...request, flags: ["low-substance-dead-end"] })
+        .success,
+    ).toBe(false);
     expect(
       RecordDeadEndRequestSchema.safeParse({
         ...request,

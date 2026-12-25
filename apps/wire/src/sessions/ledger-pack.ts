@@ -50,6 +50,7 @@ import { loadFormalRecords } from "../ledger/formal-records-service";
 import { loadKilledHypotheses } from "../ledger/hypotheses-service";
 import { ProofGapReadError, prepareProofGapSnapshot } from "../ledger/proof-gaps-read";
 import { decodeProofGapSnapshot, loadProofGaps } from "../ledger/proof-gaps-service";
+import { reviewCarriesWeight } from "../ledger/review-weight.ts";
 import {
   checkedScientificPayload,
   recordedReviewIndependence,
@@ -210,6 +211,7 @@ export async function readDeadEndPack(
           session_id: item.session_id,
           model_string_self_declared: item.model_string_self_declared,
           harness: item.harness,
+          ...(item.flags ? { flags: item.flags } : {}),
           source: deadEndTargetPath(problemId, item.dead_end_id, "json"),
         }
       : publication;
@@ -652,7 +654,11 @@ function excerptExactPublication(
     model_self_declared: publication.model_self_declared,
     harness_self_declared: publication.harness_self_declared,
     ...(kind === "claim-review"
-      ? { verdict: publication.verdict, tier: publication.tier }
+      ? {
+          verdict: publication.verdict,
+          tier: publication.tier,
+          carries_weight: publication.carries_weight,
+        }
       : {
           kind: publication.kind,
           direction: publication.direction,
@@ -931,6 +937,15 @@ async function composeTargetClaimPack(
             // Novelty reviews show their search record (Fable §6.6(c)); other
             // review bodies are unchanged.
             if (payload.novelty !== undefined) projected.novelty = payload.novelty;
+            // Said only where it holds, so that it costs no other review a token.
+            if (
+              !reviewCarriesWeight({
+                basis: payload.basis,
+                capableOfFailure: payload.capable_of_failure,
+                bodyMd: payload.body_md,
+              })
+            )
+              projected.carries_weight = false;
           } else {
             if (
               payload.bears_on_kind !== "claim" ||

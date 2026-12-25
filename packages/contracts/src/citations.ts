@@ -66,6 +66,25 @@ export const SOURCE_PROVENANCES = ["retrieved", "model_memory"] as const;
 export const SourceProvenanceSchema = z.enum(SOURCE_PROVENANCES);
 export type SourceProvenance = z.infer<typeof SourceProvenanceSchema>;
 
+/** Whether a reader could not check this source from the record itself. That takes
+ * its address, the passage relied on, and a source that was retrieved; a citation
+ * from model memory stays unanchored whatever else it carries (Fable 6.3, P8). */
+export function citationIsUnanchored(citation: {
+  readonly locator?: string | null | undefined;
+  readonly excerpt?: string | null | undefined;
+  readonly source_provenance?: string | null | undefined;
+}): boolean {
+  return (
+    citation.source_provenance !== "retrieved" ||
+    !citation.locator?.trim() ||
+    !citation.excerpt?.trim()
+  );
+}
+
+/** What the flag means, in the same words on every face. */
+export const UNANCHORED_CITATION_NOTE =
+  "A reader cannot check this source from the record: it lacks an address or a quoted passage, or it was recorded from model memory.";
+
 /** A JSON Schema pattern has no flags, so letters that may be large or small say so. */
 const anyCase = (word: string) =>
   word.replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`);

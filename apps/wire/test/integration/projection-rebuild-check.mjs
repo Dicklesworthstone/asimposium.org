@@ -36,7 +36,8 @@ const TABLES_BY_OBJECT_KIND = {
  */
 export async function assertProjectionsRebuild(db, problemId, options = {}) {
   const standInTypes = options.standInTypes ?? new Set();
-  const replay = await replayProjections(problemId, await readProblemLog(db, problemId));
+  const log = await readProblemLog(db, problemId);
+  const replay = await replayProjections(problemId, log);
   const counts = Object.fromEntries(
     Object.keys(REPLAYED_TABLES).map((table) => [table, replay.rows[table].size]),
   );
@@ -93,9 +94,41 @@ export async function assertProjectionsRebuild(db, problemId, options = {}) {
     [],
     "only redacted events (and lane stand-ins) are unreplayable",
   );
+  // Whether a dead end counts as work is written in its content. Without the
+  // content the rebuild counts it. So when the rebuild ends on such a dead end,
+  // the problem may still name the last event that counts without them, or a
+  // later one of them. Its time must be that event's in any case.
+  const unknownWork = new Set(
+    log
+      .filter(
+        ({ id, type, payload }) =>
+          type === "dead_end.recorded" && payload === null && redactedIds.has(id),
+      )
+      .map(({ id }) => id),
+  );
+  let lastWorkExplained = false;
+  if (unknownWork.has(replay.head.last_material_event_id)) {
+    const known = await replayProjections(
+      problemId,
+      log.filter(({ id }) => !unknownWork.has(id)),
+    );
+    const live = await db
+      .prepare(
+        "SELECT last_material_event_id AS id, last_material_at AS at FROM problems WHERE id = ?",
+      )
+      .bind(problemId)
+      .first();
+    const event = log.find(({ id }) => id === live.id);
+    const knownSeq = log.find(({ id }) => id === known.head.last_material_event_id)?.seq ?? 0;
+    lastWorkExplained =
+      event !== undefined &&
+      new Date(event.createdAt).toISOString() === live.at &&
+      (event.seq === knownSeq || (event.seq > knownSeq && unknownWork.has(event.id)));
+  }
   const unexplained = [];
   for (const item of first.drift) {
     if (item.table === "problems") {
+      if (lastWorkExplained && item.column.startsWith("last_material_")) continue;
       unexplained.push(item);
       continue;
     }
@@ -191,5 +224,5 @@ export async function assertProjectionsRebuild(db, problemId, options = {}) {
     const populated = Object.keys(REPLAYED_TABLES).filter((table) => counts[table] > 0);
     assert.ok(populated.length > 0, "the journey produced replayed rows");
   }
-  return { counts, redacted: redacted.length };
+  return { counts, redacted: redacted.length, lastWorkExplained };
 }

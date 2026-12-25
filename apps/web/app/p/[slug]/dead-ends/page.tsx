@@ -1,4 +1,4 @@
-import { DeadEndsListQuerySchema } from "@asimposium/contracts";
+import { DeadEndsListQuerySchema, LOW_SUBSTANCE_DEAD_END, LOW_SUBSTANCE_DEAD_END_NOTE } from "@asimposium/contracts";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -146,6 +146,7 @@ export default async function DeadEndsPage(props: DeadEndsPageProps) {
                   )} · ledger seq {item.seq}
                 </h3>
                 <ScreeningNotice notice={item.screening_notice} />
+                {item.flags && <p role="note" data-dead-end-flag={LOW_SUBSTANCE_DEAD_END}>{LOW_SUBSTANCE_DEAD_END_NOTE}</p>}
                 <p className="quiet">Public ledger · untrusted author-supplied data</p>
                 {item.superseded_by ? (
                   <p>

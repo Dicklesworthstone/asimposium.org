@@ -103,7 +103,12 @@ function fixture() {
   return { sqlite, db, event };
 }
 
-function citation(id = "L-1", title = "Published source", unanchored = true) {
+/** As stored before the rule: every event said `unanchored: true`. */
+function citation(
+  id = "L-1",
+  title = "Published source",
+  fields: Partial<Record<"locator" | "excerpt" | "source_provenance", string | null>> = {},
+) {
   return {
     citation_id: id,
     title,
@@ -115,8 +120,9 @@ function citation(id = "L-1", title = "Published source", unanchored = true) {
     excerpt: "Published bounded excerpt",
     retrieved_at: "2026-09-15",
     source_provenance: "retrieved",
-    unanchored,
+    unanchored: true,
     norm_hash: `citation:doi:${id}`,
+    ...fields,
   };
 }
 
@@ -389,7 +395,7 @@ test("payload identity disagreement and canonical decoder refusal withhold a cit
 test("lists preserve selected publication order and disclose filter and scanned-head bounds", async () => {
   const { sqlite, db, event } = fixture();
   try {
-    await event(1, "L-10", 1, citation("L-10", "Source ten", false));
+    await event(1, "L-10", 1, citation("L-10", "Source ten"));
     await event(2, "L-2", 1, citation("L-2"));
     await event(3, "L-1", 1, citation("L-1"));
     const all = await loadCommittedCitations(db, "P-TEST", {}, decodeFixture);
@@ -407,6 +413,50 @@ test("lists preserve selected publication order and disclose filter and scanned-
     assert.equal(filtered.next_after, 1);
     assert.ok(filtered.omitted.some((message) => message.includes("filter")));
     assert.ok(filtered.omitted.some((message) => message.includes("bounded")));
+  } finally {
+    sqlite.close();
+  }
+});
+
+test("the anchor flag comes from the record, not from what an older event says", async () => {
+  const { sqlite, db, event } = fixture();
+  try {
+    await event(1, "L-1", 1, citation("L-1"));
+    await event(2, "L-2", 1, citation("L-2", "No passage", { excerpt: null }));
+    await event(3, "L-3", 1, citation("L-3", "No address", { locator: null }));
+    await event(
+      4,
+      "L-4",
+      1,
+      citation("L-4", "From memory, with everything else", { source_provenance: "model_memory" }),
+    );
+    // A correction may take the passage away; the first version keeps its own answer.
+    await event(5, "L-5", 1, citation("L-5"));
+    await event(6, "L-5", 2, citation("L-5", "Passage withdrawn", { excerpt: "  " }));
+    const flags = async (unanchored?: boolean) =>
+      (
+        await loadCommittedCitations(
+          db,
+          "P-TEST",
+          unanchored === undefined ? {} : { unanchored },
+          decodeFixture,
+        )
+      ).citations.map((item) => [item.citation_id, item.unanchored]);
+    const incomplete = [
+      ["L-2", true],
+      ["L-3", true],
+      ["L-4", true],
+      ["L-5", true],
+    ];
+    assert.deepEqual(await flags(), [["L-1", false], ...incomplete]);
+    assert.deepEqual(await flags(true), incomplete);
+    assert.deepEqual(await flags(false), [["L-1", false]]);
+    const first = await loadCommittedCitation(db, "P-TEST", "L-5@1", {}, decodeFixture);
+    assert.equal(first?.citation.unanchored, false);
+    assert.deepEqual(
+      first?.versions.map((item) => item.unanchored),
+      [false, true],
+    );
   } finally {
     sqlite.close();
   }

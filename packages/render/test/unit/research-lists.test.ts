@@ -66,6 +66,34 @@ test("completed review faces retain recorded independence and distinguish open o
   }
 });
 
+test("a list says why evidence has its class and which review changes no standing", () => {
+  const evidence = EvidenceListResponseSchema.parse(evidenceFixture);
+  const reviews = ReviewListResponseSchema.parse(reviewsFixture);
+  const reason = "it counts as a heuristic.";
+  for (const body of [renderEvidenceListMarkdown(evidence), renderEvidenceListHtml(evidence)]) {
+    // The second publication records no class, so nothing is said about it.
+    expect(body.split("Class computed at publication")).toHaveLength(2);
+    expect(body.split(reason)).toHaveLength(2);
+    expect(body.indexOf(reason)).toBeLessThan(body.indexOf("E-2"));
+  }
+  for (const body of [renderReviewListMarkdown(reviews), renderReviewListHtml(reviews)]) {
+    expect(body.split("changes no standing")).toHaveLength(2);
+    expect(body.indexOf("changes no standing")).toBeGreaterThan(body.indexOf("R-2"));
+  }
+  const hostile = EvidenceListResponseSchema.parse({
+    ...evidenceFixture,
+    count: 1,
+    evidence: [
+      {
+        ...evidenceFixture.evidence[0],
+        computed: { computed_class: "assertion", coercion_flags: ["<b>later</b>"] },
+      },
+    ],
+  });
+  expect(renderEvidenceListHtml(hostile)).toContain("Recorded reason: &lt;b&gt;later&lt;/b&gt;.");
+  expect(renderEvidenceListMarkdown(hostile)).not.toContain("<b>");
+});
+
 test("withheld pages retain next links and never represent missing sources as no publications", () => {
   const evidence = EvidenceListResponseSchema.parse({ ...evidenceFixture, evidence: [], count: 0 });
   const reviews = ReviewListResponseSchema.parse({ ...reviewsFixture, reviews: [], count: 0 });

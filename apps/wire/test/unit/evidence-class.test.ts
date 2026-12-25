@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { EvidenceRequestSchema } from "@asimposium/contracts";
+import { EVIDENCE_CLASS_NOTES, EvidenceRequestSchema } from "@asimposium/contracts";
 import {
   assessEvidenceClass,
   canDrivePromotion,
@@ -155,6 +155,25 @@ describe("W5.6 evidence classes (computed, never asserted)", () => {
       "null-result": { class: "citation", flags: [] },
       "formalization-friction": { class: "citation", flags: [] },
     });
+  });
+
+  test("the Worker can record every reason that readers have a sentence for", () => {
+    const recorded = new Set<string>();
+    for (const kind of KINDS)
+      for (const source of [
+        FULL_SOURCE,
+        { kind: "locator", locator: "https://x" },
+        { kind: "model_memory" },
+      ] as const)
+        for (const shape of [
+          {},
+          { computation: {} },
+          { certifiedArtifact: {} },
+          { certifiedArtifact: { shapeCheckDigest: `sha256:${"a".repeat(64)}` } },
+        ])
+          for (const flag of assessEvidenceClass(input({ kind, source, ...shape })).flags)
+            recorded.add(flag);
+    expect([...recorded].sort()).toEqual(Object.keys(EVIDENCE_CLASS_NOTES).sort());
   });
 
   test("a check may rest on written work with a full source, never on memory or a bare link", () => {

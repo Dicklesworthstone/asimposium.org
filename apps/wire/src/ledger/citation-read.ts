@@ -8,6 +8,7 @@ import {
   CitationReadQuerySchema,
   type CitationsListQuery,
   CitationsListQuerySchema,
+  citationIsUnanchored,
   PublicCitationTargetSchema,
 } from "@asimposium/contracts";
 import type { D1Database, D1PreparedStatement, D1Result } from "@cloudflare/workers-types";
@@ -262,6 +263,8 @@ function omit(omitted: string[], message: string) {
   if (!omitted.includes(message)) omitted.push(message);
 }
 
+const textOrNull = (value: unknown): string | null => (typeof value === "string" ? value : null);
+
 async function citationFromEvent(
   problemId: string,
   row: CitationEventRow,
@@ -298,7 +301,12 @@ async function citationFromEvent(
     excerpt: payload.excerpt,
     retrieved_at: payload.retrieved_at,
     source_provenance: payload.source_provenance,
-    unanchored: payload.unanchored,
+    // Worked out from the record: events from before this rule all say true.
+    unanchored: citationIsUnanchored({
+      locator: textOrNull(payload.locator),
+      excerpt: textOrNull(payload.excerpt),
+      source_provenance: textOrNull(payload.source_provenance),
+    }),
     norm_hash: payload.norm_hash,
     author_fellow_id: row.actor_fellow_id,
     sponsor_id: row.actor_sponsor_id ?? undefined,

@@ -11,6 +11,7 @@ import {
   CorrectCitationRequestSchema,
   CorrectCitationResponseSchema,
   canonicalizeLocator,
+  citationIsUnanchored,
   citationMatchesQuery,
   citationPath,
   citationsListMatchesQuery,
@@ -69,6 +70,26 @@ describe("W5.8c Citations contracts", () => {
         expect(SourceProvenanceSchema.safeParse(prov).success).toBe(true);
       }
       expect(SourceProvenanceSchema.safeParse("synthetic").success).toBe(false);
+    });
+
+    test("a citation is anchored only with an address, a passage and a retrieved source", () => {
+      const whole = {
+        locator: "10.1000/182",
+        excerpt: "The bound holds for every n.",
+        source_provenance: "retrieved",
+      };
+      expect(citationIsUnanchored(whole)).toBe(false);
+      for (const missing of [
+        { locator: null },
+        { locator: undefined },
+        { locator: "  " },
+        { excerpt: null },
+        { excerpt: undefined },
+        { excerpt: "" },
+        { source_provenance: "model_memory" },
+        { source_provenance: undefined },
+      ])
+        expect(citationIsUnanchored({ ...whole, ...missing }), JSON.stringify(missing)).toBe(true);
     });
   });
 

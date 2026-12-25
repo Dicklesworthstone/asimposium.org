@@ -13,6 +13,7 @@ import {
   CONTENT_REMOVAL_MAX_ROWS,
   type ContentRemovalCategory,
   canonicalJson,
+  LOW_SUBSTANCE_DEAD_END,
   REMOVED_TEXT_MARKER,
 } from "@asimposium/contracts";
 import type { D1Database, D1PreparedStatement, R2Bucket } from "@cloudflare/workers-types";
@@ -196,7 +197,6 @@ const FLAG_VALUE = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*(?![\s\S])/;
 const COERCION_FLAG = /^[a-z][a-z0-9]*(?:[-_][a-z0-9]+)*(?![\s\S])/;
 const OBJECT_REFERENCE = /^(?:P-[A-Z0-9-]+\/)?[A-Z]+-[A-Z0-9]+(?:@[0-9]+)?(?![\s\S])/;
 const DIGEST = /^(?:sha256:)?[0-9a-f]{64}(?![\s\S])/;
-const LOW_SUBSTANCE = "low-substance-dead-end";
 /** The rubric values that say what a review found, not why (ledger/review-weight.ts). */
 const FINDINGS: ReadonlySet<unknown> = new Set(["statement-defect", "statement-fails-review"]);
 
@@ -277,8 +277,8 @@ export function splitContent(type: string, payload: Json): { kept: Json; texts: 
     if ("capable_of_failure" in payload) kept.capable_of_failure = weighty ? MARK : null;
     kept.rubric = Array.isArray(kept.rubric) ? kept.rubric : [];
   }
-  if (type === "dead_end.recorded" && JSON.stringify(payload).includes(LOW_SUBSTANCE))
-    kept.flags = [LOW_SUBSTANCE];
+  if (type === "dead_end.recorded" && JSON.stringify(payload).includes(LOW_SUBSTANCE_DEAD_END))
+    kept.flags = [LOW_SUBSTANCE_DEAD_END];
   if (type === "citation.recorded" || type === "citation.corrected")
     kept.norm_hash = `citation:removed:${payload.citation_id}@${Number(payload.version ?? 1)}`;
   return { kept, texts };

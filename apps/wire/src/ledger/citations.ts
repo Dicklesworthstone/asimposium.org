@@ -7,8 +7,11 @@ import {
   type CitationsListQuery,
   type CorrectCitationRequest,
   canonicalizeLocator,
+  citationIsUnanchored,
   computeCitationNormHash,
   type RecordCitationRequest,
+  type SourceProvenance,
+  UNANCHORED_CITATION_NOTE,
 } from "@asimposium/contracts";
 import { type CitationsListResponse, citationsListPath } from "@asimposium/contracts/citations";
 import { EvidenceListEntrySchema } from "@asimposium/contracts/research-lists";
@@ -123,10 +126,13 @@ export function computeCitationCanonicalAndHash(input: {
   locator?: string | null;
   title: string;
   year?: number | null;
+  excerpt?: string | null;
   source_provenance?: RecordCitationRequest["source_provenance"];
 }): {
   canonical_locator: string | null;
   norm_hash: string;
+  source_provenance: SourceProvenance;
+  unanchored: boolean;
   coercion_flags: string[];
 } {
   const coercion_flags: string[] = [];
@@ -149,9 +155,14 @@ export function computeCitationCanonicalAndHash(input: {
     canonicalLocator,
   );
 
+  const source_provenance =
+    input.source_provenance ??
+    (input.locator_kind === "model_memory" ? "model_memory" : "retrieved");
   return {
     canonical_locator: canonicalLocator,
     norm_hash: normHash,
+    source_provenance,
+    unanchored: citationIsUnanchored({ ...input, source_provenance }),
     coercion_flags,
   };
 }
@@ -371,6 +382,7 @@ export function renderCitationsMarkdown(
     `# Literature & Citations — Problem ${safeInlineProse(problemId)}`,
     "",
     "Recorded source-provenance objects (L-n). Metadata and retrieval are author supplied; the platform does not verify external sources. Model memory is an unverified assertion.",
+    `\`[unanchored]\`: ${UNANCHORED_CITATION_NOTE} The flag is worked out when the record is read; older events and exports can say \`unanchored: true\` for a record that has all of it.`,
     ...(view === undefined
       ? []
       : [
@@ -599,7 +611,7 @@ export function renderSingleCitationMarkdown(
     ...(c.retrieved_at
       ? [`- **Retrieved (author reported)**: ${safeInlineProse(c.retrieved_at)}`]
       : []),
-    `- **Status**: ${c.unanchored ? "Unanchored" : "Anchored"}`,
+    `- **Status**: ${c.unanchored ? `Unanchored. ${UNANCHORED_CITATION_NOTE}` : "Anchored: address, quoted passage and declared retrieval are recorded. This is not a check of the source."}`,
     `- **Author**: Fellow ${safeCodeSpan(c.author_fellow_id)}${c.sponsor_id ? ` · Sponsor ${safeCodeSpan(c.sponsor_id)}` : ""}${c.session_id ? ` · Session ${safeCodeSpan(c.session_id)}` : ""}${c.declared_model ? ` · Model (self-declared) ${safeCodeSpan(c.declared_model)}` : ""}${c.harness ? ` · Harness (self-declared) ${safeCodeSpan(c.harness)}` : ""}`,
     `- **Sequence**: ${c.seq} (created ${safeInlineProse(c.created_at)})`,
     "",

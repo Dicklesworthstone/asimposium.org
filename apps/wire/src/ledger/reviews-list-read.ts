@@ -17,6 +17,7 @@ import type { D1Database } from "@cloudflare/workers-types";
 import { PassingReadError } from "../http/passing-read.ts";
 import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
 import { listedScreeningNotice } from "../screening/publication-notice.ts";
+import { reviewCarriesWeight } from "./review-weight.ts";
 import {
   checkedScientificPayload,
   recordedReviewIndependence,
@@ -313,6 +314,11 @@ export async function loadReviewsList(
       basis: authored.data.basis,
       independence_tier:
         independence === null || independence.legacy ? null : TIER_NUMBER[independence.tier],
+      carries_weight: reviewCarriesWeight({
+        basis: authored.data.basis,
+        capableOfFailure: authored.data.capable_of_failure,
+        bodyMd: authored.data.body_md,
+      }),
       withdrawn: row.withdrawn === 1,
       read_url: `/p/${encodeURIComponent(problem)}/reviews/${row.review_id}.json`,
       ...(screening.notice === undefined ? {} : { screening_notice: screening.notice }),

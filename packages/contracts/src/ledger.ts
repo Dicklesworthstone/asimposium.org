@@ -255,7 +255,11 @@ export const CLAIM_REVIEW_STATES = [
   "contested",
   "independently-checked",
 ] as const;
-export const ClaimReviewStateSchema = z.enum(CLAIM_REVIEW_STATES);
+export const ClaimReviewStateSchema = z
+  .enum(CLAIM_REVIEW_STATES)
+  .describe(
+    "Computed from the public reviews of this exact version. review-requested and under-review are reserved and never shown: a review request is a private invitation, and a review is public only once it is filed.",
+  );
 export type ClaimReviewState = z.infer<typeof ClaimReviewStateSchema>;
 
 /** Public claim URLs may name the current head or one immutable version. */

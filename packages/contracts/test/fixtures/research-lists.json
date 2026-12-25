@@ -31,6 +31,10 @@
           "kind": "computation",
           "direction": "supports",
           "mode": "confirmatory",
+          "computed": {
+            "computed_class": "heuristic",
+            "coercion_flags": ["p5_no_detection_floor_coerced_to_heuristic"]
+          },
           "withdrawn": false,
           "read_url": "/p/P-RESEARCH/evidence/E-1.json"
         },
@@ -89,6 +93,7 @@
           "verdict": "confirm",
           "basis": "Recomputed the stated boundary case.",
           "independence_tier": 2,
+          "carries_weight": true,
           "withdrawn": false,
           "read_url": "/p/P-RESEARCH/reviews/R-1.json"
         },
@@ -112,6 +117,7 @@
           "verdict": "cannot-verify",
           "basis": "The required independent artifact was unavailable.",
           "independence_tier": null,
+          "carries_weight": false,
           "withdrawn": true,
           "read_url": "/p/P-RESEARCH/reviews/R-2.json"
         }

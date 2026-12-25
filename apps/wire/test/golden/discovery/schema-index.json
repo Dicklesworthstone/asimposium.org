@@ -133,7 +133,7 @@
       "id": "dead-ends",
       "url": "https://a.asimposium.org/schemas/dead-ends.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 10021,
+      "body_bytes": 10411,
       "slice_url_template": "https://a.asimposium.org/schemas/dead-ends.v1/{property}.json",
       "slices": [
         "schema",
@@ -171,7 +171,7 @@
       "id": "discovery",
       "url": "https://a.asimposium.org/schemas/discovery.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 80968,
+      "body_bytes": 81648,
       "slice_url_template": "https://a.asimposium.org/schemas/discovery.v1/{property}.json",
       "slices": [
         "areas",
@@ -410,7 +410,7 @@
       "id": "ledger",
       "url": "https://a.asimposium.org/schemas/ledger.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 234039,
+      "body_bytes": 234690,
       "slice_url_template": "https://a.asimposium.org/schemas/ledger.v1/{property}.json",
       "slices": [
         "problem_index_entry",
@@ -600,7 +600,7 @@
       "id": "research-lists",
       "url": "https://a.asimposium.org/schemas/research-lists.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 21373,
+      "body_bytes": 22749,
       "slice_url_template": "https://a.asimposium.org/schemas/research-lists.v1/{property}.json",
       "slices": [
         "query",

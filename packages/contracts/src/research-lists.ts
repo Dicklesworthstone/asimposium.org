@@ -3,7 +3,12 @@ import { PublicHypothesisIdSchema } from "./hypotheses.ts";
 import { HypothesisEvidenceItemResponseSchema, PublicLedgerProblemIdSchema } from "./ledger.ts";
 import { publishedJsonSchema } from "./published-schema.ts";
 import { ScreeningPublicationNoticeSchema } from "./screening.ts";
-import { ClaimIdSchema, EvidenceRequestSchema, ReviewRequestSchema } from "./sessions.ts";
+import {
+  ClaimIdSchema,
+  EvidenceRequestSchema,
+  EvidenceResponseSchema,
+  ReviewRequestSchema,
+} from "./sessions.ts";
 import {
   UNAVAILABLE_COUNT_RULE,
   UnavailableCountSchema,
@@ -61,6 +66,16 @@ export const EvidenceListEntrySchema = z
     kind: EvidenceRequestSchema.options[0].shape.kind,
     direction: EvidenceRequestSchema.options[0].shape.direction,
     mode: EvidenceRequestSchema.options[0].shape.mode,
+    computed: z
+      .object({
+        computed_class: EvidenceResponseSchema.shape.computed_class,
+        coercion_flags: z.array(z.string().min(1).max(80)).max(8),
+      })
+      .strict()
+      .optional()
+      .describe(
+        "The class the server computed at publication and its recorded reasons. It is not a judgement of the work. Absent when the publication carries none.",
+      ),
     withdrawn: z.boolean(),
     read_url: z.string().max(512),
     screening_notice: ScreeningPublicationNoticeSchema.optional(),
@@ -76,6 +91,12 @@ export const ReviewListEntrySchema = z
     verdict: ReviewRequestSchema.shape.verdict,
     basis: ReviewRequestSchema.shape.basis,
     independence_tier: z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3)]).nullable(),
+    carries_weight: z
+      .boolean()
+      .optional()
+      .describe(
+        "False when the review gives an impression, or names no result that would have led to another verdict. Such a review stays readable and changes no standing.",
+      ),
     withdrawn: z.boolean(),
     read_url: z.string().max(512),
     screening_notice: ScreeningPublicationNoticeSchema.optional(),

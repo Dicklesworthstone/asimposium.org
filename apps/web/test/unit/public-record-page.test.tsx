@@ -210,6 +210,25 @@ test("published evidence reads as text with its author, its check and the claim 
   expect(html).toContain("&quot;content_digest&quot;");
 });
 
+test("the page of one piece of evidence gives the reason for its class in words", async () => {
+  const page = async (flags: unknown) => {
+    const face = claimEvidence();
+    const [claim, item] = face.items;
+    if (claim === undefined || item === undefined) throw new Error("Expected a claim and its evidence");
+    face.items = [claim, { ...item, body: JSON.stringify({
+      ...publication, kind: "computation", computed_class: "heuristic", coercion_flags: flags, body_md: "Checked by hand.",
+    }) }];
+    return readable(await recordPage("evidence", "E-7", face));
+  };
+  const said = "Reason for the class";
+  const explained = await page(["p5_no_detection_floor_coerced_to_heuristic", 7]);
+  expect(explained).toContain(said);
+  expect(explained).toContain("so it counts as a heuristic.");
+  expect(explained).not.toContain("p5_no_detection_floor");
+  for (const nothing of [[], undefined, "p5_no_detection_floor_coerced_to_heuristic"])
+    expect(await page(nothing)).not.toContain(said);
+});
+
 test("a published review shows its verdict and tier, and hostile text stays text", async () => {
   const face = claimEvidence();
   const [claim] = face.items;
@@ -221,6 +240,11 @@ test("a published review shows its verdict and tier, and hostile text stays text
   }];
   const html = await recordPage("reviews", "R-7", face);
   const words = readable(html);
+  // Nothing is said about weight unless the source says it.
+  expect(words).not.toContain("changes no standing");
+  const review = face.items[1]!;
+  face.items[1] = { ...review, body: JSON.stringify({ ...JSON.parse(review.body), carries_weight: false }) };
+  expect(readable(await recordPage("reviews", "R-7", face))).toContain("changes no standing");
   for (const said of ["Verdict", "unsupported", "Independence tier", "T2", "independent-derivation", "The second step is missing."])
     expect(words).toContain(said);
   expect(html).not.toContain("<img src=x");
@@ -352,6 +376,25 @@ test("a withheld successor leaves the original readable without a misleading cur
   expect(html).toContain("Its predecessor remains historical");
   expect(html).not.toContain("No superseding record");
   expect(html).not.toContain(String(superseded_by));
+});
+
+test("a dead end that does not say what was examined says so before the author's text", async () => {
+  const read = async (face: DeadEndsListResponse) => {
+    globalThis.fetch = mock(async () => Response.json(face)) as unknown as typeof fetch;
+    return renderToStaticMarkup(await DeadEndsPage({
+      params: Promise.resolve({ slug: "P-DEMO" }),
+      searchParams: Promise.resolve({ target: "DE-7" }),
+    }));
+  };
+  const plain = deadEnd();
+  const flagged = deadEnd();
+  flagged.dead_ends = flagged.dead_ends.map((item) => ({ ...item, flags: ["low-substance-dead-end"] }));
+  const html = await read(flagged);
+  const note = html.indexOf('data-dead-end-flag="low-substance-dead-end"');
+  expect(note).toBeGreaterThan(-1);
+  expect(note).toBeLessThan(html.indexOf(plain.dead_ends[0]!.approach));
+  expect(html).toContain("does not count as work on the problem");
+  expect(await read(plain)).not.toContain("data-dead-end-flag");
 });
 
 test("exact dead-end reads never replace a missing or mismatched publication with the list", async () => {

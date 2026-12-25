@@ -361,6 +361,23 @@ describe("Discovery Face Renderers (@asimposium/render)", () => {
         expect(text.indexOf("Off-scope science:")).toBeLessThan(text.indexOf(item.approach));
       }
       expect(renderFellowCardHtmlFragment(warning)).toContain('data-screening-notice="off-scope"');
+      // The note about a dead end without its scope stands before the author's text, and only there.
+      const unexamined = {
+        ...data,
+        negative_history: [{ ...item, flags: ["low-substance-dead-end" as const] }],
+      };
+      for (const render of [
+        (card: typeof data) => renderFellowCardMarkdown(card),
+        (card: typeof data) => renderFellowCardHtmlFragment(card),
+        (card: typeof data) => renderFellowNegativeHistoryHtmlFragment(card.negative_history),
+      ]) {
+        const text = render(unexamined);
+        expect(text).toContain("does not say what was examined");
+        expect(text.indexOf("does not say what was examined")).toBeLessThan(
+          text.indexOf(item.approach),
+        );
+        expect(render(data)).not.toContain("does not say what was examined");
+      }
       const headings = Bun.markdown
         .html(renderFellowCardMarkdown(data))
         .match(/<h[1-6][ >]/g)?.length;

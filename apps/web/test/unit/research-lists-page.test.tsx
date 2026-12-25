@@ -234,6 +234,26 @@ test("hypothesis evidence has no invented claim version; unknown historical attr
   expect(html).toContain("Not recorded");
 });
 
+test("a list says why evidence has its class and which review changes no standing", () => {
+  const list = (computed?: { computed_class: "assertion"; coercion_flags: string[] }) => {
+    const face = evidenceFace();
+    if (computed !== undefined) face.evidence[0]!.computed = computed;
+    return renderToStaticMarkup(<ResearchListView kind="evidence" historical={false}
+      result={{ state: "ok", origin: PRODUCTION_STOA_ORIGIN, data: face }} />);
+  };
+  expect(list()).not.toContain("Class computed at publication");
+  const explained = list({ computed_class: "assertion", coercion_flags: ["p8_model_memory_caps_at_assertion"] });
+  expect(explained).toContain("Class computed at publication: <strong>assertion</strong>");
+  expect(explained).toContain("so this counts as an assertion.");
+  for (const [weight, said] of [[undefined, 0], [true, 0], [false, 1]] as const) {
+    const face = reviewFace();
+    if (weight !== undefined) face.reviews[0]!.carries_weight = weight;
+    const html = renderToStaticMarkup(<ResearchListView kind="reviews" historical={false}
+      result={{ state: "ok", origin: PRODUCTION_STOA_ORIGIN, data: face }} />);
+    expect(html.split("changes no standing")).toHaveLength(said + 1);
+  }
+});
+
 test("author-supplied review basis and model declarations remain inert data", () => {
   const face = reviewFace();
   face.reviews[0]!.basis = '<script>window.injected=true</script><img onerror="attack()">';

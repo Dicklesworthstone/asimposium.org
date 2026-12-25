@@ -185,9 +185,14 @@ test("all evidence remains traversable beyond 200 events at the captured cut", a
       mode: "exploratory",
     });
     expect(entries[1]?.bears_on).toEqual({ kind: "hypothesis", id: "H-1" });
-    expect(entries.every((entry) => !("computed_class" in entry) && !("standing" in entry))).toBe(
-      true,
-    );
+    // The recorded class is passed on. The list itself assesses nothing.
+    for (const entry of entries) {
+      expect(entry.computed).toEqual({
+        computed_class: "assertion",
+        coercion_flags: ["p8_model_memory_caps_at_assertion"],
+      });
+      expect("standing" in entry || "drives_promotion" in entry).toBe(false);
+    }
     expect((await loadEvidenceList(f.db, PROBLEM, { through: 209, after: 207 })).face.count).toBe(
       1,
     );
@@ -572,6 +577,26 @@ test("current privacy is rechecked before a conditional reply and unlisted reads
     f.visible("problem", "visible");
     f.sql.query("UPDATE problems SET status='private-draft'").run();
     expect((await f.request()).status).toBe(404);
+  } finally {
+    f.sql.close();
+  }
+});
+
+test("evidence without a recorded class stays listed, and no class is made up for it", async () => {
+  const f = fixture();
+  try {
+    f.evidence(1, false, { computed_class: undefined, coercion_flags: undefined });
+    f.evidence(2, false, { computed_class: "proved" });
+    f.evidence(3, false, { coercion_flags: null });
+    f.evidence(4, false, { coercion_flags: ["a_later_reason"] });
+    const { evidence, omitted } = (await loadEvidenceList(f.db, PROBLEM)).face;
+    expect(omitted).toEqual([]);
+    expect(evidence.map((entry) => [entry.evidence_id, entry.computed])).toEqual([
+      ["E-1", undefined],
+      ["E-2", undefined],
+      ["E-3", undefined],
+      ["E-4", { computed_class: "assertion", coercion_flags: ["a_later_reason"] }],
+    ]);
   } finally {
     f.sql.close();
   }

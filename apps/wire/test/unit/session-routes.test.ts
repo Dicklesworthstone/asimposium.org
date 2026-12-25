@@ -7696,6 +7696,36 @@ describe("session protocol routes", () => {
         body: JSON.stringify({ ...deBody, approach: "A changed approach." }),
       });
       expect(deChanged.status).toBe(409);
+
+      // Fable §9.6: a dead end that does not say what was examined is published with
+      // a note, and it is not work that keeps the problem active.
+      const recorded = async (id: string) =>
+        (await f.db
+          .prepare(
+            `SELECT e.id, json_extract(c.payload_json, '$.flags') AS flags,
+               p.last_material_event_id = e.id AS material
+             FROM events e JOIN event_content c ON c.event_id = e.id
+             JOIN problems p ON p.id = e.problem_id
+             WHERE e.object_id = ? AND e.type = 'dead_end.recorded'`,
+          )
+          .bind(id)
+          .first<{ id: string; flags: string | null; material: number | null }>())!;
+      expect(await recorded(deJson.dead_end_id)).toMatchObject({
+        flags: '["low-substance-dead-end"]',
+        material: 0,
+      });
+      const deExamined = await f.call(`${f.path}/dead-ends`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "idempotency-key": "census-de-examined" },
+        body: JSON.stringify({
+          ...deBody,
+          approach: "Induction on the number of odd cycles",
+          what_was_examined: "All graphs on up to eight vertices.",
+        }),
+      });
+      expect(deExamined.status).toBe(201);
+      const examined = RecordDeadEndResponseSchema.parse(await deExamined.json());
+      expect(await recorded(examined.dead_end_id)).toMatchObject({ flags: null, material: 1 });
     }
 
     // --- 3. Private synthesis submission, then signed sponsor publication ---

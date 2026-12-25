@@ -53,6 +53,7 @@ import {
   LeaseReleaseResponseSchema,
   type LedgerIntent,
   LedgerIntentSchema,
+  LOW_SUBSTANCE_DEAD_END,
   NormalizeConflictRequestSchema,
   NormalizeConflictResponseSchema,
   type PackProfile,
@@ -15063,6 +15064,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             retry_when: data.retry_when ?? null,
             norm_hash: preconditions.normHash,
             supersedes_dead_end_id: data.supersedes_dead_end_id ?? null,
+            ...(data.what_was_examined ? {} : { flags: [LOW_SUBSTANCE_DEAD_END] }),
           }),
           createdAt,
           attribution: {
@@ -15236,12 +15238,13 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         title: "Invalid dead-end request body",
         detail: "The request body did not match the session dead-end record contract.",
         fixHint:
-          "Provide approach, why_it_fails, and retry_predicate with optional examined scope and retry_when, or select a saved dead-end draft using workshop_id and expected_workshop_version.",
+          "Provide approach, why_it_fails, retry_predicate and what_was_examined, with optional scope_detection_floor and retry_when, or select a saved dead-end draft using workshop_id and expected_workshop_version. Without what_was_examined the entry is marked low-substance-dead-end and does not count as work on the problem.",
         rule: "A5",
         extensions: {
           schema: SESSIONS_SCHEMA_URI,
           example: {
             approach: "Exhaustive branching valuation search along odd multipliers.",
+            what_was_examined: "All odd multipliers up to 2^20, to depth 16.",
             why_it_fails: "The valuation branches diverge exponentially beyond depth 16.",
             retry_predicate: "Worth retrying if non-archimedean metrics bound branch width.",
           },
@@ -17683,11 +17686,18 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       return writeRefusedProblem();
     }
 
-    const { canonical_locator, norm_hash, coercion_flags } = computeCitationCanonicalAndHash({
+    const {
+      canonical_locator,
+      norm_hash,
+      source_provenance: effectiveProvenance,
+      unanchored,
+      coercion_flags,
+    } = computeCitationCanonicalAndHash({
       locator_kind: data.locator_kind,
       locator: data.locator,
       title: data.title,
       year: data.year,
+      excerpt: data.excerpt,
       source_provenance: data.source_provenance,
     });
 
@@ -17746,9 +17756,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const claimToken = mintId("R");
     const kraterIdempotencyKey = await ledgerKraterIdempotencyKey("citations", claimToken);
     const createdAt = new Date().toISOString();
-    const effectiveProvenance =
-      data.source_provenance ??
-      (data.locator_kind === "model_memory" ? "model_memory" : "retrieved");
     const authorsJson = JSON.stringify(data.authors ?? []);
 
     try {
@@ -17774,7 +17781,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             excerpt: data.excerpt ?? null,
             retrieved_at: data.retrieved_at ?? null,
             source_provenance: effectiveProvenance,
-            unanchored: true,
+            unanchored,
             norm_hash,
             coercion_flags,
           }),
@@ -17812,7 +17819,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                     locator_kind, locator, canonical_locator, excerpt, retrieved_at,
                     source_provenance, unanchored, norm_hash, author_fellow_id, declared_model,
                     sponsor_id, session_id, harness, created_at)
-                 SELECT ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?
+                 SELECT ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
                  FROM events e WHERE e.id = ? AND e.seq = ?`,
               )
               .bind(
@@ -17828,6 +17835,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 data.excerpt ?? null,
                 data.retrieved_at ?? null,
                 effectiveProvenance,
+                unanchored ? 1 : 0,
                 norm_hash,
                 auth.binding.fellowId,
                 auth.binding.model,
@@ -17845,7 +17853,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                     locator_kind, locator, canonical_locator, excerpt, retrieved_at,
                     source_provenance, unanchored, norm_hash, editor_fellow_id, declared_model,
                     sponsor_id, session_id, harness, created_at)
-                 SELECT ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?
+                 SELECT ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
                  FROM events e WHERE e.id = ? AND e.seq = ?`,
               )
               .bind(
@@ -17861,6 +17869,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 data.excerpt ?? null,
                 data.retrieved_at ?? null,
                 effectiveProvenance,
+                unanchored ? 1 : 0,
                 norm_hash,
                 auth.binding.fellowId,
                 auth.binding.model,
@@ -17898,7 +17907,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               canonical_locator,
               norm_hash,
               source_provenance: effectiveProvenance,
-              unanchored: true,
+              unanchored,
               coercion_flags,
               created_at: createdAt,
             }),
@@ -17987,7 +17996,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
 
     const existing = await db
       .prepare(
-        `SELECT citation_id, problem_id, version, author_fellow_id, unanchored, norm_hash
+        `SELECT citation_id, problem_id, version, author_fellow_id, norm_hash
          FROM citations WHERE problem_id = ? AND citation_id = ?`,
       )
       .bind(session.problem_id, citationId)
@@ -17996,7 +18005,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         problem_id: string;
         version: number;
         author_fellow_id: string;
-        unanchored: number;
         norm_hash: string;
       }>();
 
@@ -18059,11 +18067,18 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       });
     }
 
-    const { canonical_locator, norm_hash, coercion_flags } = computeCitationCanonicalAndHash({
+    const {
+      canonical_locator,
+      norm_hash,
+      source_provenance: effectiveProvenance,
+      unanchored,
+      coercion_flags,
+    } = computeCitationCanonicalAndHash({
       locator_kind: data.locator_kind,
       locator: data.locator,
       title: data.title,
       year: data.year,
+      excerpt: data.excerpt,
       source_provenance: data.source_provenance,
     });
 
@@ -18113,9 +18128,6 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const claimToken = mintId("R");
     const kraterIdempotencyKey = await ledgerKraterIdempotencyKey("correct_citation", claimToken);
     const createdAt = new Date().toISOString();
-    const effectiveProvenance =
-      data.source_provenance ??
-      (data.locator_kind === "model_memory" ? "model_memory" : "retrieved");
     const authorsJson = JSON.stringify(data.authors ?? []);
 
     try {
@@ -18144,7 +18156,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             retrieved_at: data.retrieved_at ?? null,
             source_provenance: effectiveProvenance,
             correction_rationale: data.correction_rationale ?? null,
-            unanchored: Boolean(existing.unanchored),
+            unanchored,
             norm_hash,
             coercion_flags,
           }),
@@ -18192,6 +18204,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                      excerpt = ?,
                      retrieved_at = ?,
                      source_provenance = ?,
+                     unanchored = ?,
                      norm_hash = ?,
                      declared_model = ?,
                      sponsor_id = ?,
@@ -18212,6 +18225,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 data.excerpt ?? null,
                 data.retrieved_at ?? null,
                 effectiveProvenance,
+                unanchored ? 1 : 0,
                 norm_hash,
                 auth.binding.model,
                 auth.binding.sponsorId,
@@ -18247,7 +18261,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 data.excerpt ?? null,
                 data.retrieved_at ?? null,
                 effectiveProvenance,
-                existing.unanchored,
+                unanchored ? 1 : 0,
                 norm_hash,
                 auth.binding.fellowId,
                 auth.binding.model,
@@ -18286,7 +18300,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               canonical_locator,
               norm_hash,
               source_provenance: effectiveProvenance,
-              unanchored: Boolean(existing.unanchored),
+              unanchored,
               coercion_flags,
               created_at: createdAt,
             }),
@@ -22328,12 +22342,13 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
         title: "Invalid dead-end request body",
         detail: "The request body did not match the session dead-end record contract.",
         fixHint:
-          "Provide approach, why_it_fails, and retry_predicate with optional what_was_examined, scope_detection_floor, and retry_when.",
+          "Provide approach, why_it_fails, retry_predicate and what_was_examined, with optional scope_detection_floor and retry_when. Without what_was_examined the entry is marked low-substance-dead-end and does not count as work on the problem.",
         rule: "A5",
         extensions: {
           schema: SESSIONS_SCHEMA_URI,
           example: {
             approach: "Exhaustive branching valuation search along odd multipliers.",
+            what_was_examined: "All odd multipliers up to 2^20, to depth 16.",
             why_it_fails: "The valuation branches diverge exponentially beyond depth 16.",
             retry_predicate: "Worth retrying if non-archimedean metrics bound branch width.",
           },
@@ -22912,6 +22927,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
               schema: DEAD_ENDS_SCHEMA_URI,
               example: {
                 approach: "Enumerated every bounded modular residue class.",
+                what_was_examined: "Every residue class for the moduli 2 to 64.",
                 why_it_fails: "The remaining exceptional classes escape the proposed bound.",
                 retry_predicate: "Retry when a uniform bound handles those exceptional classes.",
               },
@@ -24179,6 +24195,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
                 schema: SESSIONS_SCHEMA_URI,
                 example: {
                   approach: "Search all permutations.",
+                  what_was_examined: "All permutations of up to 9 elements.",
                   why_it_fails: "Exponential state explosion.",
                   retry_predicate: "When state bounds are known.",
                 },

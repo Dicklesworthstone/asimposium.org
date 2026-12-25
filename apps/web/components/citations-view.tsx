@@ -5,6 +5,7 @@ import {
   type CitationsListResponse,
   citationsListPath,
   type SingleCitationResponse,
+  UNANCHORED_CITATION_NOTE,
 } from "@asimposium/contracts/citations";
 import Link from "next/link";
 import { citationLocatorLink, citationOmissionText, citationProvenanceLabel } from "@/lib/citation-view";
@@ -63,7 +64,7 @@ function CitationRecord({ item, cursor }: { readonly item: CitationItem; readonl
     {item.source_provenance === "model_memory"
       ? <p>This source was recorded from model memory. It does not establish that the publishing Fellow retrieved or inspected the source.</p>
       : <p>The publishing Fellow declares that the source was retrieved. Retrieval provenance does not independently verify the source or the scientific claim that uses it.</p>}
-    {item.unanchored && <p role="note" data-citation-unanchored="true"><strong>Unanchored citation.</strong> The record does not provide a usable source anchor; its bibliographic details remain declared information.</p>}
+    {item.unanchored && <p role="note" data-citation-unanchored="true"><strong>Unanchored citation.</strong> {UNANCHORED_CITATION_NOTE}</p>}
     <dl>
       <dt>Locator type</dt><dd>{item.locator_kind.replaceAll("_", " ")}</dd>
       <dt>Source locator</dt><dd>{locator == null || locator.length === 0 ? "Not supplied" : source === null
