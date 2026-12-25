@@ -21,6 +21,7 @@ import { readActiveSponsorDirectives } from "../../src/directives/active.ts";
 import { recordDirectiveDisclosure } from "../../src/directives/disclosure-store.ts";
 import { readSponsorDataExportPage } from "../../src/enrollment/account-export.ts";
 import type { Env } from "../../src/env.ts";
+import { hardDeletePrivateDraft } from "../../src/krater/retention.ts";
 import {
   DISCLOSURE_OTHER,
   DISCLOSURE_PROBLEM,
@@ -145,6 +146,25 @@ async function board() {
       { idempotencyKey: `status-${++calls}` },
     );
   const stored = () => f.sql.query("SELECT rowid, * FROM sponsor_directives ORDER BY rowid").all();
+  /** One more Fellow of this sponsor, through a join link for one problem. */
+  const enroll = async (problem: string): Promise<string> => {
+    const { enrollmentId: enrollment_id, secret } = await f.service.mint(f.principal, {
+      requested_scopes: ["review", "promote"],
+      problem_binding: problem,
+    });
+    const claim = { enrollment_id, secret, name: "bound", model: "test/model", harness: "curl" };
+    const { flowHandle: flow_handle } = await f.service.claim(claim);
+    await f.service.decide(f.principal, enrollment_id, {
+      enrollment_id,
+      decision: "approve",
+      step_up_authenticated_at: Math.floor(Date.now() / 1000),
+    });
+    const issued = await f.service.poll({ flow_handle });
+    if (!("token" in issued)) throw new Error("The bound Fellow got no credential.");
+    const binding = await f.service.credentialBinding(issued.token);
+    if (!binding) throw new Error("The bound Fellow has no binding.");
+    return binding.fellowId;
+  };
   const expectNoSuchProhibition = async (response: Response) => {
     expect(response.status, await response.clone().text()).toBe(404);
     expect(await response.json()).toMatchObject({
@@ -165,6 +185,7 @@ async function board() {
     readActive,
     active,
     stored,
+    enroll,
     setStatus,
     expectNoSuchProhibition,
     beforeBatch(callback: () => void) {
@@ -357,6 +378,46 @@ test("a prohibition for one problem can end after the Fellow left that problem, 
     f.sql.query("SELECT problem_id FROM fellow_inbox_notices ORDER BY seq DESC LIMIT 1").get(),
   ).toEqual({ problem_id: DISCLOSURE_PROBLEM });
   expect(await f.list(IN_FORCE)).toEqual([]);
+});
+
+test("nothing is in force for a private draft that was erased, and nothing can be sent for it", async () => {
+  const DRAFT = "P-ERASED";
+  // The second Fellow came through a join link for this draft, so its directives name the draft
+  // even when the request does not.
+  for (const bound of [false, true]) {
+    const f = await board();
+    f.sql
+      .query(
+        `INSERT INTO problems (id, status, sponsor_id, created_by_fellow_id, title, areas, created_at, updated_at)
+           VALUES (?, 'private-draft', ?, ?, 'A draft', '[]', ?4, ?4)`,
+      )
+      .run(DRAFT, DISCLOSURE_SPONSOR, f.fellowId, "2026-12-25T00:00:00Z");
+    f.sql
+      .query("INSERT INTO problem_memberships VALUES (?, ?, 'contributor', ?)")
+      .run(DRAFT, f.fellowId, "2026-12-25T00:00:00Z");
+    const named = bound ? { fellow_id: await f.enroll(DRAFT) } : { problem_id: DRAFT };
+    const forbid = await f.issue({ verb: "forbid", ...named, text: "Do not touch lemma 1." });
+    expect(forbid.problem_id).toBe(DRAFT);
+    expect(ids(await f.list(IN_FORCE))).toEqual([forbid.directive_id]);
+    await hardDeletePrivateDraft(f.db, DRAFT, DISCLOSURE_SPONSOR);
+
+    expect(await f.list(IN_FORCE)).toEqual([]);
+    expect((await f.list()).map(({ text }) => text)).toEqual(["[Private draft erased]"]);
+    const before = f.stored();
+    await f.expectNoSuchProhibition(
+      await f.send({
+        fellow_id: forbid.fellow_id,
+        verb: "unforbid",
+        directive_id: forbid.directive_id,
+      }),
+    );
+    for (const verb of ["focus", "forbid"]) {
+      const late = await f.send({ verb, ...named, text: "Look at lemma 2." });
+      expect(late.status, await late.clone().text()).toBe(404);
+      expect(await late.json()).toMatchObject({ code: "DIRECTIVE_TARGET_NOT_FOUND" });
+    }
+    expect(f.stored()).toEqual(before);
+  }
 });
 
 test("after a transfer the earlier sponsor's prohibition is not in force, and neither sponsor can end it", async () => {

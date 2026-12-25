@@ -49,8 +49,11 @@ const DIRECTIVE_PROBLEM_SQL = `CASE WHEN ?4 = 'unforbid'
 const FELLOW_CAN_RETURN_SQL = "f.status IN ('active', 'paused', 'suspicious_review')";
 // Ending a prohibition needs only that prohibition, still in force. It works for a
 // paused Fellow and for a problem the Fellow has left, so that neither has to be
-// undone first.
+// undone first. An erased private draft takes no directive at all: its tables refuse
+// every new row, and nobody can work on it.
 const DIRECTIVE_AUTHORITY_SQL = `f.fellow_id = ?2 AND f.sponsor_id = ?1
+  AND NOT EXISTS (SELECT 1 FROM private_draft_erasures e
+    WHERE e.problem_id = ${DIRECTIVE_PROBLEM_SQL})
   AND CASE WHEN ?4 = 'unforbid' THEN ${FELLOW_CAN_RETURN_SQL} AND EXISTS (
     SELECT 1 FROM sponsor_directives d
     WHERE d.id = ?5 AND d.verb = 'forbid' AND d.sponsor_id = f.sponsor_id
@@ -69,9 +72,11 @@ const LISTED_DIRECTIVES_SQL = `SELECT d.id, d.fellow_id, d.problem_id, d.verb, d
   WHERE d.sponsor_id = ?1`;
 const RECENT_DIRECTIVES_SQL = `${LISTED_DIRECTIVES_SQL} AND (?2 IS NULL OR d.fellow_id = ?2)
   ORDER BY d.created_at DESC, d.id DESC LIMIT ?3`;
-// A prohibition binds only a Fellow that is still this sponsor's own.
+// A prohibition binds only a Fellow that is still this sponsor's own, and nobody works on an
+// erased private draft.
 const PROHIBITIONS_IN_FORCE_SQL = `${LISTED_DIRECTIVES_SQL}
     AND d.verb = 'forbid' AND ${PROHIBITION_NOT_ENDED_SQL}
+    AND NOT EXISTS (SELECT 1 FROM private_draft_erasures e WHERE e.problem_id = d.problem_id)
     AND EXISTS (SELECT 1 FROM enrollment_fellows f WHERE f.fellow_id = d.fellow_id
       AND f.sponsor_id = d.sponsor_id AND ${FELLOW_CAN_RETURN_SQL})
   ORDER BY d.created_at DESC, d.id DESC LIMIT ${SPONSOR_DIRECTIVE_LIST_MAX}`;
