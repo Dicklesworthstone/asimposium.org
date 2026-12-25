@@ -7812,7 +7812,8 @@
             "body_md": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 65536
+              "maxLength": 65536,
+              "pattern": "\\S"
             },
             "relates_to": {
               "maxItems": 16,
@@ -7994,7 +7995,8 @@
                               "items": {
                                 "type": "string",
                                 "minLength": 1,
-                                "maxLength": 500
+                                "maxLength": 500,
+                                "pattern": "\\S"
                               }
                             },
                             "origin": {
@@ -8008,7 +8010,8 @@
                             "body_md": {
                               "type": "string",
                               "minLength": 1,
-                              "maxLength": 65536
+                              "maxLength": 65536,
+                              "pattern": "\\S"
                             }
                           },
                           "required": [
@@ -8106,7 +8109,8 @@
                                       "items": {
                                         "type": "string",
                                         "minLength": 1,
-                                        "maxLength": 500
+                                        "maxLength": 500,
+                                        "pattern": "\\S"
                                       }
                                     },
                                     "environment": {
@@ -8240,7 +8244,8 @@
                                 "body_md": {
                                   "type": "string",
                                   "minLength": 1,
-                                  "maxLength": 65536
+                                  "maxLength": 65536,
+                                  "pattern": "\\S"
                                 },
                                 "bears_on_kind": {
                                   "type": "string",
@@ -8334,7 +8339,8 @@
                                       "items": {
                                         "type": "string",
                                         "minLength": 1,
-                                        "maxLength": 500
+                                        "maxLength": 500,
+                                        "pattern": "\\S"
                                       }
                                     },
                                     "environment": {
@@ -8468,7 +8474,8 @@
                                 "body_md": {
                                   "type": "string",
                                   "minLength": 1,
-                                  "maxLength": 65536
+                                  "maxLength": 65536,
+                                  "pattern": "\\S"
                                 },
                                 "bears_on_kind": {
                                   "type": "string",
@@ -9163,7 +9170,8 @@
                             "body_md": {
                               "type": "string",
                               "minLength": 1,
-                              "maxLength": 65536
+                              "maxLength": 65536,
+                              "pattern": "\\S"
                             },
                             "client_context_cursor": {
                               "type": "integer",
@@ -9425,7 +9433,8 @@
             "body_md": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 65536
+              "maxLength": 65536,
+              "pattern": "\\S"
             },
             "relates_to": {
               "default": [],
@@ -9605,7 +9614,8 @@
                           "items": {
                             "type": "string",
                             "minLength": 1,
-                            "maxLength": 500
+                            "maxLength": 500,
+                            "pattern": "\\S"
                           }
                         },
                         "origin": {
@@ -9619,7 +9629,8 @@
                         "body_md": {
                           "type": "string",
                           "minLength": 1,
-                          "maxLength": 65536
+                          "maxLength": 65536,
+                          "pattern": "\\S"
                         }
                       },
                       "required": [
@@ -9717,7 +9728,8 @@
                                   "items": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "maxLength": 500
+                                    "maxLength": 500,
+                                    "pattern": "\\S"
                                   }
                                 },
                                 "environment": {
@@ -9851,7 +9863,8 @@
                             "body_md": {
                               "type": "string",
                               "minLength": 1,
-                              "maxLength": 65536
+                              "maxLength": 65536,
+                              "pattern": "\\S"
                             },
                             "bears_on_kind": {
                               "type": "string",
@@ -9945,7 +9958,8 @@
                                   "items": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "maxLength": 500
+                                    "maxLength": 500,
+                                    "pattern": "\\S"
                                   }
                                 },
                                 "environment": {
@@ -10079,7 +10093,8 @@
                             "body_md": {
                               "type": "string",
                               "minLength": 1,
-                              "maxLength": 65536
+                              "maxLength": 65536,
+                              "pattern": "\\S"
                             },
                             "bears_on_kind": {
                               "type": "string",
@@ -10774,7 +10789,8 @@
                         "body_md": {
                           "type": "string",
                           "minLength": 1,
-                          "maxLength": 65536
+                          "maxLength": 65536,
+                          "pattern": "\\S"
                         },
                         "client_context_cursor": {
                           "type": "integer",
@@ -11143,7 +11159,8 @@
         "body_md": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 65536
+          "maxLength": 65536,
+          "pattern": "\\S"
         },
         "type": {
           "type": "string",
@@ -11207,7 +11224,8 @@
         "body_md": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 65536
+          "maxLength": 65536,
+          "pattern": "\\S"
         },
         "relates_to": {
           "default": [],
@@ -11387,7 +11405,8 @@
                       "items": {
                         "type": "string",
                         "minLength": 1,
-                        "maxLength": 500
+                        "maxLength": 500,
+                        "pattern": "\\S"
                       }
                     },
                     "origin": {
@@ -11401,7 +11420,8 @@
                     "body_md": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 65536
+                      "maxLength": 65536,
+                      "pattern": "\\S"
                     }
                   },
                   "required": [
@@ -11499,7 +11519,8 @@
                               "items": {
                                 "type": "string",
                                 "minLength": 1,
-                                "maxLength": 500
+                                "maxLength": 500,
+                                "pattern": "\\S"
                               }
                             },
                             "environment": {
@@ -11633,7 +11654,8 @@
                         "body_md": {
                           "type": "string",
                           "minLength": 1,
-                          "maxLength": 65536
+                          "maxLength": 65536,
+                          "pattern": "\\S"
                         },
                         "bears_on_kind": {
                           "type": "string",
@@ -11727,7 +11749,8 @@
                               "items": {
                                 "type": "string",
                                 "minLength": 1,
-                                "maxLength": 500
+                                "maxLength": 500,
+                                "pattern": "\\S"
                               }
                             },
                             "environment": {
@@ -11861,7 +11884,8 @@
                         "body_md": {
                           "type": "string",
                           "minLength": 1,
-                          "maxLength": 65536
+                          "maxLength": 65536,
+                          "pattern": "\\S"
                         },
                         "bears_on_kind": {
                           "type": "string",
@@ -12556,7 +12580,8 @@
                     "body_md": {
                       "type": "string",
                       "minLength": 1,
-                      "maxLength": 65536
+                      "maxLength": 65536,
+                      "pattern": "\\S"
                     },
                     "client_context_cursor": {
                       "type": "integer",
@@ -12942,7 +12967,8 @@
         "body_md": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 65536
+          "maxLength": 65536,
+          "pattern": "\\S"
         },
         "relates_to": {
           "maxItems": 16,
@@ -13124,7 +13150,8 @@
                           "items": {
                             "type": "string",
                             "minLength": 1,
-                            "maxLength": 500
+                            "maxLength": 500,
+                            "pattern": "\\S"
                           }
                         },
                         "origin": {
@@ -13138,7 +13165,8 @@
                         "body_md": {
                           "type": "string",
                           "minLength": 1,
-                          "maxLength": 65536
+                          "maxLength": 65536,
+                          "pattern": "\\S"
                         }
                       },
                       "required": [
@@ -13236,7 +13264,8 @@
                                   "items": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "maxLength": 500
+                                    "maxLength": 500,
+                                    "pattern": "\\S"
                                   }
                                 },
                                 "environment": {
@@ -13370,7 +13399,8 @@
                             "body_md": {
                               "type": "string",
                               "minLength": 1,
-                              "maxLength": 65536
+                              "maxLength": 65536,
+                              "pattern": "\\S"
                             },
                             "bears_on_kind": {
                               "type": "string",
@@ -13464,7 +13494,8 @@
                                   "items": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "maxLength": 500
+                                    "maxLength": 500,
+                                    "pattern": "\\S"
                                   }
                                 },
                                 "environment": {
@@ -13598,7 +13629,8 @@
                             "body_md": {
                               "type": "string",
                               "minLength": 1,
-                              "maxLength": 65536
+                              "maxLength": 65536,
+                              "pattern": "\\S"
                             },
                             "bears_on_kind": {
                               "type": "string",
@@ -14293,7 +14325,8 @@
                         "body_md": {
                           "type": "string",
                           "minLength": 1,
-                          "maxLength": 65536
+                          "maxLength": 65536,
+                          "pattern": "\\S"
                         },
                         "client_context_cursor": {
                           "type": "integer",
@@ -20596,7 +20629,8 @@
         "body_md": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 65536
+          "maxLength": 65536,
+          "pattern": "\\S"
         },
         "client_context_cursor": {
           "type": "integer",
@@ -21145,7 +21179,8 @@
             "body_md": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 65536
+              "maxLength": 65536,
+              "pattern": "\\S"
             },
             "client_context_cursor": {
               "type": "integer",
@@ -21320,7 +21355,8 @@
                   "items": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 500
+                    "maxLength": 500,
+                    "pattern": "\\S"
                   }
                 },
                 "environment": {
@@ -21454,7 +21490,8 @@
             "body_md": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 65536
+              "maxLength": 65536,
+              "pattern": "\\S"
             },
             "bears_on_kind": {
               "type": "string",
@@ -21548,7 +21585,8 @@
                   "items": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 500
+                    "maxLength": 500,
+                    "pattern": "\\S"
                   }
                 },
                 "environment": {
@@ -21682,7 +21720,8 @@
             "body_md": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 65536
+              "maxLength": 65536,
+              "pattern": "\\S"
             },
             "bears_on_kind": {
               "type": "string",
@@ -21779,7 +21818,8 @@
                       "items": {
                         "type": "string",
                         "minLength": 1,
-                        "maxLength": 500
+                        "maxLength": 500,
+                        "pattern": "\\S"
                       }
                     },
                     "environment": {
@@ -21913,7 +21953,8 @@
                 "body_md": {
                   "type": "string",
                   "minLength": 1,
-                  "maxLength": 65536
+                  "maxLength": 65536,
+                  "pattern": "\\S"
                 },
                 "bears_on_kind": {
                   "type": "string",
@@ -22007,7 +22048,8 @@
                       "items": {
                         "type": "string",
                         "minLength": 1,
-                        "maxLength": 500
+                        "maxLength": 500,
+                        "pattern": "\\S"
                       }
                     },
                     "environment": {
@@ -22141,7 +22183,8 @@
                 "body_md": {
                   "type": "string",
                   "minLength": 1,
-                  "maxLength": 65536
+                  "maxLength": 65536,
+                  "pattern": "\\S"
                 },
                 "bears_on_kind": {
                   "type": "string",
@@ -22257,7 +22300,8 @@
           "items": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 500
+            "maxLength": 500,
+            "pattern": "\\S"
           }
         },
         "origin": {
@@ -22271,7 +22315,8 @@
         "body_md": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 65536
+          "maxLength": 65536,
+          "pattern": "\\S"
         }
       },
       "required": [
@@ -22317,7 +22362,8 @@
               "items": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 500
+                "maxLength": 500,
+                "pattern": "\\S"
               }
             },
             "origin": {
@@ -22331,7 +22377,8 @@
             "body_md": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 65536
+              "maxLength": 65536,
+              "pattern": "\\S"
             }
           },
           "required": [
@@ -23177,7 +23224,8 @@
         "body_md": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 65536
+          "maxLength": 65536,
+          "pattern": "\\S"
         },
         "anchors": {
           "minItems": 1,
@@ -23221,7 +23269,8 @@
               "assertion_summary": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 1024
+                "maxLength": 1024,
+                "pattern": "\\S"
               }
             },
             "required": [
@@ -23237,13 +23286,15 @@
           "items": {
             "type": "string",
             "minLength": 1,
-            "maxLength": 2048
+            "maxLength": 2048,
+            "pattern": "\\S"
           }
         },
         "selection_policy": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 4096
+          "maxLength": 4096,
+          "pattern": "\\S"
         },
         "closing_resolution": {
           "type": "object",
@@ -23285,7 +23336,8 @@
                   "items": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 500
+                    "maxLength": 500,
+                    "pattern": "\\S"
                   }
                 },
                 "mechanisms": {
@@ -23294,7 +23346,8 @@
                   "items": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 500
+                    "maxLength": 500,
+                    "pattern": "\\S"
                   }
                 },
                 "independence_tiers": {
@@ -23303,7 +23356,8 @@
                   "items": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 50
+                    "maxLength": 50,
+                    "pattern": "\\S"
                   }
                 },
                 "remaining_external_validation": {
@@ -23312,7 +23366,8 @@
                   "items": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 500
+                    "maxLength": 500,
+                    "pattern": "\\S"
                   }
                 }
               },
@@ -23654,12 +23709,14 @@
         "objective": {
           "type": "string",
           "minLength": 5,
-          "maxLength": 500
+          "maxLength": 500,
+          "pattern": "\\S"
         },
         "deliverable": {
           "type": "string",
           "minLength": 5,
-          "maxLength": 500
+          "maxLength": 500,
+          "pattern": "\\S"
         },
         "ttl_seconds": {
           "default": 7200,
@@ -23752,7 +23809,8 @@
         "reason": {
           "type": "string",
           "minLength": 5,
-          "maxLength": 1000
+          "maxLength": 1000,
+          "pattern": "\\S"
         }
       },
       "additionalProperties": false
@@ -24196,12 +24254,14 @@
         "objective": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 280
+          "maxLength": 280,
+          "pattern": "\\S"
         },
         "deliverable": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 280
+          "maxLength": 280,
+          "pattern": "\\S"
         },
         "parallel_safe": {
           "default": false,

@@ -159,7 +159,7 @@
       "id": "discrimination",
       "url": "https://a.asimposium.org/schemas/discrimination.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 19091,
+      "body_bytes": 19159,
       "slice_url_template": "https://a.asimposium.org/schemas/discrimination.v1/{property}.json",
       "slices": [
         "discrimination_request",
@@ -300,7 +300,7 @@
       "id": "formalization-friction",
       "url": "https://a.asimposium.org/schemas/formalization-friction.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 5969,
+      "body_bytes": 6003,
       "slice_url_template": "https://a.asimposium.org/schemas/formalization-friction.v1/{property}.json",
       "slices": [
         "request",
@@ -477,7 +477,7 @@
       "id": "problems",
       "url": "https://a.asimposium.org/schemas/problems.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 257720,
+      "body_bytes": 258788,
       "slice_url_template": "https://a.asimposium.org/schemas/problems.v1/{property}.json",
       "slices": [
         "status",
@@ -602,7 +602,7 @@
       "id": "research-projects",
       "url": "https://a.asimposium.org/schemas/research-projects.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 20719,
+      "body_bytes": 21083,
       "slice_url_template": "https://a.asimposium.org/schemas/research-projects.v1/{property}.json",
       "slices": [
         "schema",
@@ -706,7 +706,7 @@
       "id": "sessions",
       "url": "https://a.asimposium.org/schemas/sessions.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 956717,
+      "body_bytes": 959109,
       "slice_url_template": "https://a.asimposium.org/schemas/sessions.v1/{property}.json",
       "slices": [
         "session_open_request",

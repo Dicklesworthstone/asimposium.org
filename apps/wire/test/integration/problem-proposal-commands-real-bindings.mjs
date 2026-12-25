@@ -66,6 +66,19 @@ await runLocalWorkerJourney(
         await sponsorCall(sponsor, "POST", BRIEFS, "save-problem-brief", body, 201, BRIEFS, key),
       );
 
+    // A formulation says something in each part. A blank one is refused and costs nothing: no
+    // draft, no use of the daily limit, and its key still works for the corrected proposal.
+    for (const field of ["statement", "falsifier", "motivation"]) {
+      const blank = await propose({ ...proposal, [field]: " \n\u00a0 " }, keys.parallel, 422);
+      assert.equal(blank.code, "PROBLEM_PROPOSE_BODY_INVALID");
+      assert.equal(blank.rule, "P3");
+      assert.ok(blank.fix_hint);
+    }
+    assert.equal(await problemCount(), 0);
+    assert.equal(await receipt(keys.parallel), null);
+    const untouched = (await call("/v1/hello", undefined, author)).problem_creation_budget;
+    assert.equal(untouched.remaining, 2);
+
     // Both requests cross the real endpoint with the same stable command key.
     // Their competing atomic batches must elect one draft and one receipt.
     const [created, raced] = await Promise.all([

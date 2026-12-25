@@ -8,18 +8,19 @@ import {
   ClaimRevisionSchema,
   ConflictIdSchema,
   CorrectCitationRequestSchema,
-  EvidenceRequestSchema,
+  EvidenceRecordSchema,
   GapFileRequestSchema,
   GapTransitionRequestSchema,
   HypothesisKillRequestSchema,
-  HypothesisRequestSchema,
-  LeaseQuestionRequestSchema,
+  HypothesisRecordSchema,
   LeaseQuestionResponseSchema,
   NormalizeConflictRequestSchema,
   ProblemDormancyEventSchema,
   ProblemGovernanceEventSchema,
   ProblemStatementReviewEventSchema,
   QuestionIdSchema,
+  QuestionLeaseRecordSchema,
+  QuestionWithdrawalRecordSchema,
   RecordCitationRequestSchema,
   RecordDeadEndRequestSchema,
   RelationDisputeRequestSchema,
@@ -29,12 +30,11 @@ import {
   RetractionItemSchema,
   RetractionKindSchema,
   RetractRequestSchema,
-  ReviewRequestSchema,
+  ReviewRecordSchema,
   type ScreeningPublicationNotice,
   SynthesisIdSchema,
-  SynthesizeRequestSchema,
+  SynthesisRecordSchema,
   SynthesizeResponseSchema,
-  WithdrawQuestionRequestSchema,
 } from "@asimposium/contracts";
 import { ProtocolConflictPayloadSchema } from "@asimposium/contracts/directives";
 import type { PublicEventEnvelope } from "@asimposium/contracts/event-tail";
@@ -99,7 +99,7 @@ export interface FullPackRecord {
   readonly screening_notice?: ScreeningPublicationNotice;
 }
 
-/** Public write schemas are the field allowlist, including nested objects.
+/** The record schemas are the field allowlist, including nested objects.
  * Allocated/private writer bookkeeping never becomes a public field merely
  * because it is present in hash-verified event content. Null optional values
  * are the writer's stored representation of an absent request field. */
@@ -127,8 +127,8 @@ const QuestionLeasePublicationSchema = LeaseQuestionResponseSchema.pick({
   leased_by: true,
   leased_until: true,
 }).extend({
-  objective: LeaseQuestionRequestSchema.shape.objective,
-  deliverable: LeaseQuestionRequestSchema.shape.deliverable,
+  objective: QuestionLeaseRecordSchema.shape.objective,
+  deliverable: QuestionLeaseRecordSchema.shape.deliverable,
 });
 
 // A record from before the request refused blanks and other targets is shown as it was written.
@@ -297,7 +297,7 @@ function decodeContent(
         : null;
     }
     case "hypothesis.created":
-      return requestFields(HypothesisRequestSchema, payload);
+      return requestFields(HypothesisRecordSchema, payload);
     case "hypothesis.killed":
       return payload.hypothesis_id === event.object_id
         ? requestFields(HypothesisKillRequestSchema, payload)
@@ -323,13 +323,13 @@ function decodeContent(
     case "evidence.created":
       if (payload.evidence_id !== undefined && payload.evidence_id !== event.object_id) return null;
       return payload.bears_on_kind === "claim"
-        ? requestFields(EvidenceRequestSchema.options[0], payload)
+        ? requestFields(EvidenceRecordSchema.options[0], payload)
         : payload.bears_on_kind === "hypothesis"
-          ? requestFields(EvidenceRequestSchema.options[1], payload)
+          ? requestFields(EvidenceRecordSchema.options[1], payload)
           : null;
     case "review.created":
       if (payload.review_id !== undefined && payload.review_id !== event.object_id) return null;
-      return requestFields(ReviewRequestSchema, payload);
+      return requestFields(ReviewRecordSchema, payload);
     case "citation.recorded":
       return payload.citation_id === event.object_id && event.object_version === 1
         ? requestFields(RecordCitationRequestSchema, payload)
@@ -359,7 +359,7 @@ function decodeContent(
       if (event.type === "question.answered")
         return requestFields(AnswerQuestionRequestSchema, payload);
       if (event.type === "question.withdrawn")
-        return requestFields(WithdrawQuestionRequestSchema, payload);
+        return requestFields(QuestionWithdrawalRecordSchema, payload);
       if (event.actor.fellow_id !== null && payload.leased_by !== event.actor.fellow_id)
         return null;
       const decoded = requestFields(QuestionLeasePublicationSchema, payload);
@@ -446,7 +446,7 @@ function decodeContent(
         return null;
       // This is a published ledger record. Historical command metadata such
       // as draft:false must not make its scientific content unreadable.
-      const decoded = requestFields(SynthesizeRequestSchema.omit({ draft: true }), payload);
+      const decoded = requestFields(SynthesisRecordSchema, payload);
       if (
         decoded === null ||
         !Number.isSafeInteger(decoded.covers_through) ||

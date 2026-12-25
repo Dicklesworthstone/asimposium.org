@@ -461,6 +461,78 @@ describe("one stored record that cannot be shown", () => {
         ]);
     }, 60_000);
 
+  test("a record from before blank texts were refused is shown like any other (ejsx.110)", async () => {
+    const site = await board();
+    const { work, read } = site;
+    // The author of the other records has used up the hour's publications.
+    const send = async (path: string, body: object) => {
+      const response = await work.send(path, body, "peer");
+      expect(response.status, await response.clone().text()).toBeLessThan(300);
+      return (await response.json()) as Record<string, string>;
+    };
+    const leased = work.newWork.find(({ path }) => /\/questions\/[^/]+\/lease$/.test(path))!;
+    await send(leased.path, { objective: "Look it up.", deliverable: "A reference." });
+    const asked = { target_refs: ["C-1@1"], body_md: "Does the definition cover zero?" };
+    const { question_id } = await send(`${work.theirs}/questions`, asked);
+    await send(`${work.theirs}/questions/${question_id}/withdraw`, { reason: "It does." });
+    const { events, content } = await storedRows(site);
+    const faces = async () => {
+      const seen: Record<string, unknown> = {};
+      for (const [path, ids] of Object.entries(LISTS)) {
+        const { status, text } = await read(path);
+        const face = status === 200 ? (JSON.parse(text) as Face) : {};
+        const holds = CONTRACTS[path]?.safeParse(face).success ?? true;
+        seen[path] = { status, holds, ids: status === 200 && ids(face), omitted: face.omitted };
+      }
+      const pack = await work.peer.call(`${work.theirs}/pack?profile=full&max_tokens=8000`);
+      const { items, omitted } = (await pack.json()) as { items: Face[]; omitted: Face[] };
+      seen.pack = { ids: items.map(({ id }) => id), omitted };
+      // The full text of the problem comes in pages and says of each record whether it has content.
+      const unreadable: string[] = [];
+      let records = 0;
+      for (let query = ""; ; ) {
+        const { status, text } = await read(`/p/P-4DSP/full.md${query}`);
+        expect(status, text.slice(0, 300)).toBe(200);
+        const plain = text.replaceAll("\\", "");
+        records += [...plain.matchAll(/"content_omitted":/g)].length;
+        for (const [, seq] of plain.matchAll(/"seq":([0-9]+)[^\n]*"content_unavailable"/g))
+          unreadable.push(seq!);
+        const [, through, after] = /"through":([0-9]+),"next_after":([0-9]+|null)/.exec(plain)!;
+        if (after === "null") break;
+        query = `?through=${through}&after=${after}`;
+      }
+      expect(records).toBe(events.length);
+      seen.full = unreadable;
+      for (const { type, object_id } of events) {
+        const kind = { "evidence.created": "evidence", "review.created": "reviews" }[type];
+        if (kind === undefined) continue;
+        const path = `/p/P-4DSP/${kind}/${object_id}.json`;
+        seen[path] = (await read(path)).status;
+      }
+      return seen;
+    };
+    const before = await faces();
+    const blank = (value: unknown): unknown => (Array.isArray(value) ? value.map(blank) : "     ");
+    const changed: string[] = [];
+    for (const event of events) {
+      const payload = JSON.parse(event.payload_json) as Face;
+      const texts = {
+        "evidence.created": payload.kind === "formalization-friction" ? [] : ["body_md"],
+        "hypothesis.created": ["body_md"],
+        "question.leased": ["objective", "deliverable"],
+        "question.withdrawn": ["reason"],
+        "review.created": ["body_md"],
+        "synthesis.created": ["body_md", "selection_policy"],
+      }[event.type];
+      if (texts === undefined || texts.length === 0) continue;
+      const old = Object.fromEntries(texts.map((name) => [name, blank(payload[name])]));
+      await content(event, JSON.stringify({ ...payload, ...old }));
+      changed.push(event.type);
+    }
+    expect(new Set(changed).size).toBe(6);
+    expect(await faces()).toEqual(before);
+  }, 60_000);
+
   test("every pack still answers, with the standing of every other claim", async () => {
     const site = await board();
     const { events, spoil, restore } = await storedRows(site);

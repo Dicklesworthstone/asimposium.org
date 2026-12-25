@@ -7,7 +7,7 @@ import {
   LedgerIntentSchema,
   parseWorkshopPublicationReference,
   WORKSHOP_PUBLICATION_REFERENCE_PREFIX,
-  WorkshopPublicationDraftSchema,
+  WorkshopPublicationRecordSchema,
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import { canonicalJson } from "../krater/krater.ts";
@@ -142,7 +142,7 @@ async function readPublishedSource(
         unavailable();
       kind = "claim";
     } else {
-      const source = WorkshopPublicationDraftSchema.parse(
+      const source = WorkshopPublicationRecordSchema.parse(
         JSON.parse(row.publication_json ?? "null"),
       );
       if ("object_kind" in source) {

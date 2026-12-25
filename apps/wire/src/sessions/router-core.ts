@@ -122,6 +122,7 @@ import {
   WorkshopObjectResponseSchema,
   type WorkshopPublicationDraft,
   WorkshopPublicationDraftSchema,
+  WorkshopPublicationRecordSchema,
   WorkshopPublicationRequestSchema,
   type WorkshopPushRequest,
   WorkshopPushRequestSchema,
@@ -3305,7 +3306,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       state: (row.state as "open" | "archived" | "discarded") ?? "open",
       ...(row.ledger_intent_json ? { ledger_intent: JSON.parse(row.ledger_intent_json) } : {}),
       ...(row.publication_json
-        ? { publication: WorkshopPublicationDraftSchema.parse(JSON.parse(row.publication_json)) }
+        ? { publication: WorkshopPublicationRecordSchema.parse(JSON.parse(row.publication_json)) }
         : {}),
       ...(row.revision_json === null
         ? {}
@@ -6777,7 +6778,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           return claimShapedNoteProblem(
             reviseData,
             head.publication_json
-              ? WorkshopPublicationDraftSchema.parse(JSON.parse(head.publication_json))
+              ? WorkshopPublicationRecordSchema.parse(JSON.parse(head.publication_json))
               : undefined,
             head.ledger_intent_json
               ? LedgerIntentSchema.parse(JSON.parse(head.ledger_intent_json))
@@ -20951,7 +20952,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (head.current_version !== data.expected_workshop_version)
         return sponsorWorkshopVersionConflict(head.current_version);
       const promoting = data.action === "promote";
-      const publication = WorkshopPublicationDraftSchema.safeParse(
+      const publication = WorkshopPublicationRecordSchema.safeParse(
         promoting && head.selected_publication_json !== null
           ? JSON.parse(head.selected_publication_json)
           : undefined,

@@ -4,8 +4,8 @@ import {
   GroundedFalsificationCheckSchema,
   type PublicClaimState,
   PublicClaimTargetSchema,
+  ReviewRecordSchema,
   type ReviewRequest,
-  ReviewRequestSchema,
   ScientificVerificationSchema,
 } from "@asimposium/contracts";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
@@ -48,7 +48,7 @@ import { reviewResolutionMatches } from "./scientific-review-resolutions.ts";
 import { isNegativeReview, scientificInputEffects } from "./scientific-withdrawal-effects.ts";
 
 /** What gives a review its weight. */
-const WeighedReviewSchema = ReviewRequestSchema.pick({
+const WeighedReviewSchema = ReviewRecordSchema.pick({
   verdict: true,
   basis: true,
   body_md: true,
@@ -185,7 +185,7 @@ export type ScientificDisposition = CurrentClaimDispositionFold & {
 };
 
 type NoveltyVerdict = NonNullable<ReviewRequest["novelty"]>["verdict"];
-const noveltyReviewSchema = ReviewRequestSchema.shape.novelty.unwrap();
+const noveltyReviewSchema = ReviewRecordSchema.shape.novelty.unwrap();
 const NOT_NEW: ReadonlySet<NoveltyVerdict> = new Set([
   "reformulation",
   "special-case",

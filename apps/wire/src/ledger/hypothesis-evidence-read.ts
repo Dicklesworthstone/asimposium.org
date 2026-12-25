@@ -1,5 +1,5 @@
 import {
-  EvidenceRequestSchema,
+  EvidenceRecordSchema,
   type HypothesisEvidenceItemResponse,
   HypothesisEvidenceItemResponseSchema,
   PublicLedgerProblemIdSchema,
@@ -137,7 +137,7 @@ export async function loadHypothesisEvidenceItem(
         "formal_artifact",
       ])
         if (candidate[key] === null) delete candidate[key];
-      const parsed = EvidenceRequestSchema.safeParse(candidate);
+      const parsed = EvidenceRecordSchema.safeParse(candidate);
       if (
         parsed.success &&
         parsed.data.bears_on_kind === "hypothesis" &&

@@ -1,5 +1,5 @@
 import {
-  EvidenceRequestSchema,
+  EvidenceRecordSchema,
   getMoveTemplate,
   type NextMoveCandidate,
   PublicLedgerProblemIdSchema,
@@ -94,7 +94,7 @@ async function evidenceContent(payload: Record<string, unknown>) {
     "formal_artifact",
   ])
     if (candidate[key] === null) delete candidate[key];
-  const parsed = EvidenceRequestSchema.safeParse(candidate);
+  const parsed = EvidenceRecordSchema.safeParse(candidate);
   if (!parsed.success) throw new Error("DEAD_END_MOVE_EVIDENCE_UNAVAILABLE");
   const data = parsed.data;
   const assessment = recordedEvidenceAssessment(

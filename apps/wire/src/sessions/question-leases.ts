@@ -1,9 +1,9 @@
 import {
   AnswerQuestionRequestSchema,
   AskQuestionRequestSchema,
-  LeaseQuestionRequestSchema,
+  QuestionLeaseRecordSchema,
   type QuestionStatus,
-  WithdrawQuestionRequestSchema,
+  QuestionWithdrawalRecordSchema,
 } from "@asimposium/contracts";
 import type { D1Database } from "@cloudflare/workers-types";
 import { eventContentHiddenSql, hiddenByContentControlSql } from "../krater/public-content.ts";
@@ -95,7 +95,7 @@ export async function findQuestionLeaseSource(
       latest.leased_by === row.latest_fellow_id &&
       typeof latest.leased_until === "string" &&
       Number.isFinite(Date.parse(latest.leased_until)) &&
-      LeaseQuestionRequestSchema.safeParse({
+      QuestionLeaseRecordSchema.safeParse({
         objective: latest.objective,
         deliverable: latest.deliverable,
       }).success
@@ -109,7 +109,7 @@ export async function findQuestionLeaseSource(
       status = "resolved";
     else if (
       row.latest_type === "question.withdrawn" &&
-      WithdrawQuestionRequestSchema.safeParse({ reason: latest.reason }).success
+      QuestionWithdrawalRecordSchema.safeParse({ reason: latest.reason }).success
     )
       status = "withdrawn";
     else return null;

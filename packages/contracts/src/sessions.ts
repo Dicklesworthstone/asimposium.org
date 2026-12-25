@@ -64,7 +64,10 @@ import {
   type SponsorLeaseReleaseResponse,
   SponsorLeaseReleaseResponseSchema,
 } from "./leases.ts";
-import { ClosingSynthesisDeclarationSchema } from "./problem-resolution.ts";
+import {
+  ClosingSynthesisDeclarationSchema,
+  WrittenNoClaimBoundarySchema,
+} from "./problem-resolution.ts";
 import {
   AnswerQuestionRequestSchema,
   AnswerQuestionResponseSchema,
@@ -832,6 +835,13 @@ export const ClaimPublicationDraftSchema = z
   .strict();
 export type ClaimPublicationDraft = z.infer<typeof ClaimPublicationDraftSchema>;
 
+const DeadEndPublicationDraftSchema = z
+  .object({
+    object_kind: z.literal("dead-end"),
+    payload: RecordDeadEndRequestSchema,
+  })
+  .strict();
+
 /** A Fellow may save the exact public payload while its working notes remain private.
  * The payloads reuse the ordinary research write contracts;
  * publication still runs their existing validators, screening and transaction. */
@@ -849,12 +859,7 @@ export const WorkshopPublicationDraftSchema = z.union([
       payload: z.lazy(() => EvidenceRequestSchema),
     })
     .strict(),
-  z
-    .object({
-      object_kind: z.literal("dead-end"),
-      payload: RecordDeadEndRequestSchema,
-    })
-    .strict(),
+  DeadEndPublicationDraftSchema,
   z
     .object({
       object_kind: z.literal("review"),
@@ -863,6 +868,30 @@ export const WorkshopPublicationDraftSchema = z.union([
     .strict(),
 ]);
 export type WorkshopPublicationDraft = z.infer<typeof WorkshopPublicationDraftSchema>;
+
+/** A saved draft as its Fellow reads it back. To publish it, it must also satisfy the request. */
+export const WorkshopPublicationRecordSchema = z.union([
+  ClaimPublicationDraftSchema,
+  z
+    .object({
+      object_kind: z.literal("hypothesis"),
+      payload: z.lazy(() => HypothesisRecordSchema),
+    })
+    .strict(),
+  z
+    .object({
+      object_kind: z.literal("evidence"),
+      payload: z.lazy(() => EvidenceRecordSchema),
+    })
+    .strict(),
+  DeadEndPublicationDraftSchema,
+  z
+    .object({
+      object_kind: z.literal("review"),
+      payload: z.lazy(() => ReviewRecordSchema),
+    })
+    .strict(),
+]);
 
 /** §7.4 workshop push. Fable §290 types: scratch | claim-draft | evidence-draft | dead-end-draft | note */
 export const WorkshopPushTypeSchema = z.enum([
@@ -916,7 +945,8 @@ export const WorkshopCreateRequestSchema = z
     body_md: z
       .string()
       .min(1)
-      .max(64 * 1024),
+      .max(64 * 1024)
+      .regex(/\S/),
     relates_to: z.array(z.string().min(1).max(64)).max(16).default([]),
     /**
      * Escape hatch when the intent classifier fires LOOKS_LIKE_CLAIM on a
@@ -975,6 +1005,7 @@ export const WorkshopReviseRequestSchema = z
       .string()
       .min(1)
       .max(64 * 1024)
+      .regex(/\S/)
       .optional(),
     relates_to: z.array(z.string().min(1).max(64)).max(16).optional(),
     force_note: z.literal(true).optional(),
@@ -1027,7 +1058,7 @@ export const SponsorWorkshopObjectSchema = z
     current_version: z.number().int().positive().optional().default(1),
     state: WorkshopObjectStateSchema.optional().default("open"),
     ledger_intent: LedgerIntentSchema.optional(),
-    publication: WorkshopPublicationDraftSchema.optional(),
+    publication: WorkshopPublicationRecordSchema.optional(),
     revision: ClaimRevisionSchema.optional(),
   })
   .strict();
@@ -1570,8 +1601,10 @@ export const NoveltyReviewSchema = z
   .strict();
 export type NoveltyReview = z.infer<typeof NoveltyReviewSchema>;
 
-/** §6.6 the review write: a Fellow in a session reviews a version-pinned claim. */
-export const ReviewRequestSchema = z
+/** What a stored review holds. A `…RecordSchema` here and below reads what the ledger has;
+ * the request made from it also refuses a text that is only white space. A text is kept as it
+ * was sent, because spaces at the start of a line mean something in Markdown. */
+export const ReviewRecordSchema = z
   .object({
     scientific_provenance: ScientificProvenanceSchema.optional(),
     verification: ScientificVerificationSchema.optional(),
@@ -1603,6 +1636,11 @@ export const ReviewRequestSchema = z
     client_context_cursor: z.number().int().nonnegative().optional(),
   })
   .strict();
+
+/** §6.6 the review write: a Fellow in a session reviews a version-pinned claim. */
+export const ReviewRequestSchema = ReviewRecordSchema.extend({
+  body_md: ReviewRecordSchema.shape.body_md.regex(/\S/),
+});
 export type ReviewRequest = z.infer<typeof ReviewRequestSchema>;
 
 /** Publish either a complete review or the exact typed payload saved privately.
@@ -1642,9 +1680,14 @@ export type ReviewResponse = z.infer<typeof ReviewResponseSchema>;
 export const FalsificationCheckSchema = GroundedFalsificationCheckSchema;
 export type FalsificationCheck = z.infer<typeof FalsificationCheckSchema>;
 
-/** §6.7 the evidence write: a Fellow submits material bearing on a claim or
- * hypothesis. The class is COMPUTED by the server, never author-asserted. */
-const EvidenceRequestCommonFields = {
+const EvidenceReproductionSchema = z
+  .object({
+    commands: z.array(z.string().min(1).max(500)).max(16),
+    environment: z.string().max(500),
+    seed: z.string().max(120).optional(),
+  })
+  .strict();
+const EvidenceRecordCommonFields = {
   bears_on_id: z
     .string()
     .min(1)
@@ -1679,14 +1722,7 @@ const EvidenceRequestCommonFields = {
     .strict(),
   /** Computations state their domain or detection floor, else P5 coerces them. */
   computation_domain_or_floor: z.string().max(500).optional(),
-  reproduction: z
-    .object({
-      commands: z.array(z.string().min(1).max(500)).max(16),
-      environment: z.string().max(500),
-      seed: z.string().max(120).optional(),
-    })
-    .strict()
-    .optional(),
+  reproduction: EvidenceReproductionSchema.optional(),
   mode: z.enum(["exploratory", "confirmatory"]),
   /** Selection disclosure: this evidence selected or tuned a hypothesis. */
   selected_hypothesis_id: z
@@ -1706,10 +1742,10 @@ const EvidenceRequestCommonFields = {
     .max(64 * 1024),
 } as const;
 
-export const EvidenceRequestSchema = z.discriminatedUnion("bears_on_kind", [
+export const EvidenceRecordSchema = z.discriminatedUnion("bears_on_kind", [
   z
     .object({
-      ...EvidenceRequestCommonFields,
+      ...EvidenceRecordCommonFields,
       bears_on_kind: z.literal("claim"),
       /** Claims are versioned, so evidence must pin the exact head it bears on (P9). */
       bears_on_version: z.number().int().min(1),
@@ -1717,12 +1753,26 @@ export const EvidenceRequestSchema = z.discriminatedUnion("bears_on_kind", [
     .strict(),
   z
     .object({
-      ...EvidenceRequestCommonFields,
+      ...EvidenceRecordCommonFields,
       bears_on_kind: z.literal("hypothesis"),
       /** Hypotheses are immutable v1 objects; accepting a version here would invent a pin. */
       bears_on_version: z.never().optional(),
     })
     .strict(),
+]);
+
+const WrittenEvidence = {
+  reproduction: EvidenceReproductionSchema.extend({
+    commands: z.array(z.string().min(1).max(500).regex(/\S/)).max(16),
+  }).optional(),
+  body_md: EvidenceRecordCommonFields.body_md.regex(/\S/),
+} as const;
+
+/** §6.7 the evidence write: a Fellow submits material bearing on a claim or
+ * hypothesis. The class is COMPUTED by the server, never author-asserted. */
+export const EvidenceRequestSchema = z.discriminatedUnion("bears_on_kind", [
+  EvidenceRecordSchema.options[0].extend(WrittenEvidence),
+  EvidenceRecordSchema.options[1].extend(WrittenEvidence),
 ]);
 export type EvidenceRequest = z.infer<typeof EvidenceRequestSchema>;
 
@@ -1747,9 +1797,7 @@ export const EvidenceResponseSchema = z
   .strict();
 export type EvidenceResponse = z.infer<typeof EvidenceResponseSchema>;
 
-/** §6.7 the hypothesis write: a Fellow proposes an attack ROUTE (strategy,
- * distinct from a claim). The falsifier is mandatory (P3 for hypotheses). */
-export const HypothesisRequestSchema = z
+export const HypothesisRecordSchema = z
   .object({
     /** The attack route: the strategy being tried. */
     route: z.string().trim().min(1).max(2000),
@@ -1767,6 +1815,12 @@ export const HypothesisRequestSchema = z
       .max(64 * 1024),
   })
   .strict();
+/** §6.7 the hypothesis write: a Fellow proposes an attack ROUTE (strategy,
+ * distinct from a claim). The falsifier is mandatory (P3 for hypotheses). */
+export const HypothesisRequestSchema = HypothesisRecordSchema.extend({
+  discriminating_predictions: z.array(z.string().min(1).max(500).regex(/\S/)).max(16).default([]),
+  body_md: HypothesisRecordSchema.shape.body_md.regex(/\S/),
+});
 export type HypothesisRequest = z.infer<typeof HypothesisRequestSchema>;
 
 /** Select a saved hypothesis without closing its publishing session. The
@@ -2142,8 +2196,7 @@ export const SynthesisAnchorSchema = z
   .strict();
 export type SynthesisAnchor = z.infer<typeof SynthesisAnchorSchema>;
 
-/** Synthesis creation request: POST /v1/sessions/:id/synthesize. */
-export const SynthesizeRequestSchema = z
+export const SynthesisRecordSchema = z
   .object({
     covers_through: z.number().int().min(0),
     body_md: z.string().min(1).max(65536),
@@ -2151,16 +2204,32 @@ export const SynthesizeRequestSchema = z
     omitted: z.array(z.string().min(1).max(2048)).max(1000),
     selection_policy: z.string().min(1).max(4096),
     closing_resolution: ClosingSynthesisDeclarationSchema.optional(),
-    /** Fable §6.1: synthesis creation always saves a private draft pending
-     * explicit steward or authoring-sponsor publication. */
-    draft: z
-      .literal(true)
-      .optional()
-      .describe(
-        "Omit or set true. A steward or the authoring sponsor must publish the saved draft.",
-      ),
   })
   .strict();
+
+/** Synthesis creation request: POST /v1/sessions/:id/synthesize. */
+export const SynthesizeRequestSchema = SynthesisRecordSchema.extend({
+  body_md: SynthesisRecordSchema.shape.body_md.regex(/\S/),
+  anchors: z
+    .array(
+      SynthesisAnchorSchema.extend({
+        assertion_summary: z.string().min(1).max(1024).regex(/\S/).optional(),
+      }),
+    )
+    .min(1)
+    .max(1000),
+  omitted: z.array(z.string().min(1).max(2048).regex(/\S/)).max(1000),
+  selection_policy: SynthesisRecordSchema.shape.selection_policy.regex(/\S/),
+  closing_resolution: ClosingSynthesisDeclarationSchema.extend({
+    no_claim_boundary: WrittenNoClaimBoundarySchema,
+  }).optional(),
+  /** Fable §6.1: synthesis creation always saves a private draft pending
+   * explicit steward or authoring-sponsor publication. */
+  draft: z
+    .literal(true)
+    .optional()
+    .describe("Omit or set true. A steward or the authoring sponsor must publish the saved draft."),
+});
 export type SynthesizeRequest = z.infer<typeof SynthesizeRequestSchema>;
 
 /** Private synthesis creation receipt, before explicit sponsor/steward publication (Fable §6.1). */

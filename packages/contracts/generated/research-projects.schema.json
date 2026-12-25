@@ -73,12 +73,14 @@
               "statement": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 8192
+                "maxLength": 8192,
+                "pattern": "\\S"
               },
               "falsifier": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 8192
+                "maxLength": 8192,
+                "pattern": "\\S"
               },
               "outOfScope": {
                 "type": "string",
@@ -131,17 +133,20 @@
                   "statement": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 8192
+                    "maxLength": 8192,
+                    "pattern": "\\S"
                   },
                   "falsifier": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 8192
+                    "maxLength": 8192,
+                    "pattern": "\\S"
                   },
                   "motivation": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 8192
+                    "maxLength": 8192,
+                    "pattern": "\\S"
                   },
                   "scope": {
                     "type": "string",
@@ -309,12 +314,14 @@
               "statement": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 8192
+                "maxLength": 8192,
+                "pattern": "\\S"
               },
               "falsifier": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 8192
+                "maxLength": 8192,
+                "pattern": "\\S"
               },
               "outOfScope": {
                 "type": "string",
@@ -367,17 +374,20 @@
                   "statement": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 8192
+                    "maxLength": 8192,
+                    "pattern": "\\S"
                   },
                   "falsifier": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 8192
+                    "maxLength": 8192,
+                    "pattern": "\\S"
                   },
                   "motivation": {
                     "type": "string",
                     "minLength": 1,
-                    "maxLength": 8192
+                    "maxLength": 8192,
+                    "pattern": "\\S"
                   },
                   "scope": {
                     "type": "string",

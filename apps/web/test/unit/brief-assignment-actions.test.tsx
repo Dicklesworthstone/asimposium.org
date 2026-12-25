@@ -193,6 +193,13 @@ test("preparation is read-only and seals the complete server-owned original brie
   expect(prepared.payload).not.toContain(privateBrief.statement);
 });
 
+test("a brief from before blank texts were refused points to its editor, not to an expired handoff", async () => {
+  currentBrief = { ...unassigned(), falsifier: "   " };
+  const result = await actions.prepareEnrolledBriefAssignment(OWNER, pin, await approvalProof());
+  expect(result).toMatchObject({ ok: false, message: expect.stringContaining("use Edit brief") });
+  expect(saves).toHaveLength(0);
+});
+
 test("missing or forged approval proof and account changes cannot prepare an assignment", async () => {
   for (const proof of ["", "forged", JSON.stringify(identity)]) {
     expect((await actions.prepareEnrolledBriefAssignment(OWNER, pin, proof)).ok).toBe(false);

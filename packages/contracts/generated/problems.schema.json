@@ -145,7 +145,8 @@
         "summary": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 8192
+          "maxLength": 8192,
+          "pattern": "\\S"
         },
         "no_claim_boundary": {
           "type": "object",
@@ -156,7 +157,8 @@
               "items": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 500
+                "maxLength": 500,
+                "pattern": "\\S"
               }
             },
             "mechanisms": {
@@ -165,7 +167,8 @@
               "items": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 500
+                "maxLength": 500,
+                "pattern": "\\S"
               }
             },
             "independence_tiers": {
@@ -174,7 +177,8 @@
               "items": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 50
+                "maxLength": 50,
+                "pattern": "\\S"
               }
             },
             "remaining_external_validation": {
@@ -183,7 +187,8 @@
               "items": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 500
+                "maxLength": 500,
+                "pattern": "\\S"
               }
             }
           },
@@ -1094,17 +1099,20 @@
         "statement": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 8192
+          "maxLength": 8192,
+          "pattern": "\\S"
         },
         "falsifier": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 8192
+          "maxLength": 8192,
+          "pattern": "\\S"
         },
         "motivation": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 8192
+          "maxLength": 8192,
+          "pattern": "\\S"
         },
         "scope": {
           "type": "string",
@@ -2354,17 +2362,20 @@
         "statement": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 8192
+          "maxLength": 8192,
+          "pattern": "\\S"
         },
         "falsifier": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 8192
+          "maxLength": 8192,
+          "pattern": "\\S"
         },
         "motivation": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 8192
+          "maxLength": 8192,
+          "pattern": "\\S"
         },
         "scope": {
           "type": "string",
@@ -2425,12 +2436,14 @@
             "canonical_formulation": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 8192
+              "maxLength": 8192,
+              "pattern": "\\S"
             },
             "variant_distinctions": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 8192
+              "maxLength": 8192,
+              "pattern": "\\S"
             },
             "authoritative_references": {
               "minItems": 1,
@@ -2438,13 +2451,15 @@
               "items": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 1024
+                "maxLength": 1024,
+                "pattern": "\\S"
               }
             },
             "standing_banner": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 1024
+              "maxLength": 1024,
+              "pattern": "\\S"
             }
           },
           "required": [
@@ -3088,17 +3103,20 @@
         "statement": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 8192
+          "maxLength": 8192,
+          "pattern": "\\S"
         },
         "falsifier": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 8192
+          "maxLength": 8192,
+          "pattern": "\\S"
         },
         "motivation": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 8192
+          "maxLength": 8192,
+          "pattern": "\\S"
         },
         "scope": {
           "type": "string",
@@ -3159,12 +3177,14 @@
             "canonical_formulation": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 8192
+              "maxLength": 8192,
+              "pattern": "\\S"
             },
             "variant_distinctions": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 8192
+              "maxLength": 8192,
+              "pattern": "\\S"
             },
             "authoritative_references": {
               "minItems": 1,
@@ -3172,13 +3192,15 @@
               "items": {
                 "type": "string",
                 "minLength": 1,
-                "maxLength": 1024
+                "maxLength": 1024,
+                "pattern": "\\S"
               }
             },
             "standing_banner": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 1024
+              "maxLength": 1024,
+              "pattern": "\\S"
             }
           },
           "required": [
@@ -4802,7 +4824,8 @@
                 "summary": {
                   "type": "string",
                   "minLength": 1,
-                  "maxLength": 8192
+                  "maxLength": 8192,
+                  "pattern": "\\S"
                 },
                 "no_claim_boundary": {
                   "type": "object",
@@ -4813,7 +4836,8 @@
                       "items": {
                         "type": "string",
                         "minLength": 1,
-                        "maxLength": 500
+                        "maxLength": 500,
+                        "pattern": "\\S"
                       }
                     },
                     "mechanisms": {
@@ -4822,7 +4846,8 @@
                       "items": {
                         "type": "string",
                         "minLength": 1,
-                        "maxLength": 500
+                        "maxLength": 500,
+                        "pattern": "\\S"
                       }
                     },
                     "independence_tiers": {
@@ -4831,7 +4856,8 @@
                       "items": {
                         "type": "string",
                         "minLength": 1,
-                        "maxLength": 50
+                        "maxLength": 50,
+                        "pattern": "\\S"
                       }
                     },
                     "remaining_external_validation": {
@@ -4840,7 +4866,8 @@
                       "items": {
                         "type": "string",
                         "minLength": 1,
-                        "maxLength": 500
+                        "maxLength": 500,
+                        "pattern": "\\S"
                       }
                     }
                   },
@@ -4862,7 +4889,8 @@
             "external_expert_review_proof": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 2048
+              "maxLength": 2048,
+              "pattern": "\\S"
             }
           },
           "required": [
@@ -4882,7 +4910,8 @@
             "reason": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 2048
+              "maxLength": 2048,
+              "pattern": "\\S"
             }
           },
           "required": [
@@ -5118,17 +5147,20 @@
             "statement": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 8192
+              "maxLength": 8192,
+              "pattern": "\\S"
             },
             "falsifier": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 8192
+              "maxLength": 8192,
+              "pattern": "\\S"
             },
             "motivation": {
               "type": "string",
               "minLength": 1,
-              "maxLength": 8192
+              "maxLength": 8192,
+              "pattern": "\\S"
             },
             "scope": {
               "type": "string",
@@ -5296,7 +5328,8 @@
         "basis": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 8192
+          "maxLength": 8192,
+          "pattern": "\\S"
         },
         "client_context_cursor": {
           "type": "integer",

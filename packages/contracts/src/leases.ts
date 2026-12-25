@@ -49,8 +49,8 @@ export type LeaseItem = z.infer<typeof LeaseItemSchema>;
 export const LeaseAcquireRequestSchema = z
   .object({
     object: z.string().min(1).max(128),
-    objective: z.string().min(1).max(280),
-    deliverable: z.string().min(1).max(280),
+    objective: z.string().min(1).max(280).regex(/\S/),
+    deliverable: z.string().min(1).max(280).regex(/\S/),
     parallel_safe: z.boolean().optional().default(false),
     ttl_seconds: z.number().int().min(60).max(7200).optional().default(7200),
   })

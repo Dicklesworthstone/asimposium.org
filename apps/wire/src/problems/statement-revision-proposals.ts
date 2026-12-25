@@ -5,8 +5,8 @@ import {
   type ProblemStatementAuthor,
   type ProblemStatementProposal,
   ProblemStatementProposalListResponseSchema,
+  ProblemStatementProposalRecordSchema,
   type ProblemStatementProposalRequest,
-  ProblemStatementProposalRequestSchema,
   ProblemStatementProposalResponseSchema,
   ProblemStatementProposalSchema,
   type ProblemStatementRevisionPreview,
@@ -196,7 +196,7 @@ function summary(row: ProposalRow) {
 }
 async function decode(row: ProposalRow): Promise<ProblemStatementProposal | undefined> {
   if ((await sha256Hex(row.payload_json)) !== row.payload_digest) return undefined;
-  const parsed = ProblemStatementProposalRequestSchema.safeParse(JSON.parse(row.payload_json));
+  const parsed = ProblemStatementProposalRecordSchema.safeParse(JSON.parse(row.payload_json));
   if (
     !parsed.success ||
     parsed.data.session_id !== row.session_id ||

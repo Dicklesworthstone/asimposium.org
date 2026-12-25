@@ -1,4 +1,4 @@
-import { EvidenceRequestSchema, ReviewRequestSchema } from "@asimposium/contracts";
+import { EvidenceRecordSchema, ReviewRecordSchema } from "@asimposium/contracts";
 import {
   FORMAL_RECORDS_SCHEMA_ID,
   FormalRecordSchema,
@@ -25,7 +25,7 @@ function requestFields(payload: Record<string, unknown>, keys: readonly string[]
 }
 const decoders: FormalRecordDecoders = {
   evidence(payload) {
-    const result = EvidenceRequestSchema.safeParse(
+    const result = EvidenceRecordSchema.safeParse(
       requestFields(payload, [
         "bears_on_kind",
         "bears_on_id",
@@ -45,7 +45,7 @@ const decoders: FormalRecordDecoders = {
     return result.success ? result.data : null;
   },
   review(payload) {
-    const result = ReviewRequestSchema.safeParse(
+    const result = ReviewRecordSchema.safeParse(
       requestFields(payload, [
         "scientific_provenance",
         "verification",

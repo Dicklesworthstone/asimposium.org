@@ -25,7 +25,7 @@ import {
   ScreeningPromotionHoldResponseSchema,
   ScreeningProviderStatusSchema,
   ScreeningPublicActionSchema,
-  SynthesizeRequestSchema,
+  SynthesisRecordSchema,
 } from "@asimposium/contracts";
 import type { Env } from "../env";
 import {
@@ -143,7 +143,7 @@ function supportsPublishedWarning(
   if (kind === "synthesis") {
     if (holdContext.route !== "synthesize") return false;
     try {
-      const publication = SynthesizeRequestSchema.safeParse(JSON.parse(statement));
+      const publication = SynthesisRecordSchema.safeParse(JSON.parse(statement));
       // Canonical faces and packs retain the exact publication notice.
       // Closing declarations also carry it into resolution summaries, honors
       // and share cards without replacing their separate claim/formulation notices.

@@ -23,6 +23,14 @@ export const ProblemNoClaimBoundarySchema = z
   .strict();
 export type ProblemNoClaimBoundary = z.infer<typeof ProblemNoClaimBoundarySchema>;
 
+/** The same limits in a request. Each line says something; stored ones are read as they are. */
+export const WrittenNoClaimBoundarySchema = ProblemNoClaimBoundarySchema.extend({
+  verified: z.array(z.string().min(1).max(500).regex(/\S/)).min(1),
+  mechanisms: z.array(z.string().min(1).max(500).regex(/\S/)).min(1),
+  independence_tiers: z.array(z.string().min(1).max(50).regex(/\S/)).min(1),
+  remaining_external_validation: z.array(z.string().min(1).max(500).regex(/\S/)).min(1),
+});
+
 /** This declaration is an attributed work product, never a command to set
  * scientific standing. Resolution separately evaluates the exact current
  * result and requires earned independent support and available sources. */
@@ -73,19 +81,23 @@ export const ExternalExpertReviewCreateRequestSchema = z
   .object({
     claim_id: ClaimIdSchema.max(47),
     claim_version: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-    reviewer: ExternalExpertReviewerAttributionSchema,
+    reviewer: ExternalExpertReviewerAttributionSchema.extend({
+      name: z.string().min(1).max(200).regex(/\S/),
+      affiliation: z.string().min(1).max(240).regex(/\S/),
+      identifier: z.string().min(1).max(240).regex(/\S/),
+    }),
     attestation_locator: z
       .string()
       .min(8)
       .max(1024)
-      .refine(
-        (value) => value.startsWith("https://") || value.startsWith("doi:10."),
+      .regex(
+        /^(?:https:\/\/|doi:10\.)/,
         "attestation_locator must be a permanent https:// URL or doi:10.* identifier",
       ),
     attestation_sha256: z.string().regex(/^[a-f0-9]{64}$/),
     verdict: ExternalExpertReviewVerdictSchema,
     reviewed_at: z.string().datetime(),
-    no_claim_boundary: ProblemNoClaimBoundarySchema,
+    no_claim_boundary: WrittenNoClaimBoundarySchema,
     /** Why the operator accepts this attestation. Kept in the operator audit only. */
     reason: z
       .string()

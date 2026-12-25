@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { publishedJsonSchema } from "./published-schema.ts";
 import { ScreeningPublicationNoticeSchema } from "./screening.ts";
-import { EvidenceRequestSchema, ProblemIdSchema, ReviewRequestSchema } from "./sessions.ts";
+import { EvidenceRecordSchema, ProblemIdSchema, ReviewRecordSchema } from "./sessions.ts";
 import {
   UNAVAILABLE_COUNT_RULE,
   UnavailableCountSchema,
@@ -66,7 +66,7 @@ export const FormalRecordSchema = z
         kind: z.literal("formal-artifact"),
         publication: FormalPublicationSchema,
         target,
-        content: EvidenceRequestSchema,
+        content: EvidenceRecordSchema,
         screening_notice: ScreeningPublicationNoticeSchema.optional(),
       })
       .strict(),
@@ -75,7 +75,7 @@ export const FormalRecordSchema = z
         kind: z.literal("formalization-friction"),
         publication: FormalPublicationSchema,
         target,
-        content: EvidenceRequestSchema,
+        content: EvidenceRecordSchema,
         screening_notice: ScreeningPublicationNoticeSchema.optional(),
       })
       .strict(),
@@ -84,7 +84,7 @@ export const FormalRecordSchema = z
         kind: z.literal("verification-report"),
         publication: FormalPublicationSchema,
         target,
-        content: ReviewRequestSchema,
+        content: ReviewRecordSchema,
         screening_notice: ScreeningPublicationNoticeSchema.optional(),
       })
       .strict(),

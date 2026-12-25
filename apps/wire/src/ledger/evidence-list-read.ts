@@ -1,8 +1,8 @@
 import {
   ClaimIdSchema,
   ClaimKindSchema,
-  EvidenceRequestSchema,
-  HypothesisRequestSchema,
+  EvidenceRecordSchema,
+  HypothesisRecordSchema,
   PublicLedgerProblemIdSchema,
 } from "@asimposium/contracts";
 import {
@@ -211,7 +211,7 @@ function requestPayload(payload: Record<string, unknown>) {
     "formal_artifact",
   ])
     if (candidate[key] === null) delete candidate[key];
-  return EvidenceRequestSchema.safeParse(candidate);
+  return EvidenceRecordSchema.safeParse(candidate);
 }
 
 async function readableTarget(row: Source): Promise<boolean> {
@@ -241,7 +241,7 @@ async function readableTarget(row: Source): Promise<boolean> {
   const candidate = { ...target };
   for (const key of ["sponsor_promotion", "caused_by"]) delete candidate[key];
   if (candidate.expected_evidence === null) delete candidate.expected_evidence;
-  return HypothesisRequestSchema.safeParse(candidate).success;
+  return HypothesisRecordSchema.safeParse(candidate).success;
 }
 
 /** A navigable publication history, not a second evidence grader. Source

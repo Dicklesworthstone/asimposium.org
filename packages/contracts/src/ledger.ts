@@ -12,7 +12,7 @@ import {
 } from "./search.ts";
 import {
   ClaimIdSchema,
-  EvidenceRequestSchema,
+  EvidenceRecordSchema,
   EvidenceResponseSchema,
   FullPackPageSchema,
   NextActionSchema,
@@ -816,7 +816,7 @@ export const HypothesisEvidenceItemResponseSchema = z
       })
       .strict(),
     withdrawn: z.boolean(),
-    content: EvidenceRequestSchema.options[1].nullable(),
+    content: EvidenceRecordSchema.options[1].nullable(),
     computed: EvidenceResponseSchema.omit({ evidence_id: true }).nullable(),
     artifact_discovery: EvidenceArtifactDiscoverySchema.optional(),
     screening_notice: ScreeningPublicationNoticeSchema.optional(),

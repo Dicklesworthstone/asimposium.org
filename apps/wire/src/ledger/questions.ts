@@ -2,15 +2,15 @@ import {
   AnswerQuestionRequestSchema,
   type AskQuestionRequest,
   AskQuestionRequestSchema,
-  LeaseQuestionRequestSchema,
   QUESTIONS_LIST_DEFAULT_LIMIT,
   QUESTIONS_LIST_MAX_LIMIT,
   type QuestionItem,
   QuestionItemSchema,
+  QuestionLeaseRecordSchema,
   type QuestionStatus,
   type QuestionsListQuery,
   QuestionsListQuerySchema,
-  WithdrawQuestionRequestSchema,
+  QuestionWithdrawalRecordSchema,
 } from "@asimposium/contracts";
 import {
   escapeHtml,
@@ -370,14 +370,14 @@ async function readProblemQuestionPage(
       status = "resolved";
       resolvedBy = answer.data.resolved_by_object;
     } else if (row.last_type === "question.withdrawn") {
-      if (!WithdrawQuestionRequestSchema.safeParse({ reason: latest.reason }).success) {
+      if (!QuestionWithdrawalRecordSchema.safeParse({ reason: latest.reason }).success) {
         unavailable++;
         continue;
       }
       status = "withdrawn";
     } else if (row.last_type === "question.leased") {
       if (
-        !LeaseQuestionRequestSchema.safeParse({
+        !QuestionLeaseRecordSchema.safeParse({
           objective: latest.objective,
           deliverable: latest.deliverable,
         }).success ||

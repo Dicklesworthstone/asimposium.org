@@ -1,4 +1,4 @@
-import { EvidenceRequestSchema } from "@asimposium/contracts";
+import { EvidenceRecordSchema } from "@asimposium/contracts";
 import {
   HypothesesQuerySchema,
   HypothesesResponseSchema,
@@ -141,7 +141,7 @@ export async function loadHypothesisEvidenceIndex(
           "formal_artifact",
         ])
           if (candidate[key] === null) delete candidate[key];
-        const parsed = EvidenceRequestSchema.options[1].safeParse(candidate);
+        const parsed = EvidenceRecordSchema.options[1].safeParse(candidate);
         return parsed.success &&
           parsed.data.formal_artifact === undefined &&
           parsed.data.falsification_check === undefined

@@ -1,7 +1,7 @@
 import {
   ClaimKindSchema,
   PublicLedgerProblemIdSchema,
-  ReviewRequestSchema,
+  ReviewRecordSchema,
 } from "@asimposium/contracts";
 import {
   RESEARCH_LIST_PAGE_SIZE,
@@ -257,12 +257,12 @@ export async function loadReviewsList(
       harness_self_declared: row.harness,
     });
     // Stored publication payloads include computed tier/policy and nullable
-    // optional fields. Validate the authored request through its shared schema.
-    const authored = ReviewRequestSchema.safeParse(
+    // optional fields. Validate the authored fields through their shared schema.
+    const authored = ReviewRecordSchema.safeParse(
       payload === null
         ? null
         : Object.fromEntries(
-            Object.keys(ReviewRequestSchema.shape)
+            Object.keys(ReviewRecordSchema.shape)
               .filter((key) => payload[key] !== undefined && payload[key] !== null)
               .map((key) => [key, payload[key]]),
           ),

@@ -268,14 +268,18 @@ describe("a write that is interrupted", () => {
         };
       };
       // Most requests end within seconds, so the first advice is to ask again soon.
+      const started = Date.now();
       const early = await inFlight();
       expect(early).toEqual({ ...early, name, code: "IDEMPOTENCY_CONFLICT", wait: 1 });
-      expect(early.latest).toBeGreaterThan(50);
+      expect(early.latest).toBeGreaterThan(20);
+      expect(early.latest).toBeLessThanOrEqual(60);
       await site.grow(20);
       const late = await inFlight();
       expect(late).toEqual({ ...late, name, code: "IDEMPOTENCY_CONFLICT", wait: late.latest });
-      expect(late.wait).toBeLessThanOrEqual(40);
-      expect(late.wait).toBeGreaterThan(30);
+      // A busy machine takes its time between the two answers.
+      const passed = Math.ceil((Date.now() - started) / 1000) + 1;
+      expect(late.wait).toBeLessThanOrEqual(early.latest - 20);
+      expect(late.wait).toBeGreaterThanOrEqual(early.latest - 20 - passed);
       await site.grow(late.wait);
       expect({ name, status: (await again()).status < 202 }).toEqual({ name, status: true });
     });

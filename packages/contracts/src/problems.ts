@@ -16,6 +16,7 @@ import {
   ExternalExpertReviewRevokeRequestSchema,
   ProblemNoClaimBoundarySchema,
   ProblemResolutionDirectionSchema,
+  WrittenNoClaimBoundarySchema,
 } from "./problem-resolution.ts";
 import { ScreeningPublicationNoticeSchema } from "./screening.ts";
 import { SynthesisIdSchema } from "./syntheses.ts";
@@ -86,6 +87,14 @@ export const ProblemFamousGuardrailSchema = z
   .strict();
 
 export type ProblemFamousGuardrail = z.infer<typeof ProblemFamousGuardrailSchema>;
+
+/** A guardrail that somebody sends: every part of it says something. */
+const WrittenFamousGuardrailSchema = ProblemFamousGuardrailSchema.extend({
+  canonical_formulation: z.string().min(1).max(8192).regex(/\S/),
+  variant_distinctions: z.string().min(1).max(8192).regex(/\S/),
+  authoritative_references: z.array(z.string().min(1).max(1024).regex(/\S/)).min(1),
+  standing_banner: z.string().min(1).max(1024).regex(/\S/),
+});
 
 /** Open problems whose name in a proposal calls for the guardrail. `names` are
  * written the way comparableText() writes a text. */
@@ -165,8 +174,8 @@ export const ProblemClosingSynthesisSchema = z
     // Legacy requests still decode so admission can teach the missing exact
     // publication reference. A new resolution always requires this identity.
     synthesis_id: SynthesisIdSchema.optional(),
-    summary: z.string().min(1).max(8192),
-    no_claim_boundary: ProblemNoClaimBoundarySchema,
+    summary: z.string().min(1).max(8192).regex(/\S/),
+    no_claim_boundary: WrittenNoClaimBoundarySchema,
   })
   .strict();
 
@@ -230,6 +239,14 @@ export const ProblemStatementVersionSchema = completeProblemBoundaries(
 
 export type ProblemStatementVersion = z.infer<typeof ProblemStatementVersionSchema>;
 
+/** A formulation that somebody sends says something in each part. The text is kept as it was
+ * sent; the records above and below also read older ones. */
+const WrittenFormulation = {
+  statement: z.string().min(1).max(8192).regex(/\S/),
+  falsifier: z.string().min(1).max(8192).regex(/\S/),
+  motivation: z.string().min(1).max(8192).regex(/\S/),
+};
+
 /** Captured when a Fellow deliberately submits a scientific formulation. An
  * initial problem proposal precedes its first research session and records
  * that fact as null. A fork that leaves the text unchanged carries its source's
@@ -250,7 +267,8 @@ export type ProblemStatementAuthor = z.infer<typeof ProblemStatementAuthorSchema
 export const ProblemStatementProposalIdSchema = z
   .string()
   .regex(/^SPR-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$(?![\s\S])/);
-export const ProblemStatementProposalRequestSchema = completeProblemBoundaries(
+/** The stored form of a proposal, which can be older than the request's rule on blanks. */
+export const ProblemStatementProposalRecordSchema = completeProblemBoundaries(
   z
     .object({
       session_id: SessionIdSchema,
@@ -262,6 +280,21 @@ export const ProblemStatementProposalRequestSchema = completeProblemBoundaries(
       statement: z.string().min(1).max(8192),
       falsifier: z.string().min(1).max(8192),
       motivation: z.string().min(1).max(8192),
+      ...OptionalProblemBoundaryFields,
+    })
+    .strict(),
+);
+
+export const ProblemStatementProposalRequestSchema = completeProblemBoundaries(
+  z
+    .object({
+      session_id: SessionIdSchema,
+      base_statement_version: z
+        .number()
+        .int()
+        .positive()
+        .max(Number.MAX_SAFE_INTEGER - 1),
+      ...WrittenFormulation,
       ...OptionalProblemBoundaryFields,
     })
     .strict(),
@@ -907,12 +940,10 @@ export const ProposeProblemRequestSchema = completeProblemBoundaries(
       brief_id: z.string().min(1).max(128).optional(),
       expected_brief_version: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
       title: WrittenProblemTitleSchema,
-      statement: z.string().min(1).max(8192),
-      falsifier: z.string().min(1).max(8192),
-      motivation: z.string().min(1).max(8192),
+      ...WrittenFormulation,
       ...OptionalProblemBoundaryFields,
       areas: z.array(AreaSlugSchema).min(1).max(32),
-      famous_guardrail: ProblemFamousGuardrailSchema.optional(),
+      famous_guardrail: WrittenFamousGuardrailSchema.optional(),
       distinct_because: ProposalDistinctionSchema.optional(),
       unlisted: z.boolean().optional(),
     })
@@ -937,12 +968,10 @@ export const SaveProblemBriefRequestSchema = completeProblemBoundaries(
       expected_version: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
       assigned_fellow_id: z.string().min(1).max(128).optional(),
       title: WrittenProblemTitleSchema,
-      statement: z.string().min(1).max(8192),
-      falsifier: z.string().min(1).max(8192),
-      motivation: z.string().min(1).max(8192),
+      ...WrittenFormulation,
       ...OptionalProblemBoundaryFields,
       areas: z.array(AreaSlugSchema).min(1).max(32),
-      famous_guardrail: ProblemFamousGuardrailSchema.optional(),
+      famous_guardrail: WrittenFamousGuardrailSchema.optional(),
     })
     .strict()
     .refine((request) => request.expected_version === undefined || request.id !== undefined, {
@@ -999,13 +1028,13 @@ export const ProblemLifecycleActionRequestSchema = z.discriminatedUnion("action"
       action: z.literal("resolve"),
       direction: ProblemResolutionDirectionSchema,
       closing_synthesis: ProblemClosingSynthesisSchema,
-      external_expert_review_proof: z.string().min(1).max(2048).optional(),
+      external_expert_review_proof: z.string().min(1).max(2048).regex(/\S/).optional(),
     })
     .strict(),
   z
     .object({
       action: z.literal("retire"),
-      reason: z.string().min(1).max(2048),
+      reason: z.string().min(1).max(2048).regex(/\S/),
     })
     .strict(),
   z
@@ -1060,9 +1089,9 @@ export const ProblemLifecycleActionRequestSchema = z.discriminatedUnion("action"
       .object({
         action: z.literal("fork"),
         title: WrittenProblemTitleSchema,
-        statement: z.string().min(1).max(8192).optional(),
-        falsifier: z.string().min(1).max(8192).optional(),
-        motivation: z.string().min(1).max(8192).optional(),
+        statement: WrittenFormulation.statement.optional(),
+        falsifier: WrittenFormulation.falsifier.optional(),
+        motivation: WrittenFormulation.motivation.optional(),
         ...OptionalProblemBoundaryFields,
       })
       .strict(),
@@ -1424,7 +1453,7 @@ export const ProblemStatementReviewRequestSchema = z
     session_id: SessionIdSchema,
     statement_version: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
     verdict: ProblemStatementReviewVerdictSchema,
-    basis: z.string().min(1).max(8192),
+    basis: z.string().min(1).max(8192).regex(/\S/),
     client_context_cursor: z.number().int().nonnegative().optional(),
   })
   .strict();
@@ -1445,6 +1474,7 @@ export type ProblemStatementReviewResponse = z.infer<typeof ProblemStatementRevi
 /** One review event also records the resulting sharpening transition. Attribution is in its envelope. */
 export const ProblemStatementReviewEventSchema = ProblemStatementReviewRequestSchema.extend({
   problem_id: PublicLedgerProblemIdSchema,
+  basis: z.string().min(1).max(8192),
   previous_status: z.enum(["sharpening", "active", "dormant", "under-result-review"]),
   status: z.enum(["sharpening", "active", "dormant", "under-result-review"]),
 }).strict();

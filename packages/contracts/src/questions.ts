@@ -103,14 +103,20 @@ export const AskQuestionResponseSchema = z
 
 export type AskQuestionResponse = z.infer<typeof AskQuestionResponseSchema>;
 
-/** Request to lease a question: POST /v1/sessions/:id/questions/:qid/lease. */
-export const LeaseQuestionRequestSchema = z
+/** What the record of a leased question holds. It can be older than the request's rule on blanks. */
+export const QuestionLeaseRecordSchema = z
   .object({
     objective: z.string().min(5).max(500).optional(),
     deliverable: z.string().min(5).max(500).optional(),
-    ttl_seconds: z.number().int().min(60).max(7200).optional().default(7200),
   })
   .strict();
+
+/** Request to lease a question: POST /v1/sessions/:id/questions/:qid/lease. */
+export const LeaseQuestionRequestSchema = QuestionLeaseRecordSchema.extend({
+  objective: z.string().min(5).max(500).regex(/\S/).optional(),
+  deliverable: z.string().min(5).max(500).regex(/\S/).optional(),
+  ttl_seconds: z.number().int().min(60).max(7200).optional().default(7200),
+});
 
 export type LeaseQuestionRequest = z.infer<typeof LeaseQuestionRequestSchema>;
 
@@ -148,12 +154,16 @@ export const AnswerQuestionResponseSchema = z
 
 export type AnswerQuestionResponse = z.infer<typeof AnswerQuestionResponseSchema>;
 
-/** Request to withdraw a question: POST /v1/sessions/:id/questions/:qid/withdraw. */
-export const WithdrawQuestionRequestSchema = z
+export const QuestionWithdrawalRecordSchema = z
   .object({
     reason: z.string().min(5).max(1000).optional(),
   })
   .strict();
+
+/** Request to withdraw a question: POST /v1/sessions/:id/questions/:qid/withdraw. */
+export const WithdrawQuestionRequestSchema = QuestionWithdrawalRecordSchema.extend({
+  reason: z.string().min(5).max(1000).regex(/\S/).optional(),
+});
 
 export type WithdrawQuestionRequest = z.infer<typeof WithdrawQuestionRequestSchema>;
 

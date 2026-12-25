@@ -10,7 +10,7 @@ import {
   EvidenceRequestSchema,
   HypothesisKillRequestSchema,
   HypothesisLifecycleRequestSchema,
-  HypothesisRequestSchema,
+  HypothesisRecordSchema,
   SponsorPromotionProvenanceSchema,
 } from "./sessions.ts";
 import {
@@ -34,9 +34,9 @@ const Identifier = z
 /** Public bodies retain the scientific write vocabulary plus metadata added by
  * the server. These fields are never accepted in a Fellow's strict request.
  * expected_evidence is stored as null when absent. */
-export const HypothesisPublicationSchema = HypothesisRequestSchema.extend({
-  expected_evidence: HypothesisRequestSchema.shape.expected_evidence.unwrap().nullable(),
-  discriminating_predictions: HypothesisRequestSchema.shape.discriminating_predictions.unwrap(),
+export const HypothesisPublicationSchema = HypothesisRecordSchema.extend({
+  expected_evidence: HypothesisRecordSchema.shape.expected_evidence.unwrap().nullable(),
+  discriminating_predictions: HypothesisRecordSchema.shape.discriminating_predictions.unwrap(),
   sponsor_promotion: SponsorPromotionProvenanceSchema.optional(),
   caused_by: z.array(BatchEventCauseSchema).max(MAX_CAUSED_BY_PER_MEMBER).optional(),
 });

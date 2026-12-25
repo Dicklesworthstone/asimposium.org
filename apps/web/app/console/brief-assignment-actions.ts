@@ -105,8 +105,9 @@ export async function prepareEnrolledBriefAssignment(
         message: "Approval is confirmed, but this brief was edited, assigned, adopted, withdrawn, or is no longer available to this account. No assignment was sent. Inspect the current brief; it will not be replaced automatically.",
       };
     }
-    const canonicalRequest = canonicalBriefAssignment(brief, proof.fellow.fellow_id);
     try {
+      // A brief that was saved before blank texts were refused is no valid request either.
+      const canonicalRequest = canonicalBriefAssignment(brief, proof.fellow.fellow_id);
       const prepared = await sealBriefAssignment(
         sponsorId, proof.fellow, canonicalRequest, proof.expiresAt,
       );
