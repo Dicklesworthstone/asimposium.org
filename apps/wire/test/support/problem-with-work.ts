@@ -10,6 +10,8 @@ import { workOnProblem } from "./work-on-problem.ts";
 
 export type { Write } from "./work-on-problem.ts";
 
+type Verdict = Awaited<ReturnType<NonNullable<LocalD1Options["screenPromotion"]>>>;
+
 export const PROBLEM = "P-4DSP";
 export const NEXT = "P-NEXT";
 
@@ -28,7 +30,11 @@ export async function withoutWorkerLogs<T>(run: () => Promise<T>): Promise<T> {
 /** A problem with recorded work of two Fellows (work-on-problem.ts) over the SQLite adapter.
  * Send only a few writes per fixture: a Fellow may publish twenty times an hour on a problem. */
 export async function problemWithWork(
-  options: LocalD1Options & { readonly whileScreened?: () => Promise<void> } = {},
+  options: LocalD1Options & {
+    readonly whileScreened?: () => Promise<void>;
+    /** What the screen says, asked at every write. Without it, or for undefined, a text passes. */
+    readonly verdict?: () => Verdict | undefined;
+  } = {},
 ) {
   let screened = 0;
   const f = await fixture({
@@ -36,7 +42,13 @@ export async function problemWithWork(
     screenPromotion: async () => {
       screened += 1;
       await options.whileScreened?.();
-      return { decision: "pass", coarse_category: "benign-context", provider_status: "ok" };
+      return (
+        options.verdict?.() ?? {
+          decision: "pass",
+          coarse_category: "benign-context",
+          provider_status: "ok",
+        }
+      );
     },
   });
   const peer = await addApprovedFellow(f, {

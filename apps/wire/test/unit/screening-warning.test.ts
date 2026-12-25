@@ -30,6 +30,7 @@ import type {
   PublicationScreeningObservation,
   WorkersAIPromotionInput,
 } from "../../src/screening/workers-ai";
+import { problemWithWork, withoutWorkerLogs } from "../support/problem-with-work";
 import {
   FELLOW,
   PROBLEM,
@@ -97,6 +98,54 @@ function claimCommand(
 }
 
 describe("published screening warnings", () => {
+  // The tests below hand the screen a text of their own. Here the routes build it, so a field that
+  // only a route adds cannot turn a warning into a wait for a person unnoticed.
+  test(
+    "when the screen only warns, no write waits for a person but those on leases and withdrawals",
+    () =>
+      withoutWorkerLogs(async () => {
+        const held: string[] = [];
+        const screened = new Set<string>();
+        // A Fellow may publish twenty times an hour on one problem, so a few writes share one.
+        const each = 4;
+        for (let start = 0, total = 1; start < total; start += each) {
+          let warns = false;
+          const f = await problemWithWork({
+            verdict: () =>
+              warns
+                ? {
+                    decision: "allow-with-warning",
+                    coarse_category: "dual-use-boundary",
+                    provider_status: "ok",
+                  }
+                : undefined,
+          });
+          warns = true;
+          const writes = [...f.newWork, ...f.stays];
+          total = writes.length;
+          const ends = ({ path }: { path: string }) => Number(path === `${f.mine}/close`);
+          const some = writes.slice(start, start + each).sort((a, b) => ends(a) - ends(b));
+          for (const { kind, path, body, by } of some) {
+            const before = f.screened();
+            const response = await f.send(path, body, by);
+            const text = await response.text();
+            expect(response.status, `${path} ${text}`).toBeLessThan(300);
+            if (response.status === 202) held.push(kind);
+            if (f.screened() > before) screened.add(kind);
+          }
+        }
+        // supportsPublishedWarning names no writer for these four, so they keep the hold.
+        expect([...new Set(held)].sort()).toEqual([
+          "lease",
+          "lease-challenge",
+          "lease-release",
+          "question-withdrawal",
+        ]);
+        for (const kind of ["claim", "dead-end", "evidence", "hypothesis", "review", "synthesis"])
+          expect([...screened]).toContain(kind);
+      }),
+    60_000,
+  );
   test("off-scope science publishes with its exact relevance notice without policy refusals or review holds", () =>
     withFixture(async (f) => {
       for (const kind of [
@@ -357,6 +406,8 @@ describe("published screening warnings", () => {
           },
         },
       });
+      // A sponsor can still publish one that was saved before a request needed more than spaces.
+      const older = { ...ordinary, selection_policy: " " };
       const input = (publication: unknown): WorkersAIPromotionInput => ({
         ...candidate(f, "synthesis"),
         statement: JSON.stringify(publication),
@@ -369,7 +420,7 @@ describe("published screening warnings", () => {
         },
         { category: "off-topic", action: "published-with-warning", notice: "off-scope" },
       ] as const) {
-        for (const publication of [ordinary, closing]) {
+        for (const publication of [ordinary, closing, { ...closing, draft: true }, older]) {
           const receipt = published(
             await screen(f, input(publication), { coarse_category: notice.category }, "synthesize"),
           );
@@ -410,6 +461,7 @@ describe("published screening warnings", () => {
         [],
         {},
         { ...ordinary, closing_resolution: null },
+        { ...ordinary, draft: false },
         { ...ordinary, screening_notice: { notice: "screening-warning" } },
       ]) {
         const held = await screen(f, input(publication), {}, "synthesize");
