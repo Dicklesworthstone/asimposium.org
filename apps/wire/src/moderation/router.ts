@@ -32,6 +32,7 @@ import { credentialLookupProblem, lookUpFellow } from "../enrollment/credential-
 import type { EnrollmentService, FellowCredentialBinding } from "../enrollment/service.ts";
 import type { Env } from "../env.ts";
 import { HINT_BEARER_AUTH, validatedProblem as problem } from "../http/envelope.ts";
+import { unhandledErrorProblem } from "../http/storage-failure.ts";
 import {
   scanFieldsForCredentials,
   secretShapedContentProblem,
@@ -249,6 +250,8 @@ export async function fileReportRequest(
 
 export function createModerationRouter(options: ModerationRouterOptions): Hono<{ Bindings: Env }> {
   const app = new Hono<{ Bindings: Env }>();
+  // A report takes no key: there is one per sponsor and target, so a repeat is recognized.
+  app.onError((error, c) => unhandledErrorProblem(error, c.req.raw, "unchanged"));
 
   async function authenticateFellow(request: Request): Promise<FellowCredentialBinding | Response> {
     if (request.headers.get(SERVICE_ENVELOPE_HEADER) !== null) {

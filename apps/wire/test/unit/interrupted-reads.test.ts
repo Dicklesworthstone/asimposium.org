@@ -10,8 +10,9 @@ import type { Env } from "../../src/env.ts";
 import { createInboxRouter } from "../../src/inbox/router.ts";
 import worker from "../../src/index.ts";
 import { createMegaCommandsRouter } from "../../src/mega-commands/router.ts";
+import { createModerationRouter } from "../../src/moderation/router.ts";
 import { createProblemRouter } from "../../src/problems/router.ts";
-import { createSessionRouter } from "../../src/sessions/router-core.ts";
+import { createSessionRouter } from "../../src/sessions/router.ts";
 import { admitStatement, PROBLEM, problemWithWork } from "../support/problem-with-work.ts";
 
 /**
@@ -480,6 +481,7 @@ test("a router that is fetched as an app of its own answers an error that no rou
     enrollment: createEnrollmentRouter({} as Parameters<typeof createEnrollmentRouter>[0]),
     problems: createProblemRouter({} as Parameters<typeof createProblemRouter>[0]),
     sessions: createSessionRouter({} as Parameters<typeof createSessionRouter>[0]),
+    reports: createModerationRouter({} as Parameters<typeof createModerationRouter>[0]),
     inbox: createInboxRouter({} as Parameters<typeof createInboxRouter>[0]),
     moves: createMegaCommandsRouter({} as Parameters<typeof createMegaCommandsRouter>[0]),
   };
@@ -500,6 +502,30 @@ test("a router that is fetched as an app of its own answers an error that no rou
       expect(await response.json()).toMatchObject({ code: "INTERNAL_ERROR", status });
     }
   }
+});
+
+test("a report whose storage call fails says so, and the same report again counts once", async () => {
+  const f = await site();
+  const report = {
+    method: "POST",
+    by: "peer",
+    body: { problem_id: PROBLEM, target: "C-1", reason: "integrity", note: "It cites no source." },
+  } as const;
+  const first = await f.ask("/v1/reports", report);
+  expect(first.status, first.text).toBe(201);
+  const repeated = await sweep(f, "/v1/reports", report);
+  expect(repeated.found).toEqual([]);
+  expect(repeated.clean.status).toBe(200);
+
+  // It takes no key, so the advice must not ask for one.
+  const at = repeated.clean.calls.findIndex((call) => call.startsWith("batch of")) + 1;
+  expect(at).toBeGreaterThan(0);
+  const lost = await f.ask("/v1/reports", { ...report, fault: { at, failure: "passing" } });
+  expect(JSON.parse(lost.text).fix_hint).toBe(
+    "Wait 5 seconds, then send the same request again unchanged.",
+  );
+  const stored = await f.db.prepare("SELECT COUNT(*) AS n FROM reports").first<{ n: number }>();
+  expect(stored?.n).toBe(1);
 });
 
 test("a review pack without a target never takes an unread list for an empty one", async () => {

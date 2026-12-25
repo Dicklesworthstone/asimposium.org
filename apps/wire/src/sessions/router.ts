@@ -10,7 +10,7 @@ import { createProtocolConflictRouter } from "../directives/protocol-conflict-ro
 import { CredentialLookupError, credentialLookupProblem } from "../enrollment/credential-lookup.ts";
 import type { Env } from "../env.ts";
 import { validatedProblem } from "../http/envelope.ts";
-import { readFailure, writeFailure } from "../http/storage-failure.ts";
+import { readFailure, unhandledErrorProblem, writeFailure } from "../http/storage-failure.ts";
 import { createReviewRequestRouter } from "../review-requests/router.ts";
 import { recoverIdleSessionSlots } from "./admission-recovery.ts";
 import { createDiscriminationRouter } from "./discrimination-router.ts";
@@ -60,6 +60,8 @@ function afterEmbeddedPack(
 
 export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindings: Env }> {
   const app = new Hono<{ Bindings: Env }>();
+  // For the routers below without an answer of their own to an unexpected error.
+  app.onError((error, c) => unhandledErrorProblem(error, c.req.raw));
   // The ledger router installs the narrow schema middleware for session
   // writers. Problem-level review/evidence writers are mounted through this
   // wrapper instead; give their 400/422 contract refusals the same small

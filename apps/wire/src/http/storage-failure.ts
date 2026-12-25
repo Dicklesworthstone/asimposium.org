@@ -100,9 +100,14 @@ export function writeFailure(
 /**
  * The answer to an error that no route has handled. An interruption of the storage says "wait,
  * then repeat". Anything else stays a 500 without a waiting time. The log line names the kind of
- * error and the redacted path, never the text of the error.
+ * error and the redacted path, never the text of the error. A router whose writes take no key
+ * says in `repeat` how the same write is recognized.
  */
-export function unhandledErrorProblem(error: unknown, request: Request): Response {
+export function unhandledErrorProblem(
+  error: unknown,
+  request: Request,
+  repeat = "with the same Idempotency-Key",
+): Response {
   if (error instanceof IfcViolationError) return ifcViolationResponse(error);
   const seconds = storageRetryAfter(error);
   const reads = request.method === "GET" || request.method === "HEAD";
@@ -121,7 +126,7 @@ export function unhandledErrorProblem(error: unknown, request: Request): Respons
       code: "INTERNAL_ERROR",
       title: "The Worker failed to handle this request",
       detail: "An unexpected error occurred. Its details are not disclosed on this face.",
-      fixHint: `Retry the request${reads ? "" : " with the same Idempotency-Key"}. If it persists, report the route and the time of the attempt.`,
+      fixHint: `Retry the request${reads ? "" : ` ${repeat}`}. If it persists, report the route and the time of the attempt.`,
       headers: { "cache-control": "private, no-store" },
     });
   return validatedProblem({
@@ -130,8 +135,8 @@ export function unhandledErrorProblem(error: unknown, request: Request): Respons
     title: "The storage was interrupted",
     detail: reads
       ? "The storage did not answer, so there is no result to show. Nothing was changed."
-      : "The request may or may not have been recorded. Repeating it with the same Idempotency-Key cannot record it twice.",
-    fixHint: `Wait ${seconds} seconds, then send the same request again${reads ? "" : " with the same Idempotency-Key"}.`,
+      : `The request may or may not have been recorded. Repeating it ${repeat} cannot record it twice.`,
+    fixHint: `Wait ${seconds} seconds, then send the same request again${reads ? "" : ` ${repeat}`}.`,
     headers: { "cache-control": "private, no-store", "retry-after": String(seconds) },
   });
 }

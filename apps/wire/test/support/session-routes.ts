@@ -84,6 +84,20 @@ export function localD1(sqlite: Database, options: LocalD1Options = {}) {
             meta: { changes: 0, rows_read: rows.length, rows_written: 0 },
           };
         }
+        if (statement.columnNames.length > 0) {
+          // A write with RETURNING: D1 hands back its rows and counts its changes.
+          const total = () =>
+            sqlite.prepare<{ n: number }, []>("SELECT total_changes() AS n").get()?.n ?? 0;
+          const before = total();
+          const rows = statement.all(...values);
+          const changes = total() - before;
+          await options.afterRead?.({ kind: "run", sql: query, bindings: values });
+          return {
+            success: true,
+            results: rows,
+            meta: { changes, rows_read: rows.length, rows_written: changes },
+          };
+        }
         const result = statement.run(...values);
         await options.afterRead?.({ kind: "run", sql: query, bindings: values });
         return {
