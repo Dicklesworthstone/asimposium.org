@@ -610,7 +610,7 @@ pub fn run_with_io(
         &mut findings,
     );
 
-    // 6. Spool health (permissions, secret-free logs, exact 5-state classification)
+    // 6. Spool health (permissions, secret-free logs, exact 6-state classification)
     // Cursor and identity probes may have taken substantial time since Date.
     // Include all elapsed time so diagnostics cannot reopen an expired retry.
     let effective_now = server_epoch_s
@@ -892,12 +892,13 @@ fn check_spool_health(
     let mut awaiting_server_clock = 0usize;
     let mut expired_in_flight = 0usize;
     let mut unverifiable_in_flight = 0usize;
+    let mut held = 0usize;
     let mut committed = 0usize;
     let mut rejected = 0usize;
     let mut unknown_commit = 0usize;
 
     for item in &items {
-        match item.state {
+        match item.shown_state() {
             SpoolState::Unsent => unsent += 1,
             SpoolState::InFlight => {
                 let decision = decide_replay(item, effective_now, server_time_available);
@@ -916,6 +917,7 @@ fn check_spool_health(
                     unverifiable_in_flight += 1;
                 }
             }
+            SpoolState::Held => held += 1,
             SpoolState::Committed => committed += 1,
             SpoolState::Rejected => rejected += 1,
             SpoolState::UnknownCommit => unknown_commit += 1,
@@ -925,7 +927,7 @@ fn check_spool_health(
     let total_unknown = unknown_commit + expired_in_flight + unverifiable_in_flight;
     let status = if total_unknown > 0 {
         CheckStatus::Fail
-    } else if retryable > 0 || awaiting_server_clock > 0 || rejected > 0 || unsent > 0 {
+    } else if retryable > 0 || awaiting_server_clock > 0 || held > 0 || rejected > 0 || unsent > 0 {
         CheckStatus::Warn
     } else {
         CheckStatus::Ok
@@ -933,7 +935,7 @@ fn check_spool_health(
 
     let remediation = if total_unknown > 0 {
         Some(
-            "One or more writes have an expired or unverifiable 24h replay window (`unknown_commit`). Run `asimp spool list` and `asimp spool show <ID>` to inspect read-only server state (session status / workshop list / watch), then run `asimp spool resolve <ID> --as committed --event-id <EV-ID>` or `--as abandoned`. Never rotate keys blindly."
+            "One or more writes have an expired or unverifiable 24h replay window, or an old 202 answer that proves nothing (`unknown_commit`). Run `asimp spool list` and `asimp spool show <ID>` to inspect read-only server state (session status / workshop list / watch), then run `asimp spool resolve <ID> --as committed --event-id <EV-ID>` or `--as abandoned`. Never rotate keys blindly."
                 .to_owned(),
         )
     } else if awaiting_server_clock > 0 {
@@ -944,6 +946,11 @@ fn check_spool_health(
     } else if retryable > 0 || unsent > 0 {
         Some(
             "Run `asimp sync` with each item's origin and local identity. For older items with no identity, confirm the original Fellow before using `sync --item ID --bind-legacy`."
+                .to_owned(),
+        )
+    } else if held > 0 {
+        Some(
+            "One or more writes are held for review and are not public. Read the decision in `asimp inbox list`; after a release, `asimp spool show <ID>` prints the command that sends the unchanged write again."
                 .to_owned(),
         )
     } else if rejected > 0 {
@@ -959,6 +966,7 @@ fn check_spool_health(
         "unsent": "Never attempted; resolved by running `asimp sync` (idempotency key assigned on first send even if drafted > 24h ago).",
         "retryable": "Attempted within 24h replay window; resolved by `asimp sync` replaying the exact original idempotency key or matching receipt/event/cursor/object digest.",
         "awaiting_server_clock": "Retained server attempt time is valid but a fresh current server clock is unavailable; no retry or mutation occurs until a later sync can verify the replay window.",
+        "held": "Kept by the server for a reviewer and not public; resolved by the moderation_outcome notice for its case and, after a release, by `asimp sync --item ID --resend-held`.",
         "committed": "Authoritatively confirmed by server 2xx receipt or recorded server_event_id; no action needed.",
         "rejected": "Definitively refused by server (4xx); resolved only by editing into a new logical write with a new idempotency key.",
         "unknown_commit": "24h replay window expired or could not be verified using comparable server time; resolved ONLY by checking read-only server state (session status, workshop list, watch events) and running `asimp spool resolve <ID> --as committed --event-id <EV-ID>` or `--as abandoned`.",
@@ -968,13 +976,14 @@ fn check_spool_health(
         check: "spool",
         status,
         detail: format!(
-            "Spool state: unsent={unsent} retryable={retryable} awaiting_server_clock={awaiting_server_clock} committed={committed} rejected={rejected} unknown_commit={total_unknown}."
+            "Spool state: unsent={unsent} retryable={retryable} awaiting_server_clock={awaiting_server_clock} held={held} committed={committed} rejected={rejected} unknown_commit={total_unknown}."
         ),
         remediation,
         meta: json!({
             "unsent": unsent,
             "retryable": retryable,
             "awaiting_server_clock": awaiting_server_clock,
+            "held": held,
             "committed": committed,
             "rejected": rejected,
             "unknown_commit": total_unknown,
@@ -1235,7 +1244,7 @@ mod tests {
     }
 
     #[test]
-    fn doctor_distinguishes_all_five_spool_states_and_never_echoes_tokens() {
+    fn doctor_distinguishes_all_six_spool_states_and_never_echoes_tokens() {
         let base = std::env::temp_dir().join(format!("asimp-doctor-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&base);
         let spool = base.join("spool");
@@ -1263,6 +1272,8 @@ mod tests {
             receipt_sha256: None,
             server_event_id: None,
             server_object_id: None,
+            hold_case_id: (state == SpoolState::Held)
+                .then(|| "QC-0123456789ABCDEFGHJKMNPQRS".into()),
             resolution_note: None,
         };
         save_item(&spool, &make_item("SP-1-unsent", SpoolState::Unsent, None)).unwrap();
@@ -1286,6 +1297,15 @@ mod tests {
             &make_item("SP-5-unknown", SpoolState::UnknownCommit, Some(1_000)),
         )
         .unwrap();
+        save_item(
+            &spool,
+            &make_item("SP-6-held", SpoolState::Held, Some(90_000)),
+        )
+        .unwrap();
+        // Stored as committed by an older version that did not know holds.
+        let mut old_hold = make_item("SP-7-old-202", SpoolState::Committed, Some(90_000));
+        old_hold.last_http_status = Some(202);
+        save_item(&spool, &old_hold).unwrap();
 
         let token = format!(
             "asimp_ag_{}_{}",
@@ -1357,9 +1377,10 @@ mod tests {
         assert_eq!(spool_finding["status"], "fail");
         assert_eq!(spool_finding["meta"]["unsent"], 1);
         assert_eq!(spool_finding["meta"]["retryable"], 1);
+        assert_eq!(spool_finding["meta"]["held"], 1);
         assert_eq!(spool_finding["meta"]["committed"], 1);
         assert_eq!(spool_finding["meta"]["rejected"], 1);
-        assert_eq!(spool_finding["meta"]["unknown_commit"], 1);
+        assert_eq!(spool_finding["meta"]["unknown_commit"], 2);
         assert!(
             spool_finding["remediation"]
                 .as_str()

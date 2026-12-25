@@ -298,6 +298,7 @@ fn replay_window_expiry_freezes_unknown_commit_and_old_unsent_still_sends() {
         receipt_sha256: None,
         server_event_id: None,
         server_object_id: None,
+        hold_case_id: None,
         resolution_note: None,
     };
     save_item(&spool_dir, &expired_item).unwrap();
@@ -326,6 +327,7 @@ fn replay_window_expiry_freezes_unknown_commit_and_old_unsent_still_sends() {
         receipt_sha256: None,
         server_event_id: None,
         server_object_id: None,
+        hold_case_id: None,
         resolution_note: None,
     };
     save_item(&spool_dir, &old_draft).unwrap();

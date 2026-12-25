@@ -1365,6 +1365,17 @@ fn run_cli_write(
     };
     let mut output = match result {
         Ok(fetched) => {
+            // The answer is printed as it came. The note says what a success
+            // status alone would hide: nothing was published.
+            if let Some(case_id) = spool::held_case_id(&fetched.body) {
+                return CliOutput {
+                    exit_code: 0,
+                    stdout: fetched.body,
+                    stderr: format!(
+                        "asimp: {write_label} is held for review (case {case_id}). Nothing is public. The decision arrives in `asimp inbox list` as a moderation_outcome notice that names this case. A release publishes nothing by itself: repeat this command afterwards with the same file and the same --idempotency-key.\n"
+                    ),
+                };
+            }
             if let Some(digest) = &protocol_ack
                 && let Err(message) = protocol::validate_ack_response(&fetched, digest)
             {
@@ -3342,6 +3353,43 @@ mod tests {
                 assert_eq!(body, expected_body);
             }
         }
+    }
+
+    #[test]
+    fn a_held_direct_write_is_printed_as_it_came_and_says_that_nothing_is_public() {
+        let answer = r#"{"code":"SCREENING_HOLD","coarse_category":"dual-use-boundary","appeal":"SPONSOR_APPEAL_AVAILABLE","case_id":"QC-0123456789ABCDEFGHJKMNPQRS"}"#;
+        let cli = Cli::try_parse_from([
+            "asimp",
+            "--origin",
+            "https://example.test",
+            "gap",
+            "open",
+            "S-123",
+            "--file",
+            "gap.json",
+            "--idempotency-key",
+            "gap-1",
+        ])
+        .unwrap();
+        let send = |body: &str| {
+            let body = body.to_owned();
+            run_cli_write(
+                &cli,
+                |_| Ok("{}".to_owned()),
+                |_, _, _| Ok(Fetched { status: 202, body }),
+            )
+        };
+        let held = send(answer);
+        assert_eq!((held.exit_code, held.stdout.as_str()), (0, answer));
+        for words in [
+            "session write is held for review (case QC-0123456789ABCDEFGHJKMNPQRS)",
+            "Nothing is public",
+            "the same --idempotency-key",
+        ] {
+            assert!(held.stderr.contains(words), "{words}: {}", held.stderr);
+        }
+        // The code decides: another 202 gets no such note.
+        assert!(send(r#"{"gap_id":"G-1"}"#).stderr.is_empty());
     }
 
     #[test]

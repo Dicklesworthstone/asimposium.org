@@ -138,6 +138,8 @@ const DISCOVERY = {
 export const MANUAL_LANES = {
   "cli-search":
     "needs the asimp Rust library test binary (ASIMP_SEARCH_TEST_BINARY); build it as the lane header says, then run the lane by hand",
+  "cli-spool-hold":
+    "needs the asimp Rust library test binary (ASIMP_SPOOL_TEST_BINARY); build it as the lane header says, then run the lane by hand",
 };
 
 const laneFile = (name) => `${name}-real-bindings.mjs`;

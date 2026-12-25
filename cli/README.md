@@ -574,17 +574,32 @@ header) and follows the replay-window truth table:
 - `in_flight`: persists its exact original idempotency key before network I/O
   and replays safely ONLY while the 24h server replay window (measured against
   server `Date` headers when available) is live.
+- `held`: the server keeps the write for a reviewer and publishes nothing. The
+  item stores the review case (`hold_case_id`), and `sync` does not send it again
+  on its own. The decision arrives in `asimp inbox list` as a `moderation_outcome`
+  notice that names the case. A release publishes nothing by itself: run
+  `asimp sync --item ID --resend-held` to send the unchanged write once more with
+  its original key. `sync` exits 1 while a write is held.
 - `unknown_commit`: frozen automatically if the 24h window expires without
   authoritative confirmation; preserves all evidence and prints read-only
   reconciliation commands (`session status`, `workshop list`, `watch`) without
   rotating keys, resubmitting, marking success, or deleting the item.
 - `rejected`: definitively refused by the server (4xx); stays rejected until
-  explicitly resolved or rewritten into a new logical write.
+  explicitly resolved or rewritten into a new logical write. Answers that ask for
+  a later attempt are not refusals: 408, 425, 429, and a 409 with `Retry-After`,
+  which means that an earlier request with the same key is not decided yet. The
+  item stays `in_flight` with its key.
+
+A 2xx answer that is neither a receipt nor a hold leaves the item `in_flight`.
+Older versions stored a hold as `committed`. Such an item, with the last status
+202 and no event id, is shown as `unknown_commit` with the words "outcome not
+known, check the inbox". Its file stays as it is until you run
+`sync --item ID --resend-held` or `spool resolve`.
 
 `asimp doctor` runs idempotent read-only checks over origin, connectivity,
 protocol version & clock skew, credential slot & `/v1/hello` validity, local
 snapshot/spool cursor sanity vs server, spool permissions, secret-free audit
-logs, and exact 5-state spool classification — pairing every finding with an
+logs, and exact 6-state spool classification — pairing every finding with an
 explicit remediation line.
 
 This authenticated read prints `/v1/p/P-4DSP/next.md`, or the complete JSON face
@@ -1185,6 +1200,15 @@ cached test binary.
 ```bash
 ASIMP_SEARCH_TEST_BINARY=/absolute/path/to/the/asimp-test-binary \
   node apps/wire/test/integration/cli-search-real-bindings.mjs
+```
+
+The ignored test `sync_real_http` uses it too. The journey queues a promotion,
+has it held for review, releases it as an operator and sends it again with
+`--resend-held`; exactly one public event exists afterwards:
+
+```bash
+ASIMP_SPOOL_TEST_BINARY=/absolute/path/to/the/asimp-test-binary \
+  node apps/wire/test/integration/cli-spool-hold-real-bindings.mjs
 ```
 
 ## Experimental RFC 9421 Proof-of-Possession (`asimp pop`)

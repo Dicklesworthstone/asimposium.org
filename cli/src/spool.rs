@@ -20,6 +20,10 @@
 //! - `rejected`: definitively rejected (4xx contract/policy refusal). Stays
 //!   rejected until the user explicitly abandons it or creates a new logical
 //!   write with a new key.
+//! - `held`: the server keeps the write for a reviewer. Nothing is public and
+//!   its key has recorded nothing. A release publishes nothing by itself: the
+//!   author sends the same bytes with the same key once more
+//!   (`sync --item ID --resend-held`). `sync` never does that on its own.
 //! - `committed`: reconciled with an authoritative 2xx receipt (or explicit
 //!   human/agent reconciliation after inspecting server state).
 //!
@@ -95,9 +99,9 @@ pub enum SpoolCommand {
         #[arg(long)]
         json: bool,
     },
-    /// List spooled items grouped by state (`unsent`, `in_flight`, `committed`, `rejected`, `unknown_commit`).
+    /// List spooled items grouped by state (`unsent`, `in_flight`, `held`, `committed`, `rejected`, `unknown_commit`).
     List {
-        /// Optional state filter (`unsent`, `in_flight`, `committed`, `rejected`, `unknown_commit`).
+        /// Optional state filter (`unsent`, `in_flight`, `held`, `committed`, `rejected`, `unknown_commit`).
         #[arg(long, value_name = "STATE")]
         state: Option<String>,
         /// Override spool directory (default: ASIMP_SPOOL_DIR or ~/.asimp/spool).
@@ -118,7 +122,7 @@ pub enum SpoolCommand {
         #[arg(long)]
         json: bool,
     },
-    /// Explicitly record a human/agent reconciliation decision for an `unknown_commit` or `rejected` item.
+    /// Explicitly record a human/agent reconciliation decision for an `unknown_commit`, `held` or `rejected` item.
     Resolve {
         /// Spool item ID (e.g. SP-...).
         id: String,
@@ -197,6 +201,10 @@ pub struct SyncArgs {
     #[arg(long, requires = "item")]
     pub bind_legacy: bool,
 
+    /// Send one held write again, with its unchanged bytes and key, after a reviewer released it.
+    #[arg(long, requires = "item")]
+    pub resend_held: bool,
+
     /// Inspect what `sync` would retry, skip, or freeze as `unknown_commit` without sending any POSTs.
     #[arg(long)]
     pub dry_run: bool,
@@ -210,6 +218,7 @@ pub struct SyncArgs {
 pub enum SpoolState {
     Unsent,
     InFlight,
+    Held,
     Committed,
     Rejected,
     UnknownCommit,
@@ -220,6 +229,7 @@ impl SpoolState {
         match self {
             Self::Unsent => "unsent",
             Self::InFlight => "in_flight",
+            Self::Held => "held",
             Self::Committed => "committed",
             Self::Rejected => "rejected",
             Self::UnknownCommit => "unknown_commit",
@@ -230,6 +240,7 @@ impl SpoolState {
         match s {
             "unsent" => Some(Self::Unsent),
             "in_flight" => Some(Self::InFlight),
+            "held" => Some(Self::Held),
             "committed" => Some(Self::Committed),
             "rejected" => Some(Self::Rejected),
             "unknown_commit" => Some(Self::UnknownCommit),
@@ -261,6 +272,8 @@ pub struct SpoolItem {
     pub receipt_sha256: Option<String>,
     pub server_event_id: Option<String>,
     pub server_object_id: Option<String>,
+    /// The private review case of the last hold (`QC-...`). It stays after the publication.
+    pub hold_case_id: Option<String>,
     pub resolution_note: Option<String>,
 }
 
@@ -288,6 +301,7 @@ impl SpoolItem {
             "receipt_sha256": self.receipt_sha256,
             "server_event_id": self.server_event_id,
             "server_object_id": self.server_object_id,
+            "hold_case_id": self.hold_case_id,
             "resolution_note": self.resolution_note,
         })
     }
@@ -359,6 +373,7 @@ impl SpoolItem {
             receipt_sha256: opt_str("receipt_sha256")?,
             server_event_id: opt_str("server_event_id")?,
             server_object_id: opt_str("server_object_id")?,
+            hold_case_id: opt_str("hold_case_id")?,
             resolution_note: opt_str("resolution_note")?,
         };
         item.validate()?;
@@ -406,12 +421,19 @@ impl SpoolItem {
                 .idempotency_key
                 .as_deref()
                 .is_some_and(|key| !is_safe_idempotency_key(key))
+            || self
+                .hold_case_id
+                .as_deref()
+                .is_some_and(|id| !is_hold_case_id(id))
         {
-            return Err("Spool item has invalid timestamp or idempotency metadata.");
+            return Err("Spool item has invalid timestamp, idempotency or review case metadata.");
         }
         let attempted = self.attempts > 0;
         let clock = self.first_attempted_clock.as_deref();
-        let pending = matches!(self.state, SpoolState::InFlight | SpoolState::UnknownCommit);
+        let pending = matches!(
+            self.state,
+            SpoolState::InFlight | SpoolState::Held | SpoolState::UnknownCommit
+        );
         if attempted != self.first_attempted_epoch_s.is_some()
             || attempted != self.first_attempted_clock.is_some()
             || (attempted
@@ -423,14 +445,66 @@ impl SpoolItem {
                     || self.receipt_sha256.is_some()
                     || self.server_event_id.is_some()
                     || self.server_object_id.is_some()
+                    || self.hold_case_id.is_some()
                     || self.resolution_note.is_some()))
             || (pending && !attempted)
+            || (self.state == SpoolState::Held && self.hold_case_id.is_none())
         {
             return Err(
                 "Spool item has contradictory attempt history; preserve its original key and reconcile before retrying.",
             );
         }
         Ok(())
+    }
+
+    /// Older versions stored every 2xx answer as committed, a hold included.
+    /// No write that may enter the spool is published with a 202, so such an
+    /// item proves nothing until its author resolves it or sends it again.
+    pub fn outcome_unproven(&self) -> bool {
+        self.state == SpoolState::Committed
+            && self.last_http_status == Some(202)
+            && self.server_event_id.is_none()
+            && self.resolution_note.is_none()
+    }
+
+    /// The state to show and to count. The file keeps what was stored.
+    pub fn shown_state(&self) -> SpoolState {
+        if self.outcome_unproven() {
+            SpoolState::UnknownCommit
+        } else {
+            self.state
+        }
+    }
+
+    /// What its author does next about a write that a reviewer holds or held.
+    pub fn next_step(&self) -> Option<String> {
+        let resend = self.resend_held_command();
+        if self.state == SpoolState::Held {
+            Some(format!(
+                "Not public: a reviewer decides about case {}. The decision arrives in `asimp inbox list` as a moderation_outcome notice that names this case. A release publishes nothing by itself; after a release run: {resend}",
+                self.hold_case_id.as_deref().unwrap_or("(unknown)")
+            ))
+        } else if self.outcome_unproven() {
+            Some(format!(
+                "Outcome not known, check the inbox: an older asimp stored a 202 answer as published, and a write that is held for review answers 202. Look for a moderation_outcome notice in `asimp inbox list`. To send the unchanged write again and learn its present state run: {resend}"
+            ))
+        } else {
+            None
+        }
+    }
+
+    fn resend_held_command(&self) -> String {
+        format!(
+            "asimp --origin {} --identity={} sync --item {} --resend-held{}",
+            self.origin,
+            self.identity.as_deref().unwrap_or("YOUR_ORIGINAL_IDENTITY"),
+            self.id,
+            if self.identity.is_none() {
+                " --bind-legacy"
+            } else {
+                ""
+            }
+        )
     }
 
     /// Safe metadata projection — NEVER includes raw request body bytes.
@@ -442,7 +516,7 @@ impl SpoolItem {
             "path": self.path,
             "session_id": self.session_id,
             "problem_id": self.problem_id,
-            "state": self.state.as_str(),
+            "state": self.shown_state().as_str(),
             "idempotency_key": self.idempotency_key,
             "body_sha256": self.body_sha256,
             "client_occurred_at": self.client_occurred_at,
@@ -454,7 +528,9 @@ impl SpoolItem {
             "receipt_sha256": self.receipt_sha256,
             "server_event_id": self.server_event_id,
             "server_object_id": self.server_object_id,
+            "hold_case_id": self.hold_case_id,
             "resolution_note": self.resolution_note,
+            "next_step": self.next_step(),
             "reconciliation_commands": self.reconciliation_commands(),
         })
     }
@@ -465,6 +541,9 @@ impl SpoolItem {
         let mut cmds = Vec::new();
         let identity = self.identity.as_deref().unwrap_or("YOUR_ORIGINAL_IDENTITY");
         let prefix = format!("asimp --origin {} --identity={identity}", self.origin);
+        if self.next_step().is_some() {
+            cmds.push(format!("{prefix} inbox list --json"));
+        }
         if let Some(sid) = &self.session_id {
             cmds.push(format!("{prefix} session status {sid} --json"));
             if self.path.ends_with("/workshop") || self.path.ends_with("/promote") {
@@ -784,6 +863,31 @@ fn is_safe_idempotency_key(key: &str) -> bool {
     !key.is_empty() && key.len() <= 256 && key.bytes().all(|b| (33..=126).contains(&b))
 }
 
+/// `QC-` and the 26 Crockford base-32 digits of a ULID, as the Worker mints it.
+fn is_hold_case_id(id: &str) -> bool {
+    id.strip_prefix("QC-").is_some_and(|rest| {
+        rest.len() == 26
+            && rest.bytes().all(|b| {
+                b.is_ascii_digit()
+                    || (b.is_ascii_uppercase() && !matches!(b, b'I' | b'L' | b'O' | b'U'))
+            })
+    })
+}
+
+/// The review case of an answer that holds a write instead of publishing it.
+/// The code decides and not the status 202: another answer can use that too.
+pub(crate) fn held_case_id(body: &str) -> Option<String> {
+    let answer: Value = serde_json::from_str(body).ok()?;
+    if answer.get("code").and_then(Value::as_str) != Some("SCREENING_HOLD") {
+        return None;
+    }
+    answer
+        .get("case_id")
+        .and_then(Value::as_str)
+        .filter(|id| is_hold_case_id(id))
+        .map(str::to_owned)
+}
+
 fn mint_spool_id(epoch_s: u64, body_sha256: &str, path: &str) -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -919,6 +1023,8 @@ pub enum SyncPostError {
     Status {
         status: u16,
         code: Option<String>,
+        /// The answer had a `Retry-After` header.
+        retry_after: bool,
         server_epoch_s: Option<u64>,
     },
     ProtocolMismatch(ProtocolMismatch),
@@ -1020,6 +1126,7 @@ fn post_spool_item_http(
         }
         Err(ureq::Error::Status(code, resp)) => {
             let server_epoch_s = resp.header("date").and_then(parse_http_date);
+            let retry_after = resp.header("retry-after").is_some();
             let mut buf = Vec::new();
             let _ = resp.into_reader().take(16 * 1024).read_to_end(&mut buf);
             let text = std::str::from_utf8(&buf).ok();
@@ -1041,6 +1148,7 @@ fn post_spool_item_http(
             Err(SyncPostError::Status {
                 status: code,
                 code: err_code,
+                retry_after,
                 server_epoch_s,
             })
         }
@@ -1077,6 +1185,45 @@ fn extract_safe_receipt_ids(body: &str) -> (Option<String>, Option<String>) {
     (event_id, object_id)
 }
 
+/// What a 2xx answer says about the write.
+#[derive(Debug, PartialEq, Eq)]
+enum AcceptedWrite {
+    Recorded,
+    Held(String),
+    /// Truncated, malformed, contradictory or of a kind that this version does
+    /// not know. The write may or may not be public.
+    Unrecognised,
+}
+
+fn classify_accepted(status: u16, body: &str) -> AcceptedWrite {
+    if !(200..=299).contains(&status) || body.len() as u64 > crate::MAX_BODY_BYTES {
+        return AcceptedWrite::Unrecognised;
+    }
+    let Ok(Value::Object(answer)) = serde_json::from_str::<Value>(body) else {
+        return AcceptedWrite::Unrecognised;
+    };
+    if answer.get("ok").and_then(Value::as_bool) == Some(false) {
+        return AcceptedWrite::Unrecognised;
+    }
+    if let Some(case_id) = held_case_id(body) {
+        return AcceptedWrite::Held(case_id);
+    }
+    // A receipt names what it recorded. It carries no code, and none of the
+    // writes that may enter the spool is recorded with a 202.
+    let names_a_record = answer.iter().any(|(field, value)| match field.as_str() {
+        "problem_id" | "case_id" => false,
+        "seq" => value.is_u64(),
+        "lease" => value.is_object(),
+        "results" => value.as_array().is_some_and(|members| !members.is_empty()),
+        other => other.ends_with("_id") && value.as_str().is_some_and(|id| !id.is_empty()),
+    });
+    if status != 202 && !answer.contains_key("code") && names_a_record {
+        AcceptedWrite::Recorded
+    } else {
+        AcceptedWrite::Unrecognised
+    }
+}
+
 /// Core pure replay-window decision engine for `asimp sync`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ReplayDecision {
@@ -1084,6 +1231,7 @@ pub enum ReplayDecision {
     ReplayInWindow,
     AwaitServerClock,
     FreezeUnknownCommit,
+    SkipHeld,
     SkipCommitted,
     SkipRejected,
     SkipUnknownCommit,
@@ -1094,7 +1242,7 @@ pub fn decide_replay(
     effective_now_s: u64,
     server_time_available: bool,
 ) -> ReplayDecision {
-    match item.state {
+    match item.shown_state() {
         SpoolState::Unsent => ReplayDecision::SendFresh,
         SpoolState::InFlight => {
             // A persisted local wall clock can jump during sleep, correction or
@@ -1127,6 +1275,7 @@ pub fn decide_replay(
                 ReplayDecision::FreezeUnknownCommit
             }
         }
+        SpoolState::Held => ReplayDecision::SkipHeld,
         SpoolState::Committed => ReplayDecision::SkipCommitted,
         SpoolState::Rejected => ReplayDecision::SkipRejected,
         SpoolState::UnknownCommit => ReplayDecision::SkipUnknownCommit,
@@ -1282,6 +1431,7 @@ pub fn run_spool(cli: &Cli) -> CliOutput {
                 receipt_sha256: None,
                 server_event_id: None,
                 server_object_id: None,
+                hold_case_id: None,
                 resolution_note: None,
             };
             if let Err(msg) = save_item(&dir, &item) {
@@ -1329,7 +1479,7 @@ pub fn run_spool(cli: &Cli) -> CliOutput {
                     Some(parsed) => Some(parsed),
                     None => {
                         return input_error(
-                            "--state must be one of: unsent, in_flight, committed, rejected, unknown_commit.",
+                            "--state must be one of: unsent, in_flight, held, committed, rejected, unknown_commit.",
                         );
                     }
                 },
@@ -1345,7 +1495,7 @@ pub fn run_spool(cli: &Cli) -> CliOutput {
             };
             let filtered: Vec<&SpoolItem> = items
                 .iter()
-                .filter(|item| filter.is_none_or(|f| item.state == f))
+                .filter(|item| filter.is_none_or(|f| item.shown_state() == f))
                 .collect();
             if *json_out {
                 let summaries: Vec<Value> = filtered
@@ -1375,10 +1525,17 @@ pub fn run_spool(cli: &Cli) -> CliOutput {
             }
             let mut out = String::new();
             for item in filtered {
+                let review = match (&item.hold_case_id, item.shown_state()) {
+                    (Some(case_id), SpoolState::Held) => format!("  case={case_id}"),
+                    _ if item.outcome_unproven() => {
+                        "  outcome not known, check the inbox".to_owned()
+                    }
+                    _ => String::new(),
+                };
                 out.push_str(&format!(
-                    "{}  {:14}  {}  identity={}  attempts={}  occurred={}\n",
+                    "{}  {:14}  {}  identity={}  attempts={}  occurred={}{review}\n",
                     item.id,
-                    item.state.as_str(),
+                    item.shown_state().as_str(),
                     item.path,
                     item.identity.as_deref().unwrap_or("(unbound)"),
                     item.attempts,
@@ -1419,7 +1576,7 @@ pub fn run_spool(cli: &Cli) -> CliOutput {
                     let mut s = format!(
                         "id: {}\nstate: {}\norigin: {}\npath: {}\nbody_sha256: {}\nclient_occurred_at: {}\nattempts: {}\n",
                         item.id,
-                        item.state.as_str(),
+                        item.shown_state().as_str(),
                         item.origin,
                         item.path,
                         item.body_sha256,
@@ -1435,6 +1592,12 @@ pub fn run_spool(cli: &Cli) -> CliOutput {
                     ));
                     if let Some(ev) = &item.server_event_id {
                         s.push_str(&format!("server_event_id: {ev}\n"));
+                    }
+                    if let Some(case_id) = &item.hold_case_id {
+                        s.push_str(&format!("hold_case_id: {case_id}\n"));
+                    }
+                    if let Some(next) = item.next_step() {
+                        s.push_str(&format!("next: {next}\n"));
                     }
                     s.push_str("reconciliation:\n");
                     for cmd in item.reconciliation_commands() {
@@ -1484,7 +1647,7 @@ pub fn run_spool(cli: &Cli) -> CliOutput {
                 Ok(item) => item,
                 Err(msg) => return input_error(&msg),
             };
-            if item.state == SpoolState::Committed {
+            if item.shown_state() == SpoolState::Committed {
                 return input_error("Spool item is already committed.");
             }
             item.state = new_state;
@@ -1840,6 +2003,18 @@ pub fn run_sync_with_io(
         );
     }
 
+    // Refuse before any write: this command is for one kind of item only.
+    if args.resend_held
+        && !items.iter().any(|item| {
+            Some(&item.id) == args.item.as_ref()
+                && (item.state == SpoolState::Held || item.outcome_unproven())
+        })
+    {
+        return input_error(
+            "--resend-held is only for a write that is held for review, or whose old 202 answer proves nothing. No writes were sent.",
+        );
+    }
+
     let effective_now = server_epoch_s.unwrap_or(local_epoch_s);
     let clock_source = if server_epoch_s.is_some() {
         "server"
@@ -1850,6 +2025,7 @@ pub fn run_sync_with_io(
     let mut committed = 0usize;
     let mut rejected = 0usize;
     let mut in_flight = 0usize;
+    let mut held = 0usize;
     let mut awaiting_server_clock = 0usize;
     let mut unknown_commit = 0usize;
     let mut skipped = 0usize;
@@ -1873,8 +2049,11 @@ pub fn run_sync_with_io(
         }
         if item.identity.is_none() && !(args.bind_legacy && args.item.is_some()) {
             if matches!(
-                item.state,
-                SpoolState::Unsent | SpoolState::InFlight | SpoolState::UnknownCommit
+                item.shown_state(),
+                SpoolState::Unsent
+                    | SpoolState::InFlight
+                    | SpoolState::Held
+                    | SpoolState::UnknownCommit
             ) {
                 unbound += 1;
                 outcomes.push(json!({
@@ -1909,14 +2088,31 @@ pub fn run_sync_with_io(
             continue;
         }
 
-        let decision = decide_replay(item, effective_now, server_epoch_s.is_some());
+        // Only the author's own command sends a held write again.
+        let decision = if args.resend_held {
+            ReplayDecision::SendFresh
+        } else {
+            decide_replay(item, effective_now, server_epoch_s.is_some())
+        };
         match decision {
             ReplayDecision::SkipCommitted
             | ReplayDecision::SkipRejected
+            | ReplayDecision::SkipHeld
             | ReplayDecision::SkipUnknownCommit => {
                 skipped += 1;
-                if item.state == SpoolState::UnknownCommit {
-                    unknown_commit += 1;
+                match item.shown_state() {
+                    SpoolState::Held => held += 1,
+                    SpoolState::UnknownCommit => unknown_commit += 1,
+                    _ => {}
+                }
+                if let Some(next) = item.next_step() {
+                    outcomes.push(json!({
+                        "id": item.id,
+                        "action": if item.state == SpoolState::Held { "held_for_review" } else { "outcome_not_known" },
+                        "state": item.shown_state().as_str(),
+                        "case_id": item.hold_case_id,
+                        "next_step": next,
+                    }));
                 }
                 continue;
             }
@@ -1961,8 +2157,14 @@ pub fn run_sync_with_io(
                 if args.dry_run {
                     outcomes.push(json!({
                         "id": item.id,
-                        "action": if decision == ReplayDecision::SendFresh { "would_send_fresh" } else { "would_replay_same_key" },
-                        "state": item.state.as_str(),
+                        "action": if args.resend_held {
+                            "would_resend_held"
+                        } else if decision == ReplayDecision::SendFresh {
+                            "would_send_fresh"
+                        } else {
+                            "would_replay_same_key"
+                        },
+                        "state": item.shown_state().as_str(),
                         "idempotency_key": item.idempotency_key,
                     }));
                     continue;
@@ -1994,6 +2196,12 @@ pub fn run_sync_with_io(
 
                 // DURABILITY BARRIER: persist `in_flight` + exact key + `first_attempted_epoch_s`
                 // BEFORE sending bytes over the wire so a mid-flight kill NEVER loses the key!
+                let state_before = item.shown_state();
+                if args.resend_held {
+                    // A held write recorded nothing under its key, so the
+                    // server's replay window belongs to this attempt.
+                    item.first_attempted_epoch_s = None;
+                }
                 if item.first_attempted_epoch_s.is_none() {
                     // Keep the original lower-bound sample: advancing it could
                     // extend a later replay window beyond the server's expiry.
@@ -2015,17 +2223,10 @@ pub fn run_sync_with_io(
                     &item.body_json,
                 ) {
                     Ok(resp) => {
-                        let valid_receipt = (200..=299).contains(&resp.status)
-                            && resp.body.len() as u64 <= crate::MAX_BODY_BYTES
-                            && serde_json::from_str::<Value>(&resp.body).ok().is_some_and(
-                                |value| {
-                                    value.is_object()
-                                        && value.get("ok").and_then(Value::as_bool) != Some(false)
-                                },
-                            );
-                        if !valid_receipt {
+                        let answer = classify_accepted(resp.status, &resp.body);
+                        if answer == AcceptedWrite::Unrecognised {
                             // The write may have committed despite a truncated,
-                            // malformed or contradictory success response.
+                            // malformed, contradictory or unknown success response.
                             item.last_http_status =
                                 (100..=599).contains(&resp.status).then_some(resp.status);
                             item.last_error_code = Some("RECEIPT_UNAVAILABLE".to_owned());
@@ -2043,6 +2244,39 @@ pub fn run_sync_with_io(
                         if let Some(notice) = resp.deprecation {
                             stderr_notices.push_str(&notice.render_stderr());
                         }
+                        if let AcceptedWrite::Held(case_id) = answer {
+                            item.state = SpoolState::Held;
+                            item.last_http_status = Some(resp.status);
+                            item.last_error_code = None;
+                            item.receipt_sha256 = None;
+                            item.hold_case_id = Some(case_id);
+                            if let Err(msg) = save_item(&dir, item) {
+                                return input_error(msg);
+                            }
+                            append_audit_log(
+                                &dir,
+                                json!({
+                                    "timestamp": format_utc_rfc3339(resp.server_epoch_s.unwrap_or(effective_now)),
+                                    "action": "sync_held",
+                                    "item_id": item.id,
+                                    "state_before": state_before.as_str(),
+                                    "state": "held",
+                                    "http_status": resp.status,
+                                    "code": "SCREENING_HOLD",
+                                    "case_id": item.hold_case_id,
+                                }),
+                            );
+                            held += 1;
+                            outcomes.push(json!({
+                                "id": item.id,
+                                "action": "held_for_review",
+                                "state": "held",
+                                "http_status": resp.status,
+                                "case_id": item.hold_case_id,
+                                "next_step": item.next_step(),
+                            }));
+                            continue;
+                        }
                         let (ev_id, obj_id) = extract_safe_receipt_ids(&resp.body);
                         item.state = SpoolState::Committed;
                         item.last_http_status = Some(resp.status);
@@ -2059,6 +2293,8 @@ pub fn run_sync_with_io(
                                 "timestamp": format_utc_rfc3339(resp.server_epoch_s.unwrap_or(effective_now)),
                                 "action": "sync_committed",
                                 "item_id": item.id,
+                                "state_before": state_before.as_str(),
+                                "state": "committed",
                                 "http_status": resp.status,
                                 "server_event_id": item.server_event_id,
                                 "receipt_sha256": item.receipt_sha256,
@@ -2081,20 +2317,22 @@ pub fn run_sync_with_io(
                     Err(SyncPostError::Status {
                         status,
                         code,
+                        retry_after,
                         server_epoch_s: resp_clock,
                     }) => {
                         item.last_http_status = Some(status);
                         item.last_error_code = code.clone();
-                        // Transient 408 (Request Timeout), 425 (Too Early), 429 (Rate Limit),
-                        // 5xx, and IDEMPOTENCY_IN_FLIGHT stay `in_flight` with the SAME key.
+                        // Transient 408 (Request Timeout), 425 (Too Early), 429 (Rate Limit) and
+                        // 5xx stay `in_flight` with the SAME key. So does a 409 with Retry-After:
+                        // an earlier request with this key is not decided yet. A 409 without the
+                        // header says that the key belongs to a different request.
                         let definitive_reject = matches!(status, 400..=499)
                             && !matches!(status, 408 | 425 | 429)
-                            && code.as_deref() != Some("IDEMPOTENCY_IN_FLIGHT");
+                            && !(status == 409 && retry_after);
                         if definitive_reject {
                             item.state = SpoolState::Rejected;
                             rejected += 1;
                         } else {
-                            // 429, 5xx, or IDEMPOTENCY_IN_FLIGHT stays in_flight with SAME key.
                             item.state = SpoolState::InFlight;
                             in_flight += 1;
                         }
@@ -2158,7 +2396,8 @@ pub fn run_sync_with_io(
         };
     }
 
-    let clean = rejected == 0 && in_flight == 0 && unknown_commit == 0 && unbound == 0;
+    // A held write is not public and waits for its author, so it is not clean.
+    let clean = rejected == 0 && in_flight == 0 && held == 0 && unknown_commit == 0 && unbound == 0;
     let summary = json!({
         "schema": "asimp.sync.v1",
         "ok": clean,
@@ -2170,6 +2409,7 @@ pub fn run_sync_with_io(
         "effective_time": format_utc_rfc3339(effective_now),
         "committed": committed,
         "in_flight": in_flight,
+        "held": held,
         "awaiting_server_clock": awaiting_server_clock,
         "rejected": rejected,
         "unknown_commit": unknown_commit,
@@ -2189,16 +2429,21 @@ pub fn run_sync_with_io(
     }
 
     let mut out = format!(
-        "asimp sync ({origin}, clock={clock_source}): committed={committed} in_flight={in_flight} rejected={rejected} unknown_commit={unknown_commit} skipped={skipped}\n"
+        "asimp sync ({origin}, clock={clock_source}): committed={committed} in_flight={in_flight} held={held} rejected={rejected} unknown_commit={unknown_commit} skipped={skipped}\n"
     );
     if awaiting_server_clock > 0 {
         out.push_str(
             "  WAITING: a fresh server clock is unavailable. Retry `asimp sync` when connectivity returns; attempted writes retain their original body, key and history.\n",
         );
     }
+    if held > 0 {
+        out.push_str(
+            "  HELD FOR REVIEW: one or more writes are not public. The decision arrives in `asimp inbox list`, and a release publishes nothing by itself. Run `asimp spool show <ID>` for the case and for the command that sends a released write again.\n",
+        );
+    }
     if unknown_commit > 0 {
         out.push_str(
-            "  ACTION REQUIRED: one or more attempted writes have an expired or unverifiable server replay window (state=unknown_commit). Run `asimp spool show <ID>` for read-only reconciliation commands; never rotate keys blindly.\n",
+            "  ACTION REQUIRED: one or more attempted writes have an expired or unverifiable server replay window, or an old 202 answer that proves nothing (state=unknown_commit). Run `asimp spool show <ID>` for read-only reconciliation commands; never rotate keys blindly.\n",
         );
     }
     if unbound > 0 {
@@ -2246,6 +2491,7 @@ mod tests {
             receipt_sha256: None,
             server_event_id: None,
             server_object_id: None,
+            hold_case_id: None,
             resolution_note: None,
         }
     }
@@ -2260,6 +2506,7 @@ mod tests {
                 spool_dir: Some(dir.to_owned()),
                 item: None,
                 bind_legacy: false,
+                resend_held: false,
                 dry_run: false,
                 json: true,
             })),
@@ -2677,6 +2924,510 @@ mod tests {
         }
     }
 
+    /// One answer of the local server. A cut answer promises more bytes than it sends.
+    struct Answer {
+        status: u16,
+        body: String,
+        cut: bool,
+        retry_after: bool,
+    }
+
+    fn answer(status: u16, body: impl Into<String>) -> Answer {
+        Answer {
+            status,
+            body: body.into(),
+            cut: false,
+            retry_after: false,
+        }
+    }
+
+    /// A real loopback HTTP server that gives these answers in order. It returns
+    /// the path, the key and the body of every request that it got.
+    fn peer(answers: Vec<Answer>) -> (String, std::thread::JoinHandle<Vec<[String; 3]>>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let serve = move || {
+            let mut requests = Vec::new();
+            for answer in answers {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut raw = String::new();
+                let mut chunk = [0u8; 4096];
+                loop {
+                    let read = stream.read(&mut chunk).unwrap();
+                    raw.push_str(std::str::from_utf8(&chunk[..read]).unwrap());
+                    let Some((head, body)) = raw.split_once("\r\n\r\n") else {
+                        continue;
+                    };
+                    let header = |name: &str| {
+                        head.lines()
+                            .filter_map(|line| line.split_once(':'))
+                            .find(|(field, _)| field.eq_ignore_ascii_case(name))
+                            .map(|(_, value)| value.trim().to_owned())
+                            .unwrap_or_default()
+                    };
+                    if body.len() < header("content-length").parse::<usize>().unwrap() {
+                        continue;
+                    }
+                    let path = head.split(' ').nth(1).unwrap().to_owned();
+                    requests.push([path, header("idempotency-key"), body.to_owned()]);
+                    break;
+                }
+                let promised = answer.body.len() + if answer.cut { 40 } else { 0 };
+                let wait = if answer.retry_after {
+                    "Retry-After: 1\r\n"
+                } else {
+                    ""
+                };
+                write!(
+                    stream,
+                    "HTTP/1.1 {} Answer\r\nContent-Type: application/json\r\n{wait}{PROTOCOL_VERSION_HEADER}: 0.2.0-draft\r\nContent-Length: {promised}\r\nConnection: close\r\n\r\n{}",
+                    answer.status, answer.body
+                )
+                .unwrap();
+            }
+            requests
+        };
+        (address, std::thread::spawn(serve))
+    }
+
+    fn sync_with(peer: &str, cli: &Cli, now: u64) -> (i32, Value) {
+        let out = run_sync_with_io(
+            cli,
+            "https://example.test",
+            "0.2.0-draft",
+            Some("token-placeholder"),
+            Some(now),
+            now,
+            |url, token, protocol, key, occurred, body| {
+                let local = url.replace("https://example.test", peer);
+                post_spool_item_http(&local, token, protocol, key, occurred, body)
+            },
+        );
+        let report = serde_json::from_str(&out.stdout).unwrap_or(Value::Null);
+        (out.exit_code, report)
+    }
+
+    fn resend_cli(dir: &Path, id: &str) -> Cli {
+        let mut cli = test_sync_cli(dir);
+        let Command::Sync(args) = &mut cli.command else {
+            unreachable!()
+        };
+        args.item = Some(id.to_owned());
+        args.resend_held = true;
+        cli
+    }
+
+    fn spool_text(dir: &Path, args: &[&str]) -> String {
+        let place = ["--spool-dir", dir.to_str().unwrap()];
+        let args = [&["asimp", "spool"], args, &place].concat();
+        let out = run_spool(&<Cli as clap::Parser>::try_parse_from(args).unwrap());
+        assert_eq!(out.exit_code, 0, "{}", out.stderr);
+        out.stdout
+    }
+
+    const FIRST_CASE: &str = "QC-0123456789ABCDEFGHJKMNPQRS";
+    const SECOND_CASE: &str = "QC-ZYXWVTSRQPNMKJHGFEDCBA9876";
+    const RECEIPT: &str =
+        r#"{"claim_id":"C-7","problem_id":"P-4DSP","seq":9,"version":1,"queue_position":0}"#;
+
+    fn hold(case_id: &str, reason: &str) -> String {
+        format!(
+            r#"{{"code":"SCREENING_HOLD",{reason},"appeal":"SPONSOR_APPEAL_AVAILABLE","case_id":"{case_id}"}}"#
+        )
+    }
+
+    const CATEGORY: &str = r#""coarse_category":"dual-use-boundary""#;
+    const POSTURE: &str = r#""posture":"quarantine-first""#;
+    const REVIEWER: &str = r#""review":"required""#;
+
+    #[test]
+    fn a_held_write_waits_and_only_the_authors_command_sends_it_again() {
+        let dir = test_dir("held");
+        let item = test_item();
+        save_item(&dir, &item).unwrap();
+        let file = dir.join("items").join(format!("{}.json", item.id));
+        let (address, server) = peer(vec![
+            answer(202, hold(FIRST_CASE, CATEGORY)),
+            answer(202, hold(SECOND_CASE, REVIEWER)),
+            answer(201, RECEIPT),
+        ]);
+        let cli = test_sync_cli(&dir);
+
+        let (exit, first) = sync_with(&address, &cli, 2_000);
+        assert_eq!((exit, first["ok"].as_bool()), (1, Some(false)));
+        assert_eq!(
+            (&first["held"], &first["committed"]),
+            (&json!(1), &json!(0))
+        );
+        assert_eq!(first["outcomes"][0]["action"], "held_for_review");
+        assert_eq!(first["outcomes"][0]["case_id"], FIRST_CASE);
+        let held = load_all_items(&dir).unwrap().remove(0);
+        assert_eq!(held.state, SpoolState::Held);
+        assert_eq!(held.hold_case_id.as_deref(), Some(FIRST_CASE));
+        assert_eq!(held.last_http_status, Some(202));
+        assert_eq!(
+            (&held.receipt_sha256, &held.server_event_id),
+            (&None, &None)
+        );
+
+        // Another sync sends nothing. The local server would answer a request.
+        let stored = fs::read(&file).unwrap();
+        let (exit, second) = sync_with(&address, &cli, 2_100);
+        assert_eq!((exit, &second["held"]), (1, &json!(1)));
+        assert_eq!(
+            (&second["committed"], &second["skipped"]),
+            (&json!(0), &json!(1))
+        );
+        assert_eq!(second["outcomes"][0]["case_id"], FIRST_CASE);
+        assert_eq!(fs::read(&file).unwrap(), stored);
+
+        let list = spool_text(&dir, &["list", "--state", "held"]);
+        assert!(
+            list.contains(&item.id) && list.contains(FIRST_CASE),
+            "{list}"
+        );
+        assert!(spool_text(&dir, &["list", "--state", "committed"]).contains("no matching items"));
+        let show = spool_text(&dir, &["show", &item.id]);
+        for words in [
+            "state: held",
+            FIRST_CASE,
+            "moderation_outcome",
+            "A release publishes nothing by itself",
+            "sync --item SP-1000-recovery --resend-held",
+        ] {
+            assert!(show.contains(words), "{words}: {show}");
+        }
+
+        // Days later. The first command comes before the decision, the second after it.
+        let resend = resend_cli(&dir, &item.id);
+        let later = 2_000 + 3 * REPLAY_WINDOW_SECONDS;
+        let (exit, again) = sync_with(&address, &resend, later);
+        assert_eq!((exit, &again["held"]), (1, &json!(1)));
+        assert_eq!(again["outcomes"][0]["case_id"], SECOND_CASE);
+        let (exit, published) = sync_with(&address, &resend, later + 60);
+        assert_eq!((exit, published["ok"].as_bool()), (0, Some(true)));
+        assert_eq!(
+            (&published["held"], &published["committed"]),
+            (&json!(0), &json!(1))
+        );
+
+        let key = held.idempotency_key.clone().unwrap();
+        let same = [item.path.clone(), key.clone(), item.body_json.clone()];
+        assert_eq!(server.join().unwrap(), vec![same; 3]);
+        let done = load_all_items(&dir).unwrap().remove(0);
+        assert_eq!(done.state, SpoolState::Committed);
+        assert_eq!(done.idempotency_key, Some(key));
+        assert_eq!(done.server_object_id.as_deref(), Some("C-7"));
+        assert_eq!(done.hold_case_id.as_deref(), Some(SECOND_CASE));
+        assert_eq!(done.first_attempted_epoch_s, Some(later + 60));
+        assert_eq!(done.attempts, 3);
+
+        let log = fs::read_to_string(dir.join("logs/spool.jsonl")).unwrap();
+        let steps: Vec<Value> = log
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let step = |index: usize, field: &str| steps[index][field].clone();
+        assert_eq!(steps.len(), 3);
+        for (index, before, after, status) in [
+            (0, "unsent", "held", 202),
+            (1, "held", "held", 202),
+            (2, "held", "committed", 201),
+        ] {
+            assert_eq!(step(index, "item_id"), item.id);
+            assert_eq!(step(index, "state_before"), before);
+            assert_eq!(step(index, "state"), after);
+            assert_eq!(step(index, "http_status"), status);
+        }
+        assert_eq!(step(0, "case_id"), FIRST_CASE);
+        for private in [
+            "workshop_id",
+            "token-placeholder",
+            done.idempotency_key.as_deref().unwrap(),
+        ] {
+            assert!(!log.contains(private), "{private}");
+        }
+    }
+
+    #[test]
+    fn a_key_that_is_still_in_use_waits_and_a_key_of_another_request_is_refused() {
+        let conflict = r#"{"status":409,"code":"IDEMPOTENCY_CONFLICT"}"#;
+        let dir = test_dir("key-in-use");
+        let item = test_item();
+        save_item(&dir, &item).unwrap();
+        let cli = test_sync_cli(&dir);
+        let (address, server) = peer(vec![
+            Answer {
+                retry_after: true,
+                ..answer(409, conflict)
+            },
+            answer(201, RECEIPT),
+        ]);
+        let (exit, first) = sync_with(&address, &cli, 2_000);
+        assert_eq!((exit, &first["rejected"]), (1, &json!(0)));
+        assert_eq!(first["outcomes"][0]["action"], "retryable");
+        let waiting = load_all_items(&dir).unwrap().remove(0);
+        assert_eq!(waiting.state, SpoolState::InFlight);
+        let (exit, second) = sync_with(&address, &cli, 2_060);
+        assert_eq!((exit, &second["committed"]), (0, &json!(1)));
+        let key = waiting.idempotency_key.unwrap();
+        let same = [item.path.clone(), key, item.body_json.clone()];
+        assert_eq!(server.join().unwrap(), vec![same; 2]);
+
+        // Without Retry-After the key belongs to a different request. That is final.
+        let dir = test_dir("key-of-another-request");
+        save_item(&dir, &item).unwrap();
+        let cli = test_sync_cli(&dir);
+        let (address, server) = peer(vec![answer(409, conflict)]);
+        let (exit, refused) = sync_with(&address, &cli, 2_000);
+        assert_eq!((exit, &refused["rejected"]), (1, &json!(1)));
+        assert_eq!(server.join().unwrap().len(), 1);
+        let item = load_all_items(&dir).unwrap().remove(0);
+        assert_eq!(item.state, SpoolState::Rejected);
+        assert_eq!(
+            item.last_error_code.as_deref(),
+            Some("IDEMPOTENCY_CONFLICT")
+        );
+    }
+
+    #[test]
+    fn only_a_known_receipt_is_recorded_and_only_a_known_hold_is_held() {
+        let refused = |category: &str| {
+            format!(
+                r#"{{"code":"POLICY_DENIED",{category}"appeal":"SPONSOR_APPEAL_AVAILABLE","case_id":"{FIRST_CASE}"}}"#
+            )
+        };
+        let cases = [
+            (201, RECEIPT.to_owned(), SpoolState::Committed),
+            (200, r#"{"ok":true,"lease":{"lease_id":"LE-1"}}"#.into(), SpoolState::Committed),
+            (200, r#"{"problem_id":"P-4DSP","kind":"supports","source":"C-1","target":"C-2","seq":9}"#.into(), SpoolState::Committed),
+            (200, r#"{"ok":true,"problem_id":"P-4DSP","results":[{"kind":"claim"}]}"#.into(), SpoolState::Committed),
+            (202, hold(FIRST_CASE, CATEGORY), SpoolState::Held),
+            (202, hold(FIRST_CASE, POSTURE), SpoolState::Held),
+            (202, hold(FIRST_CASE, REVIEWER), SpoolState::Held),
+            // The code decides, not the status.
+            (200, hold(FIRST_CASE, CATEGORY), SpoolState::Held),
+            (202, r#"{"accepted":true}"#.into(), SpoolState::InFlight),
+            (202, RECEIPT.to_owned(), SpoolState::InFlight),
+            (202, hold("QC-short", CATEGORY), SpoolState::InFlight),
+            (202, hold(&FIRST_CASE.replace('S', "U"), CATEGORY), SpoolState::InFlight),
+            (202, r#"{"code":"SCREENING_HOLD","appeal":"SPONSOR_APPEAL_AVAILABLE"}"#.into(), SpoolState::InFlight),
+            (200, "{}".into(), SpoolState::InFlight),
+            (200, r#"{"problem_id":"P-4DSP"}"#.into(), SpoolState::InFlight),
+            (200, r#"{"code":"SOMETHING_NEW","claim_id":"C-7"}"#.into(), SpoolState::InFlight),
+            (403, refused(r#""coarse_category":"dual-use-boundary","#), SpoolState::Rejected),
+            (403, refused(""), SpoolState::Rejected),
+        ];
+        for (status, body, expected) in cases {
+            let dir = test_dir("answers");
+            save_item(&dir, &test_item()).unwrap();
+            let (address, server) = peer(vec![answer(status, body.clone())]);
+            let (exit, report) = sync_with(&address, &test_sync_cli(&dir), 2_000);
+            assert_eq!(server.join().unwrap().len(), 1);
+            let stored = load_all_items(&dir).unwrap().remove(0);
+            assert_eq!(stored.state, expected, "{status} {body}");
+            assert_eq!(
+                exit,
+                i32::from(expected != SpoolState::Committed),
+                "{status} {body}"
+            );
+            for (field, state) in [
+                ("committed", SpoolState::Committed),
+                ("held", SpoolState::Held),
+                ("in_flight", SpoolState::InFlight),
+                ("rejected", SpoolState::Rejected),
+            ] {
+                assert_eq!(
+                    report[field],
+                    u64::from(expected == state),
+                    "{field}: {status} {body}"
+                );
+            }
+            assert_eq!(stored.hold_case_id.is_some(), expected == SpoolState::Held);
+        }
+    }
+
+    #[test]
+    fn a_hold_that_is_cut_off_is_asked_for_again_with_the_same_key() {
+        let dir = test_dir("cut-hold");
+        save_item(&dir, &test_item()).unwrap();
+        let (address, server) = peer(vec![
+            Answer {
+                cut: true,
+                ..answer(202, hold(FIRST_CASE, CATEGORY))
+            },
+            answer(202, hold(FIRST_CASE, CATEGORY)),
+        ]);
+        let cli = test_sync_cli(&dir);
+        let (exit, first) = sync_with(&address, &cli, 2_000);
+        assert_eq!(
+            (exit, &first["in_flight"], &first["held"]),
+            (1, &json!(1), &json!(0))
+        );
+        let (exit, second) = sync_with(&address, &cli, 2_060);
+        assert_eq!(
+            (exit, &second["in_flight"], &second["held"]),
+            (1, &json!(0), &json!(1))
+        );
+        let requests = server.join().unwrap();
+        assert_eq!(requests[0], requests[1]);
+    }
+
+    #[test]
+    fn an_old_202_is_not_shown_as_published_and_its_file_stays_until_the_author_acts() {
+        let dir = test_dir("old-202");
+        // As an older version wrote it: committed, 202, no event and no hold_case_id.
+        let old = |id: &str, status: u16| {
+            let mut value = SpoolItem {
+                id: id.into(),
+                state: SpoolState::Committed,
+                idempotency_key: Some(format!("key-{id}")),
+                first_attempted_epoch_s: Some(1_500),
+                first_attempted_clock: Some("server".into()),
+                attempts: 1,
+                last_http_status: Some(status),
+                receipt_sha256: Some(sha256_hex(b"an answer that was not kept")),
+                ..test_item()
+            }
+            .to_disk_json();
+            assert!(
+                value
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("hold_case_id")
+                    .is_some()
+            );
+            let path = dir.join("items").join(format!("{id}.json"));
+            write_private_atomic(&path, value.to_string().as_bytes()).unwrap();
+            (path, value.to_string().into_bytes())
+        };
+        let (held_file, held_bytes) = old("SP-1-held", 202);
+        let (given_up_file, _) = old("SP-2-given-up", 202);
+        old("SP-3-published", 201);
+
+        let list = spool_text(&dir, &["list"]);
+        let line = |id: &str| list.lines().find(|line| line.starts_with(id)).unwrap();
+        for id in ["SP-1-held", "SP-2-given-up"] {
+            assert!(line(id).contains("unknown_commit"), "{list}");
+            assert!(
+                line(id).contains("outcome not known, check the inbox"),
+                "{list}"
+            );
+        }
+        assert!(line("SP-3-published").contains("committed"), "{list}");
+        let published = spool_text(&dir, &["list", "--state", "committed"]);
+        assert!(
+            published.contains("SP-3") && !published.contains("SP-1"),
+            "{published}"
+        );
+        assert!(spool_text(&dir, &["show", "SP-1-held"]).contains("--resend-held"));
+
+        let (address, server) = peer(vec![answer(202, hold(FIRST_CASE, CATEGORY))]);
+        let (exit, report) = sync_with(&address, &test_sync_cli(&dir), 2_000);
+        assert_eq!((exit, &report["unknown_commit"]), (1, &json!(2)));
+        assert_eq!(
+            (&report["committed"], &report["skipped"]),
+            (&json!(0), &json!(3))
+        );
+        assert_eq!(report["outcomes"][0]["action"], "outcome_not_known");
+        assert_eq!(fs::read(&held_file).unwrap(), held_bytes);
+
+        // The author's two ways out: give the write up, or ask what became of it.
+        spool_text(&dir, &["resolve", "SP-2-given-up", "--as", "abandoned"]);
+        assert!(
+            fs::read_to_string(&given_up_file)
+                .unwrap()
+                .contains("\"rejected\"")
+        );
+        let (exit, report) = sync_with(&address, &resend_cli(&dir, "SP-1-held"), 2_100);
+        assert_eq!((exit, &report["held"]), (1, &json!(1)));
+        assert_eq!(report["outcomes"][0]["case_id"], FIRST_CASE);
+        assert_eq!(server.join().unwrap()[0][1], "key-SP-1-held");
+        assert_eq!(load_all_items(&dir).unwrap()[0].state, SpoolState::Held);
+    }
+
+    #[test]
+    fn resend_held_refuses_every_other_item_before_it_sends() {
+        let dir = test_dir("resend-refused");
+        let attempted = |id: &str, state: SpoolState, status: u16| SpoolItem {
+            id: id.into(),
+            state,
+            idempotency_key: Some(format!("key-{id}")),
+            first_attempted_epoch_s: Some(1_900),
+            first_attempted_clock: Some("server".into()),
+            attempts: 1,
+            last_http_status: Some(status),
+            ..test_item()
+        };
+        let resolved = SpoolItem {
+            server_event_id: Some("EV-1".into()),
+            ..attempted("SP-5-resolved", SpoolState::Committed, 202)
+        };
+        for item in [
+            test_item(),
+            attempted("SP-2-in-flight", SpoolState::InFlight, 503),
+            attempted("SP-3-refused", SpoolState::Rejected, 403),
+            attempted("SP-4-published", SpoolState::Committed, 201),
+            resolved,
+        ] {
+            save_item(&dir, &item).unwrap();
+            let out = run_sync_with_io(
+                &resend_cli(&dir, &item.id),
+                "https://example.test",
+                "0.2.0-draft",
+                Some("token-placeholder"),
+                Some(2_000),
+                2_000,
+                |_, _, _, _, _, _| panic!("must not send {}", item.id),
+            );
+            assert_eq!(out.exit_code, 2, "{}", item.id);
+            assert!(out.stderr.contains("No writes were sent"), "{}", out.stderr);
+            let path = dir.join("items").join(format!("{}.json", item.id));
+            let stored = read_item_file(&path, &item.id).unwrap();
+            assert_eq!(stored.to_disk_json(), item.to_disk_json());
+        }
+    }
+
+    // Invoked by cli-spool-hold-real-bindings.mjs against a real local Worker.
+    // The parsed command, the spool on disk and the HTTP write are real; only the
+    // HTTPS origin is mapped to a loopback bridge. Not a deployed or TLS proof.
+    #[test]
+    #[ignore = "requires the real Worker journey: cli-spool-hold-real-bindings.mjs"]
+    fn sync_real_http() {
+        let input: Value = serde_json::from_str(
+            &std::env::var("ASIMP_SYNC_PROBE").expect("real Worker input required"),
+        )
+        .expect("valid probe JSON");
+        let bridge = input["bridge"].as_str().expect("bridge");
+        assert!(bridge.starts_with("http://127.0.0.1:"));
+        let args = input["args"].as_array().expect("args");
+        let args = ["asimp", "--origin", "https://sync.example"]
+            .into_iter()
+            .chain(args.iter().map(|arg| arg.as_str().expect("text argument")));
+        let cli = <Cli as clap::Parser>::try_parse_from(args).expect("valid CLI arguments");
+        let output = if matches!(cli.command, Command::Sync(_)) {
+            let token = std::env::var("ASIMP_TOKEN").expect("local Fellow token");
+            run_sync_with_io(
+                &cli,
+                "https://sync.example",
+                crate::protocol::DEFAULT_PROTOCOL_VERSION,
+                Some(&token),
+                Some(now_epoch_s()),
+                now_epoch_s(),
+                |url, token, protocol, key, occurred, body| {
+                    let local = url.replace("https://sync.example", bridge);
+                    post_spool_item_http(&local, token, protocol, key, occurred, body)
+                },
+            )
+        } else {
+            run_spool(&cli)
+        };
+        println!(
+            "ASIMP_SYNC_RESULT {}",
+            json!({ "exit": output.exit_code, "stdout": output.stdout, "stderr": output.stderr })
+        );
+    }
+
     #[test]
     fn concurrent_sync_cannot_replace_first_attempt_history() {
         let dir = test_dir("single-writer");
@@ -2881,6 +3632,7 @@ mod tests {
             receipt_sha256: None,
             server_event_id: None,
             server_object_id: None,
+            hold_case_id: None,
             resolution_note: None,
         };
 
@@ -2949,6 +3701,7 @@ mod tests {
             receipt_sha256: None,
             server_event_id: None,
             server_object_id: None,
+            hold_case_id: None,
             resolution_note: None,
         };
         save_item(&dir, &item_408).unwrap();
@@ -2962,6 +3715,7 @@ mod tests {
                 spool_dir: Some(dir.clone()),
                 item: Some(item_408.id.clone()),
                 bind_legacy: false,
+                resend_held: false,
                 dry_run: false,
                 json: true,
             })),
@@ -2977,6 +3731,7 @@ mod tests {
                 Err(SyncPostError::Status {
                     status: 408,
                     code: Some("REQUEST_TIMEOUT".into()),
+                    retry_after: false,
                     server_epoch_s: Some(2_010),
                 })
             },
@@ -3003,6 +3758,7 @@ mod tests {
                 spool_dir: Some(dir.clone()),
                 item: Some(bad_item.id.clone()),
                 bind_legacy: false,
+                resend_held: false,
                 dry_run: true,
                 json: true,
             })),
