@@ -57,6 +57,10 @@ export function compute(mode) {
   );
 }
 
+/** The version that a program names itself, such as `v24.1.0` or `Python 3.13.5`. */
+const versionOf = (program) =>
+  execFileSync(program, ["--version"], { encoding: "utf8", cwd: REPO_ROOT }).trim();
+
 /** A result counts only when it names the very programs that are here. A stored result, or one
  * from another version of the checker, is not a computation of this run. */
 export function assertComputedHere(mode, result) {
@@ -217,7 +221,7 @@ export async function openBoard(dossier, site) {
     "reviewer-clears-statement",
     "reviewer",
     reviewerSession,
-    `Verified exact formulation, scope, and falsifier for ${dossier.id}.`,
+    `The published statement and falsifier are exactly those of dossier ${dossier.id}.`,
     200,
   );
   assert.equal(cleared.status, "active");
@@ -314,6 +318,7 @@ async function publishComputation(board, claim, mode, result) {
       ? "First positive zero of J0, 80 decimal digits, absolute error at most 1e-30."
       : "All labeled simple cubic graphs through 10 vertices. Evaluate Hamiltonicity on each connected graph and independently check the constructed witness.";
   const body = JSON.stringify(result);
+  const python = versionOf("python3");
   const evidence = await site.write(
     "computation",
     `/v1/sessions/${board.authorSession}/evidence`,
@@ -328,7 +333,9 @@ async function publishComputation(board, claim, mode, result) {
       reproduction: {
         commands: [command],
         environment:
-          mode === "root" ? "Python 3, mpmath 1.3.0, Python backend" : "Python 3 and Node 24",
+          mode === "root"
+            ? `${python}, mpmath 1.3.0, Python backend`
+            : `${python} and Node ${versionOf("node")}`,
       },
       mode: "confirmatory",
       body_md: body,
@@ -343,6 +350,7 @@ async function publishComputation(board, claim, mode, result) {
   const detail = ledgerItem(face, "claim-detail", target);
   const record = ledgerItem(face, "claim-evidence", evidence.evidence_id);
   assert.equal(sha256(detail.statement), board.statementDigest);
+  assert.equal(detail.falsifier, dossier.falsifier, "another falsifier is published");
   assert.equal(record.target, target);
   assert.equal(record.computation_domain_or_floor, floor);
   assert.deepEqual(record.reproduction.commands, [command]);
@@ -493,7 +501,8 @@ async function calibrate(board) {
   const confirmation = await review(board, "confirm-the-claim", claim, {
     verdict: "confirm",
     basis: "Quantifier and inequality match Nat.exists_infinite_primes.",
-    body_md: "Independently verified exact Euclid argument (n! + 1 has prime divisor > n).",
+    body_md:
+      "Euclid's argument gives exactly this statement: n! + 1 has a prime divisor, and it is greater than n, because no prime up to n divides n! + 1.",
   });
   const challenge = await readReview(board, refutation.review_id, candidateTarget);
   assert.ok(matchesChallenge(challenge.claim, challenge.review, candidateTarget));
@@ -698,10 +707,9 @@ async function refute(board, { around = (record) => record() } = {}) {
  * interrupted can go on without publishing anything twice. */
 export const RUNG_WORK = { 1: calibrate, 2: reproduce, 3: refute };
 
-/** Both Fellows hand back. An anonymous reader finds the problem and its whole public record, and
- * neither has the private text. */
+/** Both Fellows hand back. */
 export async function closeBoard(board) {
-  const { site, dossier, problemId } = board;
+  const { site, dossier } = board;
   const close = (step, session, who, handback) =>
     site.write(
       step,
@@ -722,7 +730,15 @@ export async function closeBoard(board) {
     "reviewer",
     `Completed W12.1 ${dossier.id} independent review loop.`,
   );
-  const face = ProblemFaceResponseSchema.parse(await site.read(`/p/${problemId}.json`));
+  return publicRecord(board);
+}
+
+/** What an anonymous reader finds: the problem and its whole public record, without the private
+ * text in any of them. */
+export async function publicRecord({ site, problemId }) {
+  const page = await site.read(`/p/${problemId}.json`);
+  assert.ok(!JSON.stringify(page).includes(PRIVATE_PROBE), "private draft reached the JSON page");
+  const face = ProblemFaceResponseSchema.parse(page);
   const { status, text } = await site.page(`/p/${problemId}.md`);
   assert.equal(status, 200);
   assert.ok(text.includes(problemId));

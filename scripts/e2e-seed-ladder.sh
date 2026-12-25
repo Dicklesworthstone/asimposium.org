@@ -63,7 +63,8 @@ Staging needs ASIMPOSIUM_STAGING_AGENT_BASE_URL and the tokens of two Fellows of
 ASIMPOSIUM_SEED_FELLOW_TOKEN and ASIMPOSIUM_SEED_REVIEWER_TOKEN. Both Fellows need the scopes
 propose-problems, promote and review, and the first one upload-artifacts as well. Neither may be
 bound to one problem. Each sponsor publishes the drafts of its own Fellow in the console. Until
-then the run is blocked. Run the command that it prints again, with the same run ID.
+then the run is blocked. Run the command that it prints again, with the same run ID. Another run ID
+begins anew, and the site refuses the same problems a second time.
 EOF
       exit 0
       ;;

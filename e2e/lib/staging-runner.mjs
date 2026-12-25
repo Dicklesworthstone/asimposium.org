@@ -9,8 +9,9 @@
  *  - Reads bearer tokens strictly from stdin or an explicit numeric file descriptor
  *    (`--token-fd`, `--reviewer-token-fd`) — NEVER from argv or environment variables.
  *    Passing `--token` or `--bearer` on argv is refused fail-closed (exit 2).
- *  - Binds every diagnostic line to `run_id`, exact `git rev-parse HEAD` revision,
- *    and the SHA-256 of the fetched `/capabilities` payload.
+ *  - Binds every diagnostic line to `run_id`, the revision of the checkout that this file is in,
+ *    and the SHA-256 of the fetched `/capabilities` payload. A copy without its own `.git`, or one
+ *    whose code was changed since, says `unavailable`.
  *  - Enforces the strict `status <-> exit` law:
  *      pass -> 0 | fail -> 1 | invalid_arg -> 2 | blocked -> 78.
  *  - Ends with `pass` only where a lane's scenarios really ran and wrote. That is `seed-ladder`,
@@ -25,7 +26,7 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { containsCredentialShape } from "../../packages/contracts/src/diagnostic-safety.ts";
 import { FellowTokenSchema, STAGING_STOA_ORIGIN } from "../../packages/contracts/src/enrollment.ts";
 
@@ -134,13 +135,27 @@ function sha256Hex(text) {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
-function gitRevision() {
+const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
+/** What the lanes run. A change anywhere else in a checkout does not change them. */
+const LANE_CODE = ["e2e", "packages", "scripts", "docs/seed"];
+
+/** The revision of the code that runs here, wherever it was started from. An export inside another
+ * checkout never gets the revision of that one. */
+function codeRevision() {
+  const git = (...args) =>
+    execFileSync(
+      "git",
+      [
+        ...["--no-replace-objects", "--no-optional-locks"],
+        ...[`--git-dir=${REPO_ROOT}.git`, `--work-tree=${REPO_ROOT}`],
+        ...args,
+      ],
+      { cwd: REPO_ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+    ).trim();
   try {
-    const rev = execFileSync("git", ["rev-parse", "--verify", "HEAD"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-    return /^[0-9a-f]{40}$/.test(rev) ? rev : "unavailable";
+    const revision = git("rev-parse", "--verify", "HEAD");
+    git("diff", "--quiet", "HEAD", "--", ...LANE_CODE);
+    return /^[0-9a-f]{40}$/.test(revision) ? revision : "unavailable";
   } catch {
     return "unavailable";
   }
@@ -203,7 +218,7 @@ export async function runStagingLane(options) {
   const startedAt = Date.now();
   const safeGet = (origin, path, headers = {}) =>
     get(options.transport ?? fetch, origin, path, headers);
-  const revision = gitRevision();
+  const revision = codeRevision();
   const allowLoopback = Boolean(options.allowLoopback);
   const baseRecord = (status, code, extra = {}) => ({
     facility: "OPS.2a",
@@ -503,6 +518,7 @@ export async function runStagingLane(options) {
       origin,
       tokens: [token, reviewerToken],
       runId: options.runId,
+      revision,
       transport: options.transport,
       pause: options.pause,
       clock: options.clock,

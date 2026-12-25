@@ -10,6 +10,9 @@
  * ones, also when a run broke off and its sessions ended by themselves after twelve hours. A step
  * that the old session is known not to have accepted is written afresh, with a key of its own.
  *
+ * A text that a moderator has rejected is sent once in each run. The site answers that with the
+ * same refusal and opens no new case. It accepts the text when an appeal of the sponsor succeeds.
+ *
  * The journal never has a token in it. It does have private text, so only its owner may read it.
  */
 import { createHash } from "node:crypto";
@@ -90,7 +93,10 @@ export function openJournal(directory, settings) {
         written: (known.written ?? 0) + 1,
       });
     // The time of the first request whose outcome is still unknown.
-    if ("sent" in entry) known.unknownSince ??= entry.sent;
+    if ("sent" in entry) {
+      known.unknownSince ??= entry.sent;
+      known.revisions = new Set(known.revisions).add(entry.revision);
+    }
     if ("status" in entry && !entry.unknown) known.unknownSince = undefined;
     if (entry.settled) known.settled = { answer: entry.answer };
     steps.set(entry.step, known);
@@ -127,6 +133,7 @@ const publicCode = (value) =>
  * @param {string} options.origin       the checked origin of the Worker
  * @param {string} options.artifacts    the origin where published files are
  * @param {string} options.runId
+ * @param {string} options.revision     of the code that sends the requests
  * @param {ReturnType<typeof openJournal>} options.journal
  * @param {(record: object) => void} options.say
  * @param {typeof fetch} [options.transport]
@@ -137,6 +144,7 @@ export function deployedSite({
   origin,
   artifacts,
   runId,
+  revision,
   journal,
   say,
   transport = fetch,
@@ -228,6 +236,7 @@ export function deployedSite({
     const sessions = new Map();
     /** The protocols that those sessions were opened under, as the site recorded them. */
     const protocols = new Map();
+    let sentNow = 0;
     async function openSession(step, body, who) {
       const protocol_digest = toAccept[who];
       const work = protocol_digest === undefined ? body : { ...body, protocol_digest };
@@ -265,7 +274,8 @@ export function deployedSite({
       const at = clock();
       if (known.unknownSince !== undefined && at - known.unknownSince > KEY_LIFETIME_MS)
         throw blocked("SEED_STEP_OUTCOME_UNKNOWN", { step: name });
-      journal.record({ step: name, sent: at });
+      journal.record({ step: name, sent: at, revision });
+      sentNow += 1;
       const response = await send(`${origin}${known.path}`, {
         method,
         token: tokens[who],
@@ -302,6 +312,8 @@ export function deployedSite({
         throw blocked("SEED_SESSION_ENDED", details);
       }
       if (code === "SCREENING_HOLD") throw blocked("SEED_HELD_FOR_REVIEW", details);
+      if (code === "POLICY_DENIED" && answer.review === "rejected")
+        throw blocked("SEED_TEXT_REJECTED_BY_MODERATOR", details);
       if (code === "POLICY_DENIED") throw failed("SEED_TEXT_REFUSED_BY_POLICY", details);
       if (code === "POSSIBLE_DUPLICATE") throw blocked("SEED_STATEMENT_ALREADY_POSTED", details);
       if (code === "SESSION_CAP_REACHED") throw blocked("SEED_FELLOW_HAS_OPEN_SESSIONS", details);
@@ -334,6 +346,15 @@ export function deployedSite({
       },
       openSession,
       protocols: () => [...protocols.values()],
+      /** How many writes this run has sent for the rung, and the revisions of the code that sent all
+       * of its writes, also those of earlier runs. */
+      written() {
+        const revisions = new Set();
+        for (const [name, known] of journal.steps)
+          if (name.startsWith(named("")))
+            for (const sender of known.revisions ?? []) revisions.add(sender);
+        return { writes: sentNow, written_by: [...revisions] };
+      },
       isOpen,
       /** Closes what this rung has open. The next run goes on in new sessions. */
       async leave() {

@@ -19,7 +19,15 @@ import {
   ArtifactPublicationStatusSchema,
   PublicArtifactManifestSchema,
 } from "../../packages/contracts/src/artifact-publications.ts";
-import { closeBoard, manifest, manifestText, openBoard, RUNG_WORK, sha256 } from "./rungs.mjs";
+import {
+  closeBoard,
+  manifest,
+  manifestText,
+  openBoard,
+  publicRecord,
+  RUNG_WORK,
+  sha256,
+} from "./rungs.mjs";
 import { blocked, deployedSite, failed, openJournal, SeedStop } from "./site.mjs";
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -27,14 +35,18 @@ const ARTIFACT_ORIGIN = "https://artifacts-staging.asimposium.org";
 const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 /** One sponsor may open two problems a day. So the two sides change places for the third. */
 const AUTHOR_OF = { 1: "first", 2: "first", 3: "second" };
-/** The schemas that these rungs write and read through. */
+/** The schemas of what these rungs write and of what they read back. */
 const SCHEMAS = [
   "artifact-publications",
   "artifact-uploads",
   "citations",
   "dead-ends",
+  "enrollment",
+  "event-tail",
   "ledger",
+  "problem",
   "problems",
+  "review-queue",
   "sessions",
 ];
 /** How often to ask for a published file, five seconds apart. The outbox is due every five minutes. */
@@ -78,8 +90,11 @@ async function fellowOf(site, token) {
   };
 }
 
+/** Checked before a rung writes anything. The author needs `review` as well: every rung shows that
+ * nobody can clear their own statement, and without the scope the site would refuse that request
+ * for another reason. */
 function assertGrants(author, reviewer) {
-  const missing = ["propose-problems", "promote"]
+  const missing = ["propose-problems", "promote", "review"]
     .filter((scope) => !author.scopes.includes(scope))
     .map((scope) => `author:${scope}`);
   if (!reviewer.scopes.includes("review")) missing.push("reviewer:review");
@@ -196,13 +211,15 @@ function stopOf(error) {
  * @param {string} options.origin          an origin that the caller has checked
  * @param {readonly [string, string]} options.tokens
  * @param {string} options.runId
+ * @param {string} options.revision        of the code that runs here
  * @param {(record: object) => void} options.say   one public record per finished or stopped rung
  * @param {typeof fetch} [options.transport]
  * @param {(ms: number) => Promise<void>} [options.pause]
  * @param {() => number} [options.clock]
  * @returns {Promise<{status: "pass"|"fail"|"blocked", code: string, rungs?: object[]}>}
  */
-export async function runSeedRungs({ origin, tokens, runId, say, transport, pause, clock }) {
+export async function runSeedRungs(options) {
+  const { origin, tokens, runId, revision, say, transport, pause, clock } = options;
   const started = Date.now();
   let site;
   const people = {};
@@ -213,8 +230,9 @@ export async function runSeedRungs({ origin, tokens, runId, say, transport, paus
       encoding: "utf8",
     });
     if (dossiers.status !== 0) throw failed("SEED_DOSSIERS_CHANGED");
-    const options = { origin, artifacts: ARTIFACT_ORIGIN, runId, say, transport, pause, clock };
-    const look = deployedSite(options);
+    const artifacts = ARTIFACT_ORIGIN;
+    const deployment = { origin, artifacts, runId, revision, say, transport, pause, clock };
+    const look = deployedSite(deployment);
     await assertSameContracts(look);
     people.first = await fellowOf(look, tokens[0]);
     people.second = await fellowOf(look, tokens[1]);
@@ -227,7 +245,7 @@ export async function runSeedRungs({ origin, tokens, runId, say, transport, paus
       dossiers: sha256(manifestText),
       steps: sha256(readFileSync(new URL("./rungs.mjs", import.meta.url))),
     });
-    site = deployedSite({ ...options, journal });
+    site = deployedSite({ ...deployment, journal });
   } catch (error) {
     return stopOf(error);
   }
@@ -250,11 +268,16 @@ export async function runSeedRungs({ origin, tokens, runId, say, transport, paus
       if (rung !== 1) assertCanCompute();
       board = await openBoard(dossier, own);
       await RUNG_WORK[rung](board);
-      const { cursor, archiveDigest } = await closeBoard(board);
-      end = { status: "pass", cursor, export_sha256: archiveDigest };
+      const passed = ({ cursor, archiveDigest }) => ({
+        status: "pass",
+        cursor,
+        export_sha256: archiveDigest,
+      });
+      end = passed(await closeBoard(board));
       if (rung === 2) {
         const artifact = await own.observe("artifact", () => publishArtifact(own, board, author));
-        end = { ...end, artifact };
+        // The file is part of the public record now.
+        end = { ...passed(await publicRecord(board)), artifact };
       }
     } catch (error) {
       end = { ...end, ...stopOf(error) };
@@ -268,6 +291,7 @@ export async function runSeedRungs({ origin, tokens, runId, say, transport, paus
       problem_id: own.answered("propose")?.problem.id,
       statement_digest: sha256(dossier.statement),
       protocols: own.protocols(),
+      ...own.written(),
       ...end,
       ...(board === undefined ? {} : { objects: board.created, refused: board.refused }),
       elapsed_ms: Date.now() - from,
@@ -283,6 +307,8 @@ export async function runSeedRungs({ origin, tokens, runId, say, transport, paus
   return {
     status: worst.status,
     code: worst.code,
+    // A finished run that is started again only reads.
+    writes: rungs.reduce((sum, { writes }) => sum + writes, 0),
     rungs: rungs.map(({ rung, status, code }) => ({ rung, status, code })),
     elapsed_ms: Date.now() - started,
   };

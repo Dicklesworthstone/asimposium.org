@@ -166,6 +166,18 @@ async function runCli(args: string[], envExtra: Record<string, string>, stdinTex
 }
 
 describe("shared staging-runner kernel & shell hygiene (G-11 / v8oa)", () => {
+  test("names the revision of its own code, wherever it is started from", async () => {
+    const own = (...args: string[]) => Bun.spawnSync(["git", ...args], { cwd: REPO_ROOT });
+    const paths = ["e2e", "packages", "scripts", "docs/seed"];
+    const unchanged = own("diff", "--quiet", "HEAD", "--", ...paths).exitCode === 0;
+    const head = own("rev-parse", "--verify", "HEAD").stdout.toString().trim();
+    const { stdout } = Bun.spawnSync(
+      ["bun", RUNNER, "--lane", "auth-races", "--suite", "e2e-auth-races", "--run-id", "r1"],
+      { cwd: "/", env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "" } },
+    );
+    // Changed code is no revision, and neither is an export without its own `.git`.
+    expect(JSON.parse(stdout.toString()).revision).toBe(unchanged ? head : "unavailable");
+  });
   test("refuses production origin fail-closed with exit 1 and zero URL echo", async () => {
     const res = await runCli(
       ["--lane", "auth-races", "--suite", "e2e-auth-races", "--run-id", "r1", "--reproduce", "cmd"],

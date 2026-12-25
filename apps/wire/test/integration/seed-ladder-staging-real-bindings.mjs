@@ -8,30 +8,36 @@
  */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { runStagingLane } from "../../../../e2e/lib/staging-runner.mjs";
 import { manifest, PRIVATE_PROBE } from "../../../../e2e/seed-ladder/rungs.mjs";
-import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
+import { LOCAL_OPERATOR_ID, runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 
 assert.equal(process.versions.bun, undefined, "This lane requires genuine Node");
 const STOA = "https://a-staging.asimposium.org";
 const ARTIFACTS = "https://artifacts-staging.asimposium.org";
 const SCOPES = ["propose-problems", "promote", "review", "upload-artifacts"];
 const SPONSORS = ["usr_seed_staging_one", "usr_seed_staging_two"];
+const APPEAL_OPERATOR = "usr_seed_appeal_operator";
+const USER_AGENT = "asimposium.org-agent (+https://github.com/Dicklesworthstone/asimposium.org)";
 const RUN = `seed-ladder-local-${Date.now()}-${process.pid}`;
 const journalOf = (runId) =>
   fileURLToPath(new URL(`../../../../e2e/artifacts/${runId}/seed-ladder.jsonl`, import.meta.url));
 /** The key under which the driver sends a step for the first time. */
 const keyOf = (runId, step) =>
   `seed-${createHash("sha256").update(`${runId}/${step}`).digest("hex").slice(0, 48)}`;
-/** What the record of a rung may say. */
-const RECORDED = new Set([
-  ...["facility", "suite", "lane", "run_id", "revision", "stage", "rung", "elapsed_ms"],
-  ...["problem_id", "statement_digest", "protocols", "cursor", "export_sha256"],
-  ...["objects", "refused", "artifact", "status", "code", "sessions_left_open"],
-  ...["step", "http_status", "answer", "check", "kind", "missing"],
-]);
+/** What a public record may say, by its stage. */
+const EVERY_RECORD = ["facility", "suite", "lane", "run_id", "revision", "stage", "rung"];
+const RECORDED = {
+  "seed-rung": [
+    ...["problem_id", "statement_digest", "protocols", "cursor", "export_sha256", "elapsed_ms"],
+    ...["objects", "refused", "artifact", "status", "code", "sessions_left_open"],
+    ...["step", "http_status", "answer", "check", "kind", "missing", "writes", "written_by"],
+  ],
+  "seed-computation": ["target", "input_sha256", "output_sha256", "evidence_digest"],
+  "seed-search-domain": ["domain", "max_vertices", "statement_digest"],
+};
 const report = (stage, more = {}) =>
   console.log(JSON.stringify({ facility: "OPS.2a", stage, status: "pass", ...more }));
 
@@ -70,6 +76,7 @@ function stagingOf({ worker, fixtures }) {
       reviewerToken: tokens[1],
       say: (line) => records.push(JSON.parse(line)),
       async transport(url, { signal: _signal, ...init }) {
+        assert.equal(init.headers["user-agent"], USER_AGENT);
         const path = url.slice(new URL(url).origin.length);
         const key = init.headers["idempotency-key"];
         paths.push(path);
@@ -91,10 +98,18 @@ function stagingOf({ worker, fixtures }) {
       ...manifest.dossiers.map((d) => d.statement),
     ])
       assert.ok(!said.includes(text), "a public record has a token, an address or a text in it");
-    // The other records are findings of a single step.
+    for (const record of records) {
+      const allowed = [...EVERY_RECORD, ...(RECORDED[record.stage] ?? [])];
+      const strange = Object.keys(record).filter((name) => !allowed.includes(name));
+      assert.deepEqual(strange, [], "a public record says more than it should");
+      for (const [name, value] of Object.entries(record))
+        if (/_(?:sha256|digest)$/.test(name))
+          assert.match(value, /^(?:sha256:)?[0-9a-f]{64}$/, `${name} is no digest`);
+    }
     const rungs = records.filter(({ stage }) => stage === "seed-rung");
-    const strange = rungs.flatMap(Object.keys).filter((name) => !RECORDED.has(name));
-    assert.deepEqual(strange, [], "a public record says more than it should");
+    // A request without an answer goes out again with its key and is still one write.
+    const sent = new Set(writes.map(({ key }) => key)).size;
+    if (rungs.length > 0) assert.equal(result.record.writes, sent);
     return { ...result, records: rungs, writes, paths };
   };
 }
@@ -180,6 +195,15 @@ await runLocalWorkerJourney(
     assert.equal(new Set(problems).size, 3);
     const waiting = await run(RUN, tokens);
     assert.deepEqual(waiting.writes, [], "a draft was proposed twice");
+    // From here on it looks as if an earlier revision of this code had proposed them.
+    const [{ revision }] = first.records;
+    const earlier = "a".repeat(40);
+    const proposals = readFileSync(journalOf(RUN), "utf8");
+    assert.equal(proposals.split(`"revision":"${revision}"`).length, 4);
+    writeFileSync(
+      journalOf(RUN),
+      proposals.replaceAll(`"revision":"${revision}"`, `"revision":"${earlier}"`),
+    );
     await publishDrafts(sponsorCall, first.records);
     report("seed-staging-waits-for-sponsors");
 
@@ -270,20 +294,34 @@ await runLocalWorkerJourney(
     assert.ok(third.paths.includes(`/sha256/${artifact.sha256}`), "nobody downloaded the file");
     report("seed-staging-resumed", { rungs: codes(third) });
 
-    // 5. A finished run writes nothing when it is run again, and looks at the public record again.
+    // 5. A finished run writes nothing when it is run again and says so. It names the revisions
+    // that did the work, and looks at the public record again.
     const done = await countsOf(env);
     const fourth = await run(RUN, tokens);
     assert.deepEqual([fourth.exitCode, fourth.writes], [0, []]);
-    const page = `/p/${problems[0]}.md`;
-    const leaked = await run(RUN, tokens, {
-      async around({ path }, send) {
-        const response = await send();
-        if (path !== page) return response;
-        return new Response(`${await response.text()}\n${PRIVATE_PROBE}\n`, { status: 200 });
+    for (const { writes, written_by } of fourth.records)
+      assert.deepEqual([writes, written_by], [0, [earlier, revision]]);
+    const pages = {
+      md: async (response) => `${await response.text()}\n${PRIVATE_PROBE}\n`,
+      async json(response) {
+        const face = await response.json();
+        face.items[0].body += ` ${PRIVATE_PROBE}`;
+        return JSON.stringify(face);
       },
-    });
-    assert.deepEqual([leaked.exitCode, codes(leaked)[0]], [1, "SEED_CHECK_FAILED"]);
-    assert.deepEqual(leaked.writes, []);
+    };
+    for (const [format, withPrivateText] of Object.entries(pages)) {
+      const page = `/p/${problems[0]}.${format}`;
+      const leaked = await run(RUN, tokens, {
+        async around({ path }, send) {
+          const response = await send();
+          if (path !== page) return response;
+          return new Response(await withPrivateText(response), { status: 200 });
+        },
+      });
+      assert.deepEqual([leaked.exitCode, codes(leaked)[0]], [1, "SEED_CHECK_FAILED"], format);
+      assert.match(leaked.records[0].check, /^private draft reached the/);
+      assert.deepEqual(leaked.writes, []);
+    }
     const swapped = await run(RUN, tokens.toReversed());
     assert.deepEqual(
       [swapped.exitCode, swapped.record.code, swapped.record.differs, swapped.writes],
@@ -338,6 +376,133 @@ await runLocalWorkerJourney(
     report("seed-staging-without-file-storage");
   },
   { stoaOrigin: STOA },
+);
+
+// What a Fellow may not do, and what moderators decide about a text.
+await runLocalWorkerJourney(
+  async ({ enroll, sponsorCall, operatorCall, env, worker, fixtures }) => {
+    const run = stagingOf({ worker, fixtures });
+    const fellow = (name, sponsor, requested_scopes) => enroll(name, sponsor, { requested_scopes });
+    const other = await fellow("seed-staging-other", SPONSORS[1], SCOPES);
+
+    // Each rung names the scopes that are missing on its side, before any of them writes.
+    const uploader = await fellow("seed-staging-uploader", SPONSORS[0], ["upload-artifacts"]);
+    const untouched = await countsOf(env);
+    const refused = await run(`${RUN}-without-scopes`, [uploader, other]);
+    assert.deepEqual(codes(refused), Array(3).fill("SEED_GRANT_MISSING"));
+    const ofAuthor = ["author:propose-problems", "author:promote", "author:review"];
+    assert.deepEqual(
+      refused.records.map(({ missing }) => missing),
+      [ofAuthor, ofAuthor, ["reviewer:review"]],
+    );
+    assert.deepEqual(refused.writes, []);
+    assert.equal(await countsOf(env), untouched);
+    report("seed-staging-without-scopes");
+
+    // The review of two statements waits for a moderator. Running again asks about the same two
+    // cases, although the sessions are new. Only the file of the second rung needs the scope that
+    // its author does not have.
+    const author = await fellow("seed-staging-no-files", SPONSORS[0], SCOPES.slice(0, 3));
+    const runId = `${RUN}-decided`;
+    const tokens = [author, other];
+    const proposed = await run(runId, tokens);
+    await publishDrafts(sponsorCall, proposed.records);
+    const problems = proposed.records.map(({ problem_id }) => problem_id);
+    const held = [1, 3].map((rung) => keyOf(runId, `r${rung}/reviewer-clears-statement`));
+    const cases = async () =>
+      JSON.parse(
+        JSON.stringify(
+          (await env.DB.prepare("SELECT case_id, problem_id FROM screening_cases").all()).results,
+        ),
+      );
+    const isHeld = ["SEED_HELD_FOR_REVIEW", "SEED_GRANT_MISSING", "SEED_HELD_FOR_REVIEW"];
+    const stopped = await run(runId, tokens, {
+      async around({ key }, send) {
+        if (!held.includes(key)) return send();
+        await fixtures.setScreenMode("boundary-hold");
+        const response = await send();
+        await fixtures.setScreenMode("pass");
+        return response;
+      },
+    });
+    assert.deepEqual(codes(stopped), isHeld);
+    assert.deepEqual(stopped.records[1].missing, ["author:upload-artifacts"]);
+    assert.match(stopped.records[1].export_sha256, /^[0-9a-f]{64}$/);
+    const waiting = await cases();
+    assert.equal(waiting.length, 2);
+    assert.deepEqual(codes(await run(runId, tokens)), isHeld);
+    assert.deepEqual(await cases(), waiting, "a text that waits has a second case");
+
+    // One text is rejected and one is released. Both decisions count in the next sessions.
+    const caseOf = (problem) => waiting.find(({ problem_id }) => problem_id === problem).case_id;
+    for (const [problem, decision] of [
+      [problems[0], "confirm_rejection"],
+      [problems[2], "release"],
+    ])
+      await operatorCall(
+        "POST",
+        "/v1/operators/quarantine/decision",
+        "operator.quarantine.decide",
+        { case_id: caseOf(problem), decision, reason: "A person has read this exact text." },
+      );
+    const isDecided = ["SEED_TEXT_REJECTED_BY_MODERATOR", "SEED_GRANT_MISSING", "pass"];
+    for (const _attempt of [1, 2]) {
+      const decided = await run(runId, tokens);
+      assert.deepEqual(codes(decided), isDecided, JSON.stringify(decided.records));
+      assert.deepEqual([decided.exitCode, decided.record.status], [78, "blocked"]);
+      const path = `/v1/problems/${problems[0]}/statement-review`;
+      const sent = decided.writes.filter((write) => write.path === path);
+      assert.equal(sent.length, 1, "a rejected text was sent more than once");
+      assert.deepEqual(await cases(), waiting, "a rejected text has a second case");
+    }
+    const decisionPath = async (problem) => {
+      const { provenance } = await env.DB.prepare(
+        `SELECT sp.provenance_json AS provenance FROM screening_publications sp
+           JOIN events e ON e.id = sp.event_id
+          WHERE e.problem_id = ? AND e.type = 'problem.statement-reviewed'`,
+      )
+        .bind(problem)
+        .first();
+      const { decision_path, review_case_id } = JSON.parse(provenance);
+      return [decision_path, review_case_id];
+    };
+    assert.deepEqual(await decisionPath(problems[2]), ["operator-release", caseOf(problems[2])]);
+
+    // An appeal of the sponsor succeeds, and the same run goes on.
+    const appeals = "/v1/sponsors/screening-appeals";
+    const { appeal_id } = await sponsorCall(
+      SPONSORS[1],
+      "POST",
+      appeals,
+      "sponsor.screening-appeals.submit",
+      { case_id: caseOf(problems[0]), statement: "The review compares two public texts." },
+      200,
+      appeals,
+      "seed-appeal",
+    );
+    const decision = "/v1/operators/screening-appeals/decision";
+    await sponsorCall(
+      APPEAL_OPERATOR,
+      "POST",
+      decision,
+      "operator.screening-appeals.decide",
+      {
+        appeal_id,
+        decision: "release",
+        reason: "The text only says that two public texts are equal.",
+        step_up_authenticated_at: Math.floor(Date.now() / 1000),
+      },
+      200,
+      decision,
+      "seed-appeal-decision",
+      "operator",
+    );
+    const appealed = await run(runId, tokens);
+    assert.deepEqual(codes(appealed), ["pass", "SEED_GRANT_MISSING", "pass"]);
+    assert.deepEqual(await decisionPath(problems[0]), ["operator-release", caseOf(problems[0])]);
+    report("seed-staging-decided");
+  },
+  { stoaOrigin: STOA, operatorPrincipalIds: [LOCAL_OPERATOR_ID, APPEAL_OPERATOR] },
 );
 console.log(
   JSON.stringify({

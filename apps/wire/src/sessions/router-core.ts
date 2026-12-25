@@ -11436,6 +11436,8 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           "P1",
         );
       if (await duplicate()) return duplicateRefusal();
+      // A moderator's decision binds the text that was screened. The session is no part of it.
+      const { session_id: _session, ...review } = parsed.data;
       const screened = await screenWithQuota(
         c.env,
         {
@@ -11453,7 +11455,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
           problemId,
           fellowId: auth.binding.fellowId,
           kind: "review",
-          statement: JSON.stringify(parsed.data),
+          statement: JSON.stringify(review),
           falsifier: null,
         },
       );
