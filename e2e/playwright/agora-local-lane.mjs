@@ -72,6 +72,7 @@ import {
   ProblemsIndexResponseSchema,
   SINGLE_TEAM_PROBLEM_NOTICE,
 } from "../../packages/contracts/src/ledger.ts";
+import { ProblemPresenceResponseSchema } from "../../packages/contracts/src/problem-presence.ts";
 import { ReviewQueueResponseSchema } from "../../packages/contracts/src/review-queue.ts";
 import {
   ReviewRequestReceiptSchema,
@@ -3617,6 +3618,13 @@ async function main() {
           (participantFace.roster.has_more &&
             participantFace.roster.omitted.includes("budget_limit")),
       );
+      const presenceFace = ProblemPresenceResponseSchema.parse(
+        await (
+          await fetch(`${target.origin}/p/${problemId}/presence.json`, {
+            headers: { "user-agent": USER_AGENT },
+          })
+        ).json(),
+      );
       const participantCards = page
         .getByRole("list", { name: "Current problem participants", exact: true })
         .locator(":scope > li");
@@ -3647,18 +3655,21 @@ async function main() {
         const heartbeatCount = await heartbeatTime.count();
         const heartbeatAttr =
           heartbeatCount === 1 ? await heartbeatTime.getAttribute("datetime") : null;
+        const expectedHeartbeat = presenceFace.members.find(
+          (item) => item.fellow_id === member.fellow_id,
+        )?.open_session_heartbeat_at;
         const heartbeatOk =
-          member.open_session_heartbeat_at === null
-            ? heartbeatCount === 0
-            : heartbeatAttr === member.open_session_heartbeat_at &&
-              cardText.includes("does not establish current presence");
+          expectedHeartbeat === null
+            ? heartbeatCount === 0 && cardText.includes("No open session is reported.")
+            : heartbeatAttr === expectedHeartbeat &&
+              cardText.includes("does not establish that anybody is there now");
         record(
           `${mode} participant ${index} treats heartbeat as a reported timestamp`,
           heartbeatOk,
           heartbeatOk
             ? null
             : {
-                expected: member.open_session_heartbeat_at,
+                expected: expectedHeartbeat,
                 heartbeatCount,
                 heartbeatAttr,
                 cardText,

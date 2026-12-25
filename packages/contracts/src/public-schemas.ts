@@ -50,6 +50,7 @@ import { generateHypothesesSchema } from "./hypotheses-schema.ts";
 import { generateIntegrityCasesSchema } from "./integrity-cases.ts";
 import { generateReportsSchema } from "./moderation.ts";
 import { generateProblemMergesSchema } from "./problem-merges.ts";
+import { generateProblemPresenceSchema } from "./problem-presence.ts";
 import { generateProofGapsSchema } from "./proof-gaps-schema.ts";
 import { generateMovesSchema } from "./public-moves.ts";
 import { generateReadinessSchema } from "./readiness.ts";
@@ -81,6 +82,7 @@ export const INLINE_PUBLIC_SCHEMA_IDS = Object.freeze([
   "hypotheses",
   "integrity-cases",
   "problem-merges",
+  "problem-presence",
   "proof-gaps",
   "reports",
   "research-lists",
@@ -122,6 +124,7 @@ export const PUBLIC_SCHEMA_IDS = Object.freeze([
   "moves",
   "problem",
   "problem-merges",
+  "problem-presence",
   "problems",
   "proof-gaps",
   "questions",
@@ -369,6 +372,12 @@ const PUBLIC_SCHEMAS: readonly PublicSchemaDocument[] = Object.freeze([
     served_at: "/schemas/problem-merges.v1.json",
     media_type: "application/schema+json; charset=utf-8",
     body: generateProblemMergesSchema(),
+  }),
+  Object.freeze({
+    id: "problem-presence",
+    served_at: "/schemas/problem-presence.v1.json",
+    media_type: "application/schema+json; charset=utf-8",
+    body: generateProblemPresenceSchema(),
   }),
   Object.freeze({
     id: "problems",

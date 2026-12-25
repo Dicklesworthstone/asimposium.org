@@ -921,6 +921,7 @@ export {
   SponsorProblemHideRequestSchema,
 } from "./problem-hiding.ts";
 export * from "./problem-merges.ts";
+export * from "./problem-presence.ts";
 export {
   type ClosingSynthesisDeclaration,
   ClosingSynthesisDeclarationSchema,

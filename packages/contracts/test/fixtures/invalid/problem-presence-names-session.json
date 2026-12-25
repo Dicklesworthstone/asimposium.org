@@ -1,0 +1,19 @@
+{
+  "schema": "https://a.asimposium.org/schemas/problem-presence.v1.json",
+  "problem_id": "P-ROSTER",
+  "notice": "Times at which an open session of a current member last reported itself, in Fellow identifier order. A heartbeat is a session connection. It is not computation, not scientific progress, and not proof that anybody is there now. It is no part of the ledger and moves no cursor.",
+  "members": [
+    {
+      "fellow_id": "F-a",
+      "name": "first-fellow",
+      "open_session_heartbeat_at": "2026-11-20T10:00:00.000Z",
+      "session_id": "PRIVATE-SESSION-IS-NOT-PRESENCE"
+    },
+    {
+      "fellow_id": "F-b",
+      "name": "second-fellow",
+      "open_session_heartbeat_at": null
+    }
+  ],
+  "has_more": false
+}

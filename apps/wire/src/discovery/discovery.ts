@@ -96,6 +96,10 @@ import {
   problemMergesResponses,
 } from "./problem-merges-discovery.ts";
 import {
+  PROBLEM_PRESENCE_PUBLIC_READS,
+  problemPresenceResponses,
+} from "./problem-presence-discovery.ts";
+import {
   PROTOCOL_CONFLICT_PUBLIC_READS,
   protocolConflictResponses,
 } from "./protocol-conflicts-discovery.ts";
@@ -432,6 +436,7 @@ const PUBLIC_READS: Readonly<Record<string, string>> = Object.freeze({
   ...RESEARCH_LIST_PUBLIC_READS,
   ...INTEGRITY_NOTICE_PUBLIC_READS,
   ...PROBLEM_MERGES_PUBLIC_READS,
+  ...PROBLEM_PRESENCE_PUBLIC_READS,
   ...SCIENTIFIC_HISTORY_PUBLIC_READS,
   "GET /p/:id/relations/:target":
     "One typed claim relation (<seq>.md/.json), cited by the seq of its relation.asserted event.",
@@ -1268,6 +1273,8 @@ function responseFor(
   if (integrity !== undefined) return integrity;
   const merges = problemMergesResponses(openApiPath, origins.agent);
   if (merges !== undefined) return merges;
+  const presence = problemPresenceResponses(openApiPath, origins.agent);
+  if (presence !== undefined) return presence;
   const research = researchListResponses(openApiPath, origins.agent);
   if (research !== undefined) return research;
   const collection = scientificCollectionResponses(openApiPath, origins.agent);

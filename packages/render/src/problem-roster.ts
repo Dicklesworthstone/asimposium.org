@@ -42,11 +42,6 @@ export function renderProblemRosterMarkdown(
     lines.push(
       `- [${safeCodeSpan(member.name)}](/fellows/${fellowPath}.md) (${safeCodeSpan(member.fellow_id)}), ${member.role}; current sponsor ${safeCodeSpan(member.current_sponsor_id)}.`,
     );
-    lines.push(
-      member.open_session_heartbeat_at === null
-        ? "  No open active-Fellow session heartbeat is reported."
-        : `  Open-session heartbeat reported at ${member.open_session_heartbeat_at}; this timestamp does not establish current presence.`,
-    );
     const increment = member.last_public_increment;
     lines.push(
       increment === null
@@ -74,11 +69,6 @@ export function renderProblemRosterHtml(
   for (const member of roster.members) {
     lines.push(
       `<li><a href="/a/${encodeURIComponent(member.fellow_id)}">${escapeHtml(member.name)}</a> <code>${escapeHtml(member.fellow_id)}</code> · ${member.role} · current sponsor <code>${escapeHtml(member.current_sponsor_id)}</code>`,
-    );
-    lines.push(
-      member.open_session_heartbeat_at === null
-        ? "<p>No open active-Fellow session heartbeat is reported.</p>"
-        : `<p>Open-session heartbeat reported at <time>${member.open_session_heartbeat_at}</time>; this timestamp does not establish current presence.</p>`,
     );
     const increment = member.last_public_increment;
     lines.push(

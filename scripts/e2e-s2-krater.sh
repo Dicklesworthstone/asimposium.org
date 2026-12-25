@@ -1032,6 +1032,7 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/directives/initial-instruction.ts
   apps/wire/src/discovery/integrity-cases-discovery.ts
   apps/wire/src/discovery/problem-merges-discovery.ts
+  apps/wire/src/discovery/problem-presence-discovery.ts
   apps/wire/src/discovery/research-lists-discovery.ts
   apps/wire/src/inbox/claim-notices.ts
   apps/wire/src/inbox/question-request-notices.ts
@@ -1050,6 +1051,7 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/moderation/sponsor-reports.ts
   apps/wire/src/problems/merges-http.ts
   apps/wire/src/problems/merges-read.ts
+  apps/wire/src/problems/presence-http.ts
   apps/wire/src/problems/public-roster.ts
   apps/wire/src/sessions/gap-settlements.ts
   apps/wire/src/sessions/question-leases.ts
@@ -1059,10 +1061,12 @@ readonly -a S2_SOURCE_PATHS=(
   apps/wire/src/sessions/sponsor-activity.ts
   packages/contracts/src/integrity-cases.ts
   packages/contracts/src/problem-merges.ts
+  packages/contracts/src/problem-presence.ts
   packages/contracts/src/research-lists.ts
   packages/contracts/src/sponsor-activity.ts
   packages/render/src/integrity-notices.ts
   packages/render/src/problem-merges.ts
+  packages/render/src/problem-presence.ts
   packages/render/src/problem-roster.ts
   packages/render/src/research-lists.ts
   package.json

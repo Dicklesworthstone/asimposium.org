@@ -12,6 +12,7 @@ import {
   type ProblemDocument,
   ProblemDocumentSchema,
 } from "../../src/problem.ts";
+import { ProblemPresenceResponseSchema } from "../../src/problem-presence.ts";
 import {
   ProblemDormancyEventSchema,
   ProblemLifecycleActionRequestSchema,
@@ -413,6 +414,8 @@ function problemFixtures(directory: "valid" | "invalid"): readonly ProblemFixtur
         "problem-publication-reviewed.json": ProblemLifecycleActionRequestSchema,
         "problem-publication-unreviewed.json": ProblemLifecycleActionRequestSchema,
         "problem-dormancy.json": ProblemDormancyEventSchema,
+        "problem-presence.json": ProblemPresenceResponseSchema,
+        "problem-presence-names-session.json": ProblemPresenceResponseSchema,
         "problem-slow-mode-set.json": ProblemSlowModeRequestSchema,
         "problem-slow-mode-disabled.json": ProblemSlowModeRequestSchema,
         "problem-resolution-screening-notice.json": ProblemResolutionRecordSchema,

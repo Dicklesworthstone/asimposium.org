@@ -41,7 +41,6 @@ interface RosterRow {
   name: string | null;
   sponsor_id: string | null;
   role: string | null;
-  heartbeat_at: string | null;
   events_json: string | null;
 }
 
@@ -104,7 +103,7 @@ export const PUBLIC_PROBLEM_ROSTER_SQL = `WITH head AS MATERIALIZED (
     AND NOT ${hiddenByContentControlSql("p.id", "'problem'")}
     AND NOT ${hiddenByContentControlSql("p.id", "p.id")}
 ), members AS MATERIALIZED (
-  SELECT m.fellow_id, m.role, f.name, f.sponsor_id, f.status
+  SELECT m.fellow_id, m.role, f.name, f.sponsor_id
   FROM head h JOIN problem_memberships m ON m.problem_id = h.id
   LEFT JOIN enrollment_fellows f ON f.fellow_id = m.fellow_id
   ORDER BY m.fellow_id LIMIT ${PUBLIC_PROBLEM_ROSTER_LIMIT + 1}
@@ -114,12 +113,6 @@ SELECT h.id AS problem_id, h.without_steward, m.fellow_id,
     THEN h.roster_sponsorship_json END AS roster_sponsorship_json,
   CASE WHEN length(CAST(m.name AS BLOB)) <= 512 THEN m.name END AS name,
   m.sponsor_id, m.role,
-  CASE WHEN m.status = 'active' THEN (
-    SELECT s.last_heartbeat_at FROM sessions s
-    WHERE s.fellow_id = m.fellow_id AND s.problem_id = h.id AND s.closed_at IS NULL
-      AND s.implicit_inflight IS NULL
-    ORDER BY s.last_heartbeat_at DESC LIMIT 1
-  ) END AS heartbeat_at,
   (SELECT json_group_array(json_object(
     'seq', recent.seq, 'type', recent.type, 'object_kind', recent.object_kind,
     'created_at', recent.created_at,
@@ -154,10 +147,10 @@ SELECT h.id AS problem_id, h.without_steward, m.fellow_id,
     AND c.payload_sha256 = recent.payload_sha256) AS events_json
 FROM head h LEFT JOIN members m ON 1=1 ORDER BY m.fellow_id`;
 
-/** No current-time boolean enters the face or its ETag: an old heartbeat stays
- * an old reported timestamp, even when the public ledger cursor does not move.
- * The scientific increment is bounded at the digest cursor; membership itself
- * is current and cannot retroactively rewrite attribution or review tiers. */
+/** Nothing of a session enters the face or its ETag: a heartbeat writes no
+ * event, so it is served by presence-http.ts instead. The scientific increment
+ * is bounded at the digest cursor; membership itself is current and cannot
+ * retroactively rewrite attribution or review tiers. */
 export async function readPublicProblemRoster(
   db: D1Database,
   problemId: string,
@@ -265,7 +258,6 @@ export async function readPublicProblemRoster(
         name: row.name!,
         current_sponsor_id: row.sponsor_id!,
         role: row.role as PublicProblemRoster["members"][number]["role"],
-        open_session_heartbeat_at: row.heartbeat_at,
         last_public_increment: latest,
         increment_history_limited: limited,
       });

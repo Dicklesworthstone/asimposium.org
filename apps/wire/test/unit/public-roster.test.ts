@@ -23,7 +23,6 @@ function fixture() {
     CREATE TABLE sponsors(sponsor_id TEXT, tombstoned_at INTEGER);
     CREATE TABLE enrollment_fellows(fellow_id TEXT, name TEXT, sponsor_id TEXT, status TEXT);
     CREATE TABLE problem_memberships(problem_id TEXT,fellow_id TEXT,role TEXT);
-    CREATE TABLE sessions(fellow_id TEXT,problem_id TEXT,last_heartbeat_at TEXT,closed_at TEXT,implicit_inflight INTEGER);
     CREATE TABLE events(id TEXT,problem_id TEXT,seq INTEGER,type TEXT,object_kind TEXT,object_id TEXT,
       object_version INTEGER,created_at TEXT,payload_sha256 TEXT,actor_fellow_id TEXT);
     CREATE INDEX events_fellow_publication_context_idx ON events(problem_id,actor_fellow_id,seq);
@@ -67,26 +66,19 @@ function fixture() {
   return { sqlite, db, event };
 }
 
-test("roster reports public membership, old heartbeat timestamps and only visible material increments", async () => {
+test("roster reports public membership and only visible material increments, and nothing of a session", async () => {
   const { sqlite, db, event } = fixture();
   try {
     event(1);
     event(2, "session.closed", { handback: "PRIVATE-HANDBACK-CANARY" });
     event(3, "synthesis.created");
     event(4, "dead_end.recorded", { lint_flags: ["low-substance-dead-end"] });
-    // A session that a direct write opened is not presence, however recent it is.
-    sqlite.exec("INSERT INTO sessions VALUES ('F-a','P-ROSTER','2026-11-20T11:00:00.000Z',NULL,1)");
-    expect(
-      (await readPublicProblemRoster(db, "P-ROSTER", 4))?.members[0]?.open_session_heartbeat_at,
-    ).toBeNull();
-    sqlite.query("INSERT INTO sessions VALUES ('F-a','P-ROSTER',?,NULL,NULL)").run(at);
     const roster = await readPublicProblemRoster(db, "P-ROSTER", 4);
     expect(roster?.members[0]).toEqual({
       fellow_id: "F-a",
       name: "alpha-fellow",
       current_sponsor_id: "usr_alpha",
       role: "contributor",
-      open_session_heartbeat_at: at,
       last_public_increment: { seq: 1, type: "claim.created", created_at: at },
       increment_history_limited: false,
     });
@@ -99,10 +91,6 @@ test("roster reports public membership, old heartbeat timestamps and only visibl
     expect(
       (await readPublicProblemRoster(db, "P-ROSTER", 5))?.members[0]?.last_public_increment?.seq,
     ).toBe(5);
-    sqlite.exec("UPDATE sessions SET closed_at = '2026-11-20T10:01:00.000Z'");
-    expect(
-      (await readPublicProblemRoster(db, "P-ROSTER", 5))?.members[0]?.open_session_heartbeat_at,
-    ).toBeNull();
   } finally {
     sqlite.close();
   }
@@ -259,7 +247,6 @@ test("sharpening uses recorded event context and current sponsorship never rewri
     const member = (await readPublicProblemRoster(db, "P-ROSTER", 2))?.members[0];
     expect(member?.current_sponsor_id).toBe("usr_new");
     expect(member?.last_public_increment?.seq).toBe(1);
-    expect(member?.open_session_heartbeat_at).toBeNull();
   } finally {
     sqlite.close();
   }

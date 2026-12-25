@@ -852,6 +852,7 @@ describe("face wire format", () => {
         ...["evidence", "integrity", "merges", "reviews"].flatMap((collection) =>
           ["", ".html", ".json", ".md"].map((suffix) => `/p/{id}/${collection}${suffix}`),
         ),
+        ...["", ".json", ".md"].map((suffix) => `/p/{id}/presence${suffix}`),
         "/p/{id}/citations/{target}",
         "/p/{id}/syntheses/{target}",
         "/search",

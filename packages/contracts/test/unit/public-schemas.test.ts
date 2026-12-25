@@ -26,6 +26,7 @@ import { generateHypothesesSchema } from "../../src/hypotheses-schema.ts";
 import { generateIntegrityCasesSchema } from "../../src/integrity-cases.ts";
 import { generateReportsSchema } from "../../src/moderation.ts";
 import { generateProblemMergesSchema } from "../../src/problem-merges.ts";
+import { generateProblemPresenceSchema } from "../../src/problem-presence.ts";
 import { generateProofGapsSchema } from "../../src/proof-gaps-schema.ts";
 import {
   getPublicSchema,
@@ -81,6 +82,7 @@ const EXPECTED_PUBLIC_SCHEMA_IDS = [
   "moves",
   "problem",
   "problem-merges",
+  "problem-presence",
   "problems",
   "proof-gaps",
   "questions",
@@ -247,6 +249,7 @@ test("the public schema registry serves exact artifact or canonical inline-gener
     ["hypotheses", generateHypothesesSchema()],
     ["integrity-cases", generateIntegrityCasesSchema()],
     ["problem-merges", generateProblemMergesSchema()],
+    ["problem-presence", generateProblemPresenceSchema()],
     ["proof-gaps", generateProofGapsSchema()],
     ["reports", generateReportsSchema()],
     ["research-lists", generateResearchListsSchema()],
@@ -292,6 +295,7 @@ test("the public schema classification is pinned to approved served ids and excl
     "hypotheses",
     "integrity-cases",
     "problem-merges",
+    "problem-presence",
     "proof-gaps",
     "reports",
     "research-lists",

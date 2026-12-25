@@ -412,6 +412,11 @@ const nextConfig: AgoraNextConfig = {
         },
       ]),
       ...["md", "json"].map((suffix) => ({
+        source: `/p/:slug/presence.${suffix}`,
+        destination: `${stoaOrigin}/p/:slug/presence.${suffix}`,
+        permanent: true,
+      })),
+      ...["md", "json"].map((suffix) => ({
         source: `/p/:slug/reviews/:rid.${suffix}`,
         destination: `${stoaOrigin}/p/:slug/reviews/:rid.${suffix}`,
         permanent: true,

@@ -5,7 +5,9 @@ import {
   ProblemFaceResponseSchema,
   PublicProblemRosterSchema,
 } from "@asimposium/contracts";
+import { ProblemPresenceResponseSchema } from "@asimposium/contracts/problem-presence";
 import { RenderContractError } from "../../src/errors.ts";
+import { renderProblemPresenceMarkdown } from "../../src/problem-presence.ts";
 import { renderAllFaces } from "../../src/render.ts";
 import type { Projection } from "../../src/types.ts";
 
@@ -30,15 +32,14 @@ test("JSON, Markdown and HTML share roster facts and changes invalidate fingerpr
   for (const output of Object.values(faces)) {
     expect(output.body).toContain("roster-fellow");
     expect(output.body).toContain("usr_roster");
-    expect(output.body).toContain("2026-11-20T10:00:00.000Z");
+    expect(output.body).toContain("presence.json or presence.md below this problem");
+    expect(output.body).not.toMatch(/last reported itself|heartbeat reported/);
     expect(output.body).toContain("historical public activity, not current scientific standing");
     expect(output.fingerprint).toBe(faces.json.fingerprint);
   }
-  expect(faces.md.body).toContain("not computation or scientific progress");
   expect(faces.md.body).toContain("events.json?since=6&limit=1&through=7");
   expect(faces["html-fragment"].body).toContain("events?since=6&amp;limit=1&amp;through=7");
   for (const change of [
-    { open_session_heartbeat_at: "2026-11-20T10:01:00.000Z" },
     { current_sponsor_id: "usr_new" },
     { role: "observer" as const },
     { last_public_increment: null },
@@ -64,6 +65,31 @@ test("every face says when a problem has no active steward, and only then", () =
     expect(output.body).not.toContain("stewardship_notice");
   }
   expect(orphaned.json.fingerprint).not.toBe(without.json.fingerprint);
+});
+
+test("presence says a time and not that somebody is there, and names cannot forge markup", () => {
+  const presence = ProblemPresenceResponseSchema.parse(
+    JSON.parse(
+      readFileSync(
+        new URL("../../../contracts/test/fixtures/valid/problem-presence.json", import.meta.url),
+        "utf8",
+      ),
+    ),
+  );
+  const body = renderProblemPresenceMarkdown(presence);
+  expect(body).toContain(
+    "`first-fellow` (`F-a`): An open session last reported itself at 2026-11-20T10:00:00.000Z; this does not establish",
+  );
+  expect(body).toContain("`second-fellow` (`F-b`): No open session is reported.");
+  expect(body).toContain(presence.notice);
+  const hostile = renderProblemPresenceMarkdown({
+    ...presence,
+    members: [{ ...presence.members[0]!, name: "a`\n<!-- asimp:item -->" }],
+  });
+  expect(hostile).not.toContain("<!-- asimp:item -->");
+  expect(renderProblemPresenceMarkdown({ ...presence, members: [] })).toContain(
+    "No current members are recorded.",
+  );
 });
 
 test("roster names cannot forge instructions, active HTML or additional members", () => {

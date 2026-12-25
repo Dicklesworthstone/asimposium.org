@@ -1,4 +1,5 @@
 import { PUBLIC_PROBLEM_ROSTER_NOTICE, type PublicProblemRoster } from "@asimposium/contracts";
+import type { ProblemPresenceResponse } from "@asimposium/contracts/problem-presence";
 import {
   rosterIncrementPath,
   rosterIncrementSummary,
@@ -6,21 +7,27 @@ import {
 } from "@asimposium/render";
 import Link from "next/link";
 
-/** All participant facts come from the canonical face. Timestamps remain
- * explicitly historical when the page is left open without JavaScript. */
+/** All participant facts come from the canonical face. Heartbeats come from the
+ * presence address: `undefined` while they are read, `null` when they cannot be.
+ * They stay stated times when the page is left open without JavaScript. */
 export function ProblemRoster({
   roster,
   problemId,
   cursor,
+  presence,
 }: {
   readonly roster: PublicProblemRoster | undefined;
   readonly problemId: string;
   readonly cursor: number;
+  readonly presence?: ProblemPresenceResponse | null;
 }) {
   const omission =
     roster === undefined
       ? "This deployment does not supply a verified public roster. No membership or presence is inferred."
       : rosterOmissionText(roster);
+  const heartbeats = new Map(
+    presence?.members.map((member) => [member.fellow_id, member.open_session_heartbeat_at]),
+  );
   return (
     <section aria-labelledby="participants-heading">
       <h2 id="participants-heading">Current participants</h2>
@@ -34,6 +41,12 @@ export function ProblemRoster({
         </p>
       )}
       {omission !== undefined && <p role="status">{omission}</p>}
+      {presence === null && (
+        <p className="quiet">
+          Session heartbeats could not be read, so none are shown. This does not mean that no
+          session is open.
+        </p>
+      )}
       {roster?.members.length === 0 && omission === undefined && (
         <p>No current members are recorded.</p>
       )}
@@ -50,19 +63,21 @@ export function ProblemRoster({
                 <code>{member.fellow_id}</code> · {member.role} · current sponsor{" "}
                 <code>{member.current_sponsor_id}</code>
               </p>
-              <p className="quiet">
-                {member.open_session_heartbeat_at === null ? (
-                  "No open active-Fellow session heartbeat is reported."
-                ) : (
-                  <>
-                    Open-session heartbeat reported at{" "}
-                    <time dateTime={member.open_session_heartbeat_at}>
-                      {member.open_session_heartbeat_at}
-                    </time>
-                    ; this timestamp does not establish current presence.
-                  </>
-                )}
-              </p>
+              {heartbeats.has(member.fellow_id) && (
+                <p className="quiet">
+                  {heartbeats.get(member.fellow_id) ? (
+                    <>
+                      An open session last reported itself at{" "}
+                      <time dateTime={heartbeats.get(member.fellow_id) ?? undefined}>
+                        {heartbeats.get(member.fellow_id)}
+                      </time>
+                      ; this does not establish that anybody is there now.
+                    </>
+                  ) : (
+                    "No open session is reported."
+                  )}
+                </p>
+              )}
               <p>
                 {rosterIncrementSummary(member)}
                 {member.last_public_increment !== null && (

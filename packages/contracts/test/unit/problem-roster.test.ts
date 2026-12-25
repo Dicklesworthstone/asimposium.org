@@ -48,6 +48,7 @@ test("public roster schema is additive, bounded, strict and forbids private sess
     { ...good, members: Array(9).fill(good.members[0]) },
     { ...good, members: [{ ...good.members[0], role: "admin" }] },
     { ...good, members: [{ ...good.members[0], open_session_heartbeat_at: "online" }] },
+    { ...good, notice: "Current members." },
     { ...good, members: [{ ...good.members[0], fellow_id: "F-\ud800" }] },
     { ...good, members: [{ ...good.members[0], name: "bad\udfff" }] },
     { ...good, members: [{ ...good.members[0], name: "nul\u0000name" }] },
@@ -55,6 +56,16 @@ test("public roster schema is additive, bounded, strict and forbids private sess
     expect(PublicProblemRosterSchema.safeParse(roster).success).toBe(false);
     expect(validate({ ...face, roster })).toBe(false);
   }
+});
+
+test("a digest of an older Worker, with heartbeats inside, stays readable", () => {
+  const older = {
+    ...good,
+    notice:
+      "Current membership, in Fellow identifier order, not a ranking. Heartbeats report a session connection, not computation or scientific progress. Material events describe historical public activity, not current scientific standing; later corrections or withdrawals may apply. Historical authorship and review independence remain pinned to their events.",
+    members: [{ ...good.members[0], open_session_heartbeat_at: "2026-11-20T10:00:00.000Z" }],
+  };
+  expect(PublicProblemRosterSchema.safeParse(older).success).toBe(true);
 });
 
 test("roster cuts, ordering and truncation cannot claim unsupported completeness", () => {

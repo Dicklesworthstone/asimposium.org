@@ -59,6 +59,7 @@ export const PUBLIC_RESOURCE_KINDS = [
   "governance",
   "integrity-notices",
   "problem-merges",
+  "problem-presence",
 ] as const;
 
 export const FORBIDDEN_PRIVATE_KINDS = [
@@ -133,6 +134,20 @@ export const PUBLIC_RESOURCE_REGISTRY: readonly PublicResourceEntry[] = Object.f
     html_url: "/p/:id/merges.html",
     human_route_key: "/p/:id/merges",
     allowed_suffixes: [".md", ".json", ".html"],
+    license_policy_id: LICENSE_POLICY_ID,
+    license: CANONICAL_CONTENT_LICENSE,
+    policy_url: CANONICAL_POLICY_URL,
+    patent_warning_url: CANONICAL_PATENT_WARNING_URL,
+  },
+  {
+    kind: "problem-presence",
+    title: "Problem Presence",
+    description:
+      "When an open session of each current member last reported itself. No part of the ledger, and it moves no cursor.",
+    agent_markdown_url: "/p/:id/presence.md",
+    json_url: "/p/:id/presence.json",
+    human_route_key: "/p/:id",
+    allowed_suffixes: [".md", ".json"],
     license_policy_id: LICENSE_POLICY_ID,
     license: CANONICAL_CONTENT_LICENSE,
     policy_url: CANONICAL_POLICY_URL,

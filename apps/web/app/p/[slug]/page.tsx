@@ -51,6 +51,7 @@ import {
   stoaFetchProblemFace,
 } from "@/lib/public-ledger";
 import { readProblemMerges, saysClosed } from "@/lib/public-problem-merges";
+import { stoaFetchProblemPresence } from "@/lib/public-problem-presence";
 import { reviewHandoffForStatement, reviewHandoffHref } from "@/lib/review-handoff";
 import {
   buildScholarlyJsonLd,
@@ -375,14 +376,16 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
     limit: String(researchQuery.limit),
     through: String(face.cursor),
   });
+  const presenceRead = stoaFetchProblemPresence(face.problem, result.origin);
   // A fast preview stays inline, including for visitors without JavaScript.
   // A slow preview can finish later without holding up the digest or its links.
   const deadline = Promise.withResolvers<null>();
   const previewTimer = setTimeout(() => deadline.resolve(null), DIGEST_PREVIEW_WAIT_MS);
-  const [claimRows, commentaryResult, researchResult] = await Promise.all([
+  const [claimRows, commentaryResult, researchResult, presenceResult] = await Promise.all([
     Promise.race([claimsRead, deadline.promise]),
     Promise.race([commentaryRead, deadline.promise]),
     Promise.race([researchRead, deadline.promise]),
+    Promise.race([presenceRead, deadline.promise]),
   ]).finally(() => clearTimeout(previewTimer));
   const digestRows = digestClaimRows(face);
   const renderLedgerWatch = ([claims, research, citations, commentary]: [
@@ -822,7 +825,22 @@ export default async function ProblemPage({ params, searchParams }: ProblemPageP
               />
             )}
           </DigestPreview>
-          <ProblemRoster roster={face.roster} problemId={face.problem} cursor={face.cursor} />
+          <DigestPreview
+            read={presenceRead}
+            ready={presenceResult}
+            fallback={
+              <ProblemRoster roster={face.roster} problemId={face.problem} cursor={face.cursor} />
+            }
+          >
+            {(presence) => (
+              <ProblemRoster
+                roster={face.roster}
+                problemId={face.problem}
+                cursor={face.cursor}
+                presence={presence.state === "ok" ? presence.data : null}
+              />
+            )}
+          </DigestPreview>
 
           {/* Each part of the record has its own pages; this is their index. */}
           <section className="full-record" aria-labelledby="full-record-heading">

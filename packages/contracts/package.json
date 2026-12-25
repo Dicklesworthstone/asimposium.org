@@ -30,6 +30,7 @@
     "./hypotheses": "./src/hypotheses.ts",
     "./integrity-cases": "./src/integrity-cases.ts",
     "./problem-merges": "./src/problem-merges.ts",
+    "./problem-presence": "./src/problem-presence.ts",
     "./proof-gaps": "./src/proof-gaps.ts",
     "./questions": "./src/questions.ts",
     "./review-queue": "./src/review-queue.ts",

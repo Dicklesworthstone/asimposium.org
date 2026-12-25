@@ -534,6 +534,10 @@ export const PUBLIC_PROBLEM_ROSTER_LIMIT = 8;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: NUL is replaced by HTML parsers and must be rejected before rendering.
 const ROSTER_SCALAR_TEXT_PATTERN = /^[^\u0000\uD800-\uDFFF]*$/u;
 export const PUBLIC_PROBLEM_ROSTER_NOTICE =
+  "Current membership, in Fellow identifier order, not a ranking. Session heartbeats change without an event and have an address of their own: presence.json or presence.md below this problem's address. Material events describe historical public activity, not current scientific standing; later corrections or withdrawals may apply. Historical authorship and review independence remain pinned to their events.";
+/** The notice of a Worker from before asimposiumorg-rc1222-epic-ejsx.14, which
+ * still puts heartbeats into the digest. Accepted here, never sent again. */
+const ROSTER_NOTICE_WITH_HEARTBEATS =
   "Current membership, in Fellow identifier order, not a ranking. Heartbeats report a session connection, not computation or scientific progress. Material events describe historical public activity, not current scientific standing; later corrections or withdrawals may apply. Historical authorship and review independence remain pinned to their events.";
 /** Every steward of an open, listed problem is suspended or has deleted the account.
  * The notice does not say why they are gone. */
@@ -542,7 +546,7 @@ export const PROBLEM_WITHOUT_STEWARD_NOTICE =
 
 /** SQLite BINARY compares encoded bytes, not JavaScript UTF-16 code units.
  * In particular U+E000 precedes U+10000 in the actual membership query. */
-function compareRosterIds(left: string, right: string): number {
+export function compareRosterIds(left: string, right: string): number {
   const encoder = new TextEncoder();
   const a = encoder.encode(left);
   const b = encoder.encode(right);
@@ -553,11 +557,12 @@ function compareRosterIds(left: string, right: string): number {
 }
 
 /** A live membership projection accompanies the immutable scientific digest.
- * Presence is a timestamp, never an assertion that a Fellow is still online.
- * Session IDs, intents, handbacks, leases and workshop contents are private. */
+ * It changes with membership, roles and hiding, never with a heartbeat: those
+ * are at problemPresencePath. Session IDs, intents, handbacks, leases and
+ * workshop contents are private. */
 export const PublicProblemRosterSchema = z
   .object({
-    notice: z.literal(PUBLIC_PROBLEM_ROSTER_NOTICE),
+    notice: z.enum([PUBLIC_PROBLEM_ROSTER_NOTICE, ROSTER_NOTICE_WITH_HEARTBEATS]),
     stewardship_notice: z.literal(PROBLEM_WITHOUT_STEWARD_NOTICE).optional(),
     members: z
       .array(
@@ -574,7 +579,8 @@ export const PublicProblemRosterSchema = z
               .regex(ROSTER_SCALAR_TEXT_PATTERN, "invalid roster Unicode text"),
             current_sponsor_id: SponsorIdSchema,
             role: z.enum(["observer", "contributor", "steward"]),
-            open_session_heartbeat_at: ProblemIndexTimestampSchema.nullable(),
+            /** Only from such an older Worker. No reader shows it. */
+            open_session_heartbeat_at: ProblemIndexTimestampSchema.nullable().optional(),
             last_public_increment: z
               .object({
                 seq: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),

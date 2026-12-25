@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { ProblemFaceResponseSchema, PUBLIC_PROBLEM_ROSTER_LIMIT } from "@asimposium/contracts";
+import { ProblemPresenceResponseSchema } from "@asimposium/contracts/problem-presence";
 import { runLocalWorkerJourney } from "./problem-lifecycle-real-bindings.mjs";
 
 // W9.5 writer slots (beads asimposiumorg-1ar / asimposiumorg-codz) on real
@@ -67,7 +68,26 @@ await runLocalWorkerJourney(async (context) => {
   assert.equal(oneSponsorFace.roster.members[0].role, "contributor");
   assert.equal(oneSponsorFace.roster.has_more, false);
   assert.deepEqual(oneSponsorFace.roster.omitted, []);
-  assert.ok(oneSponsorFace.roster.members[0].open_session_heartbeat_at);
+  const readPresence = async (etag) => {
+    const response = await worker.fetch(`${origin}/p/${problem}/presence.json`, {
+      headers: { "user-agent": userAgent, ...(etag ? { "if-none-match": etag } : {}) },
+    });
+    return {
+      status: response.status,
+      etag: response.headers.get("etag"),
+      face:
+        response.status === 200
+          ? ProblemPresenceResponseSchema.parse(await response.json())
+          : undefined,
+    };
+  };
+  const firstPresence = await readPresence();
+  assert.deepEqual(
+    firstPresence.face.members.map((member) => member.fellow_id),
+    [authorFellow],
+  );
+  assert.ok(firstPresence.face.members[0].open_session_heartbeat_at);
+  assert.equal((await readPresence(firstPresence.etag)).status, 304);
   assert.ok(!JSON.stringify(oneSponsorFace.roster).includes(authorSession));
   assert.ok(
     oneSponsorFace.omitted.some((item) => item.reason === "single_team"),
@@ -84,23 +104,21 @@ await runLocalWorkerJourney(async (context) => {
   assert.ok(!singleTeamDetail.includes(OWNER), "no sponsor identity is exposed by the notice");
   assert.match(singleTeamDetail, /Historical review independence/);
   const heartbeat = await call(`/v1/sessions/${authorSession}/heartbeat`, {}, author);
-  const heartbeatedResponse = await worker.fetch(`${origin}/p/${problem}.json`, {
-    headers: { "user-agent": userAgent, "if-none-match": oneSponsorResponse.headers.get("etag") },
-  });
-  assert.equal(heartbeatedResponse.status, 200, "a reported heartbeat invalidates the old ETag");
-  const heartbeatedFace = ProblemFaceResponseSchema.parse(await heartbeatedResponse.json());
+  // The same cursor has the same bytes: a heartbeat is not work on the ledger.
+  for (const [format, read] of [
+    ["json", oneSponsorResponse],
+    ["md", oneSponsorMarkdown],
+  ]) {
+    const heartbeated = await worker.fetch(`${origin}/p/${problem}.${format}`, {
+      headers: { "user-agent": userAgent, "if-none-match": read.headers.get("etag") },
+    });
+    assert.equal(heartbeated.status, 304, `a heartbeat leaves the ${format} digest as it was`);
+  }
+  const secondPresence = await readPresence(firstPresence.etag);
+  assert.equal(secondPresence.status, 200, "a heartbeat changes the presence address");
   assert.equal(
-    heartbeatedFace.cursor,
-    oneSponsorFace.cursor,
-    "presence does not append scientific work",
-  );
-  assert.equal(
-    heartbeatedFace.roster.members[0].open_session_heartbeat_at,
+    secondPresence.face.members[0].open_session_heartbeat_at,
     heartbeat.last_heartbeat_at,
-  );
-  assert.deepEqual(
-    heartbeatedFace.roster.members[0].last_public_increment,
-    oneSponsorFace.roster.members[0].last_public_increment,
   );
   const sharpeningNext = await call(`/v1/p/${problem}/next`, undefined, author);
   assert.equal(sharpeningNext.degraded, true);
@@ -113,7 +131,7 @@ await runLocalWorkerJourney(async (context) => {
     await call("/v1/sessions", { problem_id: problem, intent: "review" }, reviewer, 201)
   ).session_id;
   const twoSponsorResponse = await worker.fetch(`${origin}/p/${problem}.json`, {
-    headers: { "user-agent": userAgent, "if-none-match": heartbeatedResponse.headers.get("etag") },
+    headers: { "user-agent": userAgent, "if-none-match": oneSponsorResponse.headers.get("etag") },
   });
   assert.equal(twoSponsorResponse.status, 200, "a roster join invalidates the old face ETag");
   const twoSponsorFace = ProblemFaceResponseSchema.parse(await twoSponsorResponse.json());
@@ -123,7 +141,7 @@ await runLocalWorkerJourney(async (context) => {
   );
   assert.equal(twoSponsorFace.cursor, oneSponsorFace.cursor, "a join need not advance the ledger");
   assert.ok(!twoSponsorFace.omitted.some((item) => item.reason === "single_team"));
-  assert.notEqual(twoSponsorResponse.headers.get("etag"), heartbeatedResponse.headers.get("etag"));
+  assert.notEqual(twoSponsorResponse.headers.get("etag"), oneSponsorResponse.headers.get("etag"));
   await call(
     `/v1/problems/${problem}/statement-review`,
     {
@@ -337,8 +355,8 @@ await runLocalWorkerJourney(async (context) => {
   assert.ok(
     boundedText.includes(`only the first ${boundedFace.roster.members.length} current members`),
   );
-  assert.ok(boundedText.includes("not computation or scientific progress"));
-  assert.ok(boundedText.includes("does not establish current presence"));
+  assert.ok(boundedText.includes("presence.json or presence.md below this problem"));
+  assert.ok(!/last reported itself|open_session_heartbeat_at/.test(boundedText));
   assert.ok(!boundedText.includes("Private roster advice canary"));
 
   // /v1/p/:id/next reads the same membership: each racer's viewer role and

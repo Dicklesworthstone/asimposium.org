@@ -126,6 +126,7 @@ export {
   renderProblemMergesHtml,
   renderProblemMergesMarkdown,
 } from "./problem-merges.ts";
+export { renderProblemPresenceMarkdown } from "./problem-presence.ts";
 export {
   renderProblemRosterMarkdown,
   rosterIncrementPath,

@@ -103,6 +103,7 @@ import {
 } from "./problems/merges-http.ts";
 import { type MergeDestination, readMergeNotice } from "./problems/merges-read.ts";
 import { createSynthesisDraftsAndExternalReviewsApp } from "./problems/nkz2-router";
+import { createProblemPresenceRoutes } from "./problems/presence-http.ts";
 import { createProblemRouter } from "./problems/router";
 import { loadReadiness } from "./readiness";
 import {
@@ -1744,6 +1745,7 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env 
   app.route("/", createStatementRoutes());
   app.route("/", createIntegrityNoticeRoutes());
   app.route("/", createProblemMergesRoutes());
+  app.route("/", createProblemPresenceRoutes());
   app.route("/", createEvidenceListRoutes());
   app.route("/", createReviewListRoutes());
 

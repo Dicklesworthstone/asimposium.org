@@ -117,10 +117,10 @@ export async function sessionActivityJourney({ call, enroll, sponsorCall, env, f
         .bind(back(row.leased_until, by), row.lease_id)
         .run();
   }
-  /** What the public problem face says about this Fellow's presence. */
+  /** What the public presence address says about this Fellow. */
   const presence = async () => {
-    const face = await call(`/p/${problem}.json`);
-    const member = face.roster.members.find((item) => item.fellow_id === fellowId);
+    const face = await call(`/p/${problem}/presence.json`);
+    const member = face.members.find((item) => item.fellow_id === fellowId);
     assert.ok(member, "the Fellow is on the public roster");
     return member.open_session_heartbeat_at;
   };

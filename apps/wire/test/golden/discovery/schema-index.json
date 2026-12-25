@@ -474,6 +474,16 @@
       ]
     },
     {
+      "id": "problem-presence",
+      "url": "https://a.asimposium.org/schemas/problem-presence.v1.json",
+      "media_type": "application/schema+json; charset=utf-8",
+      "body_bytes": 2533,
+      "slice_url_template": "https://a.asimposium.org/schemas/problem-presence.v1/{property}.json",
+      "slices": [
+        "response"
+      ]
+    },
+    {
       "id": "problems",
       "url": "https://a.asimposium.org/schemas/problems.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
