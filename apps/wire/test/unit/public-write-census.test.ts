@@ -39,7 +39,7 @@ import {
   WorkshopPublicationDraftSchema,
 } from "@asimposium/contracts";
 import { PROBLEM_WRITE_KINDS, type ProblemWriteKind } from "@asimposium/contracts/closed-problems";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import ts from "typescript";
 import { type ZodType, z } from "zod";
 import { ArtifactPublicationRequestSchema } from "../../../../packages/contracts/src/artifact-publications.ts";
@@ -444,12 +444,22 @@ const OTHER_MATCHERS: Readonly<Record<string, readonly [count: number, why: stri
   "src/discovery/review-requests-discovery.ts": [1, "OpenAPI generation, not dispatch"],
 };
 
-/** The files that see a request before any router, and how often each one looks at
- * its path or method or passes it on, outside handlers for reads. A write that such a
+/** The files that see a request before its route: src/index.ts and what it imports, and
+ * every file that a middleware gives the request. The number says how often each one looks
+ * at its path or method or passes it on, outside handlers for reads. A write that such a
  * file answers itself has to look once more, however it is spelled. When a number
  * changes: is there a new write? Then it needs a gateway above and a row below. */
 const LOOKS_AT_REQUEST: Readonly<Record<string, number>> = {
   "src/app.ts": 136,
+  "src/auth/http.ts": 10,
+  "src/enrollment/credential-lookup.ts": 5,
+  "src/http/face-log.ts": 8,
+  "src/http/vary.ts": 3,
+  "src/http/write-body.ts": 5,
+  "src/problems/merges-http.ts": 4,
+  "src/sessions/admission-recovery.ts": 4,
+  "src/sessions/implicit-session.ts": 2,
+  "src/sessions/refusal-schema.ts": 13,
   "src/herald/public-cursor-cache.ts": 11,
   "src/herald/room-sse.ts": 8,
   "src/herald/runtime.ts": 20,
@@ -459,6 +469,25 @@ const LOOKS_AT_REQUEST: Readonly<Record<string, number>> = {
   "src/krater/artifact-publication-http.ts": 15,
   "src/krater/artifact-publication-runtime.ts": 10,
   "src/krater/artifact-runtime.ts": 8,
+};
+
+/** Middlewares, and handlers for every method, on a path with a star. The route question cannot
+ * ask them, because they take paths that nobody names. A new one may answer a write. */
+const TAKES_ANY_PATH: Readonly<Record<string, number>> = {
+  "/*": 11,
+  "/v1/*": 1,
+  "/v1/p/*": 2,
+  "/v1/p/:id/*": 1,
+  "/v1/sessions/*": 1,
+  "/v1/sessions/:id/*": 1,
+};
+
+/** How often the middlewares of a file, and what they call in it, use the request or hand it or
+ * the whole context on. A write that such a middleware answers has to look once more. */
+const MIDDLEWARE_LOOKS: Readonly<Record<string, number>> = {
+  "src/app.ts": 58,
+  "src/sessions/router-core.ts": 25,
+  "src/sessions/router.ts": 6,
 };
 
 /** Files that src/index.ts imports and that know a request or a path, but not a caller's. */
@@ -1081,28 +1110,35 @@ function sample(path: string): string {
 async function writesTaken(
   path: string,
   ask: (request: Request) => Promise<Response | undefined>,
+  asked = sample(path),
 ): Promise<string[]> {
   const taken: string[] = [];
   for (const method of WRITE_METHODS) {
-    const response = await ask(new Request(`https://a.asimposium.org${sample(path)}`, { method }));
+    const response = await ask(new Request(`https://a.asimposium.org${asked}`, { method }));
     if (response !== undefined && ![405, 426].includes(response.status))
       taken.push(`${method} ${path}`);
   }
   return taken;
 }
 
-/** Every write in the route tables. A handler for every method is asked. */
+/** Every write in the route tables. A handler for every method is asked, and so is a middleware
+ * on an exact path: it is listed in the same way, and hands on what it does not answer. */
 async function routedWrites(routers: readonly Routed[]): Promise<string[]> {
   const routes = new Set<string>();
   for (const router of routers) {
-    const named = new Set(router.routes.filter((r) => r.method !== "ALL").map((r) => r.path));
+    const asked = new Set<string>();
     for (const { method, path } of router.routes) {
       if (WRITE_METHODS.includes(method)) routes.add(`${method} ${path}`);
-      // app.use() is listed like app.all(): it has a wildcard or stands before a named method.
-      if (method !== "ALL" || path.includes("*") || named.has(path)) continue;
-      const ask = async (request: Request) =>
-        router.request(request.url, { method: request.method }, ROUTER_ENV);
-      for (const route of await writesTaken(path, ask)) routes.add(route);
+      if (method !== "ALL" || path.includes("*") || asked.has(path)) continue;
+      asked.add(path);
+      const named = router.routes.filter((one) => one.method !== "ALL" && one.path === path);
+      const ask = async (request: Request) => {
+        if (named.some((one) => one.method === request.method)) return undefined;
+        const answer = await router.request(request.url, { method: request.method }, ROUTER_ENV);
+        return named.length > 0 && answer.status === 404 ? undefined : answer;
+      };
+      const anyIds = named.length > 0 ? path.replace(/:[A-Za-z]+/g, "X-1") : undefined;
+      for (const route of await writesTaken(path, ask, anyIds)) routes.add(route);
     }
   }
   return [...routes].sort();
@@ -1190,21 +1226,142 @@ function looksIn(file: string, text: string): number {
   return [...rest.matchAll(LOOK)].length;
 }
 
+type Handler = ts.ArrowFunction | ts.FunctionExpression | ts.FunctionDeclaration;
+const isHandler = (node: ts.Node | undefined): node is Handler =>
+  node !== undefined &&
+  (ts.isArrowFunction(node) || ts.isFunctionExpression(node) || ts.isFunctionDeclaration(node));
+/** Parts of Hono's context that are the answer or the Worker's own, not the request. */
+const NOT_THE_REQUEST = new Set(["env", "error", "executionCtx", "header", "res"]);
+
+/** Follows the request through the middlewares of one file: how often they use it, and to which
+ * other files they give it. */
+function middlewareLooks(file: string, text: string): { looks: number; gives: Set<string> } {
+  const gives = new Set<string>();
+  let looks = 0;
+  if (!/\.(?:use|notFound|mount|all|on)\(/.test(text)) return { looks, gives };
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const imports = new Map<string, string>();
+  const functions = new Map<string, Handler>();
+  const collect = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+      const from = node.moduleSpecifier.text;
+      const path = join(file, "..", from.endsWith(".ts") ? from : `${from}.ts`);
+      const bindings = node.importClause?.namedBindings;
+      if (from.startsWith(".") && bindings !== undefined && ts.isNamedImports(bindings))
+        for (const { name } of bindings.elements) imports.set(name.text, path);
+    } else if (ts.isFunctionDeclaration(node) && node.name) functions.set(node.name.text, node);
+    else if (ts.isVariableDeclaration(node) && isHandler(node.initializer))
+      functions.set(node.name.getText(), node.initializer);
+    ts.forEachChild(node, collect);
+  };
+  collect(source);
+  const followed = new Set<string>();
+  /** `name` gets the request, or the context, as its argument number `at`. */
+  const follow = (name: string, at: number): void => {
+    const path = imports.get(name);
+    if (path !== undefined) gives.add(path);
+    const local = functions.get(name);
+    if (local === undefined || followed.has(`${name} ${at}`)) return;
+    followed.add(`${name} ${at}`);
+    count(local, at);
+  };
+  const count = (handler: Handler, at: number): void => {
+    const parameter = handler.parameters[at]?.name;
+    if (parameter === undefined || handler.body === undefined) return;
+    const names = new Set(
+      ts.isIdentifier(parameter)
+        ? [parameter.text]
+        : parameter.elements.flatMap((part) =>
+            ts.isBindingElement(part) ? [part.name.getText()] : [],
+          ),
+    );
+    const visit = (node: ts.Node): void => {
+      const { parent } = node;
+      const isName =
+        ts.isIdentifier(node) &&
+        names.has(node.text) &&
+        !(ts.isPropertyAccessExpression(parent) && parent.name === node) &&
+        !(ts.isPropertyAssignment(parent) && parent.name === node);
+      if (isName) {
+        const part =
+          ts.isPropertyAccessExpression(parent) && parent.expression === node
+            ? parent.name.text
+            : "";
+        if (!NOT_THE_REQUEST.has(part)) looks += 1;
+        // The request itself, however deep it is taken out of the context.
+        let given: ts.Node = node;
+        while (ts.isPropertyAccessExpression(given.parent) && given.parent.expression === given)
+          given = given.parent;
+        const call = given.parent;
+        if (!NOT_THE_REQUEST.has(part) && ts.isCallExpression(call)) {
+          const place = call.arguments.indexOf(given as ts.Expression);
+          if (place >= 0 && ts.isIdentifier(call.expression)) follow(call.expression.text, place);
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(handler.body);
+  };
+  const find = (node: ts.Node): void => {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const name = node.expression.name.text;
+      const anyPath =
+        name === "use" ||
+        name === "notFound" ||
+        name === "mount" ||
+        ((name === "all" || name === "on") &&
+          node.arguments.some((one) => /^["'`].*\*/.test(one.getText())));
+      if (anyPath)
+        for (const argument of node.arguments)
+          if (isHandler(argument)) count(argument, 0);
+          else if (ts.isIdentifier(argument)) follow(argument.text, 0);
+    }
+    ts.forEachChild(node, find);
+  };
+  find(source);
+  return { looks, gives };
+}
+
 function lookProblems(files: ReadonlyMap<string, string>): string[] {
   const index = files.get("src/index.ts") ?? "";
   const imported = [...index.matchAll(/from "\.\/([^"]+?)(?:\.ts)?"/g)].map(
     ([, path]) => `src/${path}.ts`,
   );
   const problems: string[] = [];
-  for (const file of new Set([...Object.keys(LOOKS_AT_REQUEST), ...imported])) {
+  const given = new Map<string, string>(imported.map((file) => [file, "src/index.ts imports it"]));
+  for (const [file, text] of files) {
+    const { looks, gives } = middlewareLooks(file, text);
+    const known = MIDDLEWARE_LOOKS[file] ?? 0;
+    if (looks !== known)
+      problems.push(
+        `${file}: its middlewares look at the request ${looks} times, the census knows ${known}`,
+      );
+    for (const path of gives)
+      if (!given.has(path)) given.set(path, `a middleware of ${file} gives it the request`);
+  }
+  for (const file of new Set([...Object.keys(LOOKS_AT_REQUEST), ...given.keys()])) {
     const known = LOOKS_AT_REQUEST[file];
     const count = looksIn(file, files.get(file) ?? "");
     if (known === undefined && count > 0 && NO_CALLERS_REQUEST[file] === undefined)
-      problems.push(`${file}: src/index.ts imports it and it looks at a request`);
+      problems.push(`${file}: ${given.get(file)} and it looks at a request`);
     if (known !== undefined && known !== count)
       problems.push(`${file}: looks at the request ${count} times, the census knows ${known}`);
   }
   return problems;
+}
+
+/** What the route question skips: a middleware, or a handler for every method, on a star. */
+function anyPathProblems(routers: readonly Routed[]): string[] {
+  const found = new Map<string, number>();
+  for (const { routes } of routers)
+    for (const { method, path } of routes)
+      if (method === "ALL" && path.includes("*")) found.set(path, (found.get(path) ?? 0) + 1);
+  return [...new Set([...found.keys(), ...Object.keys(TAKES_ANY_PATH)])].flatMap((path) => {
+    const [count, known] = [found.get(path) ?? 0, TAKES_ANY_PATH[path] ?? 0];
+    return count === known
+      ? []
+      : [`${path}: ${count} middlewares or handlers for every method, the census knows ${known}`];
+  });
 }
 
 function documentedWrites(): string[] {
@@ -1330,6 +1487,91 @@ describe("P7 public-write census (kqz5)", async () => {
     expect(lookProblems(files)).toEqual([]);
   });
 
+  test("every middleware and every handler for all methods on a star is known (ejsx.79)", () => {
+    expect(anyPathProblems(routers)).toEqual([]);
+  });
+
+  test("PLANTED: a write that a new middleware answers is named (ejsx.79)", async () => {
+    const freeze = async (c: Context): Promise<Response> => c.json({ frozen: true }, 201);
+    for (const [router, path] of [
+      [new Hono().use("/v1/freeze/*", freeze), "/v1/freeze/*"],
+      [new Hono().all("/v1/freeze/*", freeze), "/v1/freeze/*"],
+      [new Hono().on("ALL", "/v1/freeze/*", freeze), "/v1/freeze/*"],
+      [new Hono().mount("/v1/freeze", () => new Response()), "/v1/freeze/*"],
+      [new Hono().route("/v1", new Hono().use(freeze)), "/v1/*"],
+    ] as const) {
+      const known = TAKES_ANY_PATH[path] ?? 0;
+      expect(anyPathProblems([...routers, router as unknown as Routed])).toEqual([
+        `${path}: ${known + 1} middlewares or handlers for every method, the census knows ${known}`,
+      ]);
+    }
+    // On an exact path it is asked, whatever else is served there.
+    const exact = new Hono()
+      .use("/v1/freeze/:id", async (c, next) => (c.req.method === "PUT" ? freeze(c) : next()))
+      .get("/v1/freeze/:id", (c) => c.text("frozen"))
+      .post("/v1/freeze/:id", freeze);
+    expect(await routedWrites([exact as unknown as Routed])).toEqual([
+      "POST /v1/freeze/:id",
+      "PUT /v1/freeze/:id",
+    ]);
+  });
+
+  test("PLANTED: a write in a middleware that is there today is named, in any file (ejsx.79)", () => {
+    const freeze =
+      'if (c.req.method === "POST" && c.req.path.endsWith("/freeze")) return c.json({}, 201);';
+    const planted = (file: string, before: string, line: string) => {
+      const text = files.get(file) ?? "";
+      expect(text.split(before), `${file}: ${before}`).toHaveLength(2);
+      return lookProblems(
+        new Map(files).set(
+          file,
+          text.replace(before, () => `${before}\n${line}`),
+        ),
+      );
+    };
+    const core = "src/sessions/router-core.ts";
+    const perProblem = 'app.use("/v1/p/:id/*", async (c, next) => {';
+    const wrapper = "src/sessions/router.ts";
+    const everyRoute = 'app.use("/v1/*", async (c, next) => {';
+    for (const [file, before, line] of [
+      [wrapper, everyRoute, freeze],
+      [core, perProblem, freeze],
+      [core, perProblem, "const { req } = c; if (req.path === FREEZE) return frozen();"],
+      [core, perProblem, "const frozen = frozenAnswer(c); if (frozen) return frozen;"],
+      ["src/app.ts", 'app.use("*", async (c, next) => {\n    const checked', freeze],
+    ] as const) {
+      const problems = planted(file, before, line).filter((one) => one.includes("its middle"));
+      expect(problems, line).toHaveLength(1);
+      expect(problems[0], line).toStartWith(`${file}: its middlewares look at the request `);
+    }
+    // In a function that the middleware already calls, in the same file and in others.
+    expect(
+      planted(
+        core,
+        "const refuseWhenClosedMeanwhile: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {",
+        freeze,
+      ),
+    ).toHaveLength(1);
+    for (const [file, before] of [
+      ["src/http/vary.ts", "export const varyOnAccept"],
+      ["src/sessions/refusal-schema.ts", "export const narrowSessionRefusalSchema"],
+    ] as const)
+      expect(planted(file, before, freeze), file).toEqual([
+        expect.stringContaining(`${file}: looks at the request `),
+      ]);
+    // A new file that a middleware gives the whole context.
+    const doors = new Map(files)
+      .set("src/http/doors.ts", `export const openDoor = (c: Context) => { ${freeze} };`)
+      .set(
+        wrapper,
+        `import { openDoor } from "../http/doors";\n${(files.get(wrapper) ?? "").replace(everyRoute, () => `${everyRoute} const door = openDoor(c); if (door) return door;`)}`,
+      );
+    expect(lookProblems(doors)).toEqual([
+      expect.stringContaining(`${wrapper}: its middlewares look at the request `),
+      `src/http/doors.ts: a middleware of ${wrapper} gives it the request and it looks at a request`,
+    ]);
+  });
+
   test("PLANTED: a write in front of the routers is named, however it is spelled (ejsx.79)", () => {
     const runtime = "src/herald/runtime.ts";
     const spellings: readonly (readonly [file: string, line: string])[] = [
@@ -1350,8 +1592,9 @@ describe("P7 public-write census (kqz5)", async () => {
     ];
     for (const [file, line] of spellings) {
       const problems = lookProblems(new Map(files).set(file, `${files.get(file)}\n${line}`));
-      expect(problems, line).toHaveLength(1);
-      expect(problems[0], line).toStartWith(`${file}: looks at the request `);
+      expect(problems.at(-1), line).toStartWith(`${file}: looks at the request `);
+      // A new middleware is counted twice: as part of its file, and by itself.
+      expect(problems, line).toHaveLength(line.startsWith("app.use") ? 2 : 1);
     }
     // A new file in front, and a handler that only reads.
     const front = `import { doorsFetch } from "./doors";\n${files.get("src/index.ts")}`;
@@ -1836,10 +2079,103 @@ describe("P7 public-write census (kqz5)", async () => {
   }
   const EVENT_TYPE = /\beventType:\s*"([^"]+)"/;
 
+  /** A ledger function that is not called where it is named could be called anywhere, under
+   * another name. So each one is called by its own name, or handed on as `writeLedger`. */
+  function ledgerWritesRenamed(rel: string, text: string): string[] {
+    if (![...LEDGER_WRITES].some((name) => text.includes(name))) return [];
+    const source = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true);
+    const renamed: string[] = [];
+    const visit = (node: ts.Node): void => {
+      const { parent } = node;
+      if (
+        (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) &&
+        LEDGER_WRITES.has(node.text) &&
+        !(ts.isCallExpression(parent) && parent.expression === node) &&
+        !(
+          ts.isPropertyAccessExpression(parent) &&
+          parent.name === node &&
+          ts.isCallExpression(parent.parent) &&
+          parent.parent.expression === parent
+        ) &&
+        // Its definition, its type, a plain import, and the option `writeLedger` itself.
+        !(ts.isFunctionDeclaration(parent) && parent.name === node) &&
+        !ts.isTypeQueryNode(parent) &&
+        !(ts.isImportSpecifier(parent) && parent.propertyName === undefined) &&
+        !(ts.isPropertySignature(parent) && parent.name === node) &&
+        !(
+          ts.isPropertyAssignment(parent) &&
+          parent.name === node &&
+          ts.isArrowFunction(parent.initializer)
+        )
+      ) {
+        const { line } = source.getLineAndCharacterOfPosition(node.getStart());
+        renamed.push(
+          `${rel}: names ${node.text} without a call: ${text.split("\n")[line]?.trim()}`,
+        );
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    return renamed;
+  }
+
+  /** The members of a batch: each array that is handed to writeLedgerBatch is filled only with
+   * commands of screenedSimpleCommand, which carries the list. */
+  function batchMembersWithoutList(rel: string, text: string): string[] {
+    if (rel === "src/krater/krater.ts" || !text.includes("writeLedgerBatch(")) return [];
+    const source = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true);
+    const problems: string[] = [];
+    const visit = (node: ts.Node): void => {
+      if (ts.isCallExpression(node) && node.expression.getText() === "writeLedgerBatch") {
+        const list = node.arguments[1]
+          ?.getText()
+          .match(/^(\w+)\.map\(\(command\) => \(\{\s*\.\.\.command,/);
+        let scope: ts.Node = node;
+        while (scope.parent && !isHandler(scope)) scope = scope.parent;
+        const filled: ts.CallExpression[] = [];
+        const look = (inner: ts.Node): void => {
+          if (
+            ts.isVariableDeclaration(inner) &&
+            inner.name.getText() === list?.[1] &&
+            inner.initializer?.getText() !== "[]"
+          )
+            problems.push(`${rel}: a batch that does not start empty`);
+          if (
+            ts.isCallExpression(inner) &&
+            ts.isPropertyAccessExpression(inner.expression) &&
+            inner.expression.expression.getText() === list?.[1] &&
+            /^(?:push|unshift|splice|concat)$/.test(inner.expression.name.text)
+          )
+            filled.push(inner);
+          ts.forEachChild(inner, look);
+        };
+        look(scope);
+        if (list === undefined || list === null || filled.length === 0)
+          problems.push(`${rel}: a batch whose members the census cannot follow`);
+        for (const one of filled) {
+          const [member, ...others] = one.arguments;
+          const spread =
+            member && ts.isObjectLiteralExpression(member) ? member.properties[0] : undefined;
+          if (
+            others.length > 0 ||
+            spread === undefined ||
+            !ts.isSpreadAssignment(spread) ||
+            !spread.expression.getText().startsWith("screenedSimpleCommand(")
+          )
+            problems.push(`${rel}: a member of a batch is no command of screenedSimpleCommand`);
+        }
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    return problems;
+  }
+
   function ledgerWriteProblems(files: ReadonlyMap<string, string>): string[] {
     const problems: string[] = [];
     const found = new Map<string, number>();
     for (const [rel, text] of files) {
+      problems.push(...ledgerWritesRenamed(rel, text), ...batchMembersWithoutList(rel, text));
       const inserts = [...text.matchAll(/\bINTO\s+["`]?events\b/gi)].length;
       if (inserts !== (EVENT_INSERTS[rel] ?? 0))
         problems.push(`${rel}: ${inserts} statements write events`);
@@ -1908,6 +2244,60 @@ describe("P7 public-write census (kqz5)", async () => {
     expect(
       ledgerWriteProblems(new Map([["src/example.ts", "db.prepare(`INSERT INTO events (id)`)"]])),
     ).toContain("src/example.ts: 1 statements write events");
+  });
+
+  test("PLANTED: a ledger function under another name is found (ejsx.81)", () => {
+    const shipped = shippedSources();
+    const actions = "src/problems/access-actions.ts";
+    const base = shipped.get(actions) ?? "";
+    for (const [name, line] of [
+      ["writeLedgerEvent", "const append = options.append ?? writeLedgerEvent;"],
+      [
+        "writeLedgerEvent",
+        'import { writeLedgerEvent as appendEvent } from "../krater/krater.ts";',
+      ],
+      ["writeLedgerEvent", 'export { writeLedgerEvent } from "../krater/krater.ts";'],
+      ["writeLedgerEvent", "const tools = { append: writeLedgerEvent };"],
+      ["writeLedgerEvent", "const tools = { writeLedgerEvent };"],
+      ["writeLedgerEvent", "await krater.writeLedgerEvent.call(null, db, event);"],
+      ["writeLedgerEvent", 'await krater["writeLedgerEvent"](db, event);'],
+      ["writeClaim", 'const { writeClaim } = await import("../krater/krater.ts");'],
+      ["writeLedger", "const append = options.writeLedger;"],
+      ["writeLedger", "const { writeLedger: append } = options;"],
+      ["writeLedger", "const tools = { writeLedger: options.append };"],
+    ] as const)
+      expect(ledgerWritesRenamed(actions, `${base}\n${line}`), line).toEqual([
+        `${actions}: names ${name} without a call: ${line}`,
+      ]);
+    // As an option with another name it is a call without the list.
+    expect(
+      ledgerWritesWithoutList(actions, "use({ append: (db, one) => writeLedgerEvent(db, one) });"),
+    ).toEqual([`${actions} | writeLedgerEvent`]);
+  });
+
+  test("PLANTED: a member of a batch beside the shared command is found (ejsx.81)", () => {
+    const core = "src/sessions/router-core.ts";
+    const text = shippedSources().get(core) ?? "";
+    const members = [...text.matchAll(/\bcommands\.push\(\{\s*\.\.\.screenedSimpleCommand\(/g)];
+    expect(members).toHaveLength(2);
+    expect(batchMembersWithoutList(core, text)).toEqual([]);
+    for (const { index, 0: member } of members) {
+      const rest = text.slice(index + member.length);
+      const other = member.replace("screenedSimpleCommand", "deadEndCommand");
+      expect(batchMembersWithoutList(core, text.slice(0, index) + other + rest)).toEqual([
+        `${core}: a member of a batch is no command of screenedSimpleCommand`,
+      ]);
+      const more = `if (action === "dead-end") commands.push(deadEndCommand());\n`;
+      expect(batchMembersWithoutList(core, text.slice(0, index) + more + member + rest)).toEqual([
+        `${core}: a member of a batch is no command of screenedSimpleCommand`,
+      ]);
+    }
+    expect(
+      batchMembersWithoutList(core, text.replace(/(const commands: [\w[\]]+ = )\[\]/, "$1[first]")),
+    ).toEqual([`${core}: a batch that does not start empty`]);
+    expect(
+      batchMembersWithoutList(core, "async () => { await writeLedgerBatch(db, more); }"),
+    ).toEqual([`${core}: a batch whose members the census cannot follow`]);
   });
 
   test("PLANTED: a writer beside the one list of commit-time checks is found (ejsx.81)", () => {
