@@ -13,8 +13,9 @@
  *    and the SHA-256 of the fetched `/capabilities` payload.
  *  - Enforces the strict `status <-> exit` law:
  *      pass -> 0 | fail -> 1 | invalid_arg -> 2 | blocked -> 78.
- *  - Never ends with `pass`: it only reads, and each lane's scenarios have to write. When
- *    staging answers, the lane is `blocked` with `STAGING_<LANE>_SCENARIOS_NOT_RUN`.
+ *  - Ends with `pass` only where a lane's scenarios really ran and wrote. That is `seed-ladder`,
+ *    with e2e/seed-ladder/staging.mjs. Every other lane only reads. When staging answers it, it
+ *    is `blocked` with `STAGING_<LANE>_SCENARIOS_NOT_RUN`.
  *  - Emits one OPS.2a secret-redacted JSONL record (checked via `containsCredentialShape`,
  *    never echoing URLs, tokens, cookies, fragments, or raw response bodies).
  *  - Read-only HTTPS probes NEVER claim mutating write coverage or deployed acceptance
@@ -145,11 +146,11 @@ function gitRevision() {
   }
 }
 
-async function safeGet(origin, path, headers = {}) {
+async function get(transport, origin, path, headers) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
   try {
-    const res = await fetch(`${origin}${path}`, {
+    const res = await transport(`${origin}${path}`, {
       method: "GET",
       redirect: "manual",
       signal: controller.signal,
@@ -165,6 +166,15 @@ async function safeGet(origin, path, headers = {}) {
     return { ok: false, status: 0, contentType: "", text: "" };
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/** The host that a document names as its origin, or nothing when it names none. */
+function namedHost(origin) {
+  try {
+    return new URL(origin).hostname;
+  } catch {
+    return undefined;
   }
 }
 
@@ -185,8 +195,14 @@ function sanitizeRecord(record) {
   return serialized;
 }
 
+/**
+ * A caller that runs the same lane against a local Worker gives its own `transport`, `pause` and
+ * `clock`, and takes the records of the single rungs with `say`.
+ */
 export async function runStagingLane(options) {
   const startedAt = Date.now();
+  const safeGet = (origin, path, headers = {}) =>
+    get(options.transport ?? fetch, origin, path, headers);
   const revision = gitRevision();
   const allowLoopback = Boolean(options.allowLoopback);
   const baseRecord = (status, code, extra = {}) => ({
@@ -243,13 +259,14 @@ export async function runStagingLane(options) {
 
   const token = options.token;
   const reviewerToken = options.reviewerToken;
-  if (options.requireToken !== false && !token) {
+  const seeds = options.lane === "seed-ladder";
+  if ((seeds || options.requireToken !== false) && !token) {
     return {
       exitCode: 78,
       record: baseRecord("blocked", options.missingCode),
     };
   }
-  if (options.requireReviewerToken && !reviewerToken) {
+  if ((seeds || options.requireReviewerToken) && !reviewerToken) {
     return {
       exitCode: 78,
       record: baseRecord("blocked", options.missingCode),
@@ -296,18 +313,26 @@ export async function runStagingLane(options) {
     !capsJson ||
     typeof capsJson !== "object" ||
     Array.isArray(capsJson) ||
-    typeof capsJson.schema_version !== "string" ||
-    typeof capsJson.version !== "string"
+    typeof capsJson.origin !== "string" ||
+    typeof capsJson.version !== "string" ||
+    !Array.isArray(capsJson.supported_protocol_versions)
   ) {
     return {
       exitCode: 1,
       record: baseRecord("fail", "STAGING_CAPABILITIES_INVALID"),
     };
   }
-  if (capsJson.environment === "production") {
+  if (PRODUCTION_HOSTS.has(namedHost(capsJson.origin))) {
     return {
       exitCode: 1,
       record: baseRecord("fail", "STAGING_ORIGIN_REPORTS_PRODUCTION"),
+    };
+  }
+  // A deployment knows its own address. One that names another is not the one that was asked for.
+  if (capsJson.origin !== origin) {
+    return {
+      exitCode: 1,
+      record: baseRecord("fail", "STAGING_ORIGIN_REPORTS_ANOTHER"),
     };
   }
   const capabilitiesSha256 = sha256Hex(caps.text);
@@ -467,6 +492,44 @@ export async function runStagingLane(options) {
       record: baseRecord("fail", laneFailure, {
         capabilities_sha256: capabilitiesSha256,
         checks_passed: checksPassed,
+      }),
+    };
+  }
+
+  if (seeds) {
+    const { runSeedRungs } = await import("../seed-ladder/staging.mjs");
+    const say = options.say ?? ((line) => process.stdout.write(`${line}\n`));
+    const { status, code, ...result } = await runSeedRungs({
+      origin,
+      tokens: [token, reviewerToken],
+      runId: options.runId,
+      transport: options.transport,
+      pause: options.pause,
+      clock: options.clock,
+      say: (record) =>
+        say(
+          sanitizeRecord({
+            facility: "OPS.2a",
+            suite: options.suite,
+            lane: options.lane,
+            run_id: options.runId,
+            revision,
+            ...record,
+          }),
+        ),
+    });
+    return {
+      exitCode: exitCodeForStatus(status),
+      record: baseRecord(status, code, {
+        capabilities_sha256: capabilitiesSha256,
+        served_version: capsJson.version,
+        checks_passed: checksPassed,
+        ...result,
+        does_not_prove: [
+          "seed_rungs_4_and_5_on_staging",
+          "work_of_a_model_or_a_cohort",
+          "production_deployment_or_live_google_oauth_consent",
+        ],
       }),
     };
   }

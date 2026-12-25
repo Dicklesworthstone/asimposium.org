@@ -297,6 +297,10 @@ check_seed_refusal 2 SEED_DUPLICATE_OPTION "${production_seed[@]}" --expected-re
 check_seed_refusal 2 SEED_DUPLICATE_OPTION "${production_seed[@]}" --expected-manifest-sha256 canary --expected-manifest-sha256 replacement
 check_seed_refusal 2 SEED_OPTION_VALUE_REQUIRED "${production_seed[@]}" --expected-rev
 check_seed_refusal 2 SEED_UNKNOWN_OPTION --canary
+check_seed_refusal 2 SEED_RUN_ID_INVALID --target staging --run-id ../canary
+check_seed_refusal 2 SEED_MODE_CONFLICT --target local --run-id canary
+check_seed_refusal 2 SEED_OPTION_VALUE_REQUIRED --target staging --run-id
+check_seed_refusal 78 STAGING_AGENT_BASE_URL_MISSING --target staging --run-id seed-1
 check_seed_refusal 2 PRODUCTION_SEED_PINS_REQUIRED "${production_seed[@]}"
 seed_manifest=docs/seed/rungs-1-5/manifest.json
 seed_sha="$(sha256sum < "$repository_root/$seed_manifest" | cut -d' ' -f1)"

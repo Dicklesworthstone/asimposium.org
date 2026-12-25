@@ -333,6 +333,7 @@ export const LAUNCH_GATE_CRITERIA: readonly LaunchGateCriterion[] = [
       "scripts/e2e-seed-ladder.sh",
       "scripts/e2e-seed-frontier.sh",
       "apps/wire/test/integration/seed-ladder-real-bindings.mjs",
+      "apps/wire/test/integration/seed-ladder-staging-real-bindings.mjs",
       "apps/wire/test/integration/seed-frontier-real-bindings.mjs",
       "apps/web/public/install.sh",
     ],

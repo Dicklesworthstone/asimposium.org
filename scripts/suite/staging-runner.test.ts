@@ -9,19 +9,24 @@ const RUNNER = join(REPO_ROOT, "e2e/lib/staging-runner.mjs");
 const VALID_TOKEN =
   "asimp_ag_01ARZ3NDEKTSV4RRFFQ69G5FAV_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
-let serverMode: "valid" | "fake-html" | "fake-empty-json" | "prod-env" = "valid";
+let serverMode: "valid" | "fake-html" | "fake-empty-json" | "production" | "another" = "valid";
 /** Whether the public pages that a lane reads are there. */
 let surfaces = false;
-const CAPS_BODY = JSON.stringify({
-  schema_version: "1",
-  version: "0.2.0-draft",
-  environment: "staging",
-});
+/** How many requests of the runner could have changed something. */
+let writes = 0;
+/** The members of the Worker's own document that the runner reads, in its shape. */
+const capabilities = (origin: string) =>
+  JSON.stringify({
+    origin,
+    version: "0.2.0-draft",
+    supported_protocol_versions: ["0.2.0-draft", "0.1.0"],
+  });
 const server = Bun.serve({
   hostname: "127.0.0.1",
   port: 0,
   fetch(req) {
     const url = new URL(req.url);
+    if (req.method !== "GET") writes += 1;
     if (url.pathname === "/capabilities") {
       if (serverMode === "fake-html") {
         return new Response("<html>200 ok proxy</html>", {
@@ -35,10 +40,12 @@ const server = Bun.serve({
           headers: { "content-type": "application/json" },
         });
       }
-      if (serverMode === "prod-env") {
-        return Response.json({ schema_version: "1", version: "0.2.0", environment: "production" });
-      }
-      return new Response(CAPS_BODY, {
+      const named = {
+        production: "https://a.asimposium.org",
+        another: "https://a-preview.example.org",
+        valid: url.origin,
+      }[serverMode];
+      return new Response(capabilities(named), {
         status: 200,
         headers: { "content-type": "application/json" },
       });
@@ -107,6 +114,35 @@ async function runWrapper(name: string, settings: Record<string, string>, bin = 
   ]);
   const output = stdout + stderr;
   return { exit, status: [...output.matchAll(/"status":"([a-z]+)"/g)].at(-1)?.[1], output };
+}
+
+/** The seed lane as its wrapper starts it, with a second token on another descriptor. */
+async function runSeedLane(second: string) {
+  const proc = Bun.spawn(
+    [
+      "bash",
+      "-c",
+      'exec bun "$0" "$@" --token-fd 3 --reviewer-token-fd 4 3<<<"$FIRST" 4<<<"$SECOND"',
+      RUNNER,
+      ...["--lane", "seed-ladder", "--suite", "e2e-seed-ladder", "--run-id", "r6"],
+    ],
+    {
+      cwd: REPO_ROOT,
+      env: {
+        PATH: process.env.PATH ?? "",
+        HOME: process.env.HOME ?? "",
+        FIRST: VALID_TOKEN,
+        SECOND: second,
+        ASIMPOSIUM_STAGING_AGENT_BASE_URL: `http://127.0.0.1:${server.port}`,
+        ASIMPOSIUM_STAGING_RUNNER_ALLOW_LOOPBACK: "1",
+      },
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+  );
+  const [stdout, exit] = await Promise.all([new Response(proc.stdout).text(), proc.exited]);
+  return { exit, stdout };
 }
 
 async function runCli(args: string[], envExtra: Record<string, string>, stdinText?: string) {
@@ -202,10 +238,15 @@ describe("shared staging-runner kernel & shell hygiene (G-11 / v8oa)", () => {
     expect(rEmpty.exitCode).toBe(1);
     expect(JSON.parse(rEmpty.stdout.trim()).code).toBe("STAGING_CAPABILITIES_INVALID");
 
-    serverMode = "prod-env";
+    serverMode = "production";
     const rProd = await runCli(baseArgs, baseEnv, `${VALID_TOKEN}\n`);
     expect(rProd.exitCode).toBe(1);
     expect(JSON.parse(rProd.stdout.trim()).code).toBe("STAGING_ORIGIN_REPORTS_PRODUCTION");
+
+    serverMode = "another";
+    const rOther = await runCli(baseArgs, baseEnv, `${VALID_TOKEN}\n`);
+    expect(rOther.exitCode).toBe(1);
+    expect(JSON.parse(rOther.stdout.trim()).code).toBe("STAGING_ORIGIN_REPORTS_ANOTHER");
   });
 
   test("executes auth-races probe via stdin fd token, pins capabilities SHA-256, and leaks no token/URL", async () => {
@@ -239,7 +280,11 @@ describe("shared staging-runner kernel & shell hygiene (G-11 / v8oa)", () => {
       does_not_prove: string[];
     };
     expect(rec.status).toBe("blocked");
-    expect(rec.capabilities_sha256).toBe(createHash("sha256").update(CAPS_BODY).digest("hex"));
+    expect(rec.capabilities_sha256).toBe(
+      createHash("sha256")
+        .update(capabilities(`http://127.0.0.1:${server.port}`))
+        .digest("hex"),
+    );
     expect(rec.checks_passed).toEqual([
       "capabilities",
       "cursor",
@@ -270,13 +315,36 @@ describe("shared staging-runner kernel & shell hygiene (G-11 / v8oa)", () => {
       expect(await lane(name), name).toEqual([
         78,
         "blocked",
-        `STAGING_${name.toUpperCase().replaceAll("-", "_")}_SCENARIOS_NOT_RUN`,
+        // This lane does its scenarios, and it needs a second Fellow for them.
+        name === "seed-ladder"
+          ? "STAGING_CREDENTIALS_UNPROVISIONED"
+          : `STAGING_${name.toUpperCase().replaceAll("-", "_")}_SCENARIOS_NOT_RUN`,
       ]);
     expect(await lane("no-such-lane")).toEqual([2, "fail", "UNKNOWN_LANE"]);
     // Without its page a lane fails. Auth races reads none beyond the shared ones.
     surfaces = false;
-    for (const name of LANES.filter((item) => item !== "auth-races"))
+    for (const name of LANES.filter((item) => item !== "auth-races" && item !== "seed-ladder"))
       expect((await lane(name)).slice(0, 2), name).toEqual([1, "fail"]);
+  }, 60_000);
+
+  test("the seed lane writes nothing before the site serves the contracts of its checkout (4vkx)", async () => {
+    serverMode = "valid";
+    surfaces = true;
+    writes = 0;
+    const { exit, stdout } = await runSeedLane(VALID_TOKEN);
+    expect(exit).toBe(78);
+    expect(stdout).not.toContain(VALID_TOKEN);
+    expect(stdout).not.toContain("http://");
+    const record = JSON.parse(stdout.trim());
+    expect(record).toMatchObject({ status: "blocked", code: "SEED_DEPLOYMENT_DIFFERS" });
+    expect(record.differs).toContain("sessions");
+    expect(record.does_not_prove).toContain("work_of_a_model_or_a_cohort");
+    expect(writes).toBe(0);
+    expect(existsSync(join(REPO_ROOT, "e2e/artifacts/r6"))).toBe(false);
+    // The lane also needs its own page first, like every other lane.
+    surfaces = false;
+    const without = await runSeedLane(VALID_TOKEN);
+    expect(JSON.parse(without.stdout.trim()).code).toBe("STAGING_PROBLEMS_UNAVAILABLE");
   }, 60_000);
 
   test("the scripts that start Wrangler use the selected Node, not the first one on the path (v8oa)", () => {

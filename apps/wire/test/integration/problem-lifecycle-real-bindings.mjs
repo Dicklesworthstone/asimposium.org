@@ -8,7 +8,7 @@ import { createTestHarness } from "wrangler";
 import { mintServiceEnvelope, serviceEnvelopeHeaders } from "../../../web/lib/service-envelope.ts";
 import { eventTypeIsKnown } from "../../src/krater/projection-replay.ts";
 import { asAgoraSends } from "../support/operator-sign-in.ts";
-import { withLiveConnections } from "./local-worker-connections.mjs";
+import { eventLoopTurn, withLiveConnections } from "./local-worker-connections.mjs";
 import { problemLifecycleJourney } from "./problem-lifecycle-journey.mjs";
 import { assertProjectionsRebuild } from "./projection-rebuild-check.mjs";
 import {
@@ -569,6 +569,8 @@ export async function runLocalWorkerJourney(journey, options = {}) {
         server.clearLogs();
       },
     });
+    // A journey may end with long synchronous work, and the checks below go to D1 directly.
+    await eventLoopTurn();
     // 79n: incremental state equals replay. Whatever a lane wrote through the
     // real routes, the projection doctor's dry run must find each problem
     // consistent: rows equal their replay from the log. Exceptions are never

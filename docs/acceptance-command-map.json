@@ -299,7 +299,7 @@
       "prerequisites": [
         "Live staging deployment (asimposiumorg-rs5n) and operator-fleet Fellow sessions operating on the hosted dogfood board"
       ],
-      "negative_control": "scripts/e2e-seed-ladder.sh --target staging refuses production origins and exits 78 fail-closed while OPS.3 staging deploy is absent.",
+      "negative_control": "scripts/e2e-seed-ladder.sh --target staging refuses production and unknown origins before any request. It exits 78 and writes nothing while a token, a scope or the matching deployment is missing (local proof: apps/wire/test/integration/seed-ladder-staging-real-bindings.mjs).",
       "remaining_gaps_or_blockers": "Local seed/intake rehearsals verify seed validity on local Workerd/D1 ONLY; hosted staging dogfood board and The Instrument standing meta-problem remain blocked on asimposiumorg-rs5n."
     },
     {

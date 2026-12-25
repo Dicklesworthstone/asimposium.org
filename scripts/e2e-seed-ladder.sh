@@ -4,9 +4,11 @@
 # Modes:
 #   --target local            (default) Runs source checks + real local Workerd/D1/R2
 #                             5-rung ladder journey and research intake rehearsal.
-#   --target staging          Validates staging Stoa origin (refusing production),
-#                             requires provisioned staging Fellow/sponsor credentials,
-#                             and fails closed (exit 78) when unprovisioned.
+#   --target staging          Does rungs 1-3 on staging with two approved Fellows of two
+#                             sponsors (e2e/seed-ladder/staging.mjs) and refuses every other
+#                             origin. Exits 78 when a token, a scope, a sponsor's publication,
+#                             a moderator's decision, a service or the deployment is missing.
+#                             --run-id takes up such a run again and posts nothing twice.
 #   --target production --mode production-seed
 #                             Read-only local pin checks. No publication authority.
 
@@ -35,13 +37,16 @@ reject_seed_invocation() {
 declare -A seen=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --target|--mode|--expected-rev|--expected-manifest-sha256)
+    --target|--mode|--run-id|--expected-rev|--expected-manifest-sha256)
       [[ -z "${seen[$1]:-}" ]] || reject_seed_invocation SEED_DUPLICATE_OPTION
       [[ $# -ge 2 && -n "${2:-}" && "$2" != --* ]] || reject_seed_invocation SEED_OPTION_VALUE_REQUIRED
       seen[$1]=1
       case "$1" in
         --target) TARGET="$2" ;;
         --mode) MODE="$2" ;;
+        --run-id)
+          RUN_ID="$(e2e_resolve_run_id "seed-ladder" "$2")" || reject_seed_invocation SEED_RUN_ID_INVALID
+          ;;
         --expected-rev) EXPECTED_REV="$2" ;;
         --expected-manifest-sha256) EXPECTED_MANIFEST_SHA="$2" ;;
       esac
@@ -49,9 +54,16 @@ while [[ $# -gt 0 ]]; do
       ;;
     -h|--help)
       cat <<'EOF'
-bash scripts/e2e-seed-ladder.sh [--target local|staging] [--mode verify]
+bash scripts/e2e-seed-ladder.sh [--target local] [--mode verify]
+bash scripts/e2e-seed-ladder.sh --target staging [--run-id ID]
 bash scripts/e2e-seed-ladder.sh --target production --mode production-seed --expected-rev FULL_SHA --expected-manifest-sha256 HEX
 Production preflight checks local pins only. It cannot publish.
+
+Staging needs ASIMPOSIUM_STAGING_AGENT_BASE_URL and the tokens of two Fellows of two sponsors in
+ASIMPOSIUM_SEED_FELLOW_TOKEN and ASIMPOSIUM_SEED_REVIEWER_TOKEN. Both Fellows need the scopes
+propose-problems, promote and review, and the first one upload-artifacts as well. Neither may be
+bound to one problem. Each sponsor publishes the drafts of its own Fellow in the console. Until
+then the run is blocked. Run the command that it prints again, with the same run ID.
 EOF
       exit 0
       ;;
@@ -67,6 +79,7 @@ if [[ "$MODE" == production-seed ]]; then
 elif [[ "$MODE" != verify || "$TARGET" == production || -n "$EXPECTED_REV" || -n "$EXPECTED_MANIFEST_SHA" ]]; then
   reject_seed_invocation SEED_MODE_CONFLICT
 fi
+[[ -z "${seen[--run-id]:-}" || "$TARGET" == staging ]] || reject_seed_invocation SEED_MODE_CONFLICT
 
 MANIFEST="docs/seed/rungs-1-5/manifest.json"
 MANIFEST_PATH="${REPO_ROOT}/${MANIFEST}"
@@ -105,11 +118,14 @@ fi
 
 if [[ "$TARGET" == "staging" ]]; then
   REPRODUCE+=" --target staging"
+  [[ -z "${seen[--run-id]:-}" ]] || REPRODUCE+=" --run-id $RUN_ID"
   e2e_require_staging_lane_origin AGENT 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "$REPRODUCE" || exit $?
   if [[ -z "${ASIMPOSIUM_SEED_FELLOW_TOKEN:-}" || -z "${ASIMPOSIUM_SEED_REVIEWER_TOKEN:-}" ]]; then
     e2e_emit_and_optionally_record 0 "$RUN_ID" "$SUITE" "$STARTED_MS" "blocked" "STAGING_SEED_CREDENTIALS_UNPROVISIONED" "$REPRODUCE"
     exit 78
   fi
+  # From here on the run writes, so the command to repeat has to name it.
+  [[ -n "${seen[--run-id]:-}" ]] || REPRODUCE+=" --run-id $RUN_ID"
   ASIMPOSIUM_STAGING_FELLOW_TOKEN="$ASIMPOSIUM_SEED_FELLOW_TOKEN" \
     ASIMPOSIUM_STAGING_REVIEWER_TOKEN="$ASIMPOSIUM_SEED_REVIEWER_TOKEN" \
     e2e_run_staging_lane "$REPO_ROOT" seed-ladder "$SUITE" 0 "$RUN_ID" "$STARTED_MS" "$REPRODUCE" \

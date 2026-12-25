@@ -11,7 +11,7 @@
  * One turn of the event loop lets that timer run first. Nothing is sent twice:
  * a request that fails still fails its lane.
  */
-const eventLoopTurn = () => new Promise((resolve) => setTimeout(resolve, 0));
+export const eventLoopTurn = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 function turningAfterEachCall(fixtures) {
   return new Proxy(fixtures, {

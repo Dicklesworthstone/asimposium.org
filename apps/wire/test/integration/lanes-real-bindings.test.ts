@@ -73,6 +73,7 @@ const LANES = [
   "secret-scan",
   "seed-frontier",
   "seed-ladder",
+  "seed-ladder-staging",
   "session-close-publications",
   "session-lifecycle",
   "session-presence",
