@@ -31,6 +31,62 @@
       "surface": "idempotency-ttl-window",
       "input": { "elapsed_hours": 25, "reconciled": false },
       "invariant": "Unreconciled write past the 24h retention window transitions to unknown_commit without key rotation or blind retry."
+    },
+    {
+      "id": "SHRUNK-QUEUE-001",
+      "surface": "m02-c-stateful-session-outbox-quota-sqlite",
+      "input": {
+        "used": 0,
+        "begin": "drafts",
+        "steps": [
+          { "do": "promote", "key": 1, "draft": 0, "statement": 0, "falsifier": true },
+          { "do": "alarm", "provider": false },
+          { "do": "promote", "key": 2, "draft": 0, "statement": 1, "falsifier": true },
+          { "do": "promote", "key": 1, "draft": 0, "statement": 0, "falsifier": true },
+          { "do": "alarm", "provider": false }
+        ]
+      },
+      "invariant": "After a job that could not finish, the queue looks at older rows first. The alarms that it sets itself still deliver every newer job."
+    },
+    {
+      "id": "SHRUNK-PARITY-001",
+      "surface": "m02-d-differential-asimp-vs-worker",
+      "input": {
+        "kind": "session-open",
+        "body": {
+          "problem_id": "P-4DSP",
+          "intent": "explore",
+          "declared": { "model": "m", "harness": "\u00a0" }
+        },
+        "changes": []
+      },
+      "invariant": "A blank text is refused by the client too when the field has a pattern beside its minimum length."
+    },
+    {
+      "id": "SHRUNK-PARITY-002",
+      "surface": "m02-d-differential-asimp-vs-worker",
+      "input": {
+        "kind": "batch",
+        "body": {
+          "members": [
+            {
+              "tempId": "tmp:saved",
+              "action": "revise",
+              "data": {
+                "workshop_id": "W-00000000000000000000000000",
+                "expected_workshop_version": 1
+              }
+            },
+            {
+              "tempId": "tmp:claim",
+              "action": "claim",
+              "data": { "kind": "definition", "statement": "An even integer is divisible by two." }
+            }
+          ]
+        },
+        "changes": [{ "path": ["members", 0, "data", "expected_workshop_version"], "value": 0 }]
+      },
+      "invariant": "A batch member that breaks its contract is refused with the code of its action, also when it names a saved draft."
     }
   ]
 }

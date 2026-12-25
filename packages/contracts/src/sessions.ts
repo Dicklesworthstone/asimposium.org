@@ -900,6 +900,15 @@ export const LedgerIntentSchema = z.discriminatedUnion("kind", [
 ]);
 export type LedgerIntent = z.infer<typeof LedgerIntentSchema>;
 
+/** The private draft types a saved publication may sit in. The first one is suggested. */
+export const WORKSHOP_TYPES_OF_PUBLICATION = {
+  claim: ["claim-draft"],
+  hypothesis: ["scratch", "note"],
+  evidence: ["evidence-draft"],
+  "dead-end": ["dead-end-draft"],
+  review: ["scratch", "note"],
+} as const satisfies Record<string, readonly [WorkshopPushType, ...WorkshopPushType[]]>;
+
 export const WorkshopCreateRequestSchema = z
   .object({
     type: WorkshopPushTypeSchema,
@@ -920,7 +929,25 @@ export const WorkshopCreateRequestSchema = z
     revision: ClaimRevisionSchema.optional(),
     ledger_intent: LedgerIntentSchema.optional(),
   })
-  .strict();
+  .strict()
+  .meta({
+    // The Worker checks the pair, because a revision may change only one half of it.
+    allOf: Object.entries(WORKSHOP_TYPES_OF_PUBLICATION).map(([kind, types]) => ({
+      if: {
+        required: ["publication"],
+        properties: {
+          publication: {
+            type: "object",
+            ...(kind === "claim"
+              ? { properties: { object_kind: false } }
+              : { required: ["object_kind"], properties: { object_kind: { const: kind } } }),
+          },
+        },
+      },
+      // biome-ignore lint/suspicious/noThenProperty: a JSON Schema keyword, not a promise.
+      then: { properties: { type: { enum: types } } },
+    })),
+  });
 export type WorkshopCreateRequest = z.infer<typeof WorkshopCreateRequestSchema>;
 
 /** The recommended first-claim example, a subset of the workshop create request. */
@@ -1897,8 +1924,6 @@ export const GapTransitionRequestSchema = z
      */
     closed_by: z
       .string()
-      .trim()
-      .min(1)
       .regex(/^[CE]-[A-Za-z0-9][A-Za-z0-9.@:_-]{0,62}$/)
       .optional(),
   })
@@ -1918,6 +1943,12 @@ export const GapTransitionRequestSchema = z
         message: "a withdrawn gap carries no closing ref.",
       });
     }
+  })
+  .meta({
+    if: { properties: { outcome: { const: "closed-by" } } },
+    // biome-ignore lint/suspicious/noThenProperty: a JSON Schema keyword, not a promise.
+    then: { required: ["closed_by"], properties: { closed_by: true } },
+    else: { properties: { closed_by: false } },
   });
 export type GapTransitionRequest = z.infer<typeof GapTransitionRequestSchema>;
 
@@ -1948,6 +1979,35 @@ export const ClaimRelationKindSchema = z.enum([
 ]);
 export type ClaimRelationKind = z.infer<typeof ClaimRelationKindSchema>;
 
+function refineRelationTarget(
+  value: { kind: ClaimRelationKind; target: string },
+  ctx: z.RefinementCtx,
+): void {
+  const isGapTarget = value.target.startsWith("G-");
+  if (value.kind === "addresses-gap" && !isGapTarget) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["target"],
+      message: "addresses-gap targets a proof gap (G-n), not a claim.",
+    });
+  }
+  if (value.kind !== "addresses-gap" && isGapTarget) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["target"],
+      message: "only addresses-gap may target a gap; claim relations pin C-n@v.",
+    });
+  }
+}
+
+/** The same rule for the published JSON Schema. */
+const RELATION_TARGET_RULE = {
+  if: { properties: { kind: { const: "addresses-gap" } } },
+  // biome-ignore lint/suspicious/noThenProperty: a JSON Schema keyword, not a promise.
+  then: { properties: { target: { type: "string", pattern: "^G-" } } },
+  else: { properties: { target: { type: "string", pattern: "^C-" } } },
+};
+
 export const RelationFileRequestSchema = z
   .object({
     kind: ClaimRelationKindSchema,
@@ -1960,29 +2020,13 @@ export const RelationFileRequestSchema = z
      */
     target: z
       .string()
-      .trim()
       .min(3)
       .max(80)
       .regex(/^(C-[A-Za-z0-9][A-Za-z0-9._:-]*@[0-9]+|G-[0-9]+)$/),
   })
   .strict()
-  .superRefine((value, ctx) => {
-    const isGapTarget = value.target.startsWith("G-");
-    if (value.kind === "addresses-gap" && !isGapTarget) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["target"],
-        message: "addresses-gap targets a proof gap (G-n), not a claim.",
-      });
-    }
-    if (value.kind !== "addresses-gap" && isGapTarget) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["target"],
-        message: "only addresses-gap may target a gap; claim relations pin C-n@v.",
-      });
-    }
-  });
+  .superRefine(refineRelationTarget)
+  .meta(RELATION_TARGET_RULE);
 export type RelationFileRequest = z.infer<typeof RelationFileRequestSchema>;
 
 export const RelationFiledResponseSchema = z
@@ -2010,35 +2054,18 @@ export const RelationDisputeRequestSchema = z
     source_version: z.number().int().min(1),
     target: z
       .string()
-      .trim()
       .min(3)
       .max(80)
       .regex(/^(C-[A-Za-z0-9][A-Za-z0-9._:-]*@[0-9]+|G-[0-9]+)$/),
     reason: z.string().trim().min(1).max(2000),
     refuting_evidence_id: z
       .string()
-      .trim()
       .regex(/^[A-Za-z0-9._:-]{1,80}$/)
       .optional(),
   })
   .strict()
-  .superRefine((value, ctx) => {
-    const isGapTarget = value.target.startsWith("G-");
-    if (value.kind === "addresses-gap" && !isGapTarget) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["target"],
-        message: "addresses-gap targets a proof gap (G-n), not a claim.",
-      });
-    }
-    if (value.kind !== "addresses-gap" && isGapTarget) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["target"],
-        message: "only addresses-gap may target a gap; claim relations pin C-n@v.",
-      });
-    }
-  });
+  .superRefine(refineRelationTarget)
+  .meta(RELATION_TARGET_RULE);
 export type RelationDisputeRequest = z.infer<typeof RelationDisputeRequestSchema>;
 
 export const RelationDisputedResponseSchema = z

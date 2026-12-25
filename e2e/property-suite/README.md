@@ -20,17 +20,31 @@ Every run logs `PROPERTY_SUITE_SEED=<seed>`. Archive any shrunk counterexample a
 
 ## M-02 Shrinking PBT & Differential Oracles (`asimposiumorg-rc1217-pbt-shrinking-differential-suites-y98i`)
 
-`shrinking-oracles.property.test.ts` adds 5 budgeted `fast-check` shrinking & differential suites plus AC 6 mutation controls, paired with Rust `proptest` suites in `cli/tests/proptest_invariants.rs`:
+`shrinking-oracles.property.test.ts` asks the product itself, never a copy of it. Each suite is one property, written as a function of the system that it checks:
+
+| Suite | Property | What it does not show |
+|---|---|---|
+| (a) packs | order, budget, a reason for everything left out, all faces, deltas | nothing about the queries that collect the entries |
+| (b) faces | JSON → Markdown, TOON and HTML and back, for problems, claims and lists | nothing about pages outside `packages/render` |
+| (c) work | open, push, promote, close, repeat, failing storage, quota and queue against a plain model | SQLite in the test process, not Workerd or D1 |
+| (d) validate | `asimp validate` and the whole assembled Worker give the same code and rule for the same body, for every kind of request | six refusals that need more than the body; each is listed with its reason |
+| (e) dependencies | the cycle check against the transitive closure | nothing about two writes that close a circle at the same moment |
+
+The last test runs the same properties against the product with one planted defect each. Every defect must be found, and its seed and path must lead back to the same smallest case. `cli/tests/proptest_invariants.rs` does the same for the CLI's own functions.
 
 ```bash
-# PR lane (deterministic seed, 100 runs, 500 max shrink steps; requires compiled `asimp` binary)
+# Before a merge: one fixed seed, all 100 cases per suite. Also the end of `test:unit`.
 bun run --filter @asimposium/e2e test:pbt
 
-# Nightly lane (5000 runs, 60s time limit)
-PBT_LANE=nightly PBT_SEED=20261218 bun test /dev/null --timeout=180000 e2e/property-suite/shrinking-oracles.property.test.ts
+# By night: up to 5,000 cases or 60 seconds per suite. The record says how many it was.
+PBT_LANE=nightly PBT_SEED=$RANDOM bun test /dev/null --timeout=180000 e2e/property-suite/shrinking-oracles.property.test.ts
 
 # Rust CLI proptest shrinking suite
 cargo test --locked --manifest-path cli/Cargo.toml --test proptest_invariants
 ```
 
-Set `PBT_FAILURE_RECORD_PATH=<file.jsonl>` to persist `(seed, path, counterexample_preview)` records on failure before freezing minimized cases into `shrunk-fixtures.json`. Suite (c) explicitly tests local migrated `bun:sqlite` (unit/property proof, NOT a substitute for real Workerd/D1 proofs).
+Suites (a), (b) and (e) stop after 10 seconds, (c) and (d) after 60, because they start a database or a program for every case. A run that is stopped before a merge counts as failed.
+
+Suite (d) needs a compiled `asimp`: `ASIMP_BIN`, or the newest build in `target/` or `cli/target/`. Without one it reports `ASIMP_BINARY_ABSENT` and says nothing about parity.
+
+A failing run leaves its seed, path and smallest case in `e2e/artifacts/property-suite/failures.jsonl`, or in the file that `PBT_FAILURE_RECORD_PATH` names. `PBT_SEED=<seed>` repeats it at the same revision. To keep a case for good, add it to `shrunk-fixtures.json` with the suite's name as `surface`; it then runs before anything random.

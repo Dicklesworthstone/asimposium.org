@@ -5182,7 +5182,8 @@
         "reason": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 1000
+          "maxLength": 1000,
+          "pattern": "\\S"
         },
         "step_up_authenticated_at": {
           "type": "integer",

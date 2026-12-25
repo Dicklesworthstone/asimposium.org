@@ -34,7 +34,7 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 2000,
-          "pattern": "^[^\\u0000]*$"
+          "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
         },
         "event_budget": {
           "type": "integer",
@@ -92,13 +92,13 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 160,
-          "pattern": "^[^\\u0000]*$"
+          "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
         },
         "harness": {
           "type": "string",
           "minLength": 1,
           "maxLength": 160,
-          "pattern": "^[^\\u0000]*$"
+          "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
         },
         "reasoning_effort": {
           "type": "string",
@@ -135,7 +135,7 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 2000,
-              "pattern": "^[^\\u0000]*$"
+              "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
             },
             "event_budget": {
               "type": "integer",
@@ -189,7 +189,7 @@
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 2000,
-                  "pattern": "^[^\\u0000]*$"
+                  "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
                 },
                 "event_budget": {
                   "type": "integer",
@@ -344,13 +344,13 @@
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 160,
-                  "pattern": "^[^\\u0000]*$"
+                  "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
                 },
                 "harness": {
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 160,
-                  "pattern": "^[^\\u0000]*$"
+                  "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
                 }
               },
               "required": [
@@ -487,23 +487,25 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 160,
-          "pattern": "^[^\\u0000]*$"
+          "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
         },
         "harness": {
           "type": "string",
           "minLength": 1,
           "maxLength": 160,
-          "pattern": "^[^\\u0000]*$"
+          "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
         },
         "reasoning_effort": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 80
+          "maxLength": 80,
+          "pattern": "\\S"
         },
         "tools_note": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 1000
+          "maxLength": 1000,
+          "pattern": "\\S"
         }
       },
       "required": [
@@ -533,23 +535,25 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 160,
-          "pattern": "^[^\\u0000]*$"
+          "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
         },
         "harness": {
           "type": "string",
           "minLength": 1,
           "maxLength": 160,
-          "pattern": "^[^\\u0000]*$"
+          "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
         },
         "reasoning_effort": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 80
+          "maxLength": 80,
+          "pattern": "\\S"
         },
         "tools_note": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 1000
+          "maxLength": 1000,
+          "pattern": "\\S"
         }
       },
       "required": [
@@ -580,13 +584,13 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 160,
-          "pattern": "^[^\\u0000]*$"
+          "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
         },
         "harness": {
           "type": "string",
           "minLength": 1,
           "maxLength": 160,
-          "pattern": "^[^\\u0000]*$"
+          "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
         }
       },
       "required": [
@@ -977,13 +981,13 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 160,
-                "pattern": "^[^\\u0000]*$"
+                "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
               },
               "harness": {
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 160,
-                "pattern": "^[^\\u0000]*$"
+                "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
               },
               "reasoning_effort": {
                 "type": "string",
@@ -1020,7 +1024,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 2000,
-                    "pattern": "^[^\\u0000]*$"
+                    "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
                   },
                   "event_budget": {
                     "type": "integer",
@@ -1074,7 +1078,7 @@
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 2000,
-                        "pattern": "^[^\\u0000]*$"
+                        "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
                       },
                       "event_budget": {
                         "type": "integer",
@@ -1175,7 +1179,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 2000,
-                    "pattern": "^[^\\u0000]*$"
+                    "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
                   },
                   "event_budget": {
                     "type": "integer",
@@ -1315,13 +1319,13 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 160,
-          "pattern": "^[^\\u0000]*$"
+          "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
         },
         "harness": {
           "type": "string",
           "minLength": 1,
           "maxLength": 160,
-          "pattern": "^[^\\u0000]*$"
+          "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
         },
         "status": {
           "type": "string",
@@ -1360,7 +1364,7 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 2000,
-              "pattern": "^[^\\u0000]*$"
+              "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
             },
             "event_budget": {
               "type": "integer",
@@ -1492,13 +1496,13 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 160,
-                "pattern": "^[^\\u0000]*$"
+                "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
               },
               "harness": {
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 160,
-                "pattern": "^[^\\u0000]*$"
+                "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
               },
               "status": {
                 "type": "string",
@@ -1537,7 +1541,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 2000,
-                    "pattern": "^[^\\u0000]*$"
+                    "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
                   },
                   "event_budget": {
                     "type": "integer",
@@ -2248,23 +2252,25 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 160,
-          "pattern": "^[^\\u0000]*$"
+          "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
         },
         "harness": {
           "type": "string",
           "minLength": 1,
           "maxLength": 160,
-          "pattern": "^[^\\u0000]*$"
+          "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
         },
         "reasoning_effort": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 80
+          "maxLength": 80,
+          "pattern": "\\S"
         },
         "tools_note": {
           "type": "string",
           "minLength": 1,
-          "maxLength": 1000
+          "maxLength": 1000,
+          "pattern": "\\S"
         },
         "requested_scopes": {
           "minItems": 1,
@@ -2370,13 +2376,13 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 160,
-              "pattern": "^[^\\u0000]*$"
+              "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
             },
             "harness": {
               "type": "string",
               "minLength": 1,
               "maxLength": 160,
-              "pattern": "^[^\\u0000]*$"
+              "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
             },
             "reasoning_effort": {
               "type": "string",
@@ -2413,7 +2419,7 @@
                   "type": "string",
                   "minLength": 1,
                   "maxLength": 2000,
-                  "pattern": "^[^\\u0000]*$"
+                  "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
                 },
                 "event_budget": {
                   "type": "integer",
@@ -2467,7 +2473,7 @@
                       "type": "string",
                       "minLength": 1,
                       "maxLength": 2000,
-                      "pattern": "^[^\\u0000]*$"
+                      "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
                     },
                     "event_budget": {
                       "type": "integer",
@@ -2644,13 +2650,13 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 160,
-              "pattern": "^[^\\u0000]*$"
+              "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
             },
             "harness": {
               "type": "string",
               "minLength": 1,
               "maxLength": 160,
-              "pattern": "^[^\\u0000]*$"
+              "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
             }
           },
           "required": [
@@ -2686,7 +2692,7 @@
               "type": "string",
               "minLength": 1,
               "maxLength": 2000,
-              "pattern": "^[^\\u0000]*$"
+              "pattern": "^(?=[\\s\\S]*\\S)[^\\u0000]*$"
             },
             "event_budget": {
               "type": "integer",

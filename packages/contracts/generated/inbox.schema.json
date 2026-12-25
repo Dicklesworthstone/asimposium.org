@@ -283,7 +283,25 @@
           "maximum": 9007199254740991
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "notice_ids"
+          ],
+          "properties": {
+            "notice_ids": true
+          }
+        },
+        {
+          "required": [
+            "until_seq"
+          ],
+          "properties": {
+            "until_seq": true
+          }
+        }
+      ]
     },
     "ack_response": {
       "type": "object",

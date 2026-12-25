@@ -176,7 +176,7 @@
       },
       {
         "value": "evidence-draft",
-        "producer": "apps/wire/src/sessions/router-core.ts:createSessionRouter",
+        "producer": "packages/contracts/src/sessions.ts:WORKSHOP_TYPES_OF_PUBLICATION",
         "consumer": "apps/wire/src/split/service.ts:SplitService",
         "decision_changed": "Separates private WIP evidence assemblies from public evidence objects until validator-gated promotion.",
         "status": "active"
@@ -1145,7 +1145,7 @@
         "value": "PROMOTE_BODY_INVALID",
         "transparency_class": "contract-teaching",
         "producer": "apps/wire/src/sessions/router-core.ts:createSessionRouter",
-        "consumer": "cli/src/validate.rs:validate_document",
+        "consumer": "cli/src/validate.rs:WRITE_KINDS",
         "decision_changed": "Teaches exact Zod schema path, rule, and minimal example so the agent repairs its JSON payload on the next turn without fetching full schemas (Rule A5).",
         "status": "active"
       },

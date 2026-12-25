@@ -117,6 +117,7 @@ import {
   WithdrawQuestionRequestSchema,
   WithdrawQuestionResponseSchema,
   WORKSHOP_PUBLICATION_REQUEST_SCHEMA_PATH,
+  WORKSHOP_TYPES_OF_PUBLICATION,
   WorkshopObjectResponseSchema,
   type WorkshopPublicationDraft,
   WorkshopPublicationDraftSchema,
@@ -516,6 +517,47 @@ const HINT_WRITER_SLOT =
   "Contribute reviews, evidence, or dead ends to this problem, or promote claims on a problem with available writer slots.";
 const HINT_ACTIVE_LEASE =
   "Wait for the lease to expire or be released, or coordinate with the lessee's sponsor, or challenge the lease if it has become stale.";
+function claimMemberInvalidProblem(tempId: string): Response {
+  return validatedProblem({
+    status: 422,
+    code: "PROMOTE_BODY_INVALID",
+    title: "Invalid claim batch member",
+    detail: `Member ${tempId} does not match the ordinary claim contract.`,
+    fixHint:
+      "Supply kind, statement, a falsifier for conjecture-class claims, and published claim IDs or claim-member tempIds in depends_on.",
+    rule: "A5",
+    extensions: {
+      schema: SESSIONS_SCHEMA_URI,
+      example: {
+        kind: "conjecture",
+        statement: "<claim text>",
+        falsifier: "<refutation test>",
+      },
+    },
+  });
+}
+function revisionMemberInvalidProblem(tempId: string): Response {
+  return validatedProblem({
+    status: 422,
+    code: "REVISE_BODY_INVALID",
+    title: "Invalid revision batch member",
+    detail: `Member ${tempId} does not match the ordinary direct revision contract.`,
+    fixHint:
+      "Supply an existing claim_id, its current base_version, kind, replacement statement, falsifier and published claim IDs or claim-member tempIds in depends_on.",
+    rule: "A5",
+    extensions: {
+      schema: SESSIONS_SCHEMA_URI,
+      example: {
+        claim_id: "C-1",
+        base_version: 1,
+        kind: "conjecture",
+        statement: "<replacement>",
+        falsifier: "<refutation test>",
+        depends_on: [],
+      },
+    },
+  });
+}
 const HINT_HEARTBEAT_BODY = "Send {} or an empty body to renew session presence and active leases.";
 function heartbeatBodyInvalidProblem(): Response {
   return validatedProblem({
@@ -984,9 +1026,11 @@ const SESSION_BODY_TOO_LARGE = Symbol("session-body-too-large");
 
 async function readJsonBody(
   request: Request,
+  whenEmpty?: unknown,
 ): Promise<unknown | undefined | typeof SESSION_BODY_TOO_LARGE> {
   const body = await readBoundedRequestBody(request, MAX_SESSION_REQUEST_BODY_BYTES);
   if (!body.ok) return body.reason === "too-large" ? SESSION_BODY_TOO_LARGE : undefined;
+  if (body.bytes.length === 0) return whenEmpty;
   try {
     return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body.bytes));
   } catch {
@@ -3011,11 +3055,9 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     });
   }
   function workshopPublicationTypes(publication: WorkshopPublicationDraft): readonly string[] {
-    if (!("object_kind" in publication)) return ["claim-draft"];
-    if (publication.object_kind === "dead-end") return ["dead-end-draft"];
-    return publication.object_kind === "hypothesis" || publication.object_kind === "review"
-      ? ["scratch", "note"]
-      : ["evidence-draft"];
+    return WORKSHOP_TYPES_OF_PUBLICATION[
+      "object_kind" in publication ? publication.object_kind : "claim"
+    ];
   }
 
   function claimShapedNoteProblem(
@@ -18809,10 +18851,10 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
     const ref = c.req.param("ref") ?? "";
     const key = reqIdemKey(c);
     if (key instanceof Response) return key;
-    const rawBody = await readJsonBody(c.req.raw);
+    const rawBody = await readJsonBody(c.req.raw, {});
     if (rawBody === SESSION_BODY_TOO_LARGE) return bodyTooLargeResponse();
 
-    const parsed = LeaseReleaseRequestSchema.safeParse(rawBody ?? {});
+    const parsed = LeaseReleaseRequestSchema.safeParse(rawBody);
     if (!parsed.success) {
       return validatedProblem({
         status: 422,
@@ -22376,10 +22418,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
       if (member.action === "revise") {
         const parsed = ReviseRequestSchema.safeParse(member.data);
         if (!parsed.success || !("workshop_id" in parsed.data))
-          return workshopPublicationProblem(
-            "invalid",
-            String(member.data.workshop_id ?? "W-draft"),
-          );
+          return revisionMemberInvalidProblem(member.tempId);
         const resolved = await resolveWorkshopClaimRevision(db, session, principal, parsed.data);
         if (resolved instanceof Response) return resolved;
         workshopRevisions.set(member.tempId, resolved);
@@ -22396,10 +22435,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             ? DirectClaimRequestSchema.safeParse(member.data)
             : PromoteRequestSchema.safeParse(member.data);
         if (!parsed.success || parsed.data.workshop_id === undefined)
-          return workshopPublicationProblem(
-            "invalid",
-            String(member.data.workshop_id ?? "W-draft"),
-          );
+          return claimMemberInvalidProblem(member.tempId);
         const resolved = await resolveWorkshopClaimPromotion(db, session, principal, {
           ...parsed.data,
           workshop_id: parsed.data.workshop_id,
@@ -22666,24 +22702,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             },
           });
         const parsed = DirectClaimRequestSchema.safeParse(member.data);
-        if (!parsed.success)
-          return validatedProblem({
-            status: 422,
-            code: "PROMOTE_BODY_INVALID",
-            title: "Invalid claim batch member",
-            detail: `Member ${tempId} does not match the ordinary claim contract.`,
-            fixHint:
-              "Supply kind, statement, a falsifier for conjecture-class claims, and published claim IDs or claim-member tempIds in depends_on.",
-            rule: "A5",
-            extensions: {
-              schema: SESSIONS_SCHEMA_URI,
-              example: {
-                kind: "conjecture",
-                statement: "<claim text>",
-                falsifier: "<refutation test>",
-              },
-            },
-          });
+        if (!parsed.success) return claimMemberInvalidProblem(tempId);
         const workshop = workshopPromotions.get(tempId);
         input = {
           c,
@@ -22754,27 +22773,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             },
           });
         const parsed = ClaimRevisionSchema.safeParse(member.data);
-        if (!parsed.success)
-          return validatedProblem({
-            status: 422,
-            code: "REVISE_BODY_INVALID",
-            title: "Invalid revision batch member",
-            detail: `Member ${tempId} does not match the ordinary direct revision contract.`,
-            fixHint:
-              "Supply an existing claim_id, its current base_version, kind, replacement statement, falsifier and published claim IDs or claim-member tempIds in depends_on.",
-            rule: "P9",
-            extensions: {
-              schema: SESSIONS_SCHEMA_URI,
-              example: {
-                claim_id: "C-1",
-                base_version: 1,
-                kind: "conjecture",
-                statement: "<replacement>",
-                falsifier: "<refutation test>",
-                depends_on: [],
-              },
-            },
-          });
+        if (!parsed.success) return revisionMemberInvalidProblem(tempId);
         if (revisedClaims.has(parsed.data.claim_id))
           return validatedProblem({
             status: 409,
@@ -22875,7 +22874,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             detail: `Member ${tempId} does not match the ordinary dead-end contract.`,
             fixHint:
               "State approach, why_it_fails and retry_predicate. Only retry_when.claim_id accepts a new claim's tempId; supersession targets must already be published.",
-            rule: "P6",
+            rule: "A5",
             extensions: {
               schema: DEAD_ENDS_SCHEMA_URI,
               example: {
@@ -23003,7 +23002,7 @@ export function createSessionRouter(options: SessionRouterOptions): Hono<{ Bindi
             detail: `Member ${tempId} does not match the review contract.`,
             fixHint:
               "Pin an existing claim version and published evidence digests; supply verdict, basis, rubric and body_md.",
-            rule: "P1",
+            rule: "A5",
             extensions: {
               schema: SESSIONS_SCHEMA_URI,
               example: {

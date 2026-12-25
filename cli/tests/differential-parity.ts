@@ -37,6 +37,7 @@ import {
 import { ProblemLifecycleContractsSchema } from "../../packages/contracts/src/problems.ts";
 import { ContractScaffoldSchema } from "../../packages/contracts/src/schema.ts";
 import { SessionsContractsSchema } from "../../packages/contracts/src/sessions.ts";
+import { BodyTextScan } from "../../apps/wire/src/http/write-body.ts";
 import { scanBodyForSecrets } from "../../apps/wire/src/krater/cas.ts";
 import { scanFieldForCredentials } from "../../apps/wire/src/screening/credential-scan.ts";
 import { rejectAuthoritativeFields } from "../../apps/wire/src/split/policy.ts";
@@ -107,6 +108,21 @@ function readFixture(rel: string): string {
   return readFileSync(resolve(FIXTURES_DIR, rel), "utf8");
 }
 
+/**
+ * What the Worker answers to a request of the wrong shape, for the kinds of request in this
+ * corpus. Any other document has no route of its own. Suite (d) of `e2e/property-suite` asks
+ * the routes themselves, for every kind.
+ */
+const WRONG_SHAPE: Readonly<Record<string, readonly [code: string, rule: string | null]>> = {
+  "dead-end": ["DEAD_END_BODY_INVALID", "A5"],
+  // Enrollment reads the credential first and never says what is wrong with it.
+  enroll: ["PAIRING_INVALID", null],
+  promote: ["PROMOTE_BODY_INVALID", "A5"],
+  revise: ["REVISE_BODY_INVALID", "A5"],
+  "session-open": ["SESSION_OPEN_BODY_INVALID", "A5"],
+  workshop: ["WORKSHOP_PUSH_BODY_INVALID", "A5"],
+};
+
 function workerValidate(c: ValidateCase): {
   valid: boolean;
   code: string | null;
@@ -114,6 +130,9 @@ function workerValidate(c: ValidateCase): {
   suggestedFields: string[];
 } {
   const parsed: unknown = JSON.parse(c.raw);
+  const route = WRONG_SHAPE[c.kind];
+  if (route && new BodyTextScan().push(new TextEncoder().encode(c.raw)) !== undefined)
+    return { valid: false, code: "SCHEMA_INVALID", rule: "A5", suggestedFields: [] };
   if (
     c.claimPublication &&
     parsed !== null &&
@@ -133,12 +152,8 @@ function workerValidate(c: ValidateCase): {
   const zodResult = c.schema.safeParse(parsed);
   if (!zodResult.success) {
     const hints = requestFieldHints(c.schema, parsed);
-    return {
-      valid: false,
-      code: c.kind === "promote" || c.kind === "sessions/promote_request" ? "PROMOTE_BODY_INVALID" : "SCHEMA_INVALID",
-      rule: "A5",
-      suggestedFields: hints.suggested_fields ?? [],
-    };
+    const [code, rule] = route ?? ["SCHEMA_INVALID", "A5"];
+    return { valid: false, code, rule, suggestedFields: hints.suggested_fields ?? [] };
   }
   if (
     c.claimPublication &&

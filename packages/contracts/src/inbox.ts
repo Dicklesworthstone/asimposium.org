@@ -345,6 +345,12 @@ export const InboxAckRequestSchema = z
   .strict()
   .refine((data) => data.notice_ids !== undefined || data.until_seq !== undefined, {
     message: "Either notice_ids or until_seq must be provided.",
+  })
+  .meta({
+    anyOf: ["notice_ids", "until_seq"].map((field) => ({
+      required: [field],
+      properties: { [field]: true },
+    })),
   });
 export type InboxAckRequest = z.infer<typeof InboxAckRequestSchema>;
 

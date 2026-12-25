@@ -1,10 +1,16 @@
 //! Offline contract validator with Worker parity (W11.3, asimposiumorg-psl).
 //!
 //! Consumes the generated JSON Schemas from `@asimposium/contracts` directly
-//! (no second hand-written schema) plus the Worker's mechanical claim rules
-//! (P2/P4 authoritative-field refusal, P3 conjecture-class falsifier check,
-//! A5 canonical field hints, and optional P7 credential scrubbing). All remote
+//! (no second hand-written schema) plus the Worker's mechanical rules: characters
+//! that no page can show, the P2/P4 authoritative-field refusal, the P3
+//! conjecture-class falsifier check, A5 canonical field hints, the references
+//! between the members of a batch, and optional P7 credential scrubbing. All remote
 //! `$ref` retrieval is disabled; validation runs offline and deterministically.
+//!
+//! What only the Worker can answer: whether a named object exists and is still
+//! current, and whether a text says enough.
+//! `e2e/property-suite/shrinking-oracles.property.test.ts` compares the rest with the
+//! real routes.
 
 use crate::{
     Cli, CliOutput, Command, FetchError, Fetched, MAX_BODY_BYTES, canonical_json::canonical_json,
@@ -199,52 +205,83 @@ const BUNDLED_SCHEMAS: &[BundledSchema] = &[
     },
 ];
 
-/// Friendly write-kind aliases mapped onto canonical bundled `<schema>/<slice>` targets.
-const KIND_ALIASES: &[(&str, &str, &str)] = &[
-    ("promote", "sessions", "promote_request"),
-    ("revise", "sessions", "revise_request"),
-    ("direct-claim", "sessions", "direct_claim_request"),
-    ("review", "sessions", "review_request"),
-    ("evidence", "sessions", "evidence_request"),
-    ("workshop", "sessions", "workshop_push_request"),
-    ("session-open", "sessions", "session_open_request"),
-    ("session-close", "sessions", "session_close_request"),
-    ("session-heartbeat", "sessions", "session_heartbeat_request"),
-    ("hypothesis", "sessions", "hypothesis_request"),
-    ("hypothesis-kill", "sessions", "hypothesis_kill_request"),
-    (
-        "hypothesis-lifecycle",
-        "sessions",
-        "hypothesis_lifecycle_request",
-    ),
-    ("gap-open", "sessions", "gap_file_request"),
-    ("gap-close", "sessions", "gap_transition_request"),
-    ("relation", "sessions", "relation_file_request"),
-    ("relation-dispute", "sessions", "relation_dispute_request"),
-    ("dead-end", "sessions", "record_dead_end_request"),
-    ("citation", "sessions", "record_citation_request"),
-    ("citation-correct", "sessions", "correct_citation_request"),
-    ("question-ask", "sessions", "ask_question_request"),
-    ("question-answer", "sessions", "answer_question_request"),
-    ("question-withdraw", "sessions", "withdraw_question_request"),
-    ("retract", "sessions", "retract_request"),
-    ("synthesize", "sessions", "synthesize_request"),
-    ("reanchor", "sessions", "reanchor_request"),
-    (
-        "conflict-normalize",
-        "sessions",
-        "normalize_conflict_request",
-    ),
-    ("conflict-resolve", "sessions", "resolve_conflict_request"),
-    ("lease-acquire", "sessions", "lease_acquire_request"),
-    ("lease-question", "sessions", "lease_question_request"),
-    ("lease-release", "sessions", "lease_release_request"),
-    ("lease-challenge", "sessions", "lease_challenge_request"),
-    ("inbox-ack", "inbox", "ack_request"),
-    ("enroll", "enrollment", "fellow_registration_request"),
-    ("device-start", "enrollment", "device_code_start_request"),
-    ("batch", "batch", "event_batch_request"),
+/// A request that the Worker accepts somewhere: a short name for its bundled
+/// `<schema>/<slice>`, and what the route answers when the body does not match it.
+struct WriteKind {
+    alias: &'static str,
+    schema_id: &'static str,
+    slice: &'static str,
+    code: &'static str,
+    rule: &'static str,
+}
+
+const fn session_write(
+    alias: &'static str,
+    slice: &'static str,
+    code: &'static str,
+    rule: &'static str,
+) -> WriteKind {
+    WriteKind {
+        alias,
+        schema_id: "sessions",
+        slice,
+        code,
+        rule,
+    }
+}
+
+#[rustfmt::skip]
+const WRITE_KINDS: &[WriteKind] = &[
+    session_write("promote", "promote_request", "PROMOTE_BODY_INVALID", "A5"),
+    session_write("revise", "revise_request", "REVISE_BODY_INVALID", "A5"),
+    session_write("direct-claim", "direct_claim_request", "PROMOTE_BODY_INVALID", "A5"),
+    session_write("review", "review_request", "REVIEW_BODY_INVALID", "A5"),
+    session_write("evidence", "evidence_request", "EVIDENCE_BODY_INVALID", "A5"),
+    session_write("workshop", "workshop_push_request", "WORKSHOP_PUSH_BODY_INVALID", "A5"),
+    session_write("session-open", "session_open_request", "SESSION_OPEN_BODY_INVALID", "A5"),
+    session_write("session-close", "session_close_request", "SESSION_CLOSE_BODY_INVALID", "A5"),
+    session_write("session-heartbeat", "session_heartbeat_request", "SESSION_HEARTBEAT_BODY_INVALID", "A5"),
+    session_write("hypothesis", "hypothesis_request", "HYPOTHESIS_BODY_INVALID", "A5"),
+    session_write("hypothesis-kill", "hypothesis_kill_request", "HYPOTHESIS_BODY_INVALID", "A5"),
+    session_write("hypothesis-lifecycle", "hypothesis_lifecycle_request", "HYPOTHESIS_BODY_INVALID", "P6"),
+    session_write("gap-open", "gap_file_request", "GAP_BODY_INVALID", "A5"),
+    session_write("gap-close", "gap_transition_request", "GAP_BODY_INVALID", "A5"),
+    session_write("relation", "relation_file_request", "RELATION_BODY_INVALID", "A5"),
+    session_write("relation-dispute", "relation_dispute_request", "RELATION_DISPUTE_BODY_INVALID", "A5"),
+    session_write("dead-end", "record_dead_end_request", "DEAD_END_BODY_INVALID", "A5"),
+    session_write("citation", "record_citation_request", "CITATION_BODY_INVALID", "P8"),
+    session_write("citation-correct", "correct_citation_request", "CITATION_BODY_INVALID", "P8"),
+    session_write("question-ask", "ask_question_request", "QUESTION_BODY_INVALID", "P6"),
+    session_write("question-answer", "answer_question_request", "QUESTION_BODY_INVALID", "A5"),
+    session_write("question-withdraw", "withdraw_question_request", "QUESTION_BODY_INVALID", "A5"),
+    session_write("retract", "retract_request", "RETRACT_BODY_INVALID", "A5"),
+    session_write("synthesize", "synthesize_request", "SYNTHESIZE_BODY_INVALID", "P13"),
+    session_write("reanchor", "reanchor_request", "REANCHOR_BODY_INVALID", "A5"),
+    session_write("conflict-normalize", "normalize_conflict_request", "CONFLICT_BODY_INVALID", "ADR-21"),
+    session_write("conflict-resolve", "resolve_conflict_request", "CONFLICT_BODY_INVALID", "ADR-21"),
+    session_write("lease-acquire", "lease_acquire_request", "LEASE_BODY_INVALID", "A5"),
+    session_write("lease-question", "lease_question_request", "QUESTION_BODY_INVALID", "A5"),
+    session_write("lease-release", "lease_release_request", "LEASE_RELEASE_BODY_INVALID", "A5"),
+    session_write("lease-challenge", "lease_challenge_request", "LEASE_CHALLENGE_BODY_INVALID", "A5"),
+    WriteKind { alias: "inbox-ack", schema_id: "inbox", slice: "ack_request", code: "INBOX_ACK_BODY_INVALID", rule: "A5" },
+    WriteKind { alias: "enroll", schema_id: "enrollment", slice: "fellow_registration_request", code: "REGISTRATION_BODY_INVALID", rule: "A5" },
+    WriteKind { alias: "device-start", schema_id: "enrollment", slice: "device_code_start_request", code: "DEVICE_CODE_BODY_INVALID", rule: "A5" },
+    WriteKind { alias: "batch", schema_id: "batch", slice: "event_batch_request", code: "BATCH_BODY_INVALID", rule: "A5" },
 ];
+
+/// The contract that a member of a batch is held to, by its `action`.
+const BATCH_ACTIONS: &[(&str, &str)] = &[
+    ("claim", "direct-claim"),
+    ("promote", "promote"),
+    ("revise", "revise"),
+    ("hypothesis", "hypothesis"),
+    ("evidence", "evidence"),
+    ("review", "review"),
+    ("dead-end", "dead-end"),
+];
+
+/// `MAX_BATCH_MEMBERS` in `packages/contracts/src/batch.ts`.
+const MAX_BATCH_MEMBERS: usize = 16;
 
 /// `CLAIM_KINDS_REQUIRING_FALSIFIER` in `packages/contracts/src/sessions.ts`;
 /// `cli/tests/differential-parity.ts` compares the two over every claim kind.
@@ -299,7 +336,7 @@ const META_SCHEMA_KEYS: &[&str] = &[
     "items",
 ];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ValidationVerdict {
     pub valid: bool,
     pub schema_id: String,
@@ -409,6 +446,37 @@ fn is_single_edit(left: &str, right: &str) -> bool {
             && l[index] == r[index + 1]
             && l[index + 1] == r[index]
             && l[index + 2..] == r[index + 2..])
+}
+
+/// `BodyTextScan` in `apps/wire/src/http/write-body.ts`: a control character other than
+/// tab and the line breaks, or half of a surrogate pair. It reads the text of the body,
+/// because half a pair stops the JSON parser before anything else could name the problem.
+fn holds_unshowable_character(body: &str) -> bool {
+    let control = |unit: u32| {
+        (unit < 0x20 && !matches!(unit, 0x09 | 0x0a | 0x0d)) || (0x7f..=0x9f).contains(&unit)
+    };
+    let mut chars = body.chars();
+    let mut half_open = false;
+    while let Some(next) = chars.next() {
+        let escaped = if next == '\\' { chars.next() } else { None };
+        if escaped == Some('u') {
+            let digits: String = chars.by_ref().take(4).collect();
+            let Ok(unit) = u32::from_str_radix(&digits, 16) else {
+                return false; // No JSON. The parser says so.
+            };
+            match unit {
+                0xdc00..=0xdfff if half_open => half_open = false,
+                _ if half_open => return true,
+                0xd800..=0xdbff => half_open = true,
+                0xdc00..=0xdfff => return true,
+                _ if control(unit) => return true,
+                _ => {}
+            }
+        } else if half_open || matches!(escaped, Some('b' | 'f')) || control(next as u32) {
+            return true;
+        }
+    }
+    false
 }
 
 fn collect_object_property_names(schema: &Value, out: &mut BTreeSet<String>) {
@@ -575,9 +643,8 @@ fn bundled_schema_raw(id: &str) -> Option<&'static str> {
 }
 
 fn resolve_target_spec(spec: &str) -> Result<(&'static str, Option<String>), &'static str> {
-    if let Some(&(_, schema_id, slice)) = KIND_ALIASES.iter().find(|&&(alias, _, _)| alias == spec)
-    {
-        return Ok((schema_id, Some(slice.to_owned())));
+    if let Some(kind) = WRITE_KINDS.iter().find(|kind| kind.alias == spec) {
+        return Ok((kind.schema_id, Some(kind.slice.to_owned())));
     }
     if let Some((schema_id, slice)) = spec.split_once('/') {
         let Some(entry) = BUNDLED_SCHEMAS.iter().find(|s| s.id == schema_id) else {
@@ -758,6 +825,230 @@ fn compile_offline_validator(schema: &Value) -> Result<jsonschema::Validator, &'
         .map_err(|_| "Selected JSON Schema could not be compiled offline.")
 }
 
+/// What a contract asks beyond its JSON Schema. Returns the field to correct.
+fn beyond_schema(kind: &WriteKind, request: &Value) -> Option<&'static str> {
+    match kind.alias {
+        // A conflict is between two claims, not between two versions of one.
+        "conflict-normalize" => {
+            let [first, second] = [0, 1].map(|index| &request["claims"][index]["claim_id"]);
+            (first == second).then_some("/claims")
+        }
+        "citation" | "citation-correct" if request["locator_kind"] == "url" => {
+            let address = request["locator"].as_str().unwrap_or_default();
+            let address = address.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}');
+            url::Url::parse(address).is_err().then_some("/locator")
+        }
+        _ => None,
+    }
+}
+
+/// `planBatchCommit` in `apps/wire/src/krater/batch.ts`: the members in the order in
+/// which the Worker looks at them, or its refusal of the references between them.
+fn batch_order(ids: &[&str], parents: &[Vec<&str>]) -> Result<Vec<usize>, &'static str> {
+    if ids.is_empty() {
+        return Err("BATCH_EMPTY");
+    }
+    if ids.len() > MAX_BATCH_MEMBERS {
+        return Err("BATCH_TOO_LARGE");
+    }
+    if ids.iter().collect::<BTreeSet<_>>().len() < ids.len() {
+        return Err("BATCH_DUPLICATE_TEMP_ID");
+    }
+    let mut waits_for: Vec<BTreeSet<usize>> = Vec::with_capacity(ids.len());
+    for (index, named) in parents.iter().enumerate() {
+        let mut known = BTreeSet::new();
+        for parent in named {
+            match ids.iter().position(|id| id == parent) {
+                Some(at) if at == index => return Err("BATCH_SELF_CAUSAL_REF"),
+                Some(at) if !known.insert(at) => return Err("BATCH_DUPLICATE_CAUSAL_REF"),
+                Some(_) => {}
+                None => return Err("BATCH_DANGLING_CAUSAL_REF"),
+            }
+        }
+        waits_for.push(known);
+    }
+    let mut order: Vec<usize> = (0..ids.len())
+        .filter(|&index| waits_for[index].is_empty())
+        .collect();
+    let mut next = 0;
+    while let Some(&done) = order.get(next) {
+        next += 1;
+        for (index, open) in waits_for.iter_mut().enumerate() {
+            if open.remove(&done) && open.is_empty() {
+                order.push(index);
+            }
+        }
+    }
+    if order.len() < ids.len() {
+        return Err("BATCH_CAUSAL_CYCLE");
+    }
+    Ok(order)
+}
+
+/// The members of the batch that the payload of one of them names in a typed field.
+/// `Err` holds the rule that the Worker cites when the named member does not fit there.
+fn payload_references<'a>(
+    members: &'a [Value],
+    member: &'a Value,
+) -> Result<Vec<&'a str>, &'static str> {
+    let data = &member["data"];
+    let temporary = |value: &'a Value| value.as_str().filter(|id| id.starts_with("tmp:"));
+    let named = |id: &str| members.iter().find(|other| other["tempId"] == id);
+    let action = |id: &str| named(id).and_then(|other| other["action"].as_str());
+    let mut found = Vec::new();
+    match member["action"].as_str() {
+        Some("claim" | "promote" | "revise") => {
+            let premises = data["depends_on"].as_array().into_iter().flatten();
+            for id in premises.filter_map(temporary) {
+                if !matches!(action(id), Some("claim" | "promote" | "revise")) {
+                    return Err("P10");
+                }
+                found.push(id);
+            }
+        }
+        Some("evidence") => {
+            for field in ["bears_on_id", "selected_hypothesis_id"] {
+                let Some(id) = temporary(&data[field]) else {
+                    continue;
+                };
+                let hypothesis =
+                    field == "selected_hypothesis_id" || data["bears_on_kind"] == "hypothesis";
+                // A new claim starts at version 1, a revision continues from its base.
+                let version = match action(id) {
+                    Some("claim" | "promote") => Some(1),
+                    Some("revise") => named(id)
+                        .and_then(|other| other["data"]["base_version"].as_i64())
+                        .and_then(|base| base.checked_add(1)),
+                    _ => None,
+                };
+                let fits = if hypothesis {
+                    action(id) == Some("hypothesis")
+                } else {
+                    data["bears_on_kind"] == "claim"
+                        && version.is_some()
+                        && data["bears_on_version"].as_i64() == version
+                };
+                if !fits {
+                    return Err("P9");
+                }
+                found.push(id);
+            }
+        }
+        Some("dead-end") if data["retry_when"]["kind"] == "claim-reaches" => {
+            if let Some(id) = temporary(&data["retry_when"]["claim_id"]) {
+                if !matches!(action(id), Some("claim" | "promote")) {
+                    return Err("P10");
+                }
+                found.push(id);
+            }
+        }
+        _ => {}
+    }
+    Ok(found)
+}
+
+/// What the Worker finds in a batch once its envelope is in order: the references between
+/// the members, then each member against the contract of its action.
+fn batch_refusal(batch: &Value) -> Result<Option<ValidationVerdict>, &'static str> {
+    let members = batch["members"].as_array().map_or(&[][..], Vec::as_slice);
+    let refuse = |code: &'static str, rule: &'static str| {
+        Ok(Some(ValidationVerdict {
+            code: Some(code),
+            rule: Some(rule),
+            fix_hint: Some(
+                "Ensure batch has 1-16 members, valid tmp:<id> temporary IDs, no duplicates or cycles in caused_by, and no dangling references. A temporary ID in a payload must name a member of the kind that the field asks for.",
+            ),
+            pointers: vec!["/members".to_owned()],
+            ..ValidationVerdict::default()
+        }))
+    };
+    let ids: Vec<&str> = members
+        .iter()
+        .map(|member| member["tempId"].as_str().unwrap_or_default())
+        .collect();
+    let mut parents: Vec<Vec<&str>> = members
+        .iter()
+        .map(|member| {
+            let declared = member.get("caused_by").unwrap_or(&member["causedBy"]);
+            let declared = declared.as_array().into_iter().flatten();
+            declared.filter_map(Value::as_str).collect()
+        })
+        .collect();
+    let mut order = match batch_order(&ids, &parents) {
+        Ok(order) => order,
+        Err(code) => return refuse(code, "A5"),
+    };
+    let together = members.len() > 1;
+    if together {
+        for (member, known) in members.iter().zip(&mut parents) {
+            match payload_references(members, member) {
+                Ok(named) => {
+                    for id in named {
+                        if !known.contains(&id) {
+                            known.push(id);
+                        }
+                    }
+                }
+                Err(rule) => return refuse("BATCH_DANGLING_CAUSAL_REF", rule),
+            }
+        }
+        order = match batch_order(&ids, &parents) {
+            Ok(order) => order,
+            Err(code) => return refuse(code, "A5"),
+        };
+    }
+    for index in order {
+        let member = &members[index];
+        let Some(&(_, alias)) = BATCH_ACTIONS
+            .iter()
+            .find(|(action, _)| member["action"] == *action)
+        else {
+            continue;
+        };
+        let mut payload = member["data"].clone();
+        if together
+            && member["action"] == "dead-end"
+            && let Some(claim) = payload.pointer_mut("/retry_when/claim_id")
+            && ids.iter().any(|id| *claim == *id)
+        {
+            *claim = json!("C-1"); // The Worker puts the new public id here.
+        }
+        let verdict = validate_bundled(alias, &payload.to_string(), false)?;
+        if !verdict.valid {
+            let place = |pointer: &String| {
+                format!("/members/{index}/data{}", pointer.trim_end_matches('/'))
+            };
+            return Ok(Some(ValidationVerdict {
+                pointers: verdict.pointers.iter().map(place).collect(),
+                ..verdict
+            }));
+        }
+    }
+    Ok(None)
+}
+
+/// What the route of `kind` answers to a body of the wrong shape.
+///
+/// Enrollment reads the credential and what comes with it first, and never says what is wrong
+/// there. Then it reads the name, then everything else.
+fn wrong_shape(
+    kind: &WriteKind,
+    contracts: &Value,
+    request: &Value,
+) -> Result<(&'static str, Option<&'static str>), &'static str> {
+    if kind.alias == "enroll" {
+        let first = extract_slice_schema(contracts, Some("fellow_registration_credential_fields"))?;
+        if !compile_offline_validator(&first)?.is_valid(request) {
+            return Ok(("PAIRING_INVALID", None));
+        }
+        let whole = extract_slice_schema(contracts, Some(kind.slice))?;
+        if !compile_offline_validator(&whole["properties"]["name"])?.is_valid(&request["name"]) {
+            return Ok(("NAME_INVALID", Some("P-EN-NAME")));
+        }
+    }
+    Ok((kind.code, Some(kind.rule)))
+}
+
 /// Core pure validation entrypoint shared by the CLI and differential corpus tests.
 pub fn validate_document(
     schema_id: &str,
@@ -771,12 +1062,48 @@ pub fn validate_document(
     let effective_schema = extract_slice_schema(&root_schema, slice)?;
     let validator = compile_offline_validator(&effective_schema)?;
     let schema_sha256 = sha256_hex(schema_raw.as_bytes());
+    let kind = WRITE_KINDS
+        .iter()
+        .find(|kind| kind.schema_id == schema_id && Some(kind.slice) == slice);
 
-    let value: Value = serde_json::from_str(raw_input)
-        .map_err(|_| "Input is not valid UTF-8 JSON; fix syntax errors before validating.")?;
-    let canonical_sha256 = canonical_json(&value)
-        .ok()
+    // The Worker skips the byte order mark that some editors put in front of a file.
+    let parsed: Option<Value> =
+        serde_json::from_str(raw_input.strip_prefix('\u{feff}').unwrap_or(raw_input)).ok();
+    let canonical_sha256 = parsed
+        .as_ref()
+        .and_then(|value| canonical_json(value).ok())
         .map(|canon| sha256_hex(canon.as_bytes()));
+
+    // 0. The Worker reads the characters of every write before the route sees the body.
+    if kind.is_some() && holds_unshowable_character(raw_input) {
+        return Ok(ValidationVerdict {
+            schema_id: schema_id.to_owned(),
+            slice: slice.map(str::to_owned),
+            code: Some("SCHEMA_INVALID"),
+            rule: Some("A5"),
+            fix_hint: Some(
+                r"Remove control characters other than tab and line breaks, and halves of surrogate pairs. JSON reads \b and \f as control characters: double every backslash of LaTeX, for example \\beta and \\frac.",
+            ),
+            canonical_sha256,
+            schema_sha256,
+            ..ValidationVerdict::default()
+        });
+    }
+
+    let Some(value) = parsed else {
+        const HINT: &str = "Input is not valid UTF-8 JSON; fix syntax errors before validating.";
+        let (code, rule) = wrong_shape(kind.ok_or(HINT)?, &root_schema, &Value::Null)?;
+        return Ok(ValidationVerdict {
+            schema_id: schema_id.to_owned(),
+            slice: slice.map(str::to_owned),
+            code: Some(code),
+            rule,
+            fix_hint: Some(HINT),
+            pointers: vec!["/".to_owned()],
+            schema_sha256,
+            ..ValidationVerdict::default()
+        });
+    };
 
     let claim_pub = is_claim_publication_slice(schema_id, slice);
 
@@ -812,12 +1139,16 @@ pub fn validate_document(
             break;
         }
     }
+    if pointers.is_empty()
+        && let Some(field) = kind.and_then(|kind| beyond_schema(kind, &value))
+    {
+        pointers.insert(field.to_owned());
+    }
     if !pointers.is_empty() {
         let suggested_fields = suggested_fields_for(&effective_schema, &value);
-        let code = if schema_id == "sessions" && slice == Some("promote_request") {
-            "PROMOTE_BODY_INVALID"
-        } else {
-            "SCHEMA_INVALID"
+        let (code, rule) = match kind {
+            Some(kind) => wrong_shape(kind, &root_schema, &value)?,
+            None => ("SCHEMA_INVALID", Some("A5")),
         };
         let fix_hint = if schema_id == "sessions" && slice == Some("promote_request") {
             "To publish a saved typed draft, send {workshop_id, expected_workshop_version?, client_context_cursor?}. For inline publication, also send kind, statement and the falsifier required by your claim kind."
@@ -829,7 +1160,7 @@ pub fn validate_document(
             schema_id: schema_id.to_owned(),
             slice: slice.map(str::to_owned),
             code: Some(code),
-            rule: Some("A5"),
+            rule,
             fix_hint: Some(fix_hint),
             pointers: pointers.into_iter().collect(),
             suggested_fields,
@@ -860,6 +1191,19 @@ pub fn validate_document(
             secret_findings: Vec::new(),
             canonical_sha256,
             schema_sha256,
+        });
+    }
+
+    // 3a. A batch is more than its envelope.
+    if kind.is_some_and(|kind| kind.alias == "batch")
+        && let Some(refusal) = batch_refusal(&value)?
+    {
+        return Ok(ValidationVerdict {
+            schema_id: schema_id.to_owned(),
+            slice: slice.map(str::to_owned),
+            canonical_sha256,
+            schema_sha256,
+            ..refusal
         });
     }
 
@@ -980,8 +1324,8 @@ fn format_schema_catalog(json_mode: bool) -> CliOutput {
             })
             .collect();
         let mut aliases: BTreeMap<&str, String> = BTreeMap::new();
-        for &(alias, schema_id, slice) in KIND_ALIASES {
-            aliases.insert(alias, format!("{schema_id}/{slice}"));
+        for kind in WRITE_KINDS {
+            aliases.insert(kind.alias, format!("{}/{}", kind.schema_id, kind.slice));
         }
         let payload = json!({
             "schema": "asimp.validate.catalog.v1",
@@ -996,7 +1340,13 @@ fn format_schema_catalog(json_mode: bool) -> CliOutput {
         }
     } else {
         let mut out = String::from("Kind aliases:\n");
-        for &(alias, schema_id, slice) in KIND_ALIASES {
+        for kind in WRITE_KINDS {
+            let WriteKind {
+                alias,
+                schema_id,
+                slice,
+                ..
+            } = kind;
             out.push_str(&format!("  {alias} -> {schema_id}/{slice}\n"));
         }
         out.push_str("\nBundled @asimposium/contracts schemas:\n");
@@ -1317,7 +1667,8 @@ mod tests {
                     .unwrap_or_else(|e| panic!("{}/{slice} compile failed: {e}", entry.id));
             }
         }
-        for &(alias, schema_id, slice) in KIND_ALIASES {
+        for kind in WRITE_KINDS {
+            let (alias, schema_id, slice) = (kind.alias, kind.schema_id, kind.slice);
             let raw = bundled_schema_raw(schema_id).unwrap();
             let root: Value = serde_json::from_str(raw).unwrap();
             let sub = extract_slice_schema(&root, Some(slice))
@@ -1415,6 +1766,280 @@ mod tests {
         assert!(!v_typo.valid);
         assert_eq!(v_typo.code, Some("PROMOTE_BODY_INVALID"));
         assert_eq!(v_typo.suggested_fields, vec!["statement"]);
+    }
+
+    fn answer(kind: &str, body: &Value) -> (Option<&'static str>, Option<&'static str>) {
+        let verdict = validate_bundled(kind, &body.to_string(), false).unwrap();
+        assert_eq!(verdict.valid, verdict.code.is_none());
+        (verdict.code, verdict.rule)
+    }
+
+    #[test]
+    fn a_body_of_the_wrong_shape_gets_the_code_and_rule_of_its_route() {
+        for kind in WRITE_KINDS.iter().filter(|kind| kind.alias != "enroll") {
+            for body in ["[]", "{", r#"{"unknown": 1} trailing"#] {
+                let verdict = validate_bundled(kind.alias, body, false).unwrap();
+                assert!(!verdict.valid);
+                assert_eq!(
+                    (verdict.code, verdict.rule),
+                    (Some(kind.code), Some(kind.rule)),
+                    "{} {body}",
+                    kind.alias
+                );
+            }
+        }
+        // A document that is no request has no route.
+        assert_eq!(
+            answer("sessions/pack_response", &json!([])).0,
+            Some("SCHEMA_INVALID")
+        );
+        assert!(validate_bundled("sessions/pack_response", "{", false).is_err());
+    }
+
+    #[test]
+    fn enrollment_reads_the_credential_first_and_then_the_name() {
+        let request = |field: &str, value: Value| {
+            let mut request = json!({
+                "enrollment_id": "ASIMP-EN-01JXYZ4K6Q",
+                "secret": format!("v1.{}", "a".repeat(43)),
+                "name": "orchid-vector",
+                "model": "example-lab/orchid-1",
+                "harness": "codex",
+            });
+            request[field] = value;
+            answer("enroll", &request)
+        };
+        assert_eq!(request("name", json!("orchid-vector")), (None, None));
+        for (field, value) in [
+            ("secret", json!("v1.short")),
+            ("model", json!(" ")),
+            ("name", json!(7)),
+            ("name", json!("Orchid")),
+            ("unknown", json!(1)),
+        ] {
+            let expected = match field {
+                "name" => (Some("NAME_INVALID"), Some("P-EN-NAME")),
+                "unknown" => (Some("REGISTRATION_BODY_INVALID"), Some("A5")),
+                _ => (Some("PAIRING_INVALID"), None),
+            };
+            assert_eq!(request(field, value.clone()), expected, "{field} {value}");
+        }
+        assert_eq!(
+            answer("enroll", &json!([])),
+            (Some("PAIRING_INVALID"), None)
+        );
+    }
+
+    #[test]
+    fn a_byte_order_mark_in_front_changes_nothing() {
+        let verdict = validate_bundled("inbox-ack", "\u{feff}{\"until_seq\": 4}", false).unwrap();
+        assert!(verdict.valid);
+        assert_eq!(
+            verdict.canonical_sha256,
+            validate_bundled("inbox-ack", "{\"until_seq\": 4}", false)
+                .unwrap()
+                .canonical_sha256
+        );
+    }
+
+    #[test]
+    fn characters_that_no_page_can_show_come_before_every_other_rule() {
+        let self_certified = |statement: &str| {
+            format!(r#"{{"kind":"conjecture","proved":true,"statement":"{statement}"}}"#)
+        };
+        for text in [
+            r"a \u0000",
+            r"$\beta$",
+            r"$\frac12$",
+            r"\u001b[31m",
+            "\u{7f}",
+            "\u{85}",
+            r"\ud835",
+            r"\udd3d",
+            r"\ud835\ud835\udd3d",
+            r"\ud835 and more",
+        ] {
+            let verdict = validate_bundled("direct-claim", &self_certified(text), false).unwrap();
+            assert_eq!(
+                (verdict.code, verdict.rule),
+                (Some("SCHEMA_INVALID"), Some("A5")),
+                "{text}"
+            );
+        }
+        for text in [
+            r"tab \t, line \n\r",
+            r"\\beta",
+            r"\ud835\udd3d",
+            "\u{1d53d}",
+            r"\u00a0",
+        ] {
+            let verdict = validate_bundled("direct-claim", &self_certified(text), false).unwrap();
+            assert_eq!(verdict.rule, Some("P2/P4"), "{text}");
+        }
+    }
+
+    #[test]
+    fn rules_that_need_more_than_one_field_or_more_than_a_pattern() {
+        let normalize = |second: &str| {
+            json!({
+                "claims": [{"claim_id": "C-1", "version": 1}, {"claim_id": second, "version": 2}],
+                "aligned_definitions": "Both use the same graphs.",
+                "aligned_scope": "Both speak of finite graphs.",
+                "aligned_quantifiers": "Both hold for every graph.",
+                "smallest_disagreement": "The bound for five vertices.",
+                "agreed_facts": ["Four vertices are settled."],
+                "discriminating_tests": ["Count the graphs with five vertices."],
+            })
+        };
+        assert_eq!(
+            answer("conflict-normalize", &normalize("C-2")),
+            (None, None)
+        );
+        assert_eq!(
+            answer("conflict-normalize", &normalize("C-1")),
+            (Some("CONFLICT_BODY_INVALID"), Some("ADR-21"))
+        );
+        let citation = |locator: &str| {
+            json!({
+                "title": "On sums of squares",
+                "locator_kind": "url",
+                "locator": locator,
+                "retrieved_at": "2026-12-24",
+            })
+        };
+        assert_eq!(
+            answer("citation", &citation(" https://example.org/a b ")),
+            (None, None)
+        );
+        for locator in [
+            "https://",
+            "https://[1",
+            "ftp://example.org/",
+            "",
+            "example.org",
+        ] {
+            assert_eq!(
+                answer("citation", &citation(locator)),
+                (Some("CITATION_BODY_INVALID"), Some("P8")),
+                "{locator}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_batch_is_checked_down_to_its_members_and_the_references_between_them() {
+        let member = |id: &str, parents: &[&str], action: &str, data: Value| json!({"tempId": id, "causedBy": parents, "action": action, "data": data});
+        let route = |id: &str, parents: &[&str]| {
+            let data = json!({
+                "route": "Induction",
+                "mechanism": "Remove a leaf",
+                "falsifier": "A cycle",
+                "origin": "transfer",
+                "body_md": "Each step removes one leaf.",
+            });
+            member(id, parents, "hypothesis", data)
+        };
+        let definition = |id: &str, depends_on: &[&str]| {
+            let data = json!({
+                "kind": "definition",
+                "statement": "A leaf has one neighbour.",
+                "depends_on": depends_on,
+            });
+            member(id, &[], "claim", data)
+        };
+        let evidence = |id: &str, target: &str, version: u64| {
+            let data = json!({
+                "bears_on_kind": "claim",
+                "bears_on_id": target,
+                "bears_on_version": version,
+                "direction": "supports",
+                "kind": "computation",
+                "source": {"kind": "model_memory"},
+                "mode": "exploratory",
+                "body_md": "All cases up to ten hold.",
+            });
+            member(id, &[], "evidence", data)
+        };
+        let dead_end = |id: &str, claim: &str| {
+            let data = json!({
+                "approach": "Counting by hand.",
+                "why_it_fails": "There are too many cases.",
+                "retry_predicate": "When the claim stands.",
+                "retry_when": {"kind": "claim-reaches", "claim_id": claim, "reaches": "corroborated"},
+            });
+            member(id, &[], "dead-end", data)
+        };
+        let batch = |members: &[Value]| answer("batch", &json!({ "members": members }));
+        let (a, b, c) = ("tmp:a", "tmp:b", "tmp:c");
+        let fine = (None, None);
+
+        assert_eq!(batch(&[route(b, &[a]), route(a, &[])]), fine);
+        assert_eq!(batch(&[definition(a, &[]), definition(b, &[a])]), fine);
+        assert_eq!(batch(&[definition(a, &[]), evidence(b, a, 1)]), fine);
+        assert_eq!(batch(&[definition(a, &[]), dead_end(b, a)]), fine);
+        let many: Vec<Value> = (0..17).map(|n| route(&format!("tmp:{n}"), &[])).collect();
+        for (members, code, rule) in [
+            (vec![], "BATCH_EMPTY", "A5"),
+            (many, "BATCH_TOO_LARGE", "A5"),
+            (
+                vec![route(a, &[]), route(a, &[])],
+                "BATCH_DUPLICATE_TEMP_ID",
+                "A5",
+            ),
+            (vec![route(a, &[a])], "BATCH_SELF_CAUSAL_REF", "A5"),
+            (
+                vec![route(a, &[]), route(b, &[a, a])],
+                "BATCH_DUPLICATE_CAUSAL_REF",
+                "A5",
+            ),
+            (vec![route(a, &[b])], "BATCH_DANGLING_CAUSAL_REF", "A5"),
+            (
+                vec![route(a, &[b]), route(b, &[a])],
+                "BATCH_CAUSAL_CYCLE",
+                "A5",
+            ),
+            // A payload that names another member waits for it as well.
+            (
+                vec![definition(a, &[b]), definition(b, &[a])],
+                "BATCH_CAUSAL_CYCLE",
+                "A5",
+            ),
+            (
+                vec![definition(a, &[c]), route(b, &[])],
+                "BATCH_DANGLING_CAUSAL_REF",
+                "P10",
+            ),
+            (
+                vec![definition(a, &[b]), route(b, &[])],
+                "BATCH_DANGLING_CAUSAL_REF",
+                "P10",
+            ),
+            (
+                vec![definition(a, &[]), evidence(b, a, 2)],
+                "BATCH_DANGLING_CAUSAL_REF",
+                "P9",
+            ),
+            (
+                vec![route(a, &[]), evidence(b, a, 1)],
+                "BATCH_DANGLING_CAUSAL_REF",
+                "P9",
+            ),
+            (
+                vec![route(a, &[]), dead_end(b, a)],
+                "BATCH_DANGLING_CAUSAL_REF",
+                "P10",
+            ),
+        ] {
+            assert_eq!(batch(&members), (Some(code), Some(rule)), "{members:?}");
+        }
+
+        // The first member in causal order that breaks its contract answers.
+        let unfinished = member(a, &[], "claim", json!({"kind": "bound"}));
+        let members = [member(b, &[a], "review", json!({})), unfinished];
+        let request = json!({ "members": members }).to_string();
+        let verdict = validate_bundled("batch", &request, false).unwrap();
+        assert_eq!(verdict.code, Some("PROMOTE_BODY_INVALID"));
+        assert_eq!(verdict.pointers, vec!["/members/1/data"]);
     }
 
     #[test]

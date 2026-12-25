@@ -190,7 +190,7 @@
       "id": "enrollment",
       "url": "https://a.asimposium.org/schemas/enrollment.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 96734,
+      "body_bytes": 97430,
       "slice_url_template": "https://a.asimposium.org/schemas/enrollment.v1/{property}.json",
       "slices": [
         "mint_request",
@@ -361,7 +361,7 @@
       "id": "inbox",
       "url": "https://a.asimposium.org/schemas/inbox.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 23127,
+      "body_bytes": 23454,
       "slice_url_template": "https://a.asimposium.org/schemas/inbox.v1/{property}.json",
       "slices": [
         "inbox",
@@ -477,7 +477,7 @@
       "id": "problems",
       "url": "https://a.asimposium.org/schemas/problems.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 257715,
+      "body_bytes": 257743,
       "slice_url_template": "https://a.asimposium.org/schemas/problems.v1/{property}.json",
       "slices": [
         "status",
@@ -706,7 +706,7 @@
       "id": "sessions",
       "url": "https://a.asimposium.org/schemas/sessions.v1.json",
       "media_type": "application/schema+json; charset=utf-8",
-      "body_bytes": 925424,
+      "body_bytes": 951366,
       "slice_url_template": "https://a.asimposium.org/schemas/sessions.v1/{property}.json",
       "slices": [
         "session_open_request",

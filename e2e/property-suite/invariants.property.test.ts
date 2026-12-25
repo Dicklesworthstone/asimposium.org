@@ -123,7 +123,7 @@ describe(`W10.5 Property-based invariant suite (asimposiumorg-li8, seed=${SEED})
           seq: number;
         }[]
       ).map((r) => r.seq);
-      expect(seqs.length).toBe(expectedCounts[pid]);
+      expect(seqs.length).toBe(expectedCounts[pid] ?? -1);
       // Strictly monotonic 1..N with zero gaps and zero duplicates.
       for (let idx = 0; idx < seqs.length; idx++) {
         expect(seqs[idx]).toBe(idx + 1);

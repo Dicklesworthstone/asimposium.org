@@ -1542,6 +1542,7 @@ export {
   sponsorWorkshopIndexPageIsValid,
   WORKSHOP_PUBLICATION_REFERENCE_PREFIX,
   WORKSHOP_PUBLICATION_REQUEST_SCHEMA_PATH,
+  WORKSHOP_TYPES_OF_PUBLICATION,
   type WorkshopCreateRequest,
   WorkshopCreateRequestSchema,
   type WorkshopObjectId,

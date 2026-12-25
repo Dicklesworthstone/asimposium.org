@@ -12,6 +12,7 @@
     "load-degradation/**/*.ts",
     "epistemic-corpus/**/*.ts",
     "protocol-table/**/*.ts",
+    "property-suite/**/*.ts",
     "gauntlet/**/*.ts"
   ]
 }

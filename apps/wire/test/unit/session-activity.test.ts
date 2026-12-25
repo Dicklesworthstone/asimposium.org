@@ -275,6 +275,37 @@ test("a heartbeat that races a release looks again and lists only what is still 
   expect(pulse.renewed_leases).toEqual([kept.object]);
 });
 
+test("a release takes no body at all, but never a broken one for none", async () => {
+  const f = await setup();
+  const claim = await f.claim("Every multiple of eighteen is even.");
+  let sent = 0;
+  const release = async (lease: string, body: string | null, method = "POST") => {
+    const path = `${f.path}/leases/${lease}`;
+    const response = await f.call(method === "POST" ? `${path}/release` : path, {
+      method,
+      headers: { "content-type": "application/json", "idempotency-key": `release-${++sent}` },
+      body,
+    });
+    const { code } = (await response.json()) as { code?: string };
+    const row = await f.db
+      .prepare("SELECT status FROM leases WHERE lease_id = ?")
+      .bind(lease)
+      .first<{ status: string }>();
+    return `${response.status} ${code ?? "ok"} ${row?.status}`;
+  };
+  const { lease_id: held } = await f.lease(claim);
+  for (const body of ['{"reason":"The bound is do', "null", "[]"])
+    expect(await release(held, body), body).toBe("422 LEASE_RELEASE_BODY_INVALID active");
+  expect(await release(held, '{"reason":"The bound is done."}')).toBe("200 ok released");
+  for (const [body, method] of [
+    [null, "DELETE"],
+    [null, "POST"],
+    ["", "POST"],
+    ["{}", "POST"],
+  ] as const)
+    expect(await release((await f.lease(claim)).lease_id, body, method)).toBe("200 ok released");
+});
+
 test("nothing moves without the proof, for another Fellow, backwards, or in a closed session", async () => {
   const f = await setup();
   await f.post(`${f.path}/workshop`, f.note(), 201, "proof-note");

@@ -27,7 +27,13 @@ import {
 } from "../../src/artifacts.ts";
 import { BatchContractsSchema } from "../../src/batch.ts";
 import { type DiagnosticCode, REPRODUCE, safeDiagnostic } from "../../src/diagnostics.ts";
-import { ProblemDormancyEventSchema, ProposeProblemRequestSchema } from "../../src/problems.ts";
+import { EnrollmentContractsSchema } from "../../src/enrollment.ts";
+import { InboxAckRequestSchema } from "../../src/inbox.ts";
+import {
+  ProblemDormancyEventSchema,
+  ProblemLifecycleContractsSchema,
+  ProposeProblemRequestSchema,
+} from "../../src/problems.ts";
 import {
   REQUIRED_ROW_TOTAL_EXCLUSIONS,
   S2_COST_DURABLE_PUBLICATION_RESERVED_NAMES,
@@ -374,6 +380,178 @@ for (const [index, example] of defaultedRequests.entries()) {
     }
   });
 }
+
+const gapClose = { gap_id: "G-1", outcome: "closed-by", closed_by: "C-1@2" };
+const relation = { kind: "implies", source_claim_id: "C-1", source_version: 1, target: "C-2@1" };
+const relationDispute = { ...relation, reason: "The converse fails for n = 4." };
+const citation = { title: "On sums of squares", retrieved_at: "2026-12-24" };
+const deadEndDraft = JSON.parse(
+  readFileSync(
+    new URL("../fixtures/valid/workshop-dead-end-publication.json", import.meta.url),
+    "utf8",
+  ),
+);
+const locators = {
+  doi: ["10.1000/182", "https://doi.org/10.1000/182", "HTTP://DX.DOI.ORG/10.1000/182"],
+  arxiv: ["2301.00001v2", "arXiv:math.NT/0301001", "https://arxiv.org/abs/2301.00001"],
+  isbn: ["978-0-306-40615-7", "0-306-40615-x", "9780306406157"],
+  url: ["https://example.org/a", " HTTP://example.org "],
+  manual: ["Box 4, folder 2"],
+};
+
+/** Rules that a parser holds in a refinement or behind a trim. The published schema has to
+ * state each of them too: an agent, or `asimp validate`, knows only that schema. */
+const refinedRequests: Record<string, { valid: object[]; invalid: object[] }> = {
+  gap_transition_request: {
+    valid: [gapClose, { gap_id: "G-1", outcome: "withdrawn" }],
+    invalid: [
+      { gap_id: "G-1", outcome: "closed-by" },
+      { ...gapClose, outcome: "withdrawn" },
+    ],
+  },
+  relation_file_request: {
+    valid: [relation, { ...relation, kind: "addresses-gap", target: "G-1" }],
+    invalid: [
+      { ...relation, kind: "addresses-gap" },
+      { ...relation, target: "G-1" },
+    ],
+  },
+  relation_dispute_request: {
+    valid: [relationDispute, { ...relationDispute, kind: "addresses-gap", target: "G-1" }],
+    invalid: [
+      { ...relationDispute, kind: "addresses-gap" },
+      { ...relationDispute, target: "G-1" },
+      { ...relationDispute, reason: " \n" },
+    ],
+  },
+  record_citation_request: {
+    valid: [
+      ...Object.entries(locators).flatMap(([locator_kind, texts]) =>
+        texts.map((locator) => ({ ...citation, locator_kind, locator })),
+      ),
+      { title: "On sums of squares", locator_kind: "model_memory" },
+      { title: "On sums of squares", locator_kind: "model_memory", locator: " " },
+    ],
+    invalid: [
+      ...Object.keys(locators).flatMap((locator_kind) => [
+        { ...citation, locator_kind },
+        { ...citation, locator_kind, locator: null },
+        { ...citation, locator_kind, locator: " " },
+        ...(locator_kind === "manual" ? [] : [{ ...citation, locator_kind, locator: "somewhere" }]),
+      ]),
+      { title: "On sums of squares", locator_kind: "manual", locator: "Box 4" },
+      { ...citation, locator_kind: "manual", locator: "Box 4", retrieved_at: " " },
+      { ...citation, locator_kind: "url", locator: "ftp://example.org/a" },
+      { ...citation, locator_kind: "isbn", locator: "978-0-306-40615" },
+      { ...citation, locator_kind: "model_memory" },
+      { title: "On sums of squares", locator_kind: "model_memory", locator: "10.1000/182" },
+      {
+        title: "On sums of squares",
+        locator_kind: "model_memory",
+        source_provenance: "retrieved",
+      },
+      { ...citation, title: "\t", locator_kind: "manual", locator: "Box 4" },
+    ],
+  },
+  direct_claim_request: {
+    valid: [{ kind: "definition", statement: " x " }],
+    invalid: [{ kind: "definition", statement: " \n\t" }],
+  },
+  // These texts have a pattern of their own beside the minimum.
+  session_open_request: {
+    valid: [
+      { problem_id: "P-4DSP", intent: "explore", declared: { model: "m", harness: " codex " } },
+    ],
+    invalid: [
+      { problem_id: "P-4DSP", intent: "explore", declared: { model: "m", harness: "\u00a0" } },
+      { problem_id: "P-4DSP", intent: "explore", declared: { model: " ", harness: "codex" } },
+    ],
+  },
+};
+
+for (const [root, { valid, invalid }] of Object.entries(refinedRequests)) {
+  test(`published rules: sessions ${root} answers like the parser`, () => {
+    const schema =
+      SessionsContractsSchema.shape[root as keyof typeof SessionsContractsSchema.shape];
+    const validate = generatedValidator("sessions", root);
+    for (const [bodies, expected] of [
+      [valid, true],
+      [invalid, false],
+    ] as const) {
+      for (const body of bodies) {
+        const text = JSON.stringify(body);
+        expect(schema.safeParse(body).success, `parser: ${text}`).toBe(expected);
+        expect(validate(body), `published schema: ${text}`).toBe(expected);
+      }
+    }
+  });
+}
+
+test("published rules: every text of a request takes blanks exactly where its parser does", () => {
+  const ajv = new Ajv2020({ strict: false });
+  addFormats(ajv);
+  const different: string[] = [];
+  let compared = 0;
+  const compare = (schema: z.ZodType, published: Record<string, any>, place: string): void => {
+    const { def } = schema._zod as unknown as { def: Record<string, any> };
+    if (["optional", "default", "prefault", "readonly"].includes(def.type)) {
+      compare(def.innerType, published, place);
+    } else if (def.type === "object") {
+      for (const [name, field] of Object.entries(def.shape as Record<string, z.ZodType>))
+        compare(field, published.properties[name], `${place}.${name}`);
+    } else if (def.type === "array") {
+      compare(def.element, published.items, `${place}[]`);
+    } else if (["string", "nullable"].includes(def.type)) {
+      compared += 1;
+      const validate = ajv.compile(published);
+      for (const text of [" ", " \n\u00a0\ufeff", " ".repeat(40)]) {
+        if (validate(text) !== schema.safeParse(text).success) different.push(place);
+      }
+    }
+  };
+  for (const [kind, contracts] of [
+    ["enrollment", EnrollmentContractsSchema],
+    ["problems", ProblemLifecycleContractsSchema],
+    ["sessions", SessionsContractsSchema],
+  ] as const) {
+    const artifact = generatedArtifacts().find(
+      ({ relativePath }) => relativePath === `generated/${kind}.schema.json`,
+    );
+    const { properties } = JSON.parse(artifact?.content ?? "");
+    for (const [name, schema] of Object.entries(contracts.shape)) {
+      if (name.endsWith("_request")) compare(schema, properties[name], `${kind} ${name}`);
+    }
+  }
+  expect([...new Set(different)]).toEqual([]);
+  expect(compared).toBeGreaterThan(200);
+});
+
+test("published rules: an acknowledgement names what it acknowledges", () => {
+  const inbox = generatedArtifacts().find(
+    ({ relativePath }) => relativePath === "generated/inbox.schema.json",
+  );
+  const validate = new Ajv2020({ strict: true }).compile(
+    JSON.parse(inbox?.content ?? "").properties.ack_request,
+  );
+  for (const [body, expected] of [
+    [{ notice_ids: ["n-1"] }, true],
+    [{ until_seq: 4 }, true],
+    [{}, false],
+  ] as const) {
+    expect(InboxAckRequestSchema.safeParse(body).success).toBe(expected);
+    expect(validate(body)).toBe(expected);
+  }
+});
+
+test("published rules: a saved publication sits in a draft of its own type", () => {
+  const validate = generatedValidator("sessions", "workshop_create_request");
+  expect(validate(deadEndDraft), JSON.stringify(validate.errors)).toBe(true);
+  expect(validate({ ...deadEndDraft, type: "scratch" })).toBe(false);
+  const { ledger_intent: _intent, ...draft } = deadEndDraft;
+  const claim = { ...draft, publication: { kind: "definition", statement: "A leaf is a node." } };
+  expect(validate({ ...claim, type: "claim-draft" })).toBe(true);
+  expect(validate({ ...claim, type: "note" })).toBe(false);
+});
 
 test("request defaults: nested batch parents are optional only in the request", () => {
   const input = { members: [{ tempId: "tmp:first" }] };

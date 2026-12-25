@@ -256,17 +256,37 @@ test("requests that only one check refuses", async () => {
       {
         status: 422,
         code: "REVISE_BODY_INVALID",
-        rule: "P9",
+        rule: "A5",
         title: "Invalid revision batch member",
       },
     ],
+    // A saved draft that is named with a body of the wrong shape is no missing draft.
+    ...(["revise", "promote", "claim"] as const).map((action): (typeof cases)[number] => [
+      f.batch,
+      {
+        members: [
+          {
+            tempId: "tmp:saved",
+            action,
+            data: { workshop_id: `W-${"0".repeat(26)}`, expected_workshop_version: 0 },
+          },
+          dead("tmp:other", {}),
+        ],
+      },
+      {
+        status: 422,
+        code: action === "revise" ? "REVISE_BODY_INVALID" : "PROMOTE_BODY_INVALID",
+        rule: "A5",
+        title: action === "revise" ? "Invalid revision batch member" : "Invalid claim batch member",
+      },
+    ]),
     [
       f.batch,
       { members: [dead("tmp:route", { why_it_fails: "Short" }), dead("tmp:other", {})] },
       {
         status: 422,
         code: "DEAD_END_BODY_INVALID",
-        rule: "P6",
+        rule: "A5",
         title: "Invalid dead-end batch member",
       },
     ],

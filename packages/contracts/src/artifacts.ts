@@ -314,6 +314,26 @@ function formatJson(value: unknown): string {
   return `${JSON.stringify(value, null, 2)}\n`;
 }
 
+/** `.trim()` leaves no trace in a JSON Schema, and `.min(n)` counts what is left after
+ * it. Without this pattern the published schema accepts blank text that the parser refuses. */
+function publishTrimmedMinimum({
+  zodSchema,
+  jsonSchema,
+}: {
+  zodSchema: z.core.$ZodTypes;
+  jsonSchema: z.core.JSONSchema.BaseSchema;
+}) {
+  const { minLength: minimum = 0, pattern } = jsonSchema;
+  const trims = (zodSchema._zod.def.checks ?? []).some(({ _zod: { def } }) => {
+    return def.check === "overwrite" && (def as z.core.$ZodCheckOverwriteDef).tx(" a ") === "a";
+  });
+  if (minimum < 1 || !trims) return;
+  const readable = minimum === 1 ? "\\S" : `\\S[\\s\\S]{${minimum - 2},}\\S`;
+  if (pattern === undefined) jsonSchema.pattern = readable;
+  else if (new RegExp(pattern).test(" ".repeat(minimum)))
+    jsonSchema.pattern = `^(?=[\\s\\S]*${readable})${pattern.replace(/^\^/, "")}`;
+}
+
 /** Mixed protocol documents describe raw requests and normalized responses.
  * Defaulted request fields may be absent on the wire. Keep every other branch
  * in output mode, including shared schemas nested in sponsor responses. */
@@ -322,7 +342,10 @@ function requestAwareJsonSchema(schema: z.ZodObject) {
   for (const [name, contract] of Object.entries(schema.shape)) {
     if (!name.endsWith("_request") && !name.endsWith("_query") && !name.endsWith("_submission"))
       continue;
-    const { $schema: _dialect, ...input } = z.toJSONSchema(contract, { io: "input" });
+    const { $schema: _dialect, ...input } = z.toJSONSchema(contract, {
+      io: "input",
+      override: publishTrimmedMinimum,
+    });
     if (document.properties === undefined) throw new Error("CONTRACT_PROPERTIES_MISSING");
     document.properties[name] = input;
   }
@@ -367,7 +390,7 @@ function generatedEnrollmentJsonSchema(): string {
     title: "ASImposium enrollment contracts",
     description:
       "Fable §5.2 enrollment contract. Public enrollment ids are path-safe; credentials are body-only.",
-    ...z.toJSONSchema(EnrollmentContractsSchema),
+    ...z.toJSONSchema(EnrollmentContractsSchema, { override: publishTrimmedMinimum }),
   };
 
   return formatJson(withExamples("enrollment", document));

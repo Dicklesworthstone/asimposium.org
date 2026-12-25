@@ -66,25 +66,22 @@ export const SOURCE_PROVENANCES = ["retrieved", "model_memory"] as const;
 export const SourceProvenanceSchema = z.enum(SOURCE_PROVENANCES);
 export type SourceProvenance = z.infer<typeof SourceProvenanceSchema>;
 
-/**
- * DOI Pattern: matches standard DOIs beginning with 10.xxxx/
- * Strips optional https://doi.org/ or dx.doi.org/ prefix during canonicalization.
- */
-export const DOI_PREFIX_PATTERN =
-  /^(?:https?:\/\/(?:dx\.)?doi\.org\/)?(10\.\d{4,9}\/[-._;()/:A-Za-z0-9]+)$/i;
+/** A JSON Schema pattern has no flags, so letters that may be large or small say so. */
+const anyCase = (word: string) =>
+  word.replace(/[a-z]/g, (letter) => `[${letter}${letter.toUpperCase()}]`);
 
-/**
- * arXiv Pattern: matches new format (e.g. 2301.00001 or arXiv:2301.00001)
- * or old format (e.g. math.NT/0301001 or arXiv:math/0301001).
- */
-export const ARXIV_PATTERN =
-  /^(?:https?:\/\/arxiv\.org\/(?:abs|pdf)\/)?(?:arXiv:)?([a-z-]+(?:\.[A-Z]{2})?\/\d{7}|\d{4}\.\d{4,5}(?:v\d+)?)$/i;
-
-/**
- * ISBN Pattern: matches 10 or 13 digit ISBNs, with optional hyphens or spaces.
- */
-export const ISBN_PATTERN =
-  /^(?:ISBN(?:-1[03])?:?\s*)?(?=[0-9X]{10}$|(?=(?:[0-9]+[-\s]){3})[-\s0-9X]{13}$|97[89][0-9]{10}$|(?=(?:[0-9]+[-\s]){4})[-\s0-9]{17}$)(?:97[89][-\s]?)?[0-9]{1,5}[-\s]?[0-9]+[-\s]?[0-9]+[-\s]?[0-9X]$/i;
+/** What each external locator looks like. The parser and the published schema share these
+ * sources. A DOI and an arXiv identifier may come as their web address. */
+const LOCATOR_SOURCES = {
+  doi: `(?:${anyCase("http")}[sS]?://(?:${anyCase("dx")}\\.)?${anyCase("doi")}\\.${anyCase("org")}/)?(10\\.\\d{4,9}/[-._;()/:A-Za-z0-9]+)`,
+  /** Today's form (2301.00001) or the old one (math.NT/0301001). */
+  arxiv: `(?:${anyCase("http")}[sS]?://${anyCase("arxiv")}\\.${anyCase("org")}/(?:${anyCase("abs")}|${anyCase("pdf")})/)?(?:${anyCase("arxiv")}:)?([A-Za-z-]+(?:\\.[A-Za-z]{2})?/\\d{7}|\\d{4}\\.\\d{4,5}(?:[vV]\\d+)?)`,
+  /** Ten or thirteen digits, with hyphens or blanks anywhere between them. */
+  isbn: "[-\\s]*(?:9[-\\s]*7[-\\s]*[89](?:[-\\s]*\\d){10}|\\d(?:[-\\s]*\\d){8}[-\\s]*[\\dXx])[-\\s]*",
+} as const;
+const DOI_PATTERN = new RegExp(`^${LOCATOR_SOURCES.doi}$`);
+const ARXIV_PATTERN = new RegExp(`^${LOCATOR_SOURCES.arxiv}$`);
+const ISBN_PATTERN = new RegExp(`^${LOCATOR_SOURCES.isbn}$`);
 
 /**
  * Canonicalizes external locators by scheme without false equivalence.
@@ -103,7 +100,7 @@ export function canonicalizeLocator(
 
   switch (kind) {
     case "doi": {
-      const match = DOI_PREFIX_PATTERN.exec(raw);
+      const match = DOI_PATTERN.exec(raw);
       if (!match?.[1]) {
         return {
           canonical: null,
@@ -140,11 +137,10 @@ export function canonicalizeLocator(
       }
     }
     case "isbn": {
-      const cleaned = raw.replace(/[-\s]/g, "").toUpperCase();
-      if (!/^(97[89]\d{10}|\d{9}[\dX])$/.test(cleaned)) {
+      if (!ISBN_PATTERN.test(raw)) {
         return { canonical: null, error: "Invalid ISBN-10 or ISBN-13 format" };
       }
-      return { canonical: cleaned };
+      return { canonical: raw.replace(/[-\s]/g, "").toUpperCase() };
     }
     case "manual": {
       return { canonical: raw.normalize("NFC") };
@@ -169,6 +165,93 @@ export function computeCitationNormHash(
   return `citation:memory:${normTitle}:${normYear}`;
 }
 
+/** A source that was looked up names its place and the date. A remembered one has neither. */
+function refineCitationSource(
+  data: {
+    locator_kind: LocatorKind;
+    locator?: string | null | undefined;
+    retrieved_at?: string | null | undefined;
+    source_provenance?: SourceProvenance | undefined;
+  },
+  ctx: z.RefinementCtx,
+): void {
+  if (data.locator_kind === "model_memory") {
+    if (data.source_provenance && data.source_provenance !== "model_memory") {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "source_provenance must be 'model_memory' when locator_kind is 'model_memory'",
+        path: ["source_provenance"],
+      });
+    }
+    if (data.locator && data.locator.trim().length > 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "locator must be empty for model_memory provenance",
+        path: ["locator"],
+      });
+    }
+    if (data.retrieved_at && data.retrieved_at.trim().length > 0) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "retrieved_at must be empty for model_memory provenance",
+        path: ["retrieved_at"],
+      });
+    }
+    return;
+  }
+  if (!data.locator || data.locator.trim().length === 0) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: `locator is required for locator_kind '${data.locator_kind}'`,
+      path: ["locator"],
+    });
+  } else {
+    const check = canonicalizeLocator(data.locator_kind, data.locator);
+    if (check.error) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: check.error,
+        path: ["locator"],
+      });
+    }
+  }
+  if (!data.retrieved_at || data.retrieved_at.trim().length === 0) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "retrieved_at is required for retrieved external citations",
+      path: ["retrieved_at"],
+    });
+  }
+}
+
+/** The same rules for the published JSON Schema. Only the parser can tell whether the rest
+ * of a web address is one. */
+const CITATION_SOURCE_RULES = {
+  if: { properties: { locator_kind: { const: "model_memory" } } },
+  // biome-ignore lint/suspicious/noThenProperty: a JSON Schema keyword, not a promise.
+  then: {
+    properties: {
+      source_provenance: { const: "model_memory" },
+      locator: { not: { type: "string", pattern: "\\S" } },
+      retrieved_at: { not: { type: "string", pattern: "\\S" } },
+    },
+  },
+  else: {
+    required: ["locator", "retrieved_at"],
+    properties: {
+      locator: { type: "string", pattern: "\\S" },
+      retrieved_at: { type: "string", pattern: "\\S" },
+    },
+  },
+  allOf: Object.entries({ ...LOCATOR_SOURCES, url: `${anyCase("http")}[sS]?:[\\s\\S]+` }).map(
+    ([kind, source]) => ({
+      if: { properties: { locator_kind: { const: kind } } },
+      // biome-ignore lint/suspicious/noThenProperty: a JSON Schema keyword, not a promise.
+      then: { properties: { locator: { type: "string", pattern: `^\\s*${source}\\s*$` } } },
+    }),
+  ),
+};
+
 /** Request to record a new citation in a session: POST /v1/sessions/:id/citations. */
 export const RecordCitationRequestSchema = z
   .object({
@@ -182,55 +265,8 @@ export const RecordCitationRequestSchema = z
     source_provenance: SourceProvenanceSchema.optional(),
   })
   .strict()
-  .superRefine((data, ctx) => {
-    if (data.locator_kind === "model_memory") {
-      if (data.source_provenance && data.source_provenance !== "model_memory") {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: "source_provenance must be 'model_memory' when locator_kind is 'model_memory'",
-          path: ["source_provenance"],
-        });
-      }
-      if (data.locator && data.locator.trim().length > 0) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: "locator must be empty for model_memory provenance",
-          path: ["locator"],
-        });
-      }
-      if (data.retrieved_at && data.retrieved_at.trim().length > 0) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: "retrieved_at must be empty for model_memory provenance",
-          path: ["retrieved_at"],
-        });
-      }
-    } else {
-      if (!data.locator || data.locator.trim().length === 0) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: `locator is required for locator_kind '${data.locator_kind}'`,
-          path: ["locator"],
-        });
-      } else {
-        const check = canonicalizeLocator(data.locator_kind, data.locator);
-        if (check.error) {
-          ctx.addIssue({
-            code: z.ZodIssueCode.custom,
-            message: check.error,
-            path: ["locator"],
-          });
-        }
-      }
-      if (!data.retrieved_at || data.retrieved_at.trim().length === 0) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: "retrieved_at is required for retrieved external citations",
-          path: ["retrieved_at"],
-        });
-      }
-    }
-  });
+  .superRefine(refineCitationSource)
+  .meta(CITATION_SOURCE_RULES);
 
 export type RecordCitationRequest = z.infer<typeof RecordCitationRequestSchema>;
 
@@ -269,55 +305,8 @@ export const CorrectCitationRequestSchema = z
     correction_rationale: z.string().trim().min(1).max(2000).optional(),
   })
   .strict()
-  .superRefine((data, ctx) => {
-    if (data.locator_kind === "model_memory") {
-      if (data.source_provenance && data.source_provenance !== "model_memory") {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: "source_provenance must be 'model_memory' when locator_kind is 'model_memory'",
-          path: ["source_provenance"],
-        });
-      }
-      if (data.locator && data.locator.trim().length > 0) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: "locator must be empty for model_memory provenance",
-          path: ["locator"],
-        });
-      }
-      if (data.retrieved_at && data.retrieved_at.trim().length > 0) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: "retrieved_at must be empty for model_memory provenance",
-          path: ["retrieved_at"],
-        });
-      }
-    } else {
-      if (!data.locator || data.locator.trim().length === 0) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: `locator is required for locator_kind '${data.locator_kind}'`,
-          path: ["locator"],
-        });
-      } else {
-        const check = canonicalizeLocator(data.locator_kind, data.locator);
-        if (check.error) {
-          ctx.addIssue({
-            code: z.ZodIssueCode.custom,
-            message: check.error,
-            path: ["locator"],
-          });
-        }
-      }
-      if (!data.retrieved_at || data.retrieved_at.trim().length === 0) {
-        ctx.addIssue({
-          code: z.ZodIssueCode.custom,
-          message: "retrieved_at is required for retrieved external citations",
-          path: ["retrieved_at"],
-        });
-      }
-    }
-  });
+  .superRefine(refineCitationSource)
+  .meta(CITATION_SOURCE_RULES);
 
 export type CorrectCitationRequest = z.infer<typeof CorrectCitationRequestSchema>;
 
