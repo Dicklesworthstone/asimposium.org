@@ -72,3 +72,25 @@ node e2e/property-suite/feature-laws.property.mjs --seed 7 --path 12:3:0 --laws 
 A failing run prints its seed, the path of the shortest history that fast-check found, and the commands in it. Fix the defect and add that history to `REGRESSIONS`; if it cannot be fixed now, add it to `OPEN_DEFECTS` with the item that will. The suite fails when an open defect no longer shows, so that no line outlives its defect.
 
 Law 5 speaks of sessions and leases only, because the time of an event cannot be moved. Law 7 does not compare a problem's presence address, which exists to say when a session last reported itself.
+
+## Every storage call of a write, broken once (`asimposiumorg-rc1222-epic-ejsx.62`)
+
+`storage-sweep.mjs` runs each public write on real local Workerd, D1 and R2 and numbers its storage calls. Then it repeats the write with a new author for every call and lets that one call fail, or lose its answer. In a third round somebody revokes the author's credential, removes the author from the problem or closes the session while the write waits before that call. After each case it compares every table and every stored file with undisturbed runs and asks:
+
+- a. The write is stored once and complete, or not at all, and it is complete after the same request is sent again.
+- b. An accepted answer has its event.
+- c. An answer that promises a review names a stored case, and the case is closed when the same text is published later.
+- d. A storage fault is not blamed on the token or on the request.
+- e. A server error says when to try again, and then the same request with the same key succeeds.
+- f. Nothing is published once access has ended, and the answer says so.
+
+```bash
+node e2e/property-suite/storage-sweep.mjs --changed                 # on each change: writes that differ from the file
+node e2e/property-suite/storage-sweep.mjs --shard 1/8 --log a.jsonl # before a release: one of eight processes
+node e2e/property-suite/storage-sweep.mjs --writes promote,review   # some writes, every call
+node e2e/property-suite/storage-sweep.mjs --write-calls             # after a sweep: store the new lists
+```
+
+`storage-calls.json` holds the calls of each undisturbed write and the rows that it puts on record, with every column that names a person, the target or a sent text. A run fails while that file is out of date, so a write whose calls changed is swept before its new list is stored. Read the difference in its rows before you commit it: a missing row or a wrong author in every run shows only there. `storage-sweep-writes.mjs` lists every write of the Worker as swept, as a second address of a swept one, or as left out with the reason; `apps/wire/test/unit/public-write-census.test.ts` fails when a route is missing there.
+
+What the comparison leaves out: times; the inner tables of the search index; rows about the request and not about the work, such as the row that counts an attempt against an hourly limit; the case of an answer that promised a review; and 200 in the place of 201 when the repeated request finds its own result. Work that a request leaves to the job of every five minutes is done by one run of that job before the comparison. Ids are compared by the place where they first appear, so a reference to the wrong row shows. One disturbance per request: two faults in a row, a fault in the job that runs later and a real network are not covered.

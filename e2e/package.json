@@ -10,6 +10,7 @@
     "test:unit": "bash tests/gallery-console-leak-check.test.sh && bash tests/smoke-agent-fixture.test.sh && bun test /dev/null --timeout=120000 tests/gallery-runner.test.ts tests/public-ledger.test.ts playwright/human-plane-guards.test.ts playwright/research-projects-browsing.test.ts screening/s4-runner.test.ts screening/s4-legitimate-only.test.ts screening/s4-sealed-loader.test.ts screening/oauth-dry-check.test.ts epistemic-corpus/epistemic-corpus.test.ts load-degradation/degradation-matrix.test.ts && bun run test:pbt",
     "test:pbt": "bun test /dev/null --timeout=120000 property-suite/invariants.property.test.ts property-suite/shrinking-oracles.property.test.ts",
     "test:laws": "node property-suite/feature-laws.property.mjs",
+    "test:storage-sweep": "node property-suite/storage-sweep.mjs --changed",
     "test:contract": "bash tests/run-diagnostics.test.sh && bash tests/device-enrollment-entrypoint.test.sh && bun test /dev/null --timeout=120000 protocol-table/protocol-table.test.ts cache-discipline/cache-discipline.test.ts error-copy-audit/error-recovery.test.ts",
     "test:integration": "bash tests/smoke-entrypoints.test.sh && bash screening/e2e-s4-screening-oauth.test.sh && bun run test:laws",
     "test:security": "bash tests/smoke-entrypoints.test.sh && bash tests/device-enrollment-entrypoint.test.sh && bun test /dev/null --timeout=120000 red-team/red-team.test.ts",

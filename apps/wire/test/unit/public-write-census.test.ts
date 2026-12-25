@@ -42,6 +42,11 @@ import { PROBLEM_WRITE_KINDS, type ProblemWriteKind } from "@asimposium/contract
 import { type Context, Hono } from "hono";
 import ts from "typescript";
 import { type ZodType, z } from "zod";
+import {
+  LEFT_OUT,
+  SAME_HANDLER,
+  SWEPT,
+} from "../../../../e2e/property-suite/storage-sweep-writes.mjs";
 import { ArtifactPublicationRequestSchema } from "../../../../packages/contracts/src/artifact-publications.ts";
 import { ProtocolConflictRequestSchema } from "../../../../packages/contracts/src/directives.ts";
 import { DiscriminationRequestSchema } from "../../../../packages/contracts/src/discrimination.ts";
@@ -1740,6 +1745,19 @@ describe("P7 public-write census (kqz5)", async () => {
       if (decision.kind !== "screened") continue;
       expect(existsSync(join(WIRE, decision.proof)), `${route} -> ${decision.proof}`).toBe(true);
     }
+  });
+
+  test("the storage sweep covers every write, or says why not", () => {
+    const listed = [
+      ...new Set(Object.values(SWEPT)),
+      ...Object.keys(SAME_HANDLER),
+      ...Object.values(LEFT_OUT).flat(),
+    ].map(shape);
+    expect([...classified.keys()].filter((route) => !listed.includes(route))).toEqual([]);
+    expect(listed.filter((route) => !classified.has(route))).toEqual([]);
+    expect(listed.filter((route, at) => listed.indexOf(route) !== at)).toEqual([]);
+    const targets = Object.values(SAME_HANDLER).map(shape);
+    expect(targets.filter((route) => !listed.includes(route))).toEqual([]);
   });
 
   test("the experiment adapter has its own proof; other adapters name a screened executor", () => {
