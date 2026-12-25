@@ -2031,6 +2031,51 @@ test("a client abort interrupts a pending read even after a valid manifest", asy
   });
 });
 
+test("a client that leaves after a full part leaves no receipt and no bytes", async () => {
+  await withArtifactFixture(async (f) => {
+    const h = http(f);
+    const upload = await f.create();
+    await startArtifactResumable(f.db, f.bucket, actor, upload.upload_id, f.clock);
+    const client = new AbortController();
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(bytes);
+      },
+      pull() {
+        client.abort();
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const started = Date.now();
+    const request = new Request(
+      `https://a.asimposium.org/v1/artifacts/${upload.upload_id}/parts/1`,
+      {
+        method: "PUT",
+        body,
+        duplex: "half",
+        signal: client.signal,
+        headers: {
+          authorization: "Bearer valid-test-token",
+          "content-type": "application/octet-stream",
+          "idempotency-key": "part-abort",
+          "content-length": String(bytes.length),
+        },
+      } as RequestInit,
+    );
+    assert.equal((await h.raw(request)).status, 422);
+    assert.ok(Date.now() - started < 5000, "the request ends with the client, not at its deadline");
+    assert.equal(cancelled, true);
+    assert.equal(request.body?.locked, false);
+    assert.deepEqual(f.writes, []);
+    const status = await h.call(`/v1/artifacts/${upload.upload_id}`);
+    const progress = ArtifactStatusResponseSchema.parse(await status.json()).resumable;
+    assert.deepEqual(progress?.uploaded_parts, []);
+  });
+});
+
 test("a valid manifest and full part stalled before EOF cannot commit at the deadline", async () => {
   await withArtifactFixture(async (f) => {
     const h = http(f);

@@ -475,6 +475,71 @@ export async function claimsJourney({
     assert.equal(res.version, 1);
     promotedKinds.set(kind, res);
   }
+  // An open statement without a falsifier is refused on every other way to publish as well: as
+  // a replacement, from a saved draft, in a batch, at the end of a session and by the sponsor.
+  const everythingPublic = async () => ({
+    ...(await env.DB.prepare(
+      `SELECT (SELECT COUNT(*) FROM events) AS events, (SELECT COUNT(*) FROM claims) AS claims,
+         (SELECT COUNT(*) FROM claim_versions) AS versions, (SELECT COUNT(*) FROM outbox) AS outbox,
+         (SELECT cursor FROM public_cursor WHERE singleton = 1) AS cursor`,
+    ).first()),
+    screened: await fixtures.screeningCalls(),
+  });
+  const beforeOpenStatements = await everythingPublic();
+  const { path: work, token: writer, draft: plain } = kindsFellow;
+  const save = (extra) =>
+    call(
+      `${work}/workshop`,
+      { type: "claim-draft", title: "No falsifier yet", body_md: privateCanary, ...extra },
+      writer,
+      201,
+    );
+  let refusedOpen = 0;
+  for (const kind of CLAIM_KINDS_REQUIRING_FALSIFIER) {
+    const publication = { kind, statement: `Every object of the kind ${kind} has property Q.` };
+    const { claim_id } = promotedKinds.get("lemma");
+    const revision = { claim_id, base_version: 1, ...publication, depends_on: [] };
+    const saved = await save({ publication });
+    const savedRevision = await save({ revision });
+    const batch = (action, data) => [
+      `/v1/p/${problem}/events:batch`,
+      { members: [{ tempId: "tmp:a", action, data }] },
+    ];
+    for (const [path, body] of [
+      [`${work}/promote`, { workshop_id: saved.workshop_id }],
+      [`${work}/revise`, revision],
+      [`${work}/revise`, { workshop_id: savedRevision.workshop_id }],
+      batch("claim", publication),
+      batch("promote", { workshop_id: plain.workshop_id, ...publication }),
+      batch("revise", revision),
+      [`${work}/close`, { handback: "One draft is left.", promote: [saved.workshop_id] }],
+    ]) {
+      const refusal = await call(path, body, writer, 422);
+      assert.deepEqual([path, refusal.code, refusal.rule], [path, "MISSING_FALSIFIER", "P3"]);
+      refusedOpen += 1;
+    }
+    for (const { workshop_id } of [saved, savedRevision]) {
+      const refusal = await sponsorCall(
+        "usr_claims_sponsor_1",
+        "POST",
+        "/v1/sponsors/workshop/action",
+        "workshop.action",
+        {
+          problem_id: problem,
+          fellow_id: authorFellowRow.fellow_id,
+          workshop_id,
+          expected_workshop_version: 1,
+          action: "promote",
+        },
+        422,
+      );
+      assert.deepEqual([refusal.code, refusal.rule], ["MISSING_FALSIFIER", "P3"]);
+      refusedOpen += 1;
+    }
+  }
+  assert.equal(refusedOpen, 54, "six kinds, nine ways");
+  assert.deepEqual(await everythingPublic(), beforeOpenStatements, "nothing written or screened");
+
   const definitionPublication = promotedKinds.get("definition");
   assert.ok(definitionPublication);
   const definitionFace = await worker.fetch(

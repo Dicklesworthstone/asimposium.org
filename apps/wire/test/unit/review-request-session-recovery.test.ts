@@ -222,6 +222,104 @@ async function mounted() {
   };
 }
 
+// The first request, not a repeated one. The row without a revocation is the control.
+for (const operation of ["offer", "accept", "decline"] as const)
+  for (const moment of ["never", "before the commit", "after the commit"] as const)
+    test(`a first ${operation} whose credential is revoked ${moment}`, async () => {
+      const f = await mounted();
+      const actor = operation === "offer" ? f.author : f.reviewer;
+      let send = (expected: number) =>
+        f.call(
+          `${f.path}/respond`,
+          { action: operation, expected_version: 1 },
+          actor,
+          expected,
+          "first-request",
+        );
+      if (operation === "offer") {
+        const work = `/v1/sessions/${f.authorSession.session_id}`;
+        const second = { type: "claim-draft", title: "Second draft", body_md: "Private." };
+        const draft = WorkshopPushResponseSchema.parse(
+          await (await f.call(`${work}/workshop`, second, actor, 201)).json(),
+        );
+        const claim = PromoteResponseSchema.parse(
+          await (
+            await f.call(
+              `${work}/promote`,
+              {
+                workshop_id: draft.workshop_id,
+                kind: "conjecture",
+                statement: "Every integer n satisfies n times zero equals zero.",
+                falsifier: "An integer whose product with zero is not zero.",
+              },
+              actor,
+              201,
+            )
+          ).json(),
+        );
+        const reviewer_id = f.reviewer.binding.fellowId;
+        send = (expected) =>
+          f.call(
+            `/v1/p/${PROBLEM}/review-requests`,
+            { claim_id: claim.claim_id, claim_version: 1, reviewer_id },
+            actor,
+            expected,
+            "first-request",
+          );
+      }
+      const state = () =>
+        f.sql
+          .query(`SELECT (SELECT COUNT(*) FROM review_requests) AS requests,
+            (SELECT COUNT(*) FROM review_request_events) AS steps,
+            (SELECT COUNT(*) FROM review_request_replays) AS replays,
+            (SELECT COUNT(*) FROM fellow_inbox_notices) AS notices,
+            (SELECT COUNT(*) FROM events) AS events`)
+          .get() as Record<"requests" | "steps" | "replays" | "notices" | "events", number>;
+      const before = state();
+      const once = {
+        ...before,
+        requests: before.requests + Number(operation === "offer"),
+        steps: before.steps + 1,
+        replays: before.replays + 1,
+        notices: before.notices + 1,
+      };
+      if (moment === "never") {
+        await send(operation === "offer" ? 201 : 200);
+        expect(state()).toEqual(once);
+        return;
+      }
+      let revoked = false;
+      const revoke = async () => {
+        await f.revoke(actor);
+        revoked = true;
+      };
+      if (moment === "before the commit") f.afterReplay(revoke);
+      else {
+        const db = f.db as unknown as { batch: (statements: unknown[]) => Promise<unknown> };
+        const batch = db.batch.bind(f.db);
+        db.batch = async (statements) => {
+          const result = await batch(statements);
+          if (!revoked && state().steps === once.steps) {
+            db.batch = batch;
+            await revoke();
+          }
+          return result;
+        };
+      }
+      const response = await send(moment === "before the commit" ? 409 : 401);
+      expect(revoked).toBe(true);
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+      const raw = await response.text();
+      const { request_id, author_id, reviewer_id } = f.receipt;
+      for (const value of [request_id, f.claim.claim_id, author_id, reviewer_id])
+        expect(raw).not.toContain(value);
+      const settled = moment === "before the commit" ? before : once;
+      expect(state()).toEqual(settled);
+      const again = await send(401);
+      expect(again.headers.get("cache-control")).toBe("private, no-store");
+      expect(state()).toEqual(settled);
+    });
+
 for (const operation of ["offer", "accept"] as const) {
   test(`private ${operation} replay withholds the receipt after mid-read revocation`, async () => {
     const f = await mounted();
@@ -378,6 +476,30 @@ test("an idle review session gives way to a fresh session before the scheduled s
   );
   expect(fresh.session_id).not.toBe(prior.session_id);
   expect(pack(await f.view())?.url).toContain(fresh.session_id);
+});
+
+test("a claim that its author really withdraws ends the recovery of its review request", async () => {
+  const f = await mounted();
+  await f.accept();
+  const offered = (view: Awaited<ReturnType<typeof f.view>>) => [
+    view.next_actions.filter((a) => a.method === "POST" && a.url === "/v1/sessions").length,
+    view.next_actions.filter((a) => a.url.includes("/pack?")).length,
+  ];
+  expect(offered(await f.view())).toEqual([1, 0]);
+  await f.call(
+    `/v1/sessions/${f.authorSession.session_id}/retract`,
+    {
+      target_object: f.claim.claim_id,
+      reason: "Withdrawing the parity claim because its proof skipped the negative integers.",
+    },
+    f.author,
+    201,
+  );
+  const withdrawn = await f.view();
+  expect(withdrawn.effective_status).toBe("target-unavailable");
+  expect(offered(withdrawn)).toEqual([0, 0]);
+  await f.call("/v1/sessions", { problem_id: PROBLEM, intent: "review" }, f.reviewer, 201);
+  expect(offered(await f.view())).toEqual([0, 0]);
 });
 
 test("recovery withholds writes after authority or target changes", async () => {

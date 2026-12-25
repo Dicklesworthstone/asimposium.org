@@ -2399,6 +2399,38 @@ export default class DiscoveryLocalWorker extends WorkerEntrypoint<Env> {
     });
   }
 
+  /** One audit in which another auditor takes over the lease while the file is being read. */
+  async artifactAvailabilityTakeoverTick(now: number, sha256: string) {
+    const db = this.env.DB;
+    let taken = 0;
+    const publicBucket = new Proxy(this.env.PUBLIC_ARTIFACTS, {
+      get(bucket, property) {
+        const value = Reflect.get(bucket, property);
+        if (typeof value !== "function") return value;
+        if (property !== "get") return value.bind(bucket);
+        return async (...args: unknown[]) => {
+          const takeover = await db
+            .prepare(
+              `UPDATE artifact_publication_availability SET lease_token = ?, lease_until = ?
+               WHERE sha256 = ? AND lease_token IS NOT NULL`,
+            )
+            .bind("f".repeat(32), now + 60_000, sha256)
+            .run();
+          taken += takeover.meta.changes ?? 0;
+          return Reflect.apply(value, bucket, args);
+        };
+      },
+    }) as typeof this.env.PUBLIC_ARTIFACTS;
+    const counts = await reconcilePublishedArtifacts({
+      db,
+      privateBucket: this.env.ARTIFACTS,
+      publicBucket,
+      artifactOrigin: "https://artifacts-staging.asimposium.org",
+      clock: () => now,
+    });
+    return { taken, counts };
+  }
+
   async setArtifactSourceVisibility(
     problemId: string,
     targetRef: string,

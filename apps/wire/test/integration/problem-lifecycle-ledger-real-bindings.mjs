@@ -37,6 +37,25 @@ await runLocalWorkerJourney(
       const route = `/v1/sponsors/problems/${problemId}/lifecycle`;
       return sponsorCall(actor, "POST", route, "problem-lifecycle", body, expected, route, key);
     };
+    /** Every row of every table. D1 may refuse only the shadow tables of the search index. */
+    async function everyTable() {
+      const { results } = await env.DB.prepare(
+        `SELECT name FROM sqlite_master WHERE type = 'table'
+           AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY name`,
+      ).all();
+      const readable = [];
+      const rows = {};
+      for (const { name } of results) {
+        try {
+          const table = await env.DB.prepare(`SELECT * FROM "${name}"`).all();
+          rows[name] = table.results.map((row) => JSON.stringify(row)).sort();
+          readable.push(name);
+        } catch (error) {
+          assert.match(name, /_(?:data|idx|content|docsize|config)$/, String(error));
+        }
+      }
+      return { readable, rows };
+    }
     async function state(problemId = id) {
       const result = {};
       for (const [name, query] of Object.entries({
@@ -614,10 +633,25 @@ await runLocalWorkerJourney(
       }
       const indexed = await state();
       assert.deepEqual(indexed, { ...after, cursor: after.cursor + advances });
+      // A repeated command may leave nothing behind but the nonce of its own envelope.
+      const { readable, rows } = await everyTable();
       assert.deepEqual(await govern(action, key), response);
+      const repeated = await everyTable();
+      const changed = readable.filter(
+        (name) => JSON.stringify(rows[name]) !== JSON.stringify(repeated.rows[name]),
+      );
+      assert.deepEqual(changed, ["auth_envelope_nonces"]);
+      assert.equal(repeated.rows.auth_envelope_nonces.length, rows.auth_envelope_nonces.length + 1);
       assert.deepEqual(await state(), indexed);
       assert.deepEqual(await directoryGenerations(), published);
-      console.log(JSON.stringify({ stage: "lifecycle-directory-replay", nextStatus, advances }));
+      console.log(
+        JSON.stringify({
+          stage: "lifecycle-directory-replay",
+          nextStatus,
+          advances,
+          tables: readable.length,
+        }),
+      );
       return response;
     }
     const beforeDisclosure = await state();

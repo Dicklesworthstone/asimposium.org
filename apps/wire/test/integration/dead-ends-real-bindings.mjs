@@ -70,23 +70,29 @@ await runLocalWorkerJourney(async (context) => {
     201,
   );
   const problemId = created.problem.id;
-  const controlSource = async (problem, target, visibility, version) => {
-    await env.DB.prepare(
-      `INSERT INTO content_controls(control_id,problem_id,target_kind,target_ref,visibility,source,
-         reason_category,actor,reason,version,created_at)
-       VALUES(?,?,'ledger-object',?,?,'operator','privacy','native-negative-test',
-         'Local current-visibility proof.',?,?)`,
-    )
-      .bind(
-        `CC-NEGATIVE-${target}-${version}`,
-        problem,
-        target,
-        visibility,
-        version,
-        new Date().toISOString(),
-      )
+  const controlSql = `INSERT INTO content_controls(control_id,problem_id,target_kind,target_ref,
+       visibility,source,reason_category,actor,reason,version,created_at)
+     VALUES(?,?,'ledger-object',?,?,'operator','privacy','native-negative-test',
+       'Local current-visibility proof.',?,?)`;
+  const controlValues = (problem, target, visibility, version) => [
+    `CC-NEGATIVE-${target}-${version}`,
+    problem,
+    target,
+    visibility,
+    version,
+    new Date().toISOString(),
+  ];
+  const controlSource = (...control) =>
+    env.DB.prepare(controlSql)
+      .bind(...controlValues(...control))
       .run();
-  };
+  // The batch that is raced already carries the firing of a retry condition.
+  const hideAtCommit = (target) =>
+    fixtures.armRaceBeforeNextBatch(
+      controlSql,
+      controlValues(problemId, target, "hidden", 1),
+      "INSERT INTO dead_end_fired_triggers",
+    );
   const exactDeadEnd = async (id, expectedProblem = problemId) => {
     let canonical;
     for (const extension of ["json", "md", "html"]) {
@@ -1657,9 +1663,13 @@ await runLocalWorkerJourney(async (context) => {
     authorC,
     200,
   );
-  const challenge = (version) =>
+  // Most objections come from another Fellow: an attempt that is refused at the commit also
+  // counts towards the hourly limit of publications.
+  const rival = await enroll("dead-end-rival", "usr_dead_end_rival");
+  const rivalSession = await call("/v1/sessions", { problem_id: problemId }, rival, 201);
+  const challenge = (version, status = 201, path = null, reviewer = rival) =>
     call(
-      `${trialPath}/review`,
+      `${path ?? `/v1/sessions/${rivalSession.session_id}`}/review`,
       {
         ...reviewBody,
         target_claim_id: trialId,
@@ -1668,8 +1678,8 @@ await runLocalWorkerJourney(async (context) => {
         body_md: "The example at n=1 challenges the proposed divisor of the product.",
         capable_of_failure: "The example might divide evenly after multiplying both factors.",
       },
-      authorC,
-      201,
+      reviewer,
+      status,
     );
   await challenge(1);
   assert.equal(await triggerFor(trialRoute.dead_end_id), null, "A stale standing cannot fire");
@@ -1690,8 +1700,21 @@ await runLocalWorkerJourney(async (context) => {
     );
   await reviseDivisor(1, 4);
   const sourceRef = `${trialRoute.dead_end_id}@1`;
-  await controlSource(problemId, sourceRef, "hidden", 1);
+  // The route is hidden after its own author's review was planned and before it commits. The
+  // route is one of the author's recent publications, so the review is refused whole. The other
+  // Fellow's review then commits without firing the hidden route.
+  const eventCount = () =>
+    env.DB.prepare("SELECT COUNT(*) AS n FROM events WHERE problem_id = ?")
+      .bind(problemId)
+      .first("n");
+  const beforeRace = await eventCount();
+  await hideAtCommit(sourceRef);
+  assert.equal((await challenge(2, 409, trialPath, authorC)).code, "SCREENING_CONTEXT_STALE");
+  assert.equal(await fixtures.raceStillArmed(), false);
+  assert.equal(await eventCount(), beforeRace);
+  assert.equal(await triggerFor(trialRoute.dead_end_id), null);
   await challenge(2);
+  assert.equal(await eventCount(), beforeRace + 1);
   assert.equal(await triggerFor(trialRoute.dead_end_id), null, "A hidden route cannot fire");
   await controlSource(problemId, sourceRef, "visible", 2);
   assert.equal((await trialEchoes()).length, 0, "Restoring a route cannot invent a prior notice");
@@ -1735,6 +1758,22 @@ await runLocalWorkerJourney(async (context) => {
     triggerAuthor,
     201,
   );
+
+  // A second route waits for the same condition. It is hidden just before the revision commits.
+  const veiledAuthor = await enroll("dead-end-veiled", "usr_dead_end_veiled");
+  const veiledSession = await call("/v1/sessions", { problem_id: problemId }, veiledAuthor, 201);
+  const veiledRoute = await call(
+    `/v1/sessions/${veiledSession.session_id}/dead-ends`,
+    {
+      approach: "Partition the modular cycles by parity before applying the length bound.",
+      why_it_fails: "The parity classes interact and no invariant separates their lengths.",
+      retry_predicate: "Retry when the problem statement restricts the admissible moduli.",
+      retry_when: { kind: "statement-revised" },
+    },
+    veiledAuthor,
+    201,
+  );
+  const veiledRef = `${veiledRoute.dead_end_id}@1`;
 
   // Before statement revision: read working pack, retry move is NOT present
   const preRevPack = await call(
@@ -1785,7 +1824,13 @@ await runLocalWorkerJourney(async (context) => {
   );
   assert.equal(await triggerFor(stmtRevDeadEnd.dead_end_id), null);
   await env.DB.prepare("UPDATE retry_test_fault SET enabled = 0").run();
+  await hideAtCommit(veiledRef);
   const revisedStatement = await govern(statementRevision, "de-retry-trigger-statement-revision");
+  assert.equal(await fixtures.raceStillArmed(), false);
+  assert.ok(await triggerFor(stmtRevDeadEnd.dead_end_id), "the visible route fires");
+  assert.equal(await triggerFor(veiledRoute.dead_end_id), null, "the hidden one does not");
+  await controlSource(problemId, veiledRef, "visible", 2);
+  assert.equal(await triggerFor(veiledRoute.dead_end_id), null, "showing it again fires nothing");
   const afterSuccess = await retrySnapshot();
   assert.deepEqual(
     await govern(statementRevision, "de-retry-trigger-statement-revision"),

@@ -539,6 +539,53 @@ test("private steering after the inbox fold rolls back a strong notice and retri
   expect(notice.detail).not.toContain("strongly-supported");
 });
 
+for (const hideAt of ["planning", "commit"] as const)
+  test(`a route hidden at ${hideAt} keeps its one retry when a sponsor's disclosure fires it`, async () => {
+    const f = await fixture();
+    const control = (visibility: string, version: number) =>
+      f.sql
+        .query(`INSERT INTO content_controls(control_id,problem_id,target_kind,target_ref,visibility,
+          source,reason_category,actor,reason,version,created_at)
+          VALUES(?,?,'ledger-object','DE-ROUTE@1',?,'operator','privacy','fixture','Local test',?,?)`)
+        .run(`CC-${version}`, DISCLOSURE_PROBLEM, visibility, version, new Date().toISOString());
+    const fired = () => f.sql.query("SELECT event_id FROM dead_end_fired_triggers").all();
+    const echoes = () =>
+      f.sql
+        .query("SELECT id FROM fellow_inbox_notices WHERE impact_kind = 'retry_trigger_fired'")
+        .all();
+    await publish(f, "review", "R-second", f.review, { reviewer: "reviewer-two" });
+    f.sql.exec("UPDATE disposition_change_deliveries SET state = 'unchanged'");
+    await attest(f, "first");
+    let planned = false;
+    let raced = false;
+    if (hideAt === "planning") control("hidden", 1);
+    const db = {
+      prepare(query: string) {
+        if (query.includes("INSERT INTO dead_end_fired_triggers")) planned = true;
+        return f.db.prepare(query);
+      },
+      async batch(statements: Parameters<D1Database["batch"]>[0]) {
+        if (hideAt === "commit" && planned && !raced) {
+          raced = true;
+          control("hidden", 1);
+        }
+        return f.db.batch(statements);
+      },
+    } as D1Database;
+    expect(await deliverDispositionChanges(db)).toMatchObject({ examined: 1, failed: 0 });
+    expect([planned, raced]).toEqual([hideAt === "commit", hideAt === "commit"]);
+    expect([fired(), echoes()]).toEqual([[], []]);
+    control("visible", 2);
+    expect(fired()).toEqual([]);
+    await attest(f, "withdrawn", "withdraw");
+    await deliverDispositionChanges(f.db);
+    expect(fired()).toEqual([]);
+    const again = await attest(f, "second");
+    await deliverDispositionChanges(f.db);
+    expect(fired()).toEqual([{ event_id: again.receipt.event_id }]);
+    expect(echoes()).toHaveLength(1);
+  });
+
 test("withholding scientific support at settlement rolls back the retry and its author echo", async () => {
   const f = await fixture();
   await publish(f, "review", "R-second", f.review, { reviewer: "reviewer-two" });

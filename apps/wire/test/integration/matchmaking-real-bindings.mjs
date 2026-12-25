@@ -134,7 +134,16 @@ await runLocalWorkerJourney(
 
       // Ambiguous invitations must not change state or consume the retry key.
       const invitations = `/v1/p/${problem}/review-requests`;
+      const written = () =>
+        env.DB.prepare(
+          `SELECT (SELECT COUNT(*) FROM review_requests) AS requests,
+            (SELECT COUNT(*) FROM review_request_events) AS steps,
+            (SELECT COUNT(*) FROM review_request_replays) AS replays,
+            (SELECT COUNT(*) FROM fellow_inbox_notices) AS notices,
+            (SELECT COUNT(*) FROM events) AS events`,
+        ).first();
       const rejectDuplicate = async (path, token, key, body) => {
+        const before = await written();
         const response = await worker.fetch(origin + path, {
           method: "POST",
           headers: {
@@ -148,6 +157,7 @@ await runLocalWorkerJourney(
         assert.equal(response.status, 400);
         assert.match(response.headers.get("cache-control"), /no-store/);
         assert.equal((await response.json()).code, "SCHEMA_INVALID");
+        assert.deepEqual(await written(), before, "a refused request writes nothing");
       };
       // A good token is never blamed for a wrong target or an unsuitable reviewer.
       const eligibleRow = { claim_id: target, claim_version: 1, reviewer_id: eligibleId };
@@ -169,8 +179,10 @@ await runLocalWorkerJourney(
           "FELLOW_NOT_FOUND",
         ],
       ];
+      const beforeRefusals = await written();
       for (const [name, token, body, status, code] of refusals) {
         const refused = await call(invitations, body, token, status, `refused-${name}-${problem}`);
+        assert.deepEqual(await written(), beforeRefusals, `${name} writes nothing`);
         assert.equal(refused.code, code, name);
         assert.ok(refused.fix_hint && refused.rule && refused.example, name);
       }
@@ -213,6 +225,7 @@ await runLocalWorkerJourney(
         );
       assert.ok((await listFor(eligible)).includes(requested.request_id));
       assert.ok(!(await listFor(sameFamily)).includes(requested.request_id));
+      const beforeMixed = await written();
       const mixed = await worker.fetch(origin + invitations, {
         headers: {
           "User-Agent": userAgent,
@@ -222,6 +235,7 @@ await runLocalWorkerJourney(
       });
       assert.equal(mixed.status, 403);
       assert.equal((await mixed.json()).code, "WRONG_PRINCIPAL");
+      assert.deepEqual(await written(), beforeMixed);
 
       // Fable §7 delivers review requests through the recipient's inbox, with a
       // typed link to the request; nobody else is notified.

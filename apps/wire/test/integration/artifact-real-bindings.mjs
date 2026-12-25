@@ -895,6 +895,52 @@ try {
   changedPart[0] ^= 1;
   await uploadPart(lastPart.path, changedPart, authorTokenA, 409);
   const remaining = resumeStatus.resumable.remaining_parts[0];
+  // A body that never ends is refused after ten seconds, although every byte of it is there.
+  // It leaves no row, and its key still works for the whole request. Neither request announces a
+  // length: the runtime would end the body there.
+  const unfinished = (method, path, bytes, headers) =>
+    worker.fetch(`${origin}${path}`, {
+      method,
+      headers: { "User-Agent": userAgent, authorization: `Bearer ${authorTokenA}`, ...headers },
+      duplex: "half",
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(bytes);
+        },
+      }),
+    });
+  const uploadRows = async () =>
+    JSON.stringify([
+      await fixtures.snapshotRows("artifact_upload_parts", "upload_id", resumeDecl.upload_id),
+      await fixtures.artifactReservationSummary(fellowIdA),
+    ]);
+  const stalledDeclaration = {
+    session_id: sessionIdA,
+    sha256: createHash("sha256").update("A body that never ends.").digest("hex"),
+    size_bytes: 23,
+    encoding: "text",
+  };
+  const rowsBeforeStall = await uploadRows();
+  const stalledAt = Date.now();
+  const [stalledManifest, stalledPart] = await Promise.all([
+    unfinished("POST", "/v1/artifacts", Buffer.from(JSON.stringify(stalledDeclaration)), {
+      "content-type": "application/json",
+      "idempotency-key": "stalled-manifest",
+    }).then(async (response) => [response.status, (await response.json()).code]),
+    unfinished(
+      "PUT",
+      remaining.path,
+      resumableBytes.subarray(remaining.offset, remaining.offset + remaining.size_bytes),
+      {
+        "content-type": "application/octet-stream",
+        "idempotency-key": "stalled-part",
+      },
+    ).then(async (response) => [response.status, (await response.json()).code]),
+  ]);
+  assert.deepEqual([stalledManifest[0], stalledPart[0]], [400, 422]);
+  assert.ok(Date.now() - stalledAt >= 9_000, "both waited for the rest of the body");
+  assert.equal(await uploadRows(), rowsBeforeStall);
+  console.log(JSON.stringify({ stage: "artifact-unfinished-body", stalledManifest, stalledPart }));
   await uploadPart(
     remaining.path,
     resumableBytes.subarray(remaining.offset, remaining.offset + remaining.size_bytes),
@@ -1695,6 +1741,32 @@ try {
       [auditClock, textSha256],
     );
   await fixtures.publishedArtifactFault(pubId, "missing");
+
+  // Another auditor takes over the lease while the first one waits for R2. The first one has
+  // seen that the file is missing, and may neither record that nor repair it.
+  await makeStorageAuditDue();
+  const availability = () =>
+    partRecoveryEnv.DB.prepare(
+      `SELECT state, failure_code, checked_at, lease_token,
+         (SELECT artifact_storage_generation FROM public_cursor WHERE singleton = 1) AS generation
+       FROM artifact_publication_availability WHERE sha256 = ?`,
+    )
+      .bind(textSha256)
+      .first();
+  const beforeTakeover = await availability();
+  const overtaken = await fixtures.artifactAvailabilityTakeoverTick(auditClock, textSha256);
+  assert.equal(overtaken.taken, 1);
+  const { lost, available, unavailable, repaired } = overtaken.counts;
+  assert.deepEqual([lost, available + unavailable + repaired], [1, 0]);
+  assert.deepEqual(await availability(), { ...beforeTakeover, lease_token: "f".repeat(32) });
+  assert.equal(await fixtures.readPublicCas(textSha256), null);
+  await fixtures.execRaw(
+    `UPDATE artifact_publication_availability SET lease_token = NULL, lease_until = NULL
+     WHERE sha256 = ?`,
+    [textSha256],
+  );
+  console.log(JSON.stringify({ stage: "artifact-audit-lease-takeover", ...overtaken }));
+
   await fixtures.setArtifactSourceVisibility(problemId, pubId, "hidden");
   await makeStorageAuditDue();
   const hiddenAudit = await fixtures.artifactAvailabilityTick(auditClock);

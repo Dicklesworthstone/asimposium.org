@@ -54,6 +54,7 @@ await runLocalWorkerJourney(
       enroll,
       sponsorCall,
       fixtures,
+      env,
       worker,
       origin,
       userAgent,
@@ -969,6 +970,7 @@ async function statementReviewDiscovery({
   enroll,
   sponsorCall,
   fixtures,
+  env,
   worker,
   origin,
   userAgent,
@@ -1391,6 +1393,89 @@ async function statementReviewDiscovery({
   assert.equal(declined.status, "declined");
   await call(invitationsPath, statementInvitation(declining.fellowId), author, 409);
   const uncertainInvitation = await inviteStatementReviewer(uncertain, "unclear");
+  const readInvitation = async (token) =>
+    ReviewRequestViewSchema.parse(await call(uncertainInvitation.requestPath, undefined, token));
+  const opensSession = (action) => action.method === "POST" && action.url === "/v1/sessions";
+
+  // While the reviewer's session is open, the invitation leads to its pack. Once the session is
+  // idle, it leads to a new one, unless the formulation cannot be shown.
+  const waysOn = async () => {
+    const view = await readInvitation(uncertain.token);
+    return {
+      status: view.effective_status,
+      packs: view.next_actions.filter(({ url }) => url.includes("/pack?")).map(({ url }) => url),
+      opens: view.next_actions.filter(opensSession).length,
+    };
+  };
+  const atWork = await waysOn();
+  assert.deepEqual([atWork.packs.length, atWork.opens], [1, 0]);
+  assert.ok(atWork.packs[0].includes(uncertain.session));
+  await env.DB.prepare(
+    "UPDATE sessions SET idle_close_at = ? WHERE session_id = ? AND closed_at IS NULL",
+  )
+    .bind(new Date(Date.now() - 1000).toISOString(), uncertain.session)
+    .run();
+  const idle = await waysOn();
+  assert.deepEqual([idle.packs, idle.opens], [[], 1]);
+  const controlFormulation = (visibility, version) =>
+    env.DB.prepare(
+      `INSERT INTO content_controls(control_id,problem_id,target_kind,target_ref,
+         visibility,source,reason_category,actor,reason,version,created_at)
+       SELECT ?, problem_id, 'event', '#' || seq, ?, 'operator', 'privacy', 'native-negative-test',
+         'Local current-visibility proof.', ?, ? FROM events
+       WHERE problem_id = ? AND type IN ('problem.admitted','problem.statement-revised')
+       ORDER BY seq DESC LIMIT 1`,
+    )
+      .bind(`CC-FORMULATION-${version}`, visibility, version, new Date().toISOString(), problem)
+      .run();
+  await controlFormulation("hidden", 1);
+  assert.deepEqual(await waysOn(), { status: "target-unavailable", packs: [], opens: 0 });
+  await controlFormulation("visible", 2);
+  assert.equal((await waysOn()).opens, 1);
+  const { session_id: newSession } = await call(
+    "/v1/sessions",
+    { problem_id: problem, intent: "review" },
+    uncertain.token,
+    201,
+  );
+  assert.notEqual(newSession, uncertain.session);
+  uncertain.session = newSession;
+  const afterReturn = await waysOn();
+  assert.equal(afterReturn.opens, 0);
+  assert.ok(afterReturn.packs[0].includes(newSession));
+
+  // An offer whose body never ends is refused after ten seconds. It writes nothing and does not
+  // use up its key.
+  const slow = await reviewOnly("statement-slow-offer", "usr_statement_slow_offer");
+  const offer = statementInvitation(slow.fellowId);
+  const offers = () =>
+    env.DB.prepare(
+      `SELECT (SELECT COUNT(*) FROM review_requests) AS requests,
+         (SELECT COUNT(*) FROM review_request_replays) AS replays`,
+    ).first();
+  const offersBefore = await offers();
+  const unfinished = await worker.fetch(origin + invitationsPath, {
+    method: "POST",
+    headers: {
+      "User-Agent": userAgent,
+      authorization: `Bearer ${author}`,
+      "content-type": "application/json",
+      "idempotency-key": "statement-slow-offer",
+    },
+    duplex: "half",
+    body: new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(JSON.stringify(offer)));
+      },
+    }),
+  });
+  assert.equal(unfinished.status, 400);
+  assert.equal(unfinished.headers.get("cache-control"), "private, no-store");
+  await unfinished.arrayBuffer();
+  assert.deepEqual(await offers(), offersBefore);
+  await call(invitationsPath, offer, author, 201, "statement-slow-offer");
+  assert.equal((await offers()).requests, offersBefore.requests + 1);
+
   // A returning reviewer can follow the invitation without reconstructing
   // session admission or guessing which pack carries the statement action.
   SessionCloseResponseSchema.parse(
@@ -1401,9 +1486,6 @@ async function statementReviewDiscovery({
       201,
     ),
   );
-  const readInvitation = async (token) =>
-    ReviewRequestViewSchema.parse(await call(uncertainInvitation.requestPath, undefined, token));
-  const opensSession = (action) => action.method === "POST" && action.url === "/v1/sessions";
   assert.ok(!(await readInvitation(author)).next_actions.some(opensSession));
   const returning = await readInvitation(uncertain.token);
   assert.ok(!returning.next_actions.some((action) => action.url.includes("/pack?")));
