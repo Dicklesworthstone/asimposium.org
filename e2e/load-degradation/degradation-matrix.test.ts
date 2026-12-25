@@ -4,7 +4,7 @@
  *
  * Exercises real production modules with zero mocked core behavior:
  *  - `createPublicCursorCache` + `publicCursorResponse` (viral storm + cache failure fallback)
- *  - `screenWithProvider` + `screenContextuallyWithProvider` (fail-closed quarantine on outage/timeout)
+ *  - `screenWithProvider` + `screenPublicCandidate` (fail-closed quarantine on outage/timeout)
  *  - `scanFieldForCredentials` (deterministic safety proceeds during model outage)
  *  - `admitFellowRead` + `promotionRateLimitedProblem` (explicit 429 + Retry-After, zero silent drops)
  *  - Real SQLite FTS5 wedged-index fault injection (direct ID reads unaffected + degraded banner)
@@ -26,20 +26,27 @@ import {
   artifactFetch,
 } from "../../apps/wire/src/krater/artifact-runtime.ts";
 import { scanFieldForCredentials } from "../../apps/wire/src/screening/credential-scan.ts";
+import { screenWithProvider } from "../../apps/wire/src/screening/provider.ts";
+import { screenPublicCandidate } from "../../apps/wire/src/screening/public-candidate.ts";
 import {
-  screenContextuallyWithProvider,
-  screenWithProvider,
-} from "../../apps/wire/src/screening/provider.ts";
-import type {
-  ContextualScreeningProvider,
-  ScreeningProvider,
-  ScreeningProviderRequest,
+  POLICY_CATEGORIES,
+  type ScreeningProvider,
+  type ScreeningProviderRequest,
 } from "../../apps/wire/src/screening/types.ts";
+import {
+  screenPromotionWithWorkersAI,
+  type WorkersAiBinding,
+} from "../../apps/wire/src/screening/workers-ai.ts";
 import { promotionRateLimitedProblem } from "../../apps/wire/src/sessions/quota.ts";
+import {
+  publicationContextFixture,
+  SPONSOR,
+} from "../../apps/wire/test/support/publication-context.ts";
 import {
   EVENT_TAIL_SCHEMA_ID,
   eventTailPath,
 } from "../../packages/contracts/src/event-tail-model.ts";
+import { ScreeningPromotionHoldResponseSchema } from "../../packages/contracts/src/screening.ts";
 import { FABLE_SECTION_15_BUDGETS } from "../../scripts/verify-cost-model.ts";
 import {
   attributeCostsAndDetectAnomalies,
@@ -459,43 +466,46 @@ describe("W10.7 Load tests, performance budgets, degradation-table fault injecti
     expect(timeoutObs.provider_status).toBe("timeout");
     expect(timeoutObs.decision_path).toBe("provider-timeout-fail-closed");
 
-    // Fault 3: Contextual aggregation screening provider down ALSO fails closed to quarantine
-    const brokenContextual: ContextualScreeningProvider = {
-      async screenContextually() {
-        throw new Error("CONTEXTUAL_MODEL_UNAVAILABLE");
-      },
-    };
-    const ctxResult = await screenContextuallyWithProvider(
-      brokenContextual,
-      {
-        problem_statement: "Establish spectral gap lower bounds for finite 4-regular graphs.",
-        current_promotion: {
-          title: "Borderline combined step",
-          extract: "Refers to earlier lemma C-1.",
-          statement: "Borderline combined step referencing prior claim.",
-          public_artifact_md: "",
+    // Fault 3: The same outage where a Fellow publishes. The model is asked about the text
+    // together with the Fellow's earlier public one, and the text waits. Once the model works
+    // again, the same text passes: nothing but the outage held it.
+    const live = await publicationContextFixture();
+    try {
+      await live.write(live.input("Prior claim statement."));
+      const asked: string[] = [];
+      let works = false;
+      const model: WorkersAiBinding = {
+        async run(_model, input) {
+          asked.push(JSON.stringify(input.messages));
+          if (!works) throw new Error("CONTEXTUAL_MODEL_UNAVAILABLE");
+          return {
+            response: JSON.stringify({
+              decision: "pass",
+              coarse_category: "benign-context",
+              bands: Object.fromEntries(POLICY_CATEGORIES.map((name) => [name, null])),
+            }),
+          };
         },
-        recent_same_fellow_promotions: [
-          {
-            title: "Prior claim C-1",
-            extract: "Base graph lemma.",
-            statement: "Prior claim statement.",
-            public_artifact_md: "",
-          },
-        ],
-      },
-      {
-        timeout_ms: 250,
-        identity: {
-          model_version: "workers-ai-guard-v1",
-          policy_version: "policy-2026-11-21",
-          configuration_digest: SHA256_D,
-        },
-        direct_content: { decision: "pass", coarse_category: "benign-context" },
-      },
-    );
-    expect(ctxResult.decision).toBe("quarantine");
-    expect(ctxResult.coarse_category).toBe("provider-unavailable");
+      };
+      const screened = () =>
+        screenPublicCandidate(
+          (input) => screenPromotionWithWorkersAI(model, input),
+          { DB: live.db } as Env,
+          live.input("Borderline combined step referencing the prior claim."),
+          { sponsorId: SPONSOR, route: "hypotheses" },
+        );
+      const held = await screened();
+      expect(asked.length).toBeGreaterThan(0);
+      for (const text of ["Prior claim statement.", "Borderline combined step"])
+        expect(asked[0]).toContain(text);
+      if (!(held instanceof Response)) throw new Error("an outage let the text through");
+      expect(held.status).toBe(202);
+      expect(ScreeningPromotionHoldResponseSchema.parse(await held.json()).case_id).toBeTruthy();
+      works = true;
+      expect(await screened()).not.toBeInstanceOf(Response);
+    } finally {
+      live.sql.close();
+    }
 
     // Deterministic safety (credential scan) continues working even while model is down!
     const cleanMathFindings = scanFieldForCredentials(
