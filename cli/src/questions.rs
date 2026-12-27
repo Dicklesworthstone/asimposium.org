@@ -2,7 +2,7 @@
 //! screening, authorship and settlement decisions.
 
 use crate::{
-    LedgerWriteArgs, WriteBody, WriteRequest, safe_session_segment, valid_public_object_id,
+    LedgerWriteArgs, WriteBody, WriteRequest, identifiers::is_question_id, safe_session_segment,
 };
 
 #[derive(Debug, clap::Subcommand)]
@@ -60,7 +60,7 @@ impl QuestionCommand {
         let collection = format!("/v1/sessions/{session}/questions");
         match target_action {
             None => Ok(collection),
-            Some((question, action)) if valid_public_object_id(question, "Q-") => {
+            Some((question, action)) if is_question_id(question) => {
                 Ok(format!("{collection}/{question}/{action}"))
             }
             Some(_) => Err(

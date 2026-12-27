@@ -47,10 +47,10 @@ async function fixture(evidencePatch: Record<string, unknown> = {}) {
   const evidence = await event(
     2,
     "evidence.created",
-    "E-COUNTER",
+    "E-CASE",
     1,
     {
-      evidence_id: "E-COUNTER",
+      evidence_id: "E-CASE",
       bears_on_kind: "claim",
       bears_on_id: "C-1",
       bears_on_version: 1,
@@ -83,7 +83,7 @@ async function fixture(evidencePatch: Record<string, unknown> = {}) {
     concession: {
       target_version: 1,
       target_digest: targetDigest,
-      evidence: { evidence_id: "E-COUNTER", digest: "sha256:" + evidence.payloadSha256 },
+      evidence: { evidence_id: "E-CASE", digest: "sha256:" + evidence.payloadSha256 },
       claim_source: source(claim),
       evidence_source: source(evidence),
     },

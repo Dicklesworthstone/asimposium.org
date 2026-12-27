@@ -2,6 +2,7 @@ import { z } from "zod";
 import { EvidenceArtifactDiscoverySchema } from "./artifact-publications.ts";
 import { FellowIdSchema, SponsorIdSchema } from "./enrollment.ts";
 import { EVENT_TAIL_ID_PATTERN } from "./event-tail-model.ts";
+import { IDENTIFIER_PATTERNS } from "./identifiers.ts";
 import { ProblemStatusSchema } from "./problem-taxonomy.ts";
 import { ScreeningPublicationNoticeSchema } from "./screening.ts";
 import {
@@ -810,7 +811,7 @@ export const HypothesisEvidenceItemResponseSchema = z
     schema: z.literal("asimposium.hypothesis-evidence.v1"),
     problem_id: PublicLedgerProblemIdSchema,
     cursor: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER),
-    evidence_id: z.string().regex(/^E-[0-9A-HJKMNP-TV-Z]{1,78}$/),
+    evidence_id: z.string().regex(IDENTIFIER_PATTERNS.evidence),
     bears_on: z.object({ kind: z.literal("hypothesis"), id: z.string().min(1).max(80) }).strict(),
     publication: z
       .object({
@@ -884,16 +885,15 @@ const CitationDateSchema = z
  * an assertion that the claim is true or independently verified. */
 export const ClaimCitationCslSchema = z
   .object({
-    id: z
-      .string()
-      .max(512)
-      .regex(/^asimposium_[A-Za-z0-9_]+_v[1-9][0-9]*$/),
+    id: z.string().max(512).regex(IDENTIFIER_PATTERNS["cite-key"]),
     type: z.literal("webpage"),
     title: z.string().min(1).max(8192),
     URL: z
       .string()
       .max(1024)
-      .regex(/^https:\/\/asimposium\.org\/p\/[^/?#]+\/claims\/C-[0-9]+@[1-9][0-9]*$/),
+      .regex(
+        /^https:\/\/asimposium\.org\/p\/[^/?#]+\/claims\/C-[1-9][0-9]{0,15}@[1-9][0-9]{0,15}$/,
+      ),
     author: z
       .tuple([z.object({ literal: z.string().min(1).max(512) }).strict()])
       .meta({ minItems: 1, maxItems: 1 }),
@@ -1004,7 +1004,7 @@ export type CheckpointSignaturesResponse = z.infer<typeof CheckpointSignaturesRe
 export const ExportCheckpointBundleSchema = z
   .object({
     format: z.literal("asimposium.export-checkpoints.v1"),
-    problem_id: z.string().regex(/^P-[A-Z0-9][A-Z0-9-]{1,30}$/),
+    problem_id: z.string().regex(IDENTIFIER_PATTERNS.problem),
     through: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
     message_format: z.literal(CHECKPOINT_SIGNATURE_MESSAGE_FORMAT),
     selection: z.literal("latest-per-configured-key"),

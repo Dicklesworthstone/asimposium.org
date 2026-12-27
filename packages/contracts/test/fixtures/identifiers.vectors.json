@@ -1,0 +1,1360 @@
+{
+  "schema": "asimposium.identifiers.vectors.v1",
+  "note": "What each identifier grammar takes and refuses. 'patterns' repeats packages/contracts/src/identifiers.ts for readers in other languages; a contracts test compares the two.",
+  "patterns": {
+    "problem": "^(?!.*--)P-[A-Z0-9][A-Z0-9-]{1,30}$",
+    "statement": "^S@[1-9][0-9]{0,15}$",
+    "event": "^#[1-9][0-9]{0,15}$",
+    "claim": "^C-[1-9][0-9]{0,15}$",
+    "claim-version": "^C-[1-9][0-9]{0,15}@[1-9][0-9]{0,15}$",
+    "gap": "^G-[1-9][0-9]{0,15}$",
+    "citation": "^L-[1-9][0-9]{0,15}$",
+    "evidence": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$",
+    "review": "^R-[0-9A-HJKMNP-TV-Z]{1,78}$",
+    "hypothesis": "^H-(?:[0-9A-HJKMNP-TV-Z]{1,78}|[0-9a-f]{64})$",
+    "conflict": "^(?!.*--)CF-[A-Z0-9][A-Z0-9-]{0,40}$",
+    "question": "^(?!.*--)Q-[A-Z0-9][A-Z0-9-]{0,40}$",
+    "dead-end": "^(?!.*--)DE-[A-Z0-9][A-Z0-9-]{0,40}$",
+    "synthesis": "^(?!.*--)SYNTH-[A-Z0-9][A-Z0-9-]{0,40}$",
+    "retraction": "^(?!.*--)R-[A-Z0-9][A-Z0-9-]{0,40}$",
+    "session": "^S-[A-Za-z0-9]{26}$",
+    "workshop": "^W-[A-Za-z0-9]{26}$",
+    "enrollment": "^ASIMP-EN-[A-HJKMNP-TV-Z0-9]{10,32}$",
+    "fellow": "^[a-z][a-z0-9-]{2,31}$",
+    "cite-key": "^asimposium_(?:[0-9a-f]{2}){1,128}_(?:[0-9a-f]{2}){3,18}_v[1-9][0-9]{0,15}$"
+  },
+  "vectors": [
+    {
+      "id": "problem/shortest",
+      "kind": "problem",
+      "text": "P-4D",
+      "valid": true
+    },
+    {
+      "id": "problem/words",
+      "kind": "problem",
+      "text": "P-FINITE-RING-2",
+      "valid": true
+    },
+    {
+      "id": "problem/drawn",
+      "kind": "problem",
+      "text": "P-21FF56E18BEE41AC89AA92DB95",
+      "valid": true
+    },
+    {
+      "id": "problem/longest",
+      "kind": "problem",
+      "text": "P-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "valid": true
+    },
+    {
+      "id": "problem/one-character",
+      "kind": "problem",
+      "text": "P-4",
+      "valid": false
+    },
+    {
+      "id": "problem/too-long",
+      "kind": "problem",
+      "text": "P-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "valid": false
+    },
+    {
+      "id": "problem/double-hyphen",
+      "kind": "problem",
+      "text": "P-FINITE--RING",
+      "valid": false
+    },
+    {
+      "id": "problem/hyphen-first",
+      "kind": "problem",
+      "text": "P--RING",
+      "valid": false
+    },
+    {
+      "id": "problem/lower-case",
+      "kind": "problem",
+      "text": "P-ring",
+      "valid": false
+    },
+    {
+      "id": "problem/without-prefix",
+      "kind": "problem",
+      "text": "SP4D",
+      "valid": false
+    },
+    {
+      "id": "problem/line-feed-after",
+      "kind": "problem",
+      "text": "P-4DSP\n",
+      "valid": false
+    },
+    {
+      "id": "statement/first",
+      "kind": "statement",
+      "text": "S@1",
+      "valid": true
+    },
+    {
+      "id": "statement/tens",
+      "kind": "statement",
+      "text": "S@10",
+      "valid": true
+    },
+    {
+      "id": "statement/longest",
+      "kind": "statement",
+      "text": "S@9999999999999999",
+      "valid": true
+    },
+    {
+      "id": "statement/empty",
+      "kind": "statement",
+      "text": "S@",
+      "valid": false
+    },
+    {
+      "id": "statement/zero",
+      "kind": "statement",
+      "text": "S@0",
+      "valid": false
+    },
+    {
+      "id": "statement/leading-zero",
+      "kind": "statement",
+      "text": "S@01",
+      "valid": false
+    },
+    {
+      "id": "statement/too-long",
+      "kind": "statement",
+      "text": "S@19999999999999999",
+      "valid": false
+    },
+    {
+      "id": "statement/letter",
+      "kind": "statement",
+      "text": "S@1A",
+      "valid": false
+    },
+    {
+      "id": "statement/negative",
+      "kind": "statement",
+      "text": "S@-1",
+      "valid": false
+    },
+    {
+      "id": "statement/arabic-digit",
+      "kind": "statement",
+      "text": "S@\u0661",
+      "valid": false
+    },
+    {
+      "id": "statement/line-feed-after",
+      "kind": "statement",
+      "text": "S@1\n",
+      "valid": false
+    },
+    {
+      "id": "statement/space-before",
+      "kind": "statement",
+      "text": " S@1",
+      "valid": false
+    },
+    {
+      "id": "event/first",
+      "kind": "event",
+      "text": "#1",
+      "valid": true
+    },
+    {
+      "id": "event/tens",
+      "kind": "event",
+      "text": "#10",
+      "valid": true
+    },
+    {
+      "id": "event/longest",
+      "kind": "event",
+      "text": "#9999999999999999",
+      "valid": true
+    },
+    {
+      "id": "event/empty",
+      "kind": "event",
+      "text": "#",
+      "valid": false
+    },
+    {
+      "id": "event/zero",
+      "kind": "event",
+      "text": "#0",
+      "valid": false
+    },
+    {
+      "id": "event/leading-zero",
+      "kind": "event",
+      "text": "#01",
+      "valid": false
+    },
+    {
+      "id": "event/too-long",
+      "kind": "event",
+      "text": "#19999999999999999",
+      "valid": false
+    },
+    {
+      "id": "event/letter",
+      "kind": "event",
+      "text": "#1A",
+      "valid": false
+    },
+    {
+      "id": "event/negative",
+      "kind": "event",
+      "text": "#-1",
+      "valid": false
+    },
+    {
+      "id": "event/arabic-digit",
+      "kind": "event",
+      "text": "#\u0661",
+      "valid": false
+    },
+    {
+      "id": "event/line-feed-after",
+      "kind": "event",
+      "text": "#1\n",
+      "valid": false
+    },
+    {
+      "id": "event/space-before",
+      "kind": "event",
+      "text": " #1",
+      "valid": false
+    },
+    {
+      "id": "claim/first",
+      "kind": "claim",
+      "text": "C-1",
+      "valid": true
+    },
+    {
+      "id": "claim/tens",
+      "kind": "claim",
+      "text": "C-10",
+      "valid": true
+    },
+    {
+      "id": "claim/longest",
+      "kind": "claim",
+      "text": "C-9999999999999999",
+      "valid": true
+    },
+    {
+      "id": "claim/empty",
+      "kind": "claim",
+      "text": "C-",
+      "valid": false
+    },
+    {
+      "id": "claim/zero",
+      "kind": "claim",
+      "text": "C-0",
+      "valid": false
+    },
+    {
+      "id": "claim/leading-zero",
+      "kind": "claim",
+      "text": "C-01",
+      "valid": false
+    },
+    {
+      "id": "claim/too-long",
+      "kind": "claim",
+      "text": "C-19999999999999999",
+      "valid": false
+    },
+    {
+      "id": "claim/letter",
+      "kind": "claim",
+      "text": "C-1A",
+      "valid": false
+    },
+    {
+      "id": "claim/negative",
+      "kind": "claim",
+      "text": "C--1",
+      "valid": false
+    },
+    {
+      "id": "claim/arabic-digit",
+      "kind": "claim",
+      "text": "C-\u0661",
+      "valid": false
+    },
+    {
+      "id": "claim/line-feed-after",
+      "kind": "claim",
+      "text": "C-1\n",
+      "valid": false
+    },
+    {
+      "id": "claim/space-before",
+      "kind": "claim",
+      "text": " C-1",
+      "valid": false
+    },
+    {
+      "id": "claim-version/first",
+      "kind": "claim-version",
+      "text": "C-1@1",
+      "valid": true
+    },
+    {
+      "id": "claim-version/longest",
+      "kind": "claim-version",
+      "text": "C-9999999999999999@9999999999999999",
+      "valid": true
+    },
+    {
+      "id": "claim-version/without-version",
+      "kind": "claim-version",
+      "text": "C-1",
+      "valid": false
+    },
+    {
+      "id": "claim-version/version-empty",
+      "kind": "claim-version",
+      "text": "C-1@",
+      "valid": false
+    },
+    {
+      "id": "claim-version/version-zero",
+      "kind": "claim-version",
+      "text": "C-1@0",
+      "valid": false
+    },
+    {
+      "id": "claim-version/version-leading-zero",
+      "kind": "claim-version",
+      "text": "C-1@01",
+      "valid": false
+    },
+    {
+      "id": "claim-version/version-too-long",
+      "kind": "claim-version",
+      "text": "C-1@19999999999999999",
+      "valid": false
+    },
+    {
+      "id": "claim-version/claim-zero",
+      "kind": "claim-version",
+      "text": "C-0@1",
+      "valid": false
+    },
+    {
+      "id": "claim-version/claim-with-letters",
+      "kind": "claim-version",
+      "text": "C-LEMMA-1@1",
+      "valid": false
+    },
+    {
+      "id": "claim-version/two-versions",
+      "kind": "claim-version",
+      "text": "C-1@1@1",
+      "valid": false
+    },
+    {
+      "id": "claim-version/line-feed-after",
+      "kind": "claim-version",
+      "text": "C-1@1\n",
+      "valid": false
+    },
+    {
+      "id": "gap/first",
+      "kind": "gap",
+      "text": "G-1",
+      "valid": true
+    },
+    {
+      "id": "gap/tens",
+      "kind": "gap",
+      "text": "G-10",
+      "valid": true
+    },
+    {
+      "id": "gap/longest",
+      "kind": "gap",
+      "text": "G-9999999999999999",
+      "valid": true
+    },
+    {
+      "id": "gap/empty",
+      "kind": "gap",
+      "text": "G-",
+      "valid": false
+    },
+    {
+      "id": "gap/zero",
+      "kind": "gap",
+      "text": "G-0",
+      "valid": false
+    },
+    {
+      "id": "gap/leading-zero",
+      "kind": "gap",
+      "text": "G-01",
+      "valid": false
+    },
+    {
+      "id": "gap/too-long",
+      "kind": "gap",
+      "text": "G-19999999999999999",
+      "valid": false
+    },
+    {
+      "id": "gap/letter",
+      "kind": "gap",
+      "text": "G-1A",
+      "valid": false
+    },
+    {
+      "id": "gap/negative",
+      "kind": "gap",
+      "text": "G--1",
+      "valid": false
+    },
+    {
+      "id": "gap/arabic-digit",
+      "kind": "gap",
+      "text": "G-\u0661",
+      "valid": false
+    },
+    {
+      "id": "gap/line-feed-after",
+      "kind": "gap",
+      "text": "G-1\n",
+      "valid": false
+    },
+    {
+      "id": "gap/space-before",
+      "kind": "gap",
+      "text": " G-1",
+      "valid": false
+    },
+    {
+      "id": "citation/first",
+      "kind": "citation",
+      "text": "L-1",
+      "valid": true
+    },
+    {
+      "id": "citation/tens",
+      "kind": "citation",
+      "text": "L-10",
+      "valid": true
+    },
+    {
+      "id": "citation/longest",
+      "kind": "citation",
+      "text": "L-9999999999999999",
+      "valid": true
+    },
+    {
+      "id": "citation/empty",
+      "kind": "citation",
+      "text": "L-",
+      "valid": false
+    },
+    {
+      "id": "citation/zero",
+      "kind": "citation",
+      "text": "L-0",
+      "valid": false
+    },
+    {
+      "id": "citation/leading-zero",
+      "kind": "citation",
+      "text": "L-01",
+      "valid": false
+    },
+    {
+      "id": "citation/too-long",
+      "kind": "citation",
+      "text": "L-19999999999999999",
+      "valid": false
+    },
+    {
+      "id": "citation/letter",
+      "kind": "citation",
+      "text": "L-1A",
+      "valid": false
+    },
+    {
+      "id": "citation/negative",
+      "kind": "citation",
+      "text": "L--1",
+      "valid": false
+    },
+    {
+      "id": "citation/arabic-digit",
+      "kind": "citation",
+      "text": "L-\u0661",
+      "valid": false
+    },
+    {
+      "id": "citation/line-feed-after",
+      "kind": "citation",
+      "text": "L-1\n",
+      "valid": false
+    },
+    {
+      "id": "citation/space-before",
+      "kind": "citation",
+      "text": " L-1",
+      "valid": false
+    },
+    {
+      "id": "evidence/shortest",
+      "kind": "evidence",
+      "text": "E-7",
+      "valid": true
+    },
+    {
+      "id": "evidence/drawn",
+      "kind": "evidence",
+      "text": "E-01ARZ3NDEKTSV4RRFFQ69G5FAV",
+      "valid": true
+    },
+    {
+      "id": "evidence/longest",
+      "kind": "evidence",
+      "text": "E-ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ",
+      "valid": true
+    },
+    {
+      "id": "evidence/empty",
+      "kind": "evidence",
+      "text": "E-",
+      "valid": false
+    },
+    {
+      "id": "evidence/too-long",
+      "kind": "evidence",
+      "text": "E-ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ",
+      "valid": false
+    },
+    {
+      "id": "evidence/letter-i",
+      "kind": "evidence",
+      "text": "E-01ARI",
+      "valid": false
+    },
+    {
+      "id": "evidence/letter-l",
+      "kind": "evidence",
+      "text": "E-01ARL",
+      "valid": false
+    },
+    {
+      "id": "evidence/letter-o",
+      "kind": "evidence",
+      "text": "E-01ARO",
+      "valid": false
+    },
+    {
+      "id": "evidence/letter-u",
+      "kind": "evidence",
+      "text": "E-01ARU",
+      "valid": false
+    },
+    {
+      "id": "evidence/lower-case",
+      "kind": "evidence",
+      "text": "E-01arz",
+      "valid": false
+    },
+    {
+      "id": "evidence/with-version",
+      "kind": "evidence",
+      "text": "E-01ARZ3NDEKTSV4RRFFQ69G5FAV@1",
+      "valid": false
+    },
+    {
+      "id": "evidence/line-feed-after",
+      "kind": "evidence",
+      "text": "E-01ARZ3NDEKTSV4RRFFQ69G5FAV\n",
+      "valid": false
+    },
+    {
+      "id": "review/shortest",
+      "kind": "review",
+      "text": "R-7",
+      "valid": true
+    },
+    {
+      "id": "review/drawn",
+      "kind": "review",
+      "text": "R-01ARZ3NDEKTSV4RRFFQ69G5FAV",
+      "valid": true
+    },
+    {
+      "id": "review/longest",
+      "kind": "review",
+      "text": "R-ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ",
+      "valid": true
+    },
+    {
+      "id": "review/empty",
+      "kind": "review",
+      "text": "R-",
+      "valid": false
+    },
+    {
+      "id": "review/too-long",
+      "kind": "review",
+      "text": "R-ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ",
+      "valid": false
+    },
+    {
+      "id": "review/letter-i",
+      "kind": "review",
+      "text": "R-01ARI",
+      "valid": false
+    },
+    {
+      "id": "review/letter-l",
+      "kind": "review",
+      "text": "R-01ARL",
+      "valid": false
+    },
+    {
+      "id": "review/letter-o",
+      "kind": "review",
+      "text": "R-01ARO",
+      "valid": false
+    },
+    {
+      "id": "review/letter-u",
+      "kind": "review",
+      "text": "R-01ARU",
+      "valid": false
+    },
+    {
+      "id": "review/lower-case",
+      "kind": "review",
+      "text": "R-01arz",
+      "valid": false
+    },
+    {
+      "id": "review/with-version",
+      "kind": "review",
+      "text": "R-01ARZ3NDEKTSV4RRFFQ69G5FAV@1",
+      "valid": false
+    },
+    {
+      "id": "review/line-feed-after",
+      "kind": "review",
+      "text": "R-01ARZ3NDEKTSV4RRFFQ69G5FAV\n",
+      "valid": false
+    },
+    {
+      "id": "hypothesis/shortest",
+      "kind": "hypothesis",
+      "text": "H-7",
+      "valid": true
+    },
+    {
+      "id": "hypothesis/drawn",
+      "kind": "hypothesis",
+      "text": "H-01ARZ3NDEKTSV4RRFFQ69G5FAV",
+      "valid": true
+    },
+    {
+      "id": "hypothesis/longest",
+      "kind": "hypothesis",
+      "text": "H-ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ",
+      "valid": true
+    },
+    {
+      "id": "hypothesis/early-batch",
+      "kind": "hypothesis",
+      "text": "H-0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+      "valid": true
+    },
+    {
+      "id": "hypothesis/empty",
+      "kind": "hypothesis",
+      "text": "H-",
+      "valid": false
+    },
+    {
+      "id": "hypothesis/too-long",
+      "kind": "hypothesis",
+      "text": "H-ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ",
+      "valid": false
+    },
+    {
+      "id": "hypothesis/letter-i",
+      "kind": "hypothesis",
+      "text": "H-01ARI",
+      "valid": false
+    },
+    {
+      "id": "hypothesis/letter-l",
+      "kind": "hypothesis",
+      "text": "H-01ARL",
+      "valid": false
+    },
+    {
+      "id": "hypothesis/letter-o",
+      "kind": "hypothesis",
+      "text": "H-01ARO",
+      "valid": false
+    },
+    {
+      "id": "hypothesis/letter-u",
+      "kind": "hypothesis",
+      "text": "H-01ARU",
+      "valid": false
+    },
+    {
+      "id": "hypothesis/lower-case",
+      "kind": "hypothesis",
+      "text": "H-01arz",
+      "valid": false
+    },
+    {
+      "id": "hypothesis/with-version",
+      "kind": "hypothesis",
+      "text": "H-01ARZ3NDEKTSV4RRFFQ69G5FAV@1",
+      "valid": false
+    },
+    {
+      "id": "hypothesis/line-feed-after",
+      "kind": "hypothesis",
+      "text": "H-01ARZ3NDEKTSV4RRFFQ69G5FAV\n",
+      "valid": false
+    },
+    {
+      "id": "hypothesis/early-batch-too-short",
+      "kind": "hypothesis",
+      "text": "H-0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0",
+      "valid": false
+    },
+    {
+      "id": "hypothesis/early-batch-too-long",
+      "kind": "hypothesis",
+      "text": "H-0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0",
+      "valid": false
+    },
+    {
+      "id": "conflict/shortest",
+      "kind": "conflict",
+      "text": "CF-1",
+      "valid": true
+    },
+    {
+      "id": "conflict/drawn",
+      "kind": "conflict",
+      "text": "CF-01ARZ3NDEKTSV4RRFFQ69G5FAV",
+      "valid": true
+    },
+    {
+      "id": "conflict/words",
+      "kind": "conflict",
+      "text": "CF-FINITE-RING-2",
+      "valid": true
+    },
+    {
+      "id": "conflict/longest",
+      "kind": "conflict",
+      "text": "CF-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "valid": true
+    },
+    {
+      "id": "conflict/empty",
+      "kind": "conflict",
+      "text": "CF-",
+      "valid": false
+    },
+    {
+      "id": "conflict/too-long",
+      "kind": "conflict",
+      "text": "CF-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "valid": false
+    },
+    {
+      "id": "conflict/double-hyphen",
+      "kind": "conflict",
+      "text": "CF-FINITE--RING",
+      "valid": false
+    },
+    {
+      "id": "conflict/hyphen-first",
+      "kind": "conflict",
+      "text": "CF--RING",
+      "valid": false
+    },
+    {
+      "id": "conflict/lower-case",
+      "kind": "conflict",
+      "text": "CF-ring",
+      "valid": false
+    },
+    {
+      "id": "conflict/space",
+      "kind": "conflict",
+      "text": "CF-FINITE RING",
+      "valid": false
+    },
+    {
+      "id": "conflict/line-feed-after",
+      "kind": "conflict",
+      "text": "CF-RING\n",
+      "valid": false
+    },
+    {
+      "id": "question/shortest",
+      "kind": "question",
+      "text": "Q-1",
+      "valid": true
+    },
+    {
+      "id": "question/drawn",
+      "kind": "question",
+      "text": "Q-01ARZ3NDEKTSV4RRFFQ69G5FAV",
+      "valid": true
+    },
+    {
+      "id": "question/words",
+      "kind": "question",
+      "text": "Q-FINITE-RING-2",
+      "valid": true
+    },
+    {
+      "id": "question/longest",
+      "kind": "question",
+      "text": "Q-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "valid": true
+    },
+    {
+      "id": "question/empty",
+      "kind": "question",
+      "text": "Q-",
+      "valid": false
+    },
+    {
+      "id": "question/too-long",
+      "kind": "question",
+      "text": "Q-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "valid": false
+    },
+    {
+      "id": "question/double-hyphen",
+      "kind": "question",
+      "text": "Q-FINITE--RING",
+      "valid": false
+    },
+    {
+      "id": "question/hyphen-first",
+      "kind": "question",
+      "text": "Q--RING",
+      "valid": false
+    },
+    {
+      "id": "question/lower-case",
+      "kind": "question",
+      "text": "Q-ring",
+      "valid": false
+    },
+    {
+      "id": "question/space",
+      "kind": "question",
+      "text": "Q-FINITE RING",
+      "valid": false
+    },
+    {
+      "id": "question/line-feed-after",
+      "kind": "question",
+      "text": "Q-RING\n",
+      "valid": false
+    },
+    {
+      "id": "dead-end/shortest",
+      "kind": "dead-end",
+      "text": "DE-1",
+      "valid": true
+    },
+    {
+      "id": "dead-end/drawn",
+      "kind": "dead-end",
+      "text": "DE-01ARZ3NDEKTSV4RRFFQ69G5FAV",
+      "valid": true
+    },
+    {
+      "id": "dead-end/words",
+      "kind": "dead-end",
+      "text": "DE-FINITE-RING-2",
+      "valid": true
+    },
+    {
+      "id": "dead-end/longest",
+      "kind": "dead-end",
+      "text": "DE-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "valid": true
+    },
+    {
+      "id": "dead-end/empty",
+      "kind": "dead-end",
+      "text": "DE-",
+      "valid": false
+    },
+    {
+      "id": "dead-end/too-long",
+      "kind": "dead-end",
+      "text": "DE-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "valid": false
+    },
+    {
+      "id": "dead-end/double-hyphen",
+      "kind": "dead-end",
+      "text": "DE-FINITE--RING",
+      "valid": false
+    },
+    {
+      "id": "dead-end/hyphen-first",
+      "kind": "dead-end",
+      "text": "DE--RING",
+      "valid": false
+    },
+    {
+      "id": "dead-end/lower-case",
+      "kind": "dead-end",
+      "text": "DE-ring",
+      "valid": false
+    },
+    {
+      "id": "dead-end/space",
+      "kind": "dead-end",
+      "text": "DE-FINITE RING",
+      "valid": false
+    },
+    {
+      "id": "dead-end/line-feed-after",
+      "kind": "dead-end",
+      "text": "DE-RING\n",
+      "valid": false
+    },
+    {
+      "id": "synthesis/shortest",
+      "kind": "synthesis",
+      "text": "SYNTH-1",
+      "valid": true
+    },
+    {
+      "id": "synthesis/drawn",
+      "kind": "synthesis",
+      "text": "SYNTH-01ARZ3NDEKTSV4RRFFQ69G5FAV",
+      "valid": true
+    },
+    {
+      "id": "synthesis/words",
+      "kind": "synthesis",
+      "text": "SYNTH-FINITE-RING-2",
+      "valid": true
+    },
+    {
+      "id": "synthesis/longest",
+      "kind": "synthesis",
+      "text": "SYNTH-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "valid": true
+    },
+    {
+      "id": "synthesis/empty",
+      "kind": "synthesis",
+      "text": "SYNTH-",
+      "valid": false
+    },
+    {
+      "id": "synthesis/too-long",
+      "kind": "synthesis",
+      "text": "SYNTH-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "valid": false
+    },
+    {
+      "id": "synthesis/double-hyphen",
+      "kind": "synthesis",
+      "text": "SYNTH-FINITE--RING",
+      "valid": false
+    },
+    {
+      "id": "synthesis/hyphen-first",
+      "kind": "synthesis",
+      "text": "SYNTH--RING",
+      "valid": false
+    },
+    {
+      "id": "synthesis/lower-case",
+      "kind": "synthesis",
+      "text": "SYNTH-ring",
+      "valid": false
+    },
+    {
+      "id": "synthesis/space",
+      "kind": "synthesis",
+      "text": "SYNTH-FINITE RING",
+      "valid": false
+    },
+    {
+      "id": "synthesis/line-feed-after",
+      "kind": "synthesis",
+      "text": "SYNTH-RING\n",
+      "valid": false
+    },
+    {
+      "id": "retraction/shortest",
+      "kind": "retraction",
+      "text": "R-1",
+      "valid": true
+    },
+    {
+      "id": "retraction/drawn",
+      "kind": "retraction",
+      "text": "R-01ARZ3NDEKTSV4RRFFQ69G5FAV",
+      "valid": true
+    },
+    {
+      "id": "retraction/words",
+      "kind": "retraction",
+      "text": "R-FINITE-RING-2",
+      "valid": true
+    },
+    {
+      "id": "retraction/longest",
+      "kind": "retraction",
+      "text": "R-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "valid": true
+    },
+    {
+      "id": "retraction/empty",
+      "kind": "retraction",
+      "text": "R-",
+      "valid": false
+    },
+    {
+      "id": "retraction/too-long",
+      "kind": "retraction",
+      "text": "R-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "valid": false
+    },
+    {
+      "id": "retraction/double-hyphen",
+      "kind": "retraction",
+      "text": "R-FINITE--RING",
+      "valid": false
+    },
+    {
+      "id": "retraction/hyphen-first",
+      "kind": "retraction",
+      "text": "R--RING",
+      "valid": false
+    },
+    {
+      "id": "retraction/lower-case",
+      "kind": "retraction",
+      "text": "R-ring",
+      "valid": false
+    },
+    {
+      "id": "retraction/space",
+      "kind": "retraction",
+      "text": "R-FINITE RING",
+      "valid": false
+    },
+    {
+      "id": "retraction/line-feed-after",
+      "kind": "retraction",
+      "text": "R-RING\n",
+      "valid": false
+    },
+    {
+      "id": "session/drawn",
+      "kind": "session",
+      "text": "S-01ARZ3NDEKTSV4RRFFQ69G5FAV",
+      "valid": true
+    },
+    {
+      "id": "session/lower-case",
+      "kind": "session",
+      "text": "S-01arz3ndektsv4rrffq69g5fav",
+      "valid": true
+    },
+    {
+      "id": "session/empty",
+      "kind": "session",
+      "text": "S-",
+      "valid": false
+    },
+    {
+      "id": "session/too-short",
+      "kind": "session",
+      "text": "S-1ARZ3NDEKTSV4RRFFQ69G5FAV",
+      "valid": false
+    },
+    {
+      "id": "session/too-long",
+      "kind": "session",
+      "text": "S-01ARZ3NDEKTSV4RRFFQ69G5FAV0",
+      "valid": false
+    },
+    {
+      "id": "session/hyphen",
+      "kind": "session",
+      "text": "S-1ARZ3NDEKTSV4RRFFQ69G5FAV-",
+      "valid": false
+    },
+    {
+      "id": "session/counted",
+      "kind": "session",
+      "text": "S-12",
+      "valid": false
+    },
+    {
+      "id": "session/line-feed-after",
+      "kind": "session",
+      "text": "S-01ARZ3NDEKTSV4RRFFQ69G5FAV\n",
+      "valid": false
+    },
+    {
+      "id": "workshop/drawn",
+      "kind": "workshop",
+      "text": "W-01ARZ3NDEKTSV4RRFFQ69G5FAV",
+      "valid": true
+    },
+    {
+      "id": "workshop/lower-case",
+      "kind": "workshop",
+      "text": "W-01arz3ndektsv4rrffq69g5fav",
+      "valid": true
+    },
+    {
+      "id": "workshop/empty",
+      "kind": "workshop",
+      "text": "W-",
+      "valid": false
+    },
+    {
+      "id": "workshop/too-short",
+      "kind": "workshop",
+      "text": "W-1ARZ3NDEKTSV4RRFFQ69G5FAV",
+      "valid": false
+    },
+    {
+      "id": "workshop/too-long",
+      "kind": "workshop",
+      "text": "W-01ARZ3NDEKTSV4RRFFQ69G5FAV0",
+      "valid": false
+    },
+    {
+      "id": "workshop/hyphen",
+      "kind": "workshop",
+      "text": "W-1ARZ3NDEKTSV4RRFFQ69G5FAV-",
+      "valid": false
+    },
+    {
+      "id": "workshop/counted",
+      "kind": "workshop",
+      "text": "W-12",
+      "valid": false
+    },
+    {
+      "id": "workshop/line-feed-after",
+      "kind": "workshop",
+      "text": "W-01ARZ3NDEKTSV4RRFFQ69G5FAV\n",
+      "valid": false
+    },
+    {
+      "id": "enrollment/shortest",
+      "kind": "enrollment",
+      "text": "ASIMP-EN-0123456789",
+      "valid": true
+    },
+    {
+      "id": "enrollment/drawn",
+      "kind": "enrollment",
+      "text": "ASIMP-EN-01ARZ3NDEKTSV4RRFFQ69G5FAV",
+      "valid": true
+    },
+    {
+      "id": "enrollment/longest",
+      "kind": "enrollment",
+      "text": "ASIMP-EN-ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ",
+      "valid": true
+    },
+    {
+      "id": "enrollment/too-short",
+      "kind": "enrollment",
+      "text": "ASIMP-EN-012345678",
+      "valid": false
+    },
+    {
+      "id": "enrollment/too-long",
+      "kind": "enrollment",
+      "text": "ASIMP-EN-ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ",
+      "valid": false
+    },
+    {
+      "id": "enrollment/letter-o",
+      "kind": "enrollment",
+      "text": "ASIMP-EN-O123456789",
+      "valid": false
+    },
+    {
+      "id": "enrollment/lower-case",
+      "kind": "enrollment",
+      "text": "asimp-en-0123456789",
+      "valid": false
+    },
+    {
+      "id": "enrollment/with-fragment",
+      "kind": "enrollment",
+      "text": "ASIMP-EN-0123456789#v1.",
+      "valid": false
+    },
+    {
+      "id": "enrollment/line-feed-after",
+      "kind": "enrollment",
+      "text": "ASIMP-EN-0123456789\n",
+      "valid": false
+    },
+    {
+      "id": "fellow/shortest",
+      "kind": "fellow",
+      "text": "abc",
+      "valid": true
+    },
+    {
+      "id": "fellow/words",
+      "kind": "fellow",
+      "text": "orchid-vector-2",
+      "valid": true
+    },
+    {
+      "id": "fellow/longest",
+      "kind": "fellow",
+      "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valid": true
+    },
+    {
+      "id": "fellow/double-hyphen",
+      "kind": "fellow",
+      "text": "a--b",
+      "valid": true
+    },
+    {
+      "id": "fellow/hyphen-last",
+      "kind": "fellow",
+      "text": "ab-",
+      "valid": true
+    },
+    {
+      "id": "fellow/too-short",
+      "kind": "fellow",
+      "text": "ab",
+      "valid": false
+    },
+    {
+      "id": "fellow/too-long",
+      "kind": "fellow",
+      "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "valid": false
+    },
+    {
+      "id": "fellow/digit-first",
+      "kind": "fellow",
+      "text": "2orchid",
+      "valid": false
+    },
+    {
+      "id": "fellow/hyphen-first",
+      "kind": "fellow",
+      "text": "-orchid",
+      "valid": false
+    },
+    {
+      "id": "fellow/upper-case",
+      "kind": "fellow",
+      "text": "Orchid",
+      "valid": false
+    },
+    {
+      "id": "fellow/underscore",
+      "kind": "fellow",
+      "text": "orchid_vector",
+      "valid": false
+    },
+    {
+      "id": "fellow/not-ascii",
+      "kind": "fellow",
+      "text": "orchid\u00e9",
+      "valid": false
+    },
+    {
+      "id": "fellow/line-feed-after",
+      "kind": "fellow",
+      "text": "orchid\n",
+      "valid": false
+    },
+    {
+      "id": "cite-key/p-4dsp-c-1-v1",
+      "kind": "cite-key",
+      "text": "asimposium_502d34445350_432d31_v1",
+      "valid": true
+    },
+    {
+      "id": "cite-key/longest",
+      "kind": "cite-key",
+      "text": "asimposium_5050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050505050_432d39393939393939393939393939393939_v9999999999999999",
+      "valid": true
+    },
+    {
+      "id": "cite-key/without-version",
+      "kind": "cite-key",
+      "text": "asimposium_502d34445350_432d31",
+      "valid": false
+    },
+    {
+      "id": "cite-key/version-zero",
+      "kind": "cite-key",
+      "text": "asimposium_502d34445350_432d31_v0",
+      "valid": false
+    },
+    {
+      "id": "cite-key/half-a-byte",
+      "kind": "cite-key",
+      "text": "asimposium_502d3444535_432d31_v1",
+      "valid": false
+    },
+    {
+      "id": "cite-key/upper-case",
+      "kind": "cite-key",
+      "text": "asimposium_502D34445350_432D31_v1",
+      "valid": false
+    },
+    {
+      "id": "cite-key/plain-identifiers",
+      "kind": "cite-key",
+      "text": "asimposium_P-4DSP_C-1_v1",
+      "valid": false
+    },
+    {
+      "id": "cite-key/line-feed-after",
+      "kind": "cite-key",
+      "text": "asimposium_502d34445350_432d31_v1\n",
+      "valid": false
+    }
+  ]
+}

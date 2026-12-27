@@ -297,7 +297,7 @@ const review = (body = "Public review body") => ({
   verification: null,
 });
 const scientificWithdrawal = {
-  target_object: "E-SCIENTIFIC",
+  target_object: "E-SCHEME",
   target_kind: "evidence",
   target_event_id: "E-SOURCE-PUBLICATION",
   target_digest: `sha256:${"a".repeat(64)}`,
@@ -410,8 +410,8 @@ const settlementPublications: readonly {
     type: "gap.closed-by",
     kind: "gap",
     id: "G-1",
-    payload: { gap_id: "G-1", outcome: "closed-by", closed_by: "E-PUBLIC" },
-    expected: { gap_id: "G-1", outcome: "closed-by", closed_by: "E-PUBLIC" },
+    payload: { gap_id: "G-1", outcome: "closed-by", closed_by: "E-SHARED" },
+    expected: { gap_id: "G-1", outcome: "closed-by", closed_by: "E-SHARED" },
   },
   {
     type: "gap.withdrawn",
@@ -437,14 +437,14 @@ const settlementPublications: readonly {
       target: "C-2@3",
       disputed_by: "F-AUTHOR",
       reason: "The implication fails at the zero residue.",
-      refuting_evidence_id: "E-PUBLIC",
+      refuting_evidence_id: "E-SHARED",
     },
     expected: {
       kind: "implies",
       source: "C-1@1",
       target: "C-2@3",
       reason: "The implication fails at the zero residue.",
-      refuting_evidence_id: "E-PUBLIC",
+      refuting_evidence_id: "E-SHARED",
     },
   },
   {
@@ -1208,8 +1208,8 @@ describe("full public ledger packs", () => {
     try {
       await f.append("claim.created", "claim", "C-1", claim("C-1", "Public original claim"));
       await f.append("hypothesis.created", "hypothesis", "H-1", hypothesis);
-      await f.append("evidence.created", "evidence", "E-PUBLIC", evidence());
-      await f.append("review.created", "review", "R-PUBLIC", review());
+      await f.append("evidence.created", "evidence", "E-SHARED", evidence());
+      await f.append("review.created", "review", "R-SHARED", review());
       await f.append(
         "claim.revised",
         "claim",
@@ -1265,7 +1265,7 @@ describe("full public ledger packs", () => {
         await f.append(
           "evidence.created",
           "evidence",
-          "E-BIG",
+          "E-HEAVY",
           evidence("Large public body. ".repeat(2000)),
         );
         await f.append(
@@ -1298,7 +1298,7 @@ describe("full public ledger packs", () => {
             if (record.seq === 1) {
               expect(record.content).toBe(null);
               expect(record.content_omitted).toBe("item_size_limit");
-              expect(record.content_url).toBe(null);
+              expect(record.content_url).toBe("/p/P-DEMO/evidence/E-HEAVY.json?through=5");
             }
             if (record.seq === 3) expect(record.content_omitted).toBe("undisclosed_event");
             if (record.seq === 4) expect(record.content_omitted).toBe("unsupported_record");

@@ -93,7 +93,7 @@
               "properties": {
                 "claim_id": {
                   "type": "string",
-                  "pattern": "^(?!.*--)C-[A-Z0-9][A-Z0-9-]{0,40}$"
+                  "pattern": "^C-[1-9][0-9]{0,15}$"
                 },
                 "version": {
                   "type": "integer",

@@ -1,15 +1,18 @@
 import { z } from "zod";
+import { IDENTIFIER_PATTERNS } from "./identifiers.ts";
 import {
   ScientificDigestSchema,
   ScientificEvidenceReferenceSchema,
 } from "./scientific-provenance.ts";
 import { ScreeningPublicationNoticeSchema } from "./screening.ts";
 
-const ProblemIdPattern = /^(?!.*--)P-[A-Z0-9][A-Z0-9-]{1,30}$/;
-const RetractionIdPattern = /^(?!.*--)R-[A-Z0-9][A-Z0-9-]{0,40}$/;
-const RetractionProblemIdSchema = z.string().regex(ProblemIdPattern, "invalid problem id");
+const RetractionProblemIdSchema = z
+  .string()
+  .regex(IDENTIFIER_PATTERNS.problem, "invalid problem id");
 
-export const RetractionIdSchema = z.string().regex(RetractionIdPattern, "invalid retraction id");
+export const RetractionIdSchema = z
+  .string()
+  .regex(IDENTIFIER_PATTERNS.retraction, "invalid retraction id");
 export type RetractionId = z.infer<typeof RetractionIdSchema>;
 
 export const RETRACTION_KINDS = ["self-corrected", "externally-refuted"] as const;
@@ -110,7 +113,7 @@ export const RetractRequestSchema = z
     target_object: z
       .string()
       .max(128)
-      .regex(/^C-[0-9]+(?:@[1-9][0-9]{0,14})?$/),
+      .regex(/^C-[1-9][0-9]{0,15}(?:@[1-9][0-9]{0,14})?$/),
     reason: z.string().trim().min(10).max(2000),
     concession: AuthorConcessionSchema.optional(),
   })

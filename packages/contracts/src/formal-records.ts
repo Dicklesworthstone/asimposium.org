@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { publishedJsonSchema } from "./published-schema.ts";
+import { ClaimIdSchema } from "./scientific-provenance.ts";
 import { ScreeningPublicationNoticeSchema } from "./screening.ts";
 import { EvidenceRecordSchema, ProblemIdSchema, ReviewRecordSchema } from "./sessions.ts";
 import {
@@ -51,7 +52,7 @@ export const FormalPublicationSchema = z
   .strict();
 const target = z
   .object({
-    claim_id: z.string().regex(/^C-[0-9]+$/),
+    claim_id: ClaimIdSchema,
     version: sequence.min(1),
   })
   .strict();

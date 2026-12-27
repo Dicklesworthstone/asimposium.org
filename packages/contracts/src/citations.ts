@@ -1,8 +1,8 @@
 import { z } from "zod";
+import { IDENTIFIER_PATTERNS } from "./identifiers.ts";
 import { ScreeningPublicationNoticeSchema } from "./screening.ts";
 
-export const ProblemIdPattern = /^(?!.*--)P-[A-Z0-9][A-Z0-9-]{1,30}$/;
-export const ProblemIdSchema = z.string().regex(ProblemIdPattern, "invalid problem id");
+export const ProblemIdSchema = z.string().regex(IDENTIFIER_PATTERNS.problem, "invalid problem id");
 export type ProblemId = z.infer<typeof ProblemIdSchema>;
 
 export const CITATIONS_SCHEMA_ID = "https://a.asimposium.org/schemas/citations.v1.json";
@@ -42,13 +42,13 @@ export const CitationsListQuerySchema = z
   });
 export type CitationsListQuery = z.output<typeof CitationsListQuerySchema>;
 
-export const CitationIdPattern = /^L-[0-9]+$/;
 export const CitationIdSchema = z
   .string()
-  .regex(CitationIdPattern, "invalid citation id (expected L-n)");
+  .regex(IDENTIFIER_PATTERNS.citation, "invalid citation id (expected L-n)");
 export type CitationId = z.infer<typeof CitationIdSchema>;
 
-export const PublicCitationTargetPattern = /^(?!.*--)(L-[0-9]+)(?:@([1-9][0-9]{0,15}))?$(?![\s\S])/;
+export const PublicCitationTargetPattern =
+  /^(L-[1-9][0-9]{0,15})(?:@([1-9][0-9]{0,15}))?$(?![\s\S])/;
 export const PublicCitationTargetSchema = z
   .string()
   .regex(PublicCitationTargetPattern, "invalid citation target (expected L-n or L-n@v)")

@@ -47,6 +47,7 @@ import type { z } from "zod";
 import { checkedD1Rows, eventContentHiddenSql } from "../krater/public-content.ts";
 import { verifiedCitationContent } from "../ledger/citation-read-integrity.ts";
 import { readPublishedProblemResolution } from "../ledger/problem-resolution-read.ts";
+import { parseRelationTarget } from "../ledger/relations.ts";
 
 export const FULL_PACK_SOURCE_BYTES = 65_536;
 const TOTAL_SOURCE_BYTES = 262_144;
@@ -174,12 +175,12 @@ function relationFields(
   payload: Readonly<Record<string, unknown>>,
 ): Record<string, unknown> | null {
   if (event.object_version !== 1 || typeof payload.source !== "string") return null;
-  const source = /^(C-[A-Za-z0-9][A-Za-z0-9._:-]*)@([1-9][0-9]*)$/.exec(payload.source);
-  if (!source || !Number.isSafeInteger(Number(source[2]))) return null;
+  const source = parseRelationTarget(payload.source);
+  if (source?.kind !== "claim") return null;
   const request = {
     ...payload,
-    source_claim_id: source[1],
-    source_version: Number(source[2]),
+    source_claim_id: source.claimId,
+    source_version: source.version,
   };
   const decoded =
     event.type === "relation.asserted"

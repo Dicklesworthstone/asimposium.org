@@ -531,6 +531,7 @@ readonly -a S2_SOURCE_PATHS=(
   packages/contracts/generated/review-queue.schema.json
   packages/contracts/src/hypotheses.ts
   packages/contracts/src/hypotheses-schema.ts
+  packages/contracts/src/identifiers.ts
   packages/contracts/src/review-requests.ts
   packages/contracts/src/review-requests-artifact.ts
   packages/contracts/src/proof-gaps.ts

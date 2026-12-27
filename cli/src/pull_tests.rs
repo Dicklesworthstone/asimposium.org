@@ -343,7 +343,7 @@ fn concurrent_saves_have_one_complete_winner() {
 #[test]
 fn invalid_navigation_and_keys_fail_before_network_without_input_reflection() {
     let directory = Directory::new();
-    assert!(!problem_id("P-BAD--ID"));
+    assert!(!is_problem_id("P-BAD--ID"));
     let cli = Cli::try_parse_from(["asimp", "pull", "../private-canary", "--json"]).unwrap();
     let result = run_with_download(&cli, pull_args(&cli), |_| panic!("invalid ID fetched"));
     assert_eq!(result.exit_code, 2);

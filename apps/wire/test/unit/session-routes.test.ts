@@ -11268,11 +11268,14 @@ describe("session protocol routes", () => {
 
     test("saved evidence cannot bypass exact target admission", async () => {
       const f = await setup("evidence");
-      const draft = await f.push({ ...f.data, bears_on_id: "H-missing" });
+      const draft = await f.push({ ...f.data, bears_on_id: "H-404" });
       const before = await f.publicState();
       const refused = await f.post(`${f.path}/evidence`, { workshop_id: draft.workshop_id });
       expect(refused.status, await refused.clone().text()).toBe(422);
-      expect(await refused.json()).toMatchObject({ code: "EVIDENCE_BODY_INVALID" });
+      expect(await refused.json()).toMatchObject({
+        code: "EVIDENCE_BODY_INVALID",
+        detail: "No hypothesis H-404 exists on this problem.",
+      });
       expect(await f.publicState()).toEqual(before);
       expect(await f.head(draft.workshop_id)).toEqual({ state: "open", current_version: 1 });
     });
@@ -13366,16 +13369,17 @@ describe("session protocol routes", () => {
         method: "POST",
         headers: { "content-type": "application/json", "idempotency-key": "hyp-kill-mismatch" },
         body: JSON.stringify({
-          hypothesis_id: "H-WRONG",
+          hypothesis_id: "H-404",
           killed_by_evidence_id: refutationBody.evidence_id,
           reason: "This body must not be allowed to kill a different path target.",
         }),
       },
     );
     expect(mismatchedKill.status).toBe(422);
-    expect(((await mismatchedKill.json()) as { code?: string }).code).toBe(
-      "HYPOTHESIS_BODY_INVALID",
-    );
+    expect(await mismatchedKill.json()).toMatchObject({
+      code: "HYPOTHESIS_BODY_INVALID",
+      title: "The hypothesis id disagrees with the route",
+    });
 
     const killRequest = {
       hypothesis_id: body.hypothesis_id,

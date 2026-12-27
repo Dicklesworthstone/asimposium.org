@@ -255,7 +255,7 @@ export function withdrawalFixture({
     .run(claimDigest(), "Every n has the stated bound.");
   const source = (
     kind: WithdrawalKind,
-    id = kind === "review" ? "REV-one" : "E-one",
+    id = kind === "review" ? "R-ANY" : "E-1ST",
     extra: Record<string, unknown> = {},
     author = "fellow-a",
   ) => {

@@ -2098,8 +2098,8 @@ const dependencies = (
   prTimeLimitMs: 60_000,
   values: fc.array(
     fc.record({
-      claim: fc.integer({ min: 0, max: 5 }),
-      premises: fc.uniqueArray(fc.integer({ min: 0, max: 5 }), { maxLength: 3 }),
+      claim: fc.integer({ min: 1, max: 6 }),
+      premises: fc.uniqueArray(fc.integer({ min: 1, max: 6 }), { maxLength: 3 }),
     }),
     { minLength: 2, maxLength: 14 },
   ),
@@ -2112,7 +2112,7 @@ const dependencies = (
       for (const step of steps) {
         const revised = `C-${step.claim}`;
         const isRevision = heads.has(revised);
-        const claimId = isRevision ? revised : `C-${heads.size}`;
+        const claimId = isRevision ? revised : `C-${heads.size + 1}`;
         const references = step.premises.map((one) => `C-${one}`).filter((one) => heads.has(one));
         const premises = references.map((one) => `${one}@${heads.get(one)}`);
         const basis = [...restsOn(premises, exact)].map((node) => node.split("@"));

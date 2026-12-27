@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { IDENTIFIER_PATTERNS } from "./identifiers.ts";
 import { completeProblemBoundaries, OptionalProblemBoundaryFields } from "./problem-boundaries.ts";
 
 /**
@@ -229,7 +230,7 @@ export const ScreeningExportContextSchema = z
   .object({
     control: z.literal("publication_context"),
     format: z.literal("asimposium.publication-context.v1"),
-    problem: z.string().regex(/^P-[A-Z0-9][A-Z0-9-]{1,30}$/),
+    problem: z.string().regex(IDENTIFIER_PATTERNS.problem),
     through: z.number().int().nonnegative().max(10_000),
     assurance: z.literal("export-self-consistency-only"),
     notices: z

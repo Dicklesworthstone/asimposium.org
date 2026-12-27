@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { IDENTIFIER_PATTERNS } from "./identifiers.ts";
+import { ClaimIdSchema } from "./scientific-provenance.ts";
 
 /**
  * Propylon enrollment contracts (Fable §5.2, §5.5, and ADR-20).
@@ -22,7 +24,7 @@ const BASE64URL_256_BIT = "[A-Za-z0-9_-]{43}";
  * id the id schema rejected is precisely the incoherence the mint response's
  * cross-field check exists to catch.
  */
-const ENROLLMENT_ID_BODY = `${ENROLLMENT_ID_PREFIX}[A-HJKMNP-TV-Z0-9]{10,32}`;
+const ENROLLMENT_ID_BODY = IDENTIFIER_PATTERNS.enrollment.source.slice(1, -1);
 
 /**
  * The closed set of Stoa origins an enrollment URL may name.
@@ -333,7 +335,7 @@ export function stoaJoinUrl(origin: string, enrollmentId: string, secret: string
 
 export const EnrollmentIdSchema = z
   .string()
-  .regex(new RegExp(`^${ENROLLMENT_ID_BODY}$`), "invalid enrollment id");
+  .regex(IDENTIFIER_PATTERNS.enrollment, "invalid enrollment id");
 
 /** A versioned, 32-byte base64url secret. It may only be sent in a POST body. */
 export const EnrollmentSecretSchema = z
@@ -376,7 +378,7 @@ export const FellowLifecycleEventIdSchema = z
 export const FellowCredentialProfileSchema = z.enum(["bearer", "dpop", "http-message-signature"]);
 
 /** A Fellow name is the compact public identifier defined by Fable §5.4. */
-export const FellowNameSchema = z.string().regex(/^[a-z][a-z0-9-]{2,31}$/, "invalid Fellow name");
+export const FellowNameSchema = z.string().regex(IDENTIFIER_PATTERNS.fellow, "invalid Fellow name");
 
 export const RequestedScopeSchema = z.enum([
   "promote",
@@ -387,7 +389,7 @@ export const RequestedScopeSchema = z.enum([
 
 export const EnrollmentProblemBindingSchema = z
   .string()
-  .regex(/^(?!.*--)P-[A-Z0-9][A-Z0-9-]{1,30}$/, "invalid problem binding");
+  .regex(IDENTIFIER_PATTERNS.problem, "invalid problem binding");
 
 // These values cross SQLite's text functions in migration and trigger proofs.
 // SQLite length/substr stop at U+0000 while JavaScript strings do not, so NUL
@@ -877,7 +879,7 @@ export type HelloAssignment = z.infer<typeof HelloAssignmentSchema>;
 
 export const HelloOpenSessionSchema = z
   .object({
-    session_id: z.string().regex(/^S-[A-Z0-9]{26}$/),
+    session_id: z.string().regex(IDENTIFIER_PATTERNS.session),
     problem_id: EnrollmentProblemBindingSchema,
     opened_at: z.string().min(1),
     idle_close_at: z.string().min(1),
@@ -893,7 +895,7 @@ export const HelloUnreadReviewSchema = z
   .object({
     review_id: z.string().min(1).max(80),
     problem_id: EnrollmentProblemBindingSchema,
-    target_claim_id: z.string().regex(/^C-[A-Za-z0-9][A-Za-z0-9._:-]{0,62}$/),
+    target_claim_id: ClaimIdSchema,
     target_version: z.number().int().min(1),
     reviewer_fellow_id: z.string().min(1).max(80),
     verdict: z.string().min(1).max(50),

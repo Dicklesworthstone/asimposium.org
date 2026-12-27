@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { BatchEventCauseSchema, MAX_CAUSED_BY_PER_MEMBER } from "./batch.ts";
+import { IDENTIFIER_PATTERNS } from "./identifiers.ts";
 import {
   ClaimFaceQuerySchema,
   ProblemIndexTimestampSchema,
@@ -44,10 +45,7 @@ export const HypothesisPublicationSchema = HypothesisRecordSchema.extend({
  * (router-core mintId), including numeric legacy ids. Early atomic batches
  * minted exactly 64 lowercase hexadecimal digits; preserve those reads while
  * continuing to reject arbitrary lowercase identifiers. */
-export const PublicHypothesisIdSchema = z
-  .string()
-  .max(80)
-  .regex(/^H-(?:[0-9A-HJKMNP-TV-Z]{1,78}|[0-9a-f]{64})(?![\s\S])/);
+export const PublicHypothesisIdSchema = z.string().max(80).regex(IDENTIFIER_PATTERNS.hypothesis);
 
 export const HypothesesQuerySchema = z
   .object({
@@ -188,7 +186,7 @@ export const HypothesesResponseSchema = z
   .refine(unavailableCountIsExplained, UNAVAILABLE_COUNT_RULE);
 export type HypothesesResponse = z.infer<typeof HypothesesResponseSchema>;
 
-const IndexedEvidenceId = z.string().regex(/^E-[0-9A-HJKMNP-TV-Z]{1,78}(?![\s\S])/);
+const IndexedEvidenceId = z.string().regex(IDENTIFIER_PATTERNS.evidence);
 
 /** Evidence reads have a narrower cursor range than hypothesis history.
  * Never substitute the latest withdrawal state for an unreachable snapshot. */

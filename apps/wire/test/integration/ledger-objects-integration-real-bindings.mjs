@@ -408,7 +408,7 @@ await runLocalWorkerJourney(async (context) => {
     {
       covers_through: maxSeq,
       body_md: "## Synthesis of modular cycle bounds\n\nReferencing nonexistent claim.",
-      anchors: [{ target_kind: "claim", target_id: "C-NONEXISTENT", target_version: 1 }],
+      anchors: [{ target_kind: "claim", target_id: "C-999999", target_version: 1 }],
       omitted: [],
       selection_policy: "Exhaustive coverage of positive assertions.",
     },

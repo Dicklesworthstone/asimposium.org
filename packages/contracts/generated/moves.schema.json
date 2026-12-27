@@ -495,7 +495,7 @@
                     "claim": {
                       "type": "string",
                       "maxLength": 64,
-                      "pattern": "^C-[0-9]+@[1-9][0-9]*$(?![\\s\\S])"
+                      "pattern": "^C-[1-9][0-9]{0,15}@[1-9][0-9]{0,15}$"
                     }
                   },
                   "required": [
@@ -542,7 +542,7 @@
                     "claim": {
                       "type": "string",
                       "maxLength": 64,
-                      "pattern": "^C-[0-9]+@[1-9][0-9]*$(?![\\s\\S])"
+                      "pattern": "^C-[1-9][0-9]{0,15}@[1-9][0-9]{0,15}$"
                     },
                     "review_id": {
                       "type": "string",
@@ -590,7 +590,7 @@
                     "claim": {
                       "type": "string",
                       "maxLength": 64,
-                      "pattern": "^C-[0-9]+@[1-9][0-9]*$(?![\\s\\S])"
+                      "pattern": "^C-[1-9][0-9]{0,15}@[1-9][0-9]{0,15}$"
                     }
                   },
                   "required": [
@@ -1275,7 +1275,7 @@
               "claim": {
                 "type": "string",
                 "maxLength": 64,
-                "pattern": "^C-[0-9]+@[1-9][0-9]*$(?![\\s\\S])"
+                "pattern": "^C-[1-9][0-9]{0,15}@[1-9][0-9]{0,15}$"
               }
             },
             "required": [

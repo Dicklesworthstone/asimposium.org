@@ -2,19 +2,13 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { CanonicalJsonError, canonicalJson } from "../../src/canonical-json.ts";
-
-const vectors = JSON.parse(
-  readFileSync(resolve(import.meta.dir, "../fixtures/canonical-json.vectors.json"), "utf8"),
-) as { vectors: { id: string; input: string; canonical: string }[] };
+import { canonicalJsonVectors, checkCanonicalJson } from "../_support/golden-vectors.ts";
 
 describe("canonical JSON golden vectors (asimposiumorg-phg)", () => {
-  for (const vector of vectors.vectors) {
-    test(vector.id, () => {
-      expect(canonicalJson(JSON.parse(vector.input))).toBe(vector.canonical);
-      // Canonical output is a fixed point.
-      expect(canonicalJson(JSON.parse(vector.canonical))).toBe(vector.canonical);
-    });
-  }
+  test("every vector gives its canonical text, which is a fixed point", () => {
+    expect(canonicalJsonVectors).toHaveLength(12);
+    checkCanonicalJson("packages/contracts/src/canonical-json.ts canonicalJson", canonicalJson);
+  });
 
   test("values JSON text cannot express are refused, never dropped", () => {
     const sparse: unknown[] = [1];

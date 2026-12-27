@@ -308,7 +308,7 @@ test("explicit resolution cannot substitute an unrelated, bare or statement-defe
     {
       verification: {
         ...originalVerification,
-        evidence: { ...originalVerification.evidence, evidence_id: "E-OTHER" },
+        evidence: { ...originalVerification.evidence, evidence_id: "E-THERE" },
       },
     },
     { verification: { ...originalVerification, target_digest: `sha256:${"f".repeat(64)}` } },
@@ -1176,7 +1176,7 @@ async function originalWriteUpCorpus(kind = "argument"): Promise<[Row, Row, Row,
       computed_class: "assertion",
       body_md: "The relation is reflexive, so two equals two.",
     },
-    { object_id: "E-original", direction: "supports" },
+    { object_id: "E-BASE", direction: "supports" },
   );
   const checked = await Promise.all(
     reviews.map((review) =>
@@ -1186,7 +1186,7 @@ async function originalWriteUpCorpus(kind = "argument"): Promise<[Row, Row, Row,
           verification: {
             kind: "full-write-up",
             target_digest: targetDigest,
-            evidence: { evidence_id: "E-original", digest: `sha256:${proof.payload_sha256}` },
+            evidence: { evidence_id: "E-BASE", digest: `sha256:${proof.payload_sha256}` },
             coverage: ["The exact reflexive target and the complete deliberate argument."],
             result: "verified",
           },
@@ -1218,7 +1218,7 @@ test("a confirming label cannot earn standing from an unsuccessful structured ve
       body_md: "The source states two equals two.",
       formal_artifact: artifact,
     },
-    { object_id: "E-cert" },
+    { object_id: "E-CERT" },
   );
   const formal = {
     kind: "formal-artifact",
@@ -1401,7 +1401,7 @@ test("original write-up reviews retain weight, independence and exact-content re
       verification: {
         kind: "full-write-up",
         target_digest: targetDigest,
-        evidence: { evidence_id: "E-original", digest: `sha256:${"0".repeat(64)}` },
+        evidence: { evidence_id: "E-BASE", digest: `sha256:${"0".repeat(64)}` },
         coverage: ["Complete write-up."],
         result: "verified",
       },
@@ -1411,7 +1411,7 @@ test("original write-up reviews retain weight, independence and exact-content re
     expect((await foldScientificRows([...rows.slice(0, 4), ...changed])).disposition).toBe("open");
   }
   const hidden = rows.map((source) =>
-    source.object_id === "E-original" ? { ...source, payload_json: null } : source,
+    source.object_id === "E-BASE" ? { ...source, payload_json: null } : source,
   );
   const fold = await foldScientificRows(hidden);
   expect(fold.disposition).toBe("open");
@@ -1454,7 +1454,7 @@ test("a reviewed original proof cannot rely on assertion or unknown-class ancest
         computed_class,
         body_md: "An unestablished premise cannot become authority through another proof.",
       },
-      { object_id: "E-ancestor", direction: "supports" },
+      { object_id: "E-PARENT", direction: "supports" },
     );
     const proof = await changedPayload(
       { ...rows[3], seq: 5, event_id: "EVENT-5" },
@@ -1464,7 +1464,7 @@ test("a reviewed original proof cannot rely on assertion or unknown-class ancest
           attempted_falsifier: "The asserted premise is false.",
           capable_of_failure: "A counterexample to the premise.",
           result: "survived",
-          evidence: [{ evidence_id: "E-ancestor", digest: `sha256:${ancestor.payload_sha256}` }],
+          evidence: [{ evidence_id: "E-PARENT", digest: `sha256:${ancestor.payload_sha256}` }],
         },
       },
     );
@@ -1476,7 +1476,7 @@ test("a reviewed original proof cannot rely on assertion or unknown-class ancest
             verification: {
               kind: "full-write-up",
               target_digest: targetDigest,
-              evidence: { evidence_id: "E-original", digest: `sha256:${proof.payload_sha256}` },
+              evidence: { evidence_id: "E-BASE", digest: `sha256:${proof.payload_sha256}` },
               coverage: ["Full argument including its declared dependency."],
               result: "verified",
             },
@@ -1550,7 +1550,7 @@ test("grounded current-policy reviews earn support and redacted proof revokes it
 test("misbound reviews and evidence projections cannot confer positive standing", async () => {
   const rows = await corpus();
   expect((await foldScientificRows(rows)).disposition).toBe("strongly-supported");
-  for (const change of [{ target_claim_id: "C-OTHER" }, { target_version: 2 }]) {
+  for (const change of [{ target_claim_id: "C-9" }, { target_version: 2 }]) {
     const misbound = await Promise.all(
       rows.map((source) =>
         source.type === "review.created" ? changedPayload(source, change) : source,
@@ -1591,7 +1591,7 @@ test("unavailable evidence ancestors remove derived checks and positive verifica
       computed_class: "citation",
       body_md: "The underlying equality law is the premise of the proof.",
     },
-    { object_id: "E-ancestor", direction: "supports" },
+    { object_id: "E-PARENT", direction: "supports" },
   );
   const proof = await changedPayload(
     { ...original[1]!, seq: 3, event_id: "EVENT-3" },
@@ -1659,7 +1659,7 @@ test("unrelated unavailable evidence does not remove independently grounded supp
     6,
     "evidence.created",
     {},
-    { object_id: "E-unrelated", direction: "informs", payload_json: null },
+    { object_id: "E-FAR", direction: "informs", payload_json: null },
   );
   const folded = await foldScientificRows([...rows, unrelated]);
   expect(folded.disposition).toBe("strongly-supported");
@@ -1749,7 +1749,7 @@ test("duplicate publications of one check count once; assertion-only checks do n
   const rows = await corpus();
   const check = rows[2];
   if (!check?.payload_json) throw new Error("Expected the published check");
-  const duplicate = { ...check, event_id: "EVENT-6", object_id: "E-DUPLICATE", seq: 6 };
+  const duplicate = { ...check, event_id: "EVENT-6", object_id: "E-SAME", seq: 6 };
   const folded = await foldScientificRows([...rows, duplicate]);
   expect(folded.context.recorded_refutation_attempts).toBe(1);
   const payload = JSON.stringify({
@@ -1770,7 +1770,7 @@ test("unavailable refutation stays disputed and old-version staleness does not i
     {},
     {
       direction: "refutes",
-      object_id: "E-REFUTE",
+      object_id: "E-CASE",
       payload_json: null,
     },
   );
@@ -1929,7 +1929,7 @@ test("author retraction transitions disputed claim to withdrawn, and terminal wi
       direction: "refutes",
       body_md: "Two does not equal three.",
     },
-    { object_id: "E-REFUTE", direction: "refutes" },
+    { object_id: "E-CASE", direction: "refutes" },
   );
   // Author retracts
   const authorRetraction = await row(
@@ -1956,7 +1956,7 @@ test("author retraction transitions disputed claim to withdrawn, and terminal wi
       independence_policy: SCIENTIFIC_INDEPENDENCE_POLICY,
       scientific_provenance: { model_family_self_declared: "claude" },
     },
-    { object_id: "R-LATE", fellow_id: "F-reviewer", sponsor_id: "S-other" },
+    { object_id: "R-AFTER", fellow_id: "F-reviewer", sponsor_id: "S-other" },
   );
 
   const folded = await foldScientificRows([

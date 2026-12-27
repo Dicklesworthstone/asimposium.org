@@ -135,7 +135,7 @@ test("foreign evidence, unsafe links and inconsistent delivery cuts fail closed"
   let value: unknown = collection();
   globalThis.fetch = mock(async () => Response.json(value)) as unknown as typeof fetch;
   for (const patch of [
-    { problem_id: "P-OTHER" }, { evidence_id: "E-OTHER" },
+    { problem_id: "P-OTHER" }, { evidence_id: "E-404" },
     { evidence_digest: `sha256:${"e".repeat(64)}` },
     { after: 1 }, { through: 47 },
     { poll_path: "/v1/private/upload" },
@@ -193,7 +193,7 @@ test("evidence links require matching exact source metadata and never trust auth
   })).toEqual(discovery);
   expect(renderToStaticMarkup(<EvidenceArtifactLink problem="P-TEST" item={item} />)).toContain(discovery.human_path);
   for (const invalid of [
-    { ...item, kind: "claim-review" }, { ...item, id: "E-OTHER" },
+    { ...item, kind: "claim-review" }, { ...item, id: "E-404" },
     { ...item, scope: "workshop" },
     { ...item, body: "withdrawn" },
     { ...item, body: JSON.stringify({ artifact_discovery: discovery }) },

@@ -305,7 +305,7 @@ function fixture(
   let oldEvidence: Source | undefined;
   if (options.historicalWithdrawal) {
     const old = claim("C-1");
-    oldEvidence = evidence(old, "E-OLD", { direction: "supports" });
+    oldEvidence = evidence(old, "E-PAST", { direction: "supports" });
     withdraw(old, oldEvidence);
   }
   const resultClaim = claim("C-1", premise ? [premise] : [], options.historicalWithdrawal ? 2 : 1);
@@ -316,7 +316,7 @@ function fixture(
     toolchain: "leanprover/lean4:v4.19.0",
     axiom_report: "two_eq_two depends on no axioms",
   };
-  const proof = evidence(resultClaim, "E-PROOF", {
+  const proof = evidence(resultClaim, "E-PRF", {
     direction: "supports",
     ...(options.artifact
       ? {
@@ -363,8 +363,8 @@ function fixture(
         coverage: ["The complete equality argument."],
         result: "verified",
       };
-  const reviewOne = review(resultClaim, "R-ONE", { verification }, "F-ONE");
-  if (!options.artifact) review(resultClaim, "R-TWO", { verification }, "F-TWO");
+  const reviewOne = review(resultClaim, "R-1ST", { verification }, "F-ONE");
+  if (!options.artifact) review(resultClaim, "R-2ND", { verification }, "F-TWO");
   const lineage = digest("resolved result accountability lineage");
   const scopeId = digest("scope"),
     coverage = digest("coverage");
@@ -646,7 +646,7 @@ test("a reanchored current claim keeps its immutable publication identity", asyn
 
 test("strong local evidence cannot hide a contested premise", async () => {
   const f = fixture({ premise: true });
-  f.evidence(f.premise!, "E-COUNTER", { direction: "refutes", computed_class: "computation" });
+  f.evidence(f.premise!, "E-CASE", { direction: "refutes", computed_class: "computation" });
   expect(await f.read()).toEqual({ ok: false, reason: "scientific-support-incomplete" });
 });
 
@@ -686,8 +686,8 @@ test("current controls and source availability defeat captured historical cuts",
   const snapshot = await admitted(f);
   for (const target of [
     "C-1@1",
-    "E-PROOF@1",
-    "R-ONE@1",
+    "E-PRF@1",
+    "R-1ST@1",
     `#${f.proof.seq}`,
     `#${f.reviewOne.seq}`,
     `#${f.resultReview.seq}`,
@@ -713,12 +713,12 @@ test("current controls and source availability defeat captured historical cuts",
 test("independent exact controls require independent restoration", async () => {
   const f = fixture();
   const snapshot = await admitted(f);
-  f.control("E-PROOF");
-  f.control("E-PROOF@1");
+  f.control("E-PRF");
+  f.control("E-PRF@1");
   f.control(`#${f.proof.seq}`);
-  f.control("E-PROOF", "visible");
+  f.control("E-PRF", "visible");
   expect(f.stable(snapshot)).toBe(false);
-  f.control("E-PROOF@1", "visible");
+  f.control("E-PRF@1", "visible");
   expect(f.stable(snapshot)).toBe(false);
   f.control(`#${f.proof.seq}`, "visible");
   expect(f.stable(snapshot)).toBe(true);
@@ -743,7 +743,7 @@ test("disclosure invalidation, changed lineage, and claim drift are guarded with
 
 test("a read/commit race refuses without leaking captured sources", async () => {
   for (const mutate of [
-    (f: ReturnType<typeof fixture>) => f.control("E-PROOF@1"),
+    (f: ReturnType<typeof fixture>) => f.control("E-PRF@1"),
     (f: ReturnType<typeof fixture>) =>
       f.sql.exec("UPDATE directive_disclosure_targets SET invalidated = 1"),
     (f: ReturnType<typeof fixture>) =>
@@ -807,7 +807,7 @@ test("closing synthesis must cover result review and the complete scientific inp
   });
   expect(await beforeReview.read()).toEqual({ ok: false, reason: "closing-synthesis-mismatch" });
   const laterScience = fixture();
-  laterScience.evidence(laterScience.resultClaim, "E-LATER", { direction: "informs" });
+  laterScience.evidence(laterScience.resultClaim, "E-AFTER", { direction: "informs" });
   expect(await laterScience.read()).toEqual({ ok: false, reason: "closing-synthesis-mismatch" });
   const unrelated = fixture();
   unrelated.append("question.asked", "question", "Q-UNRELATED", {

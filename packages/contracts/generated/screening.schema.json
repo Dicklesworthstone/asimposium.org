@@ -7277,7 +7277,7 @@
         },
         "problem": {
           "type": "string",
-          "pattern": "^P-[A-Z0-9][A-Z0-9-]{1,30}$"
+          "pattern": "^(?!.*--)P-[A-Z0-9][A-Z0-9-]{1,30}$"
         },
         "through": {
           "type": "integer",

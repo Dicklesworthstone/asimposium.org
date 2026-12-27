@@ -274,8 +274,8 @@ async function seedResolvedFixture(options: { famous: boolean }) {
       ],
     );
 
-  const proof = await evidence("E-PROOF", "supports", {});
-  const reference = { evidence_id: "E-PROOF", digest: `sha256:${proof.hash}` };
+  const proof = await evidence("E-PRF", "supports", {});
+  const reference = { evidence_id: "E-PRF", digest: `sha256:${proof.hash}` };
   await evidence("E-CHECK", "informs", {
     falsification_check: {
       target_digest: contentDigest,

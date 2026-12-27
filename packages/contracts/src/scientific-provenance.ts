@@ -1,6 +1,7 @@
 import { z } from "zod";
+import { IDENTIFIER_PATTERNS } from "./identifiers.ts";
 
-export const ClaimIdSchema = z.string().regex(/^C-[0-9]+$/, "invalid claim id");
+export const ClaimIdSchema = z.string().regex(IDENTIFIER_PATTERNS.claim, "invalid claim id");
 export type ClaimId = z.infer<typeof ClaimIdSchema>;
 
 /** Content identity, not a confidence or verification assertion. */
@@ -8,10 +9,7 @@ export const ScientificDigestSchema = z.string().regex(/^sha256:[0-9a-f]{64}$/);
 
 export const ScientificEvidenceReferenceSchema = z
   .object({
-    evidence_id: z
-      .string()
-      .regex(/^E-[A-Za-z0-9]+$/)
-      .max(80),
+    evidence_id: z.string().regex(IDENTIFIER_PATTERNS.evidence).max(80),
     digest: ScientificDigestSchema,
   })
   .strict();
@@ -128,10 +126,7 @@ export const ScientificVerificationSchema = z.union([
         .array(
           z
             .object({
-              review_id: z
-                .string()
-                .regex(/^R-[A-Za-z0-9]+$/)
-                .max(80),
+              review_id: z.string().regex(IDENTIFIER_PATTERNS.review).max(80),
               digest: ScientificDigestSchema,
             })
             .strict(),

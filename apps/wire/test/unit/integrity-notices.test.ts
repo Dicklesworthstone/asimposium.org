@@ -160,7 +160,7 @@ test("large valid corrections remain traversable when a public page reaches its 
     );
     const corrections = [];
     for (let correction = 1; correction <= 8; correction++) {
-      const id = `E-bulk${index}correction${correction}`;
+      const id = `E-B${index}C${correction}`;
       await f.publish(id, 1, { evidence: true, body });
       corrections.push({ problem_id: PROBLEM, target_ref: id });
     }

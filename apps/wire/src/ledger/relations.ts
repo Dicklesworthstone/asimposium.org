@@ -7,6 +7,7 @@
  * The dispute lifecycle (asserted → disputed via peer review dispute writes)
  * transitions an asserted edge to disputed with attribution, reason, and optional refuting evidence.
  */
+import { isIdentifier } from "@asimposium/contracts/identifiers";
 
 export const CLAIM_RELATION_KINDS = [
   "implies",
@@ -40,15 +41,12 @@ export interface ParsedRelationTarget {
 }
 
 export function parseRelationTarget(ref: string): ParsedRelationTarget | null {
-  if (ref.startsWith("G-")) {
-    if (!/^G-[0-9]+$/.test(ref)) return null;
-    return { kind: "gap", gapId: ref };
-  }
-  const match = /^(C-[A-Za-z0-9][A-Za-z0-9._:-]*)@([0-9]+)$/.exec(ref);
-  if (match === null) return null;
-  const version = Number(match[2]);
-  if (!Number.isSafeInteger(version) || version < 1) return null;
-  return { kind: "claim", claimId: match[1], version };
+  if (isIdentifier("gap", ref)) return { kind: "gap", gapId: ref };
+  if (!isIdentifier("claim-version", ref)) return null;
+  const at = ref.indexOf("@");
+  const version = Number(ref.slice(at + 1));
+  if (!Number.isSafeInteger(version)) return null;
+  return { kind: "claim", claimId: ref.slice(0, at), version };
 }
 
 /**

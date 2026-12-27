@@ -602,7 +602,7 @@
                           "claim_id": {
                             "type": "string",
                             "maxLength": 47,
-                            "pattern": "^C-[0-9]+$"
+                            "pattern": "^C-[1-9][0-9]{0,15}$"
                           },
                           "version": {
                             "type": "integer",
@@ -694,7 +694,7 @@
                 "items": {
                   "type": "string",
                   "maxLength": 80,
-                  "pattern": "^(?:C-[1-9][0-9]{0,15}@[1-9][0-9]{0,15}|[ER]-[0-9A-HJKMNP-TV-Z]{1,78})(?![\\s\\S])"
+                  "pattern": "^C-[1-9][0-9]{0,15}@[1-9][0-9]{0,15}$|^E-[0-9A-HJKMNP-TV-Z]{1,78}$|^R-[0-9A-HJKMNP-TV-Z]{1,78}$"
                 },
                 "uniqueItems": true
               }

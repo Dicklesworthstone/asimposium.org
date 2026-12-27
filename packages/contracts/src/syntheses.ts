@@ -31,7 +31,7 @@ export const SYNTHESIS_NOTES = {
   omissions: "The author's account of what was left out, not a finding.",
 } as const;
 
-export { type SynthesisId, SynthesisIdPattern, SynthesisIdSchema } from "./sessions.ts";
+export { type SynthesisId, SynthesisIdSchema } from "./sessions.ts";
 
 export const SYNTHESES_LIST_DEFAULT_LIMIT = 8;
 export const SYNTHESES_LIST_MAX_LIMIT = 200;

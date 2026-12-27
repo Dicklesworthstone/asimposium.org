@@ -14,7 +14,7 @@
 
 use crate::{
     Cli, CliOutput, Command, FetchError, Fetched, MAX_BODY_BYTES, canonical_json::canonical_json,
-    input_error, read_capped_at, resolve_origin, scrub,
+    identifiers::is_problem_id, input_error, read_capped_at, resolve_origin, scrub,
 };
 use icu_normalizer::ComposingNormalizerBorrowed;
 use serde_json::{Map, Value, json};
@@ -674,18 +674,6 @@ fn extract_slice_schema(root: &Value, slice: Option<&str>) -> Result<Value, &'st
     Ok(Value::Object(merged))
 }
 
-fn is_valid_public_ledger_problem_id(id: &str) -> bool {
-    let Some(rest) = id.strip_prefix("P-") else {
-        return false;
-    };
-    let b = rest.as_bytes();
-    (2..=31).contains(&b.len())
-        && (b[0].is_ascii_uppercase() || b[0].is_ascii_digit())
-        && b.iter()
-            .all(|&c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'-')
-        && !id.contains("--")
-}
-
 /// Exact Rust parity for `parseNowPageCursor` (`packages/contracts/src/discovery.ts:143-161`).
 fn is_valid_now_page_cursor(raw: &str) -> bool {
     if raw.len() > 1024 {
@@ -701,9 +689,7 @@ fn is_valid_now_page_cursor(raw: &str) -> bool {
     let created_ok = items[1]
         .as_str()
         .is_some_and(|s| (1..=64).contains(&s.encode_utf16().count()));
-    let problem_ok = items[2]
-        .as_str()
-        .is_some_and(is_valid_public_ledger_problem_id);
+    let problem_ok = items[2].as_str().is_some_and(is_problem_id);
     let seq_ok = items[3]
         .as_u64()
         .is_some_and(|n| n <= 9_007_199_254_740_991);
@@ -2065,6 +2051,7 @@ mod tests {
 
     #[test]
     fn a_close_names_each_draft_once() {
+        use std::slice::from_ref;
         let id = |last: char| format!("W-{}{last}", "0".repeat(25));
         let close = |promote: &[String], keep: &[String], discard: &[String]| {
             let body = json!({
@@ -2077,7 +2064,7 @@ mod tests {
         let (a, b, c) = (id('1'), id('2'), id('3'));
         let invalid = Some("SESSION_CLOSE_BODY_INVALID");
         assert_eq!(
-            close(&[a.clone()], &[b.clone()], &[c.clone()]),
+            close(from_ref(&a), from_ref(&b), from_ref(&c)),
             (None, vec![])
         );
         for (lists, place) in [

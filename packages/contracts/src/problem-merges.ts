@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { IDENTIFIER_PATTERNS } from "./identifiers.ts";
 import {
   ProblemIndexTimestampSchema,
   ProblemStatusSchema,
@@ -17,7 +18,10 @@ export const CLAIM_MAPPING_MAX_ENTRIES = 32;
 export const MergeSourceClaimSchema = z
   .string()
   .max(64)
-  .regex(/^C-[0-9]{1,45}$/, "Name a claim of the merged problem without a version, such as C-3.");
+  .regex(
+    IDENTIFIER_PATTERNS.claim,
+    "Name a claim of the merged problem without a version, such as C-3.",
+  );
 
 /** The words it is mapped to. A bare claim would change meaning when revised. */
 export const MergeTargetClaimSchema = PublicClaimTargetSchema.regex(

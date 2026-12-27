@@ -73,7 +73,7 @@ test("hypothesis evidence read schema retains full write vocabulary while exclud
 test("read schema refuses inconsistent cursor, target, withdrawal and unavailable content", () => {
   for (const value of [
     { ...item, cursor: 1 },
-    { ...item, bears_on: { ...item.bears_on, id: "H-OTHER" } },
+    { ...item, bears_on: { ...item.bears_on, id: "H-404" } },
     { ...item, withdrawn: true, computed: { ...item.computed, drives_promotion: true } },
     { ...item, content: null },
     { ...item, content: null, computed: null },

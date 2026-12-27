@@ -140,12 +140,12 @@ async function fixture() {
     computed_class: "citation",
     body_md: "The published argument checks every member of the finite set.",
   };
-  await publish(f, "evidence", "E-argument", argument);
+  await publish(f, "evidence", "E-ARG", argument);
   const reference = {
-    evidence_id: "E-argument",
+    evidence_id: "E-ARG",
     digest: `sha256:${await sha256Hex(JSON.stringify(argument))}`,
   };
-  await publish(f, "evidence", "E-check", {
+  await publish(f, "evidence", "E-CHECK", {
     ...argument,
     direction: "informs",
     falsification_check: {
@@ -180,7 +180,7 @@ async function fixture() {
       result: "verified",
     },
   };
-  await publish(f, "review", "R-first", review, { reviewer: "reviewer-one" });
+  await publish(f, "review", "R-1ST", review, { reviewer: "reviewer-one" });
   return { ...f, review };
 }
 
@@ -227,7 +227,7 @@ for (const changed of [false, true]) {
         return f.db.batch(statements);
       },
     } as D1Database;
-    const write = publish(f, "review", "R-second", f.review, {
+    const write = publish(f, "review", "R-2ND", f.review, {
       reviewer: "reviewer-two",
       db,
       companion: {
@@ -247,10 +247,10 @@ for (const changed of [false, true]) {
           .query("SELECT public_seq,chain_digest FROM problems WHERE id = ?")
           .get(DISCLOSURE_PROBLEM),
       ).toEqual(before);
-      expect(f.sql.query("SELECT id FROM events WHERE id = 'event-R-second'").all()).toEqual([]);
-      expect(
-        f.sql.query("SELECT review_id FROM reviews WHERE review_id = 'R-second'").all(),
-      ).toEqual([]);
+      expect(f.sql.query("SELECT id FROM events WHERE id = 'event-R-2ND'").all()).toEqual([]);
+      expect(f.sql.query("SELECT review_id FROM reviews WHERE review_id = 'R-2ND'").all()).toEqual(
+        [],
+      );
       expect(f.sql.query("SELECT * FROM dead_end_fired_triggers").all()).toEqual([]);
       expect(await standing(f)).toMatchObject({
         disposition: "corroborated",
@@ -263,7 +263,7 @@ for (const changed of [false, true]) {
         directiveDisclosure: "satisfied",
       });
       expect(f.sql.query("SELECT dead_end_id,event_id FROM dead_end_fired_triggers").all()).toEqual(
-        [{ dead_end_id: "DE-ROUTE", event_id: "event-R-second" }],
+        [{ dead_end_id: "DE-ROUTE", event_id: "event-R-2ND" }],
       );
     }
   });
@@ -271,7 +271,7 @@ for (const changed of [false, true]) {
 
 test("accepted disclosure queues its exact claim version once and delivers the newly earned standing", async () => {
   const f = await fixture();
-  await publish(f, "review", "R-second", f.review, { reviewer: "reviewer-two" });
+  await publish(f, "review", "R-2ND", f.review, { reviewer: "reviewer-two" });
   expect(await standing(f)).toMatchObject({
     disposition: "corroborated",
     directiveDisclosure: "missing",
@@ -349,11 +349,11 @@ test("accepted disclosure queues its exact claim version once and delivers the n
 
 test("a disclosure still delivers standing when the scientific history exceeds the retry budget", async () => {
   const f = await fixture();
-  await publish(f, "review", "R-second", f.review, { reviewer: "reviewer-two" });
+  await publish(f, "review", "R-2ND", f.review, { reviewer: "reviewer-two" });
   // One claim, two pieces of evidence, two reviews. Cross the retry limit by
   // exactly one scientific row while keeping the standing computation valid.
   for (let count = 5; count <= RETRY_SCIENCE_MAX_EVENTS; count++) {
-    await publish(f, "evidence", `E-context-${count}`, {
+    await publish(f, "evidence", `E-CTX${count}`, {
       bears_on_kind: "claim",
       bears_on_id: "C-1",
       bears_on_version: 1,
@@ -384,7 +384,7 @@ test("a disclosure still delivers standing when the scientific history exceeds t
 
 test("withdrawal notifies its accepted revision without inventing a historical standing transition", async () => {
   const f = await fixture();
-  await publish(f, "review", "R-second", f.review, { reviewer: "reviewer-two" });
+  await publish(f, "review", "R-2ND", f.review, { reviewer: "reviewer-two" });
   await attest(f, "declared-before-withdrawal");
   expect(await standing(f)).toMatchObject({ disposition: "strongly-supported" });
   f.sql.exec("UPDATE disposition_change_deliveries SET state = 'unchanged'");
@@ -428,7 +428,7 @@ test("a disclosure alone cannot reactivate a route without the required independ
 
 test("withdrawing the final disclosure removes the live retry without erasing its history", async () => {
   const f = await fixture();
-  await publish(f, "review", "R-second", f.review, { reviewer: "reviewer-two" });
+  await publish(f, "review", "R-2ND", f.review, { reviewer: "reviewer-two" });
   f.sql.exec("UPDATE disposition_change_deliveries SET state = 'unchanged'");
   const accepted = await attest(f, "retry-before-withdrawal");
   expect(await deliverDispositionChanges(f.db)).toMatchObject({ examined: 1, failed: 0 });
@@ -459,7 +459,7 @@ test("a late disclosure resumes every waiting route across bounded delivery page
       retry_when: { kind: "claim-reaches", claim_id: "C-1", reaches: "strongly-supported" },
     });
   }
-  await publish(f, "review", "R-second", f.review, { reviewer: "reviewer-two" });
+  await publish(f, "review", "R-2ND", f.review, { reviewer: "reviewer-two" });
   f.sql.exec("UPDATE disposition_change_deliveries SET state = 'unchanged'");
   const { receipt } = await attest(f, "many-waiting-routes");
   expect(await deliverDispositionChanges(f.db)).toMatchObject({
@@ -492,7 +492,7 @@ test("a late disclosure resumes every waiting route across bounded delivery page
 
 test("private steering after the inbox fold rolls back a strong notice and retries truthfully", async () => {
   const f = await fixture();
-  await publish(f, "review", "R-second", f.review, { reviewer: "reviewer-two" });
+  await publish(f, "review", "R-2ND", f.review, { reviewer: "reviewer-two" });
   f.sql.exec("UPDATE disposition_change_deliveries SET state = 'unchanged'");
   const { receipt } = await attest(f, "before-delivery-race");
   let raced = false;
@@ -553,7 +553,7 @@ for (const hideAt of ["planning", "commit"] as const)
       f.sql
         .query("SELECT id FROM fellow_inbox_notices WHERE impact_kind = 'retry_trigger_fired'")
         .all();
-    await publish(f, "review", "R-second", f.review, { reviewer: "reviewer-two" });
+    await publish(f, "review", "R-2ND", f.review, { reviewer: "reviewer-two" });
     f.sql.exec("UPDATE disposition_change_deliveries SET state = 'unchanged'");
     await attest(f, "first");
     let planned = false;
@@ -588,7 +588,7 @@ for (const hideAt of ["planning", "commit"] as const)
 
 test("withholding scientific support at settlement rolls back the retry and its author echo", async () => {
   const f = await fixture();
-  await publish(f, "review", "R-second", f.review, { reviewer: "reviewer-two" });
+  await publish(f, "review", "R-2ND", f.review, { reviewer: "reviewer-two" });
   f.sql.exec("UPDATE disposition_change_deliveries SET state = 'unchanged'");
   const { receipt } = await attest(f, "before-science-withdrawal-race");
   let retryPrepared = false;
@@ -602,7 +602,7 @@ test("withholding scientific support at settlement rolls back the retry and its 
       if (retryPrepared && !raced) {
         raced = true;
         f.sql.exec(
-          "UPDATE event_content SET redacted_at = 'withheld', redaction_reason = 'test source withdrawal' WHERE event_id = 'event-R-second'",
+          "UPDATE event_content SET redacted_at = 'withheld', redaction_reason = 'test source withdrawal' WHERE event_id = 'event-R-2ND'",
         );
       }
       return f.db.batch(statements);
@@ -611,7 +611,7 @@ test("withholding scientific support at settlement rolls back the retry and its 
   expect(await deliverDispositionChanges(db)).toMatchObject({ examined: 1, failed: 1, notices: 0 });
   expect(raced).toBe(true);
   expect(
-    f.sql.query("SELECT redacted_at FROM event_content WHERE event_id = 'event-R-second'").get(),
+    f.sql.query("SELECT redacted_at FROM event_content WHERE event_id = 'event-R-2ND'").get(),
   ).toEqual({ redacted_at: "withheld" });
   expect(f.sql.query("SELECT event_id FROM dead_end_fired_triggers").all()).toEqual([]);
   expect(f.sql.query("SELECT id FROM fellow_inbox_notices").all()).toEqual([]);

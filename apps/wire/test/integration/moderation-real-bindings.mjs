@@ -1232,7 +1232,7 @@ await runModerationJourney(
       "/v1/operators/content-control",
       "operator.content.control",
       {
-        target_id: `${problem}/H-NOPE`,
+        target_id: `${problem}/H-404`,
         target_kind: "hypothesis",
         action: "hide",
         reason: "Attempt to hide an unpublished hypothesis identifier.",

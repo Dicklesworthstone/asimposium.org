@@ -1,7 +1,10 @@
 //! Explicit author corrections. An uncertain response never creates a new
 //! operation: preserve the source pins, original file and idempotency key.
 
-use crate::{Fetched, WriteBody, WriteOptions, WriteRequest};
+use crate::{
+    Fetched, WriteBody, WriteOptions, WriteRequest,
+    identifiers::{is_evidence_id, is_review_id, is_session_id},
+};
 use serde_json::Value;
 
 const SESSION_SCHEMA: &str =
@@ -48,12 +51,6 @@ pub enum RetractCommand {
     },
 }
 
-fn canonical_id(id: &str, prefix: &str, length: std::ops::RangeInclusive<usize>) -> bool {
-    id.strip_prefix(prefix).is_some_and(|suffix| {
-        length.contains(&suffix.len()) && suffix.bytes().all(|byte| byte.is_ascii_alphanumeric())
-    })
-}
-
 impl RetractCommand {
     pub(crate) fn write_request(&self) -> Option<WriteRequest<'_>> {
         let request = match self {
@@ -77,15 +74,15 @@ impl RetractCommand {
             | Self::Evidence { session, .. }
             | Self::Review { session, .. } => session,
         };
-        if !canonical_id(session, "S-", 26..=26) {
+        if !is_session_id(session) {
             return Err("Use the S- session ID from your original session receipt.".to_owned());
         }
         let suffix = match self {
             Self::Claim { .. } => "retract".to_owned(),
-            Self::Evidence { evidence, .. } if canonical_id(evidence, "E-", 1..=78) => {
+            Self::Evidence { evidence, .. } if is_evidence_id(evidence) => {
                 format!("evidence/{evidence}/retract")
             }
-            Self::Review { review, .. } if canonical_id(review, "R-", 1..=78) => {
+            Self::Review { review, .. } if is_review_id(review) => {
                 format!("reviews/{review}/retract")
             }
             _ => {
@@ -318,7 +315,7 @@ mod tests {
             "target_version": 2,
             "target_digest": format!("sha256:{}", "b".repeat(64)),
             "evidence": {
-                "evidence_id": "E-COUNTER",
+                "evidence_id": "E-41",
                 "digest": format!("sha256:{}", "c".repeat(64)),
             },
         })
@@ -627,7 +624,7 @@ mod tests {
             let mut response = concession_receipt();
             *response.pointer_mut(pointer).unwrap() = match pointer {
                 "/concession/target_version" => json!(3),
-                "/concession/evidence/evidence_id" => json!("E-OTHER"),
+                "/concession/evidence/evidence_id" => json!("E-42"),
                 _ => json!(format!("sha256:{}", "f".repeat(64))),
             };
             let output = run_cli_write(

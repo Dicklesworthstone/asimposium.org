@@ -525,7 +525,7 @@ test("cross-problem, private and future data never become a formal pack", async 
 test("exact envelope and target mismatches cannot acquire a formal reading label", async () => {
   const f = fixture();
   try {
-    f.publish(1, { ...artifact(), evidence_id: "E-wrong" });
+    f.publish(1, { ...artifact(), evidence_id: "E-404" });
     f.publish(2, artifact(), { version: 2 });
     f.publish(3, { ...artifact(), bears_on_id: "C-1\n" });
     f.publish(4, { ...artifact(), bears_on_version: 0 });

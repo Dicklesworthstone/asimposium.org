@@ -1,13 +1,13 @@
 import { z } from "zod";
 import { eventTailPath } from "./event-tail-model.ts";
+import { IDENTIFIER_PATTERNS } from "./identifiers.ts";
+import { ClaimIdSchema } from "./scientific-provenance.ts";
 import { ScreeningPublicationNoticeSchema } from "./screening.ts";
 
-const ClaimIdPattern = /^(?!.*--)C-[A-Z0-9][A-Z0-9-]{0,30}$/;
-const ProblemIdPattern = /^(?!.*--)P-[A-Z0-9][A-Z0-9-]{1,30}$/;
-const DeadEndIdPattern = /^(?!.*--)DE-[A-Z0-9][A-Z0-9-]{0,40}$/;
-const DeadEndClaimIdSchema = z.string().regex(ClaimIdPattern, "invalid claim id");
-const DeadEndProblemIdSchema = z.string().regex(ProblemIdPattern, "invalid problem id");
-export const DeadEndIdSchema = z.string().regex(DeadEndIdPattern, "invalid dead end id");
+const DeadEndProblemIdSchema = z.string().regex(IDENTIFIER_PATTERNS.problem, "invalid problem id");
+export const DeadEndIdSchema = z
+  .string()
+  .regex(IDENTIFIER_PATTERNS["dead-end"], "invalid dead end id");
 export type DeadEndId = z.infer<typeof DeadEndIdSchema>;
 
 export const DEAD_END_REACHABLE_DISPOSITIONS = [
@@ -38,7 +38,7 @@ export const DeadEndRetryWhenSchema = z.discriminatedUnion("kind", [
   z
     .object({
       kind: z.literal("claim-reaches"),
-      claim_id: DeadEndClaimIdSchema,
+      claim_id: ClaimIdSchema,
       reaches: DeadEndReachableDispositionSchema,
     })
     .strict(),
@@ -50,7 +50,7 @@ export const DeadEndRetryWhenSchema = z.discriminatedUnion("kind", [
   z
     .object({
       kind: z.literal("gap-closed"),
-      gap_id: z.string().regex(/^G-[0-9]+$/),
+      gap_id: z.string().regex(IDENTIFIER_PATTERNS.gap),
     })
     .strict(),
 ]);

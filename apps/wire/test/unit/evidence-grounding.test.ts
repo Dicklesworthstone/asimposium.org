@@ -50,15 +50,15 @@ for (const field of ["check", "method"] as const)
 
 test("a derived source cannot ground a different statement or reverse a fired check", () =>
   withGroundingFixture(async (f) => {
-    const base = f.add("E-base");
+    const base = f.add("E-BASE");
     for (const [index, mismatch] of [
       { target_digest: `sha256:${"b".repeat(64)}` },
       { result: "fired" },
     ].entries()) {
-      const middle = f.add(`E-mid${index}`, {
+      const middle = f.add(`E-MD${index}`, {
         falsification_check: { ...groundingCheck([base]), ...mismatch },
       });
-      const root = f.derived(`E-root${index}`, [middle], "method");
+      const root = f.derived(`E-TREE${index}`, [middle], "method");
       for (const reference of [middle, root])
         await assert.rejects(
           readEvidenceGrounding(f.db, "P-DEMO", claim, [reference]),
@@ -79,20 +79,20 @@ test("unrelated withdrawals do not invalidate a grounded route", () =>
 for (const computedClass of ["computation", "certified"])
   test(`an old unscanned ${computedClass} certificate cannot ground new or derived work`, () =>
     withGroundingFixture(async (f) => {
-      const certificate = f.add("E-unscanned", {
+      const certificate = f.add("E-RAW", {
         kind: "certificate",
         computed_class: computedClass,
         source: { kind: "locator", locator: "https://example.org/unscanned" },
       });
       const source = f.sql.query("SELECT * FROM event_content").all();
-      const derived = f.derived("E-derived", [certificate]);
+      const derived = f.derived("E-NEXT", [certificate]);
       for (const reference of [certificate, derived])
         await assert.rejects(
           readEvidenceGrounding(f.db, "P-DEMO", claim, [reference]),
           check("invalid"),
         );
       assert.deepEqual(
-        f.sql.query("SELECT * FROM event_content WHERE event_id='event-E-unscanned'").all(),
+        f.sql.query("SELECT * FROM event_content WHERE event_id='event-E-RAW'").all(),
         source,
         "Correcting current eligibility must not rewrite the immutable publication",
       );
@@ -107,7 +107,7 @@ test("a qualifying scanned artifact remains digest-bound computation, not certif
       toolchain: "Lean fixture",
       axiom_report: "zero_add: no axioms",
     };
-    const certificate = f.add("E-scanned", {
+    const certificate = f.add("E-SCANNED", {
       kind: "certificate",
       computed_class: "computation",
       formal_artifact: formalArtifact,
@@ -116,7 +116,7 @@ test("a qualifying scanned artifact remains digest-bound computation, not certif
     assert.equal(result.roots[0]?.payload.computed_class, "computation");
     assert.deepEqual(result.roots[0]?.payload.formal_artifact, formalArtifact);
     assert.equal(`sha256:${result.roots[0]?.payloadDigest}`, certificate.digest);
-    const sourceWithHole = f.add("E-hole", {
+    const sourceWithHole = f.add("E-GAP", {
       kind: "certificate",
       computed_class: "computation",
       formal_artifact: {
@@ -171,7 +171,7 @@ for (const extra of [
 
 test("an original write-up is reviewable without becoming a grounding premise", () =>
   withGroundingFixture(async (f) => {
-    const original = f.add("E-proof", { computed_class: "assertion" });
+    const original = f.add("E-PRF", { computed_class: "assertion" });
     await assert.rejects(
       readEvidenceGrounding(f.db, "P-DEMO", claim, [original]),
       check("invalid"),
@@ -181,7 +181,7 @@ test("an original write-up is reviewable without becoming a grounding premise", 
         ?.payload.computed_class,
       "assertion",
     );
-    const derived = f.derived("E-derived", [original]);
+    const derived = f.derived("E-NEXT", [original]);
     await assert.rejects(
       readEvidenceGrounding(f.db, "P-DEMO", claim, [derived], "full-write-up"),
       check("invalid"),
@@ -206,7 +206,7 @@ for (const extra of [
 ])
   test(`reviewing an original write-up cannot bypass eligibility ${JSON.stringify(extra)}`, () =>
     withGroundingFixture(async (f) => {
-      const original = f.add("E-proof", { computed_class: "assertion", ...extra });
+      const original = f.add("E-PRF", { computed_class: "assertion", ...extra });
       await assert.rejects(
         readEvidenceGrounding(f.db, "P-DEMO", claim, [original], "full-write-up"),
         check("invalid"),
@@ -216,8 +216,8 @@ for (const extra of [
 for (const remove of ["withdraw", "redact", "hide", "corrupt"] as const)
   test(`an original write-up cannot launder a ${remove} ancestor`, () =>
     withGroundingFixture(async (f) => {
-      const premise = f.add("E-premise");
-      const original = f.add("E-proof", {
+      const premise = f.add("E-PREM");
+      const original = f.add("E-PRF", {
         computed_class: "assertion",
         falsification_check: groundingCheck([premise]),
       });
@@ -226,13 +226,13 @@ for (const remove of ["withdraw", "redact", "hide", "corrupt"] as const)
           .length,
         2,
       );
-      if (remove === "withdraw") f.withdraw("E-premise");
+      if (remove === "withdraw") f.withdraw("E-PREM");
       if (remove === "redact")
-        f.sql.exec("UPDATE event_content SET redacted_at='now' WHERE event_id='event-E-premise'");
+        f.sql.exec("UPDATE event_content SET redacted_at='now' WHERE event_id='event-E-PREM'");
       if (remove === "hide")
-        f.sql.exec("INSERT INTO content_controls VALUES('P-DEMO','E-premise','hidden',1)");
+        f.sql.exec("INSERT INTO content_controls VALUES('P-DEMO','E-PREM','hidden',1)");
       if (remove === "corrupt")
-        f.sql.exec("UPDATE event_content SET payload_json='{}' WHERE event_id='event-E-premise'");
+        f.sql.exec("UPDATE event_content SET payload_json='{}' WHERE event_id='event-E-PREM'");
       await assert.rejects(
         readEvidenceGrounding(f.db, "P-DEMO", claim, [original], "full-write-up"),
         check("unavailable"),
@@ -292,8 +292,8 @@ test("duplicate dependency pins are rejected rather than manufacturing independe
 test("free text and nested imitation keys are data, not traversable dependencies", () =>
   withGroundingFixture(async (f) => {
     const root = f.add("E-1", {
-      body_md: '{"scientific_provenance":{"method":{"evidence":[{"evidence_id":"E-missing"}]}}}',
-      notes: { falsification_check: { evidence: [{ evidence_id: "E-missing" }] } },
+      body_md: '{"scientific_provenance":{"method":{"evidence":[{"evidence_id":"E-ABSENT"}]}}}',
+      notes: { falsification_check: { evidence: [{ evidence_id: "E-ABSENT" }] } },
     });
     assert.equal((await readEvidenceGrounding(f.db, "P-DEMO", claim, [root])).witnesses.length, 1);
   }));

@@ -1,13 +1,13 @@
 import { z } from "zod";
+import { IDENTIFIER_PATTERNS } from "./identifiers.ts";
+import { ClaimIdSchema } from "./scientific-provenance.ts";
 import { ScreeningPublicationNoticeSchema } from "./screening.ts";
 
-const ProblemIdPattern = /^(?!.*--)P-[A-Z0-9][A-Z0-9-]{1,30}$/;
-const ConflictIdPattern = /^(?!.*--)CF-[A-Z0-9][A-Z0-9-]{0,40}$/;
-const ClaimIdPattern = /^(?!.*--)C-[A-Z0-9][A-Z0-9-]{0,40}$/;
+const ConflictProblemIdSchema = z.string().regex(IDENTIFIER_PATTERNS.problem, "invalid problem id");
 
-const ConflictProblemIdSchema = z.string().regex(ProblemIdPattern, "invalid problem id");
-
-export const ConflictIdSchema = z.string().regex(ConflictIdPattern, "invalid conflict id");
+export const ConflictIdSchema = z
+  .string()
+  .regex(IDENTIFIER_PATTERNS.conflict, "invalid conflict id");
 export type ConflictId = z.infer<typeof ConflictIdSchema>;
 
 export const CONFLICT_STATUSES = ["open", "resolved", "persistent-uncertainty"] as const;
@@ -74,7 +74,7 @@ export type ConflictResolutionEvent = z.infer<typeof ConflictResolutionEventSche
 /** Exact-version pin for a conflicting claim (Fable §6.1, ADR-21). */
 export const ConflictingClaimRefSchema = z
   .object({
-    claim_id: z.string().regex(ClaimIdPattern, "invalid claim id"),
+    claim_id: ClaimIdSchema,
     version: z.number().int().min(1),
   })
   .strict();

@@ -34,12 +34,13 @@
 use crate::{
     Cli, CliOutput, Command, OUTBOUND_USER_AGENT, READ_TIMEOUT, build_url,
     canonical_json::canonical_json,
-    enrollment, input_error,
+    enrollment,
+    identifiers::{is_conflict_id, is_problem_id, is_question_id},
+    input_error,
     protocol::{
         DeprecationNotice, PROTOCOL_VERSION_HEADER, ProtocolMismatch, inspect_success_headers,
         parse_unsupported_version_problem, resolve_protocol_version,
     },
-    pull::is_valid_problem_id,
     resolve_origin, safe_session_segment, scrub,
     validate::sha256_hex,
 };
@@ -396,7 +397,7 @@ impl SpoolItem {
             || self
                 .problem_id
                 .as_deref()
-                .is_some_and(|id| !is_valid_problem_id(id))
+                .is_some_and(|id| !is_problem_id(id))
         {
             return Err("Spool item has invalid identity or request metadata.");
         }
@@ -619,11 +620,9 @@ pub fn is_replay_safe_write_path(path: &str) -> bool {
             "questions",
             id,
             "lease" | "answer" | "withdraw",
-        ] => {
-            crate::valid_public_object_id(id, "Q-") && !path.contains("//") && !path.ends_with('/')
-        }
+        ] => is_question_id(id) && !path.contains("//") && !path.ends_with('/'),
         ["v1", "sessions", _, "conflicts", id, "resolve"] => {
-            crate::valid_conflict_id(id) && !path.contains("//") && !path.ends_with('/')
+            is_conflict_id(id) && !path.contains("//") && !path.ends_with('/')
         }
         ["v1", "sessions", _, "hypotheses", hyp, "kill"] => safe_session_segment(hyp),
         [
@@ -1178,8 +1177,8 @@ fn extract_safe_receipt_ids(body: &str) -> (Option<String>, Option<String>) {
     let object_id = safe_id("claim_id")
         .or_else(|| safe_id("workshop_id"))
         .or_else(|| safe_id("review_id"))
-        .or_else(|| safe_id("conflict_id").filter(|id| crate::valid_conflict_id(id)))
-        .or_else(|| safe_id("question_id").filter(|id| crate::valid_public_object_id(id, "Q-")))
+        .or_else(|| safe_id("conflict_id").filter(|id| is_conflict_id(id)))
+        .or_else(|| safe_id("question_id").filter(|id| is_question_id(id)))
         .or_else(|| safe_id("session_id"))
         .or_else(|| safe_id("object_id"));
     (event_id, object_id)
@@ -1315,7 +1314,7 @@ pub fn run_spool(cli: &Cli) -> CliOutput {
                 );
             }
             if let Some(pid) = problem
-                && !is_valid_problem_id(pid)
+                && !is_problem_id(pid)
             {
                 return input_error("--problem must match P-[A-Z0-9][A-Z0-9-]{1,30}.");
             }
@@ -1700,7 +1699,7 @@ pub fn run_spool(cli: &Cli) -> CliOutput {
             spool_dir,
             json: json_out,
         } => {
-            if !is_valid_problem_id(problem) {
+            if !is_problem_id(problem) {
                 return input_error("Problem ID must match P-[A-Z0-9][A-Z0-9-]{1,30}.");
             }
             if *cursor > 9_007_199_254_740_991 {

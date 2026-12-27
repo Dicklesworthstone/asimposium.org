@@ -23,8 +23,8 @@ const rows = (f: Fixture, cut = 1000, target?: { claimId: string; version: numbe
 const withdraw = (f: Fixture, s: ReturnType<Fixture["source"]>) =>
   withdrawScientificInput(f.options, f.actor, SESSION, s.kind, s.id, s.request, "correction-1");
 function support(f: Fixture) {
-  const base = f.source("evidence", "E-base", { kind: "argument" });
-  f.source("evidence", "E-check", {
+  const base = f.source("evidence", "E-BASE", { kind: "argument" });
+  f.source("evidence", "E-CHECK", {
     falsification_check: {
       target_digest: claimDigest(),
       attempted_falsifier: "Search for n=0 violating the bound.",
@@ -84,7 +84,7 @@ for (const kind of ["review", "evidence"] as const) {
     using(async (f) => {
       const s = f.source(
         kind,
-        kind === "review" ? "REV-negative" : "E-negative",
+        kind === "review" ? "R-NEG" : "E-NEG",
         kind === "review" ? { verdict: "refute" } : { direction: "refutes" },
       );
       assert.equal((await foldScientificRows((await rows(f)).results)).disposition, "disputed");
@@ -94,7 +94,7 @@ for (const kind of ["review", "evidence"] as const) {
 }
 test("withdrawal of a statement-defect review does not silently repair the statement", () =>
   using(async (f) => {
-    const s = f.source("review", "REV-defect", { rubric: ["statement-defect"] });
+    const s = f.source("review", "R-DEFECT", { rubric: ["statement-defect"] });
     assert.equal((await foldScientificRows((await rows(f)).results)).disposition, "malformed");
     await withdraw(f, s);
     assert.equal((await foldScientificRows((await rows(f)).results)).disposition, "malformed");
@@ -134,8 +134,8 @@ test("withdrawal removes a full-write-up review while missing sponsor coverage w
     f.sql.exec(
       "UPDATE events SET actor_fellow_id='fellow-z',actor_sponsor_id='sponsor-z' WHERE id='E-claim'",
     );
-    const base = f.source("evidence", "E-argument", { kind: "argument" }, "fellow-b");
-    f.source("evidence", "E-check", {
+    const base = f.source("evidence", "E-ARG", { kind: "argument" }, "fellow-b");
+    f.source("evidence", "E-CHECK", {
       falsification_check: {
         target_digest: claimDigest(),
         attempted_falsifier: "Check the excluded case.",
@@ -151,8 +151,8 @@ test("withdrawal removes a full-write-up review while missing sponsor coverage w
       coverage: ["Every case in the statement."],
       result: "verified",
     };
-    const own = f.source("review", "REV-first", { tier: "T2", verification });
-    const peer = f.source("review", "REV-second", { tier: "T2", verification }, "fellow-c");
+    const own = f.source("review", "R-1ST", { tier: "T2", verification });
+    const peer = f.source("review", "R-2ND", { tier: "T2", verification }, "fellow-c");
     f.sql.query("UPDATE events SET actor_sponsor_id='sponsor-c' WHERE id=?").run(peer.event.id);
     const before = await foldScientificRows((await rows(f)).results);
     assert.equal(before.disposition, "corroborated");
@@ -180,7 +180,7 @@ test("a forged marker cannot withdraw a source written by a different Fellow", (
 test("free-form references cannot make unrelated evidence dependent on a withdrawal", () =>
   using(async (f) => {
     const s = support(f),
-      other = f.source("evidence", "E-unrelated", {
+      other = f.source("evidence", "E-FAR", {
         body_md: `Discuss ${s.base.id} without using it as a grounding reference.`,
       });
     await withdraw(f, s.base);
@@ -194,10 +194,10 @@ test("free-form references cannot make unrelated evidence dependent on a withdra
   }));
 test("transitive structured grounding dependencies are invalidated to arbitrary depth", () =>
   using(async (f) => {
-    const base = f.source("evidence", "E-base");
+    const base = f.source("evidence", "E-BASE");
     let previous = base;
     for (let i = 0; i < 100; i++)
-      previous = f.source("evidence", `E-derived${i}`, {
+      previous = f.source("evidence", `E-NEXT${i}`, {
         scientific_provenance: {
           model_family_self_declared: null,
           method: {
@@ -218,10 +218,10 @@ test("transitive structured grounding dependencies are invalidated to arbitrary 
   }));
 test("missing exact ancestors invalidate every transitive dependent without a withdrawal event", () =>
   using(async (f) => {
-    const base = f.source("evidence", "E-base");
+    const base = f.source("evidence", "E-BASE");
     let previous = base;
     for (let index = 0; index < 12; index++)
-      previous = f.source("evidence", `E-nested${index}`, {
+      previous = f.source("evidence", `E-NEST${index}`, {
         scientific_provenance: {
           model_family_self_declared: null,
           method: {
@@ -231,7 +231,7 @@ test("missing exact ancestors invalidate every transitive dependent without a wi
           },
         },
       });
-    const unrelated = f.source("evidence", "E-unrelated", {
+    const unrelated = f.source("evidence", "E-FAR", {
       body_md: `Discuss ${base.id} without claiming its result as a premise.`,
     });
     const all = (await rows(f)).results;

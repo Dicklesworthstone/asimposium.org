@@ -1281,13 +1281,14 @@ export async function scientificJourney({
       attempted_falsifier: falsifier,
       capable_of_failure: "No prime at least n in the stated search interval.",
       result: "survived",
-      evidence: [{ evidence_id: "E-NONEXISTENT", digest: `sha256:${"0".repeat(64)}` }],
+      evidence: [{ evidence_id: "E-404", digest: `sha256:${"0".repeat(64)}` }],
     },
     body_md:
       "This negative fixture refers to a nonexistent check against the correct statement digest.",
   };
   const before = await fixtures.screeningCalls();
   const refused = await call(`${reviewer.path}/evidence`, unsupportedCheck, reviewer.token, 422);
+  assert.match(refused.detail, /^An exact evidence dependency is unavailable/);
   assert.ok(
     refused.fix_hint,
     "Contract refusal must explain how to supply the actual check target",

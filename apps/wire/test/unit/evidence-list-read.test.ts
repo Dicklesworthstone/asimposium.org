@@ -602,17 +602,20 @@ test("evidence without a recorded class stays listed, and no class is made up fo
   }
 });
 
-test("claim target identity follows the shared contract, including legacy zero identifiers", async () => {
+test("claim target identity follows the shared contract up to its longest number", async () => {
   const f = fixture();
   try {
-    f.event("claim", "C-0", {
-      claim_id: "C-0",
-      kind: "definition",
-      statement: "Legacy identifier.",
-    });
-    f.evidence(1, false, { bears_on_id: "C-0" });
+    // The writer counts from one, so a record about C-0 is damaged and is left out by name.
+    const longest = `C-${"9".repeat(16)}`;
+    for (const [index, id] of [longest, "C-0"].entries()) {
+      f.event("claim", id, { claim_id: id, kind: "definition", statement: "A claim." });
+      f.evidence(index + 1, false, { bears_on_id: id });
+    }
     const face = (await loadEvidenceList(f.db, PROBLEM)).face;
-    expect(face.evidence[0]?.bears_on).toEqual({ kind: "claim", id: "C-0", version: 1 });
+    expect(face.evidence.map((entry) => entry.bears_on)).toEqual([
+      { kind: "claim", id: longest, version: 1 },
+    ]);
+    expect(face).toMatchObject({ omitted: ["content_unavailable"], unavailable_count: 1 });
     const empty = (await loadEvidenceList(f.db, PROBLEM, { through: 0, after: 0 })).face;
     expect(empty).toMatchObject({ cursor: 0, count: 0, scanned_through: 0, next_after: null });
   } finally {

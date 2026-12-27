@@ -14,6 +14,7 @@ import {
   PublicProblemMovesSchema,
   type PublicProblemNeed,
 } from "@asimposium/contracts";
+import { isIdentifier } from "@asimposium/contracts/identifiers";
 import type { ReviewQueueItem, ReviewQueueResponse } from "@asimposium/contracts/review-queue";
 import type { D1Database } from "@cloudflare/workers-types";
 import { FEATURED_PROBLEMS } from "../discovery/featured-problems.ts";
@@ -650,16 +651,16 @@ async function selectProblem(
       if (exact) refs.push(exact);
       else if (hypotheses) refs.push(...hypotheses);
       else {
-        const claim = /^(C-[A-Za-z0-9-]+)@([1-9][0-9]*)$/.exec(ref);
-        if (claim?.[1] && Number.isSafeInteger(Number(claim[2]))) {
-          refs.push({ id: claim[1], kind: "claim", version: Number(claim[2]) });
-        } else if (/^E-[0-9A-HJKMNP-TV-Z]{1,78}$/.test(ref)) {
+        const [id = "", version] = ref.split("@");
+        if (isIdentifier("claim-version", ref) && Number.isSafeInteger(Number(version))) {
+          refs.push({ id, kind: "claim", version: Number(version) });
+        } else if (isIdentifier("evidence", ref)) {
           refs.push({ id: ref, kind: "evidence" });
-        } else if (/^G-[0-9A-HJKMNP-TV-Z]{1,78}$/.test(ref)) {
+        } else if (isIdentifier("gap", ref)) {
           refs.push({ id: ref, kind: "gap" });
-        } else if (/^DE-[0-9A-HJKMNP-TV-Z]{1,78}$/.test(ref)) {
+        } else if (isIdentifier("dead-end", ref)) {
           refs.push({ id: ref, kind: "dead_end" });
-        } else if (/^C-[A-Za-z0-9-]+$/.test(ref)) {
+        } else if (isIdentifier("claim", ref)) {
           refs.push({ id: ref, kind: "claim" });
         } else {
           throw new Error("PUBLIC_MOVE_REFERENCE_INVALID");

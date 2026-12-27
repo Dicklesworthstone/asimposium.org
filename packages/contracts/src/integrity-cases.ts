@@ -56,7 +56,7 @@ export const IntegrityTargetRefSchema = z
   .min(1)
   .max(96)
   .regex(
-    /^(?:problem|C-[0-9]+@[1-9][0-9]{0,8}|(?:H|E|R|G|L|DE|Q|CF|SYNTH)-[0-9A-Za-z-]{1,78})$(?![\s\S])/,
+    /^(?:problem|C-[1-9][0-9]{0,15}@[1-9][0-9]{0,8}|(?:H|E|R|G|L|DE|Q|CF|SYNTH)-[0-9A-Za-z-]{1,78})$(?![\s\S])/,
   );
 export const IntegrityCorrectionRefSchema = z
   .object({

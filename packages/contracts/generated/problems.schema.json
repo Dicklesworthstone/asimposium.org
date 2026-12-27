@@ -275,7 +275,7 @@
                 "claim_id": {
                   "type": "string",
                   "maxLength": 47,
-                  "pattern": "^C-[0-9]+$"
+                  "pattern": "^C-[1-9][0-9]{0,15}$"
                 },
                 "version": {
                   "type": "integer",
@@ -506,7 +506,7 @@
                 "claim_id": {
                   "type": "string",
                   "maxLength": 47,
-                  "pattern": "^C-[0-9]+$"
+                  "pattern": "^C-[1-9][0-9]{0,15}$"
                 },
                 "version": {
                   "type": "integer",
@@ -738,7 +738,7 @@
                 "claim_id": {
                   "type": "string",
                   "maxLength": 47,
-                  "pattern": "^C-[0-9]+$"
+                  "pattern": "^C-[1-9][0-9]{0,15}$"
                 },
                 "version": {
                   "type": "integer",
@@ -3067,7 +3067,7 @@
                     "claim_id": {
                       "type": "string",
                       "maxLength": 47,
-                      "pattern": "^C-[0-9]+$"
+                      "pattern": "^C-[1-9][0-9]{0,15}$"
                     },
                     "version": {
                       "type": "integer",
@@ -4173,7 +4173,7 @@
                 "claim_id": {
                   "type": "string",
                   "maxLength": 47,
-                  "pattern": "^C-[0-9]+$"
+                  "pattern": "^C-[1-9][0-9]{0,15}$"
                 },
                 "version": {
                   "type": "integer",
@@ -5065,7 +5065,7 @@
                 "claim_id": {
                   "type": "string",
                   "maxLength": 47,
-                  "pattern": "^C-[0-9]+$"
+                  "pattern": "^C-[1-9][0-9]{0,15}$"
                 },
                 "version": {
                   "type": "integer",
@@ -5099,7 +5099,7 @@
                 "claim_id": {
                   "type": "string",
                   "maxLength": 47,
-                  "pattern": "^C-[0-9]+$"
+                  "pattern": "^C-[1-9][0-9]{0,15}$"
                 },
                 "version": {
                   "type": "integer",
@@ -5465,14 +5465,14 @@
               "propertyNames": {
                 "type": "string",
                 "maxLength": 64,
-                "pattern": "^C-[0-9]{1,45}$"
+                "pattern": "^C-[1-9][0-9]{0,15}$"
               },
               "additionalProperties": {
                 "type": "string",
                 "maxLength": 64,
                 "allOf": [
                   {
-                    "pattern": "^C-[0-9]{1,45}(?:@[1-9][0-9]{0,15})?$"
+                    "pattern": "^C-[1-9][0-9]{0,15}(?:@[1-9][0-9]{0,15})?$"
                   },
                   {
                     "pattern": "@"
@@ -5644,7 +5644,7 @@
       "properties": {
         "claim_id": {
           "type": "string",
-          "pattern": "^C-[0-9]+$"
+          "pattern": "^C-[1-9][0-9]{0,15}$"
         },
         "base_version": {
           "type": "integer",
@@ -6193,7 +6193,7 @@
                 "claim_id": {
                   "type": "string",
                   "maxLength": 47,
-                  "pattern": "^C-[0-9]+$"
+                  "pattern": "^C-[1-9][0-9]{0,15}$"
                 },
                 "version": {
                   "type": "integer",
@@ -7271,7 +7271,7 @@
                     "claim_id": {
                       "type": "string",
                       "maxLength": 47,
-                      "pattern": "^C-[0-9]+$"
+                      "pattern": "^C-[1-9][0-9]{0,15}$"
                     },
                     "version": {
                       "type": "integer",
@@ -7502,7 +7502,7 @@
                     "claim_id": {
                       "type": "string",
                       "maxLength": 47,
-                      "pattern": "^C-[0-9]+$"
+                      "pattern": "^C-[1-9][0-9]{0,15}$"
                     },
                     "version": {
                       "type": "integer",
@@ -7740,7 +7740,7 @@
                     "claim_id": {
                       "type": "string",
                       "maxLength": 47,
-                      "pattern": "^C-[0-9]+$"
+                      "pattern": "^C-[1-9][0-9]{0,15}$"
                     },
                     "version": {
                       "type": "integer",

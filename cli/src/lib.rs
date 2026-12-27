@@ -19,6 +19,7 @@ mod corrections;
 pub mod credentials;
 pub mod doctor;
 mod enrollment;
+pub mod identifiers;
 pub mod pop;
 pub mod protocol;
 pub mod pull;
@@ -554,22 +555,6 @@ pub enum ConflictCommand {
         #[command(flatten)]
         request: LedgerWriteArgs,
     },
-}
-
-// Path components accepted by ConflictIdSchema, shared by live and spooled writes.
-fn valid_conflict_id(id: &str) -> bool {
-    valid_public_object_id(id, "CF-")
-}
-
-fn valid_public_object_id(id: &str, prefix: &str) -> bool {
-    let Some(suffix) = id.strip_prefix(prefix) else {
-        return false;
-    };
-    let alphanumeric = |byte: u8| byte.is_ascii_uppercase() || byte.is_ascii_digit();
-    (1..=41).contains(&suffix.len())
-        && alphanumeric(suffix.as_bytes()[0])
-        && !id.contains("--")
-        && suffix.bytes().all(|b| alphanumeric(b) || b == b'-')
 }
 
 enum WriteBody<'a> {
@@ -1248,7 +1233,7 @@ fn run_cli_write(
                 session, conflict, ..
             },
         } => {
-            if !valid_conflict_id(conflict) {
+            if !identifiers::is_conflict_id(conflict) {
                 return input_error(
                     "Use the CF- conflict ID from the public conflicts face or normalization receipt.",
                 );

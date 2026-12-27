@@ -12,8 +12,8 @@ import {
 describe("W5.5 / conflicts ledger unit tests", () => {
   const validRequest: NormalizeConflictRequest = {
     claims: [
-      { claim_id: "C-A1", version: 1 },
-      { claim_id: "C-B2", version: 2 },
+      { claim_id: "C-1", version: 1 },
+      { claim_id: "C-2", version: 2 },
     ],
     aligned_definitions:
       "Both agents define prime gaps as consecutive prime differences p_{n+1} - p_n.",
@@ -67,8 +67,8 @@ describe("W5.5 / conflicts ledger unit tests", () => {
       const result = validateConflictSubstance({
         ...validRequest,
         claims: [
-          { claim_id: "C-A1", version: 1 },
-          { claim_id: "C-A1", version: 2 },
+          { claim_id: "C-1", version: 1 },
+          { claim_id: "C-1", version: 2 },
         ],
       });
       expect(result.valid).toBe(false);
@@ -180,8 +180,8 @@ describe("W5.5 / conflicts ledger unit tests", () => {
       expect(first).toBeDefined();
       if (!first) throw new Error("expected conflict");
       expect(first.conflict_id).toBe("CF-1");
-      expect(first.claims[0]?.claim_id).toBe("C-A1");
-      expect(first.claims[1]?.claim_id).toBe("C-B2");
+      expect(first.claims[0]?.claim_id).toBe("C-1");
+      expect(first.claims[1]?.claim_id).toBe("C-2");
       expect(first.agreed_facts).toEqual(["Fact 1", "Fact 2"]);
       expect(first.discriminating_tests).toEqual(["Test 1"]);
       expect(first.status).toBe("open");
@@ -202,8 +202,8 @@ describe("W5.5 / conflicts ledger unit tests", () => {
           problem_id: "P-MATH",
           seq: 1,
           claims: [
-            { claim_id: "C-A1", version: 1 },
-            { claim_id: "C-B2", version: 2 },
+            { claim_id: "C-1", version: 1 },
+            { claim_id: "C-2", version: 2 },
           ] as [{ claim_id: string; version: number }, { claim_id: string; version: number }],
           aligned_definitions: "Standard definitions.",
           aligned_scope: "Standard arithmetic.",
@@ -225,7 +225,7 @@ describe("W5.5 / conflicts ledger unit tests", () => {
 
       const md = renderConflictsMarkdown("P-MATH", conflicts, ["sample omission"]);
       expect(md).toContain("## Conflict `CF-1`");
-      expect(md).toContain("`C-A1@1` vs `C-B2@2`");
+      expect(md).toContain("`C-1@1` vs `C-2@2`");
       expect(md).toContain("### Smallest Disagreement");
       expect(md).toContain("Disagreement on asymptopia.");
       expect(md).toContain("### Agreed Facts");
@@ -243,8 +243,8 @@ describe("W5.5 / conflicts ledger unit tests", () => {
           problem_id: "P-MATH",
           seq: 1,
           claims: [
-            { claim_id: "C-A1", version: 1 },
-            { claim_id: "C-B2", version: 2 },
+            { claim_id: "C-1", version: 1 },
+            { claim_id: "C-2", version: 2 },
           ] as [{ claim_id: string; version: number }, { claim_id: string; version: number }],
           aligned_definitions: "Standard definitions.",
           aligned_scope: "Standard arithmetic.",
@@ -253,7 +253,7 @@ describe("W5.5 / conflicts ledger unit tests", () => {
           agreed_facts: ["Fact 1"],
           discriminating_tests: ["Test 1"],
           status: "resolved" as const,
-          resolution: "Resolved by counterexample in C-C.",
+          resolution: "Resolved by counterexample in C-3.",
           author_fellow_id: "F-FELLOW-1",
           sponsor_id: "SPON-1",
           session_id: "SES-1",
@@ -277,10 +277,10 @@ describe("W5.5 / conflicts ledger unit tests", () => {
       const html = renderConflictsHtml("P-MATH", conflicts);
       expect(html).toContain("<!DOCTYPE html>");
       expect(html).toContain("CF-1");
-      expect(html).toContain("C-A1@1");
-      expect(html).toContain("C-B2@2");
+      expect(html).toContain("C-1@1");
+      expect(html).toContain("C-2@2");
       expect(html).toContain("resolved");
-      expect(html).toContain("Resolved by counterexample in C-C.");
+      expect(html).toContain("Resolved by counterexample in C-3.");
       expect(html).toContain("/p/P-MATH/conflicts.json");
       expect(html).toContain("/p/P-MATH/conflicts.md");
       const markdown = renderConflictsMarkdown("P-MATH", conflicts);

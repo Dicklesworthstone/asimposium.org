@@ -225,7 +225,7 @@
                   "id": {
                     "type": "string",
                     "maxLength": 128,
-                    "pattern": "^C-[0-9]+$"
+                    "pattern": "^C-[1-9][0-9]{0,15}$"
                   },
                   "scope": {
                     "type": "string",
@@ -2489,7 +2489,7 @@
                       "id": {
                         "type": "string",
                         "maxLength": 128,
-                        "pattern": "^C-[0-9]+$"
+                        "pattern": "^C-[1-9][0-9]{0,15}$"
                       },
                       "scope": {
                         "type": "string",
@@ -5017,7 +5017,7 @@
             "claim_id": {
               "type": "string",
               "maxLength": 47,
-              "pattern": "^C-[0-9]+$"
+              "pattern": "^C-[1-9][0-9]{0,15}$"
             },
             "version": {
               "type": "integer",
@@ -5510,7 +5510,7 @@
                           "evidence_id": {
                             "type": "string",
                             "maxLength": 80,
-                            "pattern": "^E-[A-Za-z0-9]+$"
+                            "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                           },
                           "digest": {
                             "type": "string",
@@ -5650,7 +5650,7 @@
             },
             "evidence_id": {
               "type": "string",
-              "pattern": "^E-[A-Za-z0-9]{1,78}$"
+              "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
             },
             "evidence_event_id": {
               "type": "string",
@@ -5794,7 +5794,7 @@
         "id": {
           "type": "string",
           "maxLength": 512,
-          "pattern": "^asimposium_[A-Za-z0-9_]+_v[1-9][0-9]*$"
+          "pattern": "^asimposium_(?:[0-9a-f]{2}){1,128}_(?:[0-9a-f]{2}){3,18}_v[1-9][0-9]{0,15}$"
         },
         "type": {
           "type": "string",
@@ -5808,7 +5808,7 @@
         "URL": {
           "type": "string",
           "maxLength": 1024,
-          "pattern": "^https:\\/\\/asimposium\\.org\\/p\\/[^/?#]+\\/claims\\/C-[0-9]+@[1-9][0-9]*$"
+          "pattern": "^https:\\/\\/asimposium\\.org\\/p\\/[^/?#]+\\/claims\\/C-[1-9][0-9]{0,15}@[1-9][0-9]{0,15}$"
         },
         "author": {
           "type": "array",
@@ -6057,7 +6057,7 @@
         },
         "problem_id": {
           "type": "string",
-          "pattern": "^P-[A-Z0-9][A-Z0-9-]{1,30}$"
+          "pattern": "^(?!.*--)P-[A-Z0-9][A-Z0-9-]{1,30}$"
         },
         "through": {
           "type": "integer",
@@ -6228,7 +6228,7 @@
           "claim_id": {
             "type": "string",
             "maxLength": 47,
-            "pattern": "^C-[0-9]+$"
+            "pattern": "^C-[1-9][0-9]{0,15}$"
           },
           "version": {
             "type": "integer",

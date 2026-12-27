@@ -102,9 +102,9 @@ describe("stale-route validation covers the entire dependency set", () => {
   for (const status of ["killed", "refined"] as const) {
     test(`a ${status} hypothesis retains its closing event after the old cutoff and later leases`, async () => {
       const { sql, db } = fixture();
-      sql.query("INSERT INTO hypotheses VALUES ('p', 'H-route', ?)").run(status);
+      sql.query("INSERT INTO hypotheses VALUES ('p', 'H-PATH', ?)").run(status);
       sql
-        .query("INSERT INTO events VALUES ('p', 'closed', 90, 'hypothesis', 'H-route', 2, ?)")
+        .query("INSERT INTO events VALUES ('p', 'closed', 90, 'hypothesis', 'H-PATH', 2, ?)")
         .run(`hypothesis.${status}`);
       for (const [index, type] of [
         "lease.acquired",
@@ -112,14 +112,14 @@ describe("stale-route validation covers the entire dependency set", () => {
         "lease.challenged",
       ].entries()) {
         sql
-          .query("INSERT INTO events VALUES ('p', ?, ?, 'hypothesis', 'H-route', 1, ?)")
+          .query("INSERT INTO events VALUES ('p', ?, ?, 'hypothesis', 'H-PATH', 1, ?)")
           .run(`lease-${index}`, 91 + index, type);
       }
       expect(
-        await findStaleRoutes(db, "p", staleRouteReferences([...openPrefix(), "H-route"])),
+        await findStaleRoutes(db, "p", staleRouteReferences([...openPrefix(), "H-PATH"])),
       ).toEqual([
         {
-          ref: "H-route",
+          ref: "H-PATH",
           state: `hypothesis-${status}`,
           closed_by_event_id: "closed",
           closed_at_seq: 90,
@@ -184,9 +184,9 @@ describe("stale-route validation covers the entire dependency set", () => {
     const { sql, db } = fixture();
     retract(sql, "other", "C-90");
     revise(sql, "other", "C-90");
-    sql.exec("INSERT INTO hypotheses VALUES ('other', 'H-route', 'killed')");
+    sql.exec("INSERT INTO hypotheses VALUES ('other', 'H-PATH', 'killed')");
     expect(
-      await findStaleRoutes(db, "p", staleRouteReferences(["C-90", "C-90@1", "H-route"])),
+      await findStaleRoutes(db, "p", staleRouteReferences(["C-90", "C-90@1", "H-PATH"])),
     ).toEqual([]);
   });
 
@@ -370,13 +370,13 @@ describe("stale-route admission runs in the publication transaction", () => {
   ] as const) {
     test(`a ${closure} route cannot pass between preflight and publication`, async () => {
       const { sql, db } = fixture();
-      const reference = closure.startsWith("hypothesis") ? "H-route" : "C-90@1";
+      const reference = closure.startsWith("hypothesis") ? "H-PATH" : "C-90@1";
       expect(await findStaleRoutes(db, "p", staleRouteReferences([reference]))).toEqual([]);
       if (closure === "claim-retracted") retract(sql, "p", reference);
       else if (closure === "claim-version-superseded") revise(sql, "p", "C-90");
       else
         sql
-          .query("INSERT INTO hypotheses VALUES ('p', 'H-route', ?)")
+          .query("INSERT INTO hypotheses VALUES ('p', 'H-PATH', ?)")
           .run(closure === "hypothesis-killed" ? "killed" : "refined-into");
       publication(sql);
       await expect(check(db, [...openPrefix(), reference])).rejects.toThrow("STALE_ROUTE_CHANGED");
@@ -395,9 +395,9 @@ describe("stale-route admission runs in the publication transaction", () => {
     const { sql, db } = fixture();
     revise(sql, "p", "C-90");
     retract(sql, "p", "C-90@1");
-    sql.exec("INSERT INTO hypotheses VALUES ('p', 'H-route', 'open')");
+    sql.exec("INSERT INTO hypotheses VALUES ('p', 'H-PATH', 'open')");
     publication(sql);
-    await expect(check(db, ["C-90", "C-90@3", "H-route", "G-unknown"])).resolves.toEqual([1]);
+    await expect(check(db, ["C-90", "C-90@3", "H-PATH", "G-unknown"])).resolves.toEqual([1]);
     expect(staleRouteAdmissionGuards(db, "p", [], "publication")).toEqual([]);
   });
 });

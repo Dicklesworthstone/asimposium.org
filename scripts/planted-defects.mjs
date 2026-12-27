@@ -323,9 +323,9 @@ export const PLANTS = [
     bead: "qvzk",
     // The defect that made every public hypotheses face fail for real
     // (Crockford-minted) hypothesis ids.
-    file: "packages/contracts/src/hypotheses.ts",
-    find: "  .regex(/^H-(?:[0-9A-HJKMNP-TV-Z]{1,78}|[0-9a-f]{64})(?![\\s\\S])/);",
-    replace: "  .regex(/^H-[0-9]{1,78}(?![\\s\\S])/);",
+    file: "packages/contracts/src/identifiers.ts",
+    find: "  hypothesis: new RegExp(`^H-(?:${DRAWN}|[0-9a-f]{64})$`),",
+    replace: "  hypothesis: /^H-[0-9]{1,78}$/,",
     command: LANE("hypotheses-evidence"),
   },
   {

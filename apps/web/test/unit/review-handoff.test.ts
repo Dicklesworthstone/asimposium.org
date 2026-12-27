@@ -77,7 +77,7 @@ describe("exact claim review navigation", () => {
     expect(text).toContain("capable-of-failure check");
     expect(text).toContain("not a scientific review or a permission grant");
     const largest = reviewHandoffForClaim(
-      "P-" + "A".repeat(31), "C-" + "1".repeat(40), Number.MAX_SAFE_INTEGER, 999999999999999,
+      "P-" + "A".repeat(31), "C-" + "9".repeat(16), Number.MAX_SAFE_INTEGER, 999999999999999,
     );
     expect(largest).toBeDefined();
     expect(SponsorDirectiveRequestSchema.safeParse({

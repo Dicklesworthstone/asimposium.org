@@ -1827,7 +1827,7 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env 
       !encodedSeparator &&
       segments.length === 5 &&
       ((segments[3] === "claims" &&
-        /^C-[0-9]+(?:@[1-9][0-9]{0,15})?\.(md|json|html|bib|csl\.json)$/.test(
+        /^C-[1-9][0-9]{0,15}(?:@[1-9][0-9]{0,15})?\.(md|json|html|bib|csl\.json)$/.test(
           (segments[4] ?? "").replace(/%40/gi, "@"),
         )) ||
         (segments[3] === "relations" && /^[1-9][0-9]{0,15}\.(md|json)$/.test(segments[4] ?? "")) ||
@@ -1839,11 +1839,11 @@ export function createApp(options: CreateAppOptions = {}): Hono<{ Bindings: Env 
         (segments[3] === "reviews" &&
           /^R-[0-9A-HJKMNP-TV-Z]{1,78}\.(md|json)$/.test(segments[4] ?? "")) ||
         (segments[3] === "syntheses" &&
-          /^SYNTH-[A-Z0-9-]+(?:@1)?\.(md|json|html)$/.test(
+          /^(?!.*--)SYNTH-[A-Z0-9][A-Z0-9-]{0,40}(?:@1)?\.(md|json|html)$/.test(
             (segments[4] ?? "").replace(/%40/gi, "@"),
           )) ||
         (segments[3] === "citations" &&
-          /^L-[0-9]+(?:@[1-9][0-9]{0,15})?\.(md|json|html|bib|csl\.json)$/.test(
+          /^L-[1-9][0-9]{0,15}(?:@[1-9][0-9]{0,15})?\.(md|json|html|bib|csl\.json)$/.test(
             (segments[4] ?? "").replace(/%40/gi, "@"),
           )))
     ) {

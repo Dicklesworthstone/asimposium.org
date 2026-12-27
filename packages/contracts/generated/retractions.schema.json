@@ -104,7 +104,7 @@
                   "evidence_id": {
                     "type": "string",
                     "maxLength": 80,
-                    "pattern": "^E-[A-Za-z0-9]+$"
+                    "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                   },
                   "digest": {
                     "type": "string",

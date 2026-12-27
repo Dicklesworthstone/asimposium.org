@@ -5,6 +5,7 @@ import {
   FellowNameSchema,
   SponsorIdSchema,
 } from "./enrollment.ts";
+import { IDENTIFIER_PATTERNS } from "./identifiers.ts";
 import { ReviewRequestIdSchema } from "./review-requests.ts";
 import { ClaimIdSchema, ProblemIdSchema } from "./sessions.ts";
 
@@ -131,7 +132,15 @@ export type SponsorInboxRequest = z.input<typeof SponsorInboxRequestSchema>;
 export const SponsorInboxSourceRefSchema = z
   .string()
   .max(80)
-  .regex(/^(?:C-[1-9][0-9]{0,15}@[1-9][0-9]{0,15}|[ER]-[0-9A-HJKMNP-TV-Z]{1,78})(?![\s\S])/)
+  .regex(
+    new RegExp(
+      [
+        IDENTIFIER_PATTERNS["claim-version"].source,
+        IDENTIFIER_PATTERNS.evidence.source,
+        IDENTIFIER_PATTERNS.review.source,
+      ].join("|"),
+    ),
+  )
   .refine(
     (reference) =>
       !reference.startsWith("C-") ||

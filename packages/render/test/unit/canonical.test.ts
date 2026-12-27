@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
+import { checkCanonicalJson } from "../../../contracts/test/_support/golden-vectors.ts";
 import {
   byteLength,
   contentFingerprint,
@@ -8,6 +9,9 @@ import {
 } from "../../src/canonical.ts";
 
 describe("stableStringify", () => {
+  test("gives the canonical text of the shared golden vectors", () => {
+    checkCanonicalJson("packages/render/src/canonical.ts stableStringify", stableStringify);
+  });
   test("is insensitive to key insertion order", () => {
     const a = { b: 1, a: { d: 2, c: 3 } };
     const b = { a: { c: 3, d: 2 }, b: 1 };

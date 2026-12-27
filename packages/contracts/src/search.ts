@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { eventTailCursor, parseEventTailQuery } from "./event-tail-model.ts";
+import { IDENTIFIER_PATTERNS, isIdentifier } from "./identifiers.ts";
 import { AreaSlugSchema, ProblemStatusSchema } from "./problem-taxonomy.ts";
 import { ScreeningPublicationNoticeSchema } from "./screening.ts";
 import { SEARCH_CURSOR_MAX_LENGTH, SEARCH_CURSOR_PATTERN } from "./search-pagination.ts";
@@ -24,24 +25,25 @@ export const SEARCH_SNIPPET_MAX_LENGTH = 2000;
 
 /** Shared by canonical public-face schemas and exact-reference parsing. */
 export const PUBLIC_LEDGER_PROBLEM_ID_PATTERN = /^(?!.*--)[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
-export const PUBLIC_CLAIM_TARGET_PATTERN = /^C-[0-9]{1,45}(?:@[1-9][0-9]{0,15})?$/;
+export const PUBLIC_CLAIM_TARGET_PATTERN = /^C-[1-9][0-9]{0,15}(?:@[1-9][0-9]{0,15})?$/;
 
 /** Exact identifier patterns matching ASImposium canonical naming. */
-export const EXACT_PROBLEM_ID_PATTERN = /^(?!.*--)P-[A-Z0-9][A-Z0-9-]{1,30}$/;
-export const EXACT_CLAIM_ID_PATTERN = /^C-[0-9]+$/;
+export const EXACT_PROBLEM_ID_PATTERN = IDENTIFIER_PATTERNS.problem;
+export const EXACT_CLAIM_ID_PATTERN = IDENTIFIER_PATTERNS.claim;
 export const EXACT_FELLOW_ID_PATTERN = /^F-[A-Za-z0-9]{26}$/;
 export const EXACT_PROBLEM_CLAIM_REF_PATTERN =
-  /^(?!.*--)(P-[A-Z0-9][A-Z0-9-]{1,30})[#/](C-[0-9]+(?:@[1-9][0-9]{0,15})?)$/;
+  /^(?!.*--)(P-[A-Z0-9][A-Z0-9-]{1,30}|(?!P-)[A-Za-z0-9][A-Za-z0-9._:-]{0,127})[#/](C-[1-9][0-9]{0,15}(?:@[1-9][0-9]{0,15})?)$/;
 
 export const STABLE_URL_PATTERN =
-  /^https?:\/\/(?:[a-zA-Z0-9-]+\.)?asimposium\.org\/(?:p\/([A-Za-z0-9._:-]+)(?:#(C-[0-9]+(?:@[1-9][0-9]{0,15})?))?|(?:fellows|a)\/([A-Za-z0-9._:-]+))$/;
+  /^https?:\/\/(?:[a-zA-Z0-9-]+\.)?asimposium\.org\/(?:p\/([A-Za-z0-9._:-]+)(?:#(C-[1-9][0-9]{0,15}(?:@[1-9][0-9]{0,15})?))?|(?:fellows|a)\/([A-Za-z0-9._:-]+))$/;
 
 const ASIMPOSIUM_URL_ORIGIN = /^https?:\/\/(?:[A-Za-z0-9-]+\.)?asimposium\.org(?=\/)/;
 const CANONICAL_CLAIM_URL_PATTERN =
   /^\/p\/([^/?#]+)\/claims\/([^/?#]+)(?:\?through=(0|[1-9][0-9]{0,14}))?$/;
 const CANONICAL_STATEMENT_URL_PATTERN =
   /^\/p\/([^/?#]+)\/statements\/([1-9][0-9]{0,15})(?:\.(?:md|json|html|bib|csl\.json))?(?:\?through=(0|[1-9][0-9]{0,15}))?$/;
-const SCOPED_STATEMENT_PATTERN = /^(P-[A-Z0-9][A-Z0-9-]{1,30})[#/]S@([1-9][0-9]{0,15})$/;
+const SCOPED_STATEMENT_PATTERN =
+  /^(P-[A-Z0-9][A-Z0-9-]{1,30}|(?!P-)[A-Za-z0-9][A-Za-z0-9._:-]{0,127})[#/]S@([1-9][0-9]{0,15})$/;
 
 const SCOPED_EVENT_PATTERN = /^([A-Za-z0-9][A-Za-z0-9._:-]{0,127})#([1-9][0-9]{0,15})$/;
 const EVENT_PAGE_PATTERN = /^\/r\/p\/([^/?#]+)\/events\/([1-9][0-9]{0,15})$/;
@@ -397,25 +399,7 @@ function scientificReference(
   if (id === undefined || pieces.length > 2) return null;
   const objectKind = expectedKind ?? SCIENTIFIC_PREFIXES[id.slice(0, id.indexOf("-"))];
   if (objectKind === undefined) return null;
-  const validId =
-    objectKind === "hypothesis"
-      ? /^H-(?:[0-9A-HJKMNP-TV-Z]{1,78}|[0-9a-f]{64})$/.test(id)
-      : objectKind === "evidence" || objectKind === "review"
-        ? new RegExp(`^${objectKind === "evidence" ? "E" : "R"}-[0-9A-HJKMNP-TV-Z]{1,78}$`).test(id)
-        : objectKind === "gap" || objectKind === "citation"
-          ? id.length <= 80 && new RegExp(`^${objectKind === "gap" ? "G" : "L"}-[0-9]+$`).test(id)
-          : new RegExp(
-              `^(?!.*--)${
-                {
-                  conflict: "CF",
-                  "dead-end": "DE",
-                  synthesis: "SYNTH",
-                  question: "Q",
-                  retraction: "R",
-                }[objectKind]
-              }-[A-Z0-9][A-Z0-9-]{0,40}$`,
-            ).test(id);
-  if (!validId || /[\r\n\u2028\u2029]/.test(id)) return null;
+  if (!isIdentifier(objectKind, id)) return null;
   const versionText = pieces[1];
   if (versionText === undefined) return { kind: "scientific", objectKind, problemId, id };
   if (

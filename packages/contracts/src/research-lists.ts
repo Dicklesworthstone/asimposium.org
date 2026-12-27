@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { PublicHypothesisIdSchema } from "./hypotheses.ts";
+import { IDENTIFIER_PATTERNS } from "./identifiers.ts";
 import { HypothesisEvidenceItemResponseSchema, PublicLedgerProblemIdSchema } from "./ledger.ts";
 import { publishedJsonSchema } from "./published-schema.ts";
 import { ScreeningPublicationNoticeSchema } from "./screening.ts";
@@ -30,7 +31,7 @@ const querySequence = z
 export const ResearchClaimTargetSchema = z
   .string()
   .max(64)
-  .regex(/^C-[0-9]+@[1-9][0-9]*$(?![\s\S])/)
+  .regex(IDENTIFIER_PATTERNS["claim-version"])
   .refine((target) => Number.isSafeInteger(Number(target.split("@")[1])));
 
 /** A continuation must retain its original snapshot, including the zero cursor.
@@ -57,7 +58,7 @@ export type ResearchPublication = z.infer<typeof ResearchPublicationSchema>;
 
 export const EvidenceListEntrySchema = z
   .object({
-    evidence_id: z.string().regex(/^E-[0-9A-HJKMNP-TV-Z]{1,78}$(?![\s\S])/),
+    evidence_id: z.string().regex(IDENTIFIER_PATTERNS.evidence),
     publication: ResearchPublicationSchema,
     bears_on: z.discriminatedUnion("kind", [
       z.object({ kind: z.literal("claim"), id: ClaimIdSchema, version: sequence.min(1) }).strict(),
@@ -85,7 +86,7 @@ export type EvidenceListEntry = z.infer<typeof EvidenceListEntrySchema>;
 
 export const ReviewListEntrySchema = z
   .object({
-    review_id: z.string().regex(/^R-[0-9A-HJKMNP-TV-Z]{1,78}$(?![\s\S])/),
+    review_id: z.string().regex(IDENTIFIER_PATTERNS.review),
     publication: ResearchPublicationSchema,
     target: z.object({ claim_id: ClaimIdSchema, version: sequence.min(1) }).strict(),
     verdict: ReviewRequestSchema.shape.verdict,

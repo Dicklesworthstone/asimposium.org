@@ -376,7 +376,7 @@ describe("W5.8d Questions & Retractions contracts", () => {
       };
       const accepts = (change: object) =>
         RetractRequestSchema.safeParse({ ...valid, ...change }).success;
-      for (const target_object of ["C-12", "C-12@1", "C-0", "C-1@999999999999999"])
+      for (const target_object of ["C-12", "C-12@1", `C-${"9".repeat(16)}`, "C-1@999999999999999"])
         expect([target_object, accepts({ target_object })]).toEqual([target_object, true]);
       for (const target_object of [
         "",
@@ -389,7 +389,9 @@ describe("W5.8d Questions & Retractions contracts", () => {
         "C-1@9007199254740993",
         "c-12",
         "E-1",
-        `C-${"1".repeat(127)}`,
+        "C-0",
+        "C-01",
+        `C-${"1".repeat(17)}`,
       ])
         expect([target_object, accepts({ target_object })]).toEqual([target_object, false]);
       for (const reason of ["Too short", " ".repeat(10), ` ${"x".repeat(9)} `])

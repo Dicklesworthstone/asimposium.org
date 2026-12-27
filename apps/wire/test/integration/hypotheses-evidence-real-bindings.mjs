@@ -509,7 +509,7 @@ await runLocalWorkerJourney(async (context) => {
     `/v1/sessions/${sessionIdA}/evidence`,
     {
       bears_on_kind: "hypothesis",
-      bears_on_id: "H-NONEXISTENT",
+      bears_on_id: "H-404",
       direction: "refutes",
       kind: "negative-result",
       source: { kind: "model_memory" },
@@ -520,6 +520,7 @@ await runLocalWorkerJourney(async (context) => {
     422,
   );
   assert.equal(invalidTargetHyp.code, "EVIDENCE_BODY_INVALID");
+  assert.equal(invalidTargetHyp.detail, "No hypothesis H-404 exists on this problem.");
 
   // 5c. Class 1: assertion via model_memory (P8 coercion)
   const evAssertionRes = await call(
@@ -693,13 +694,14 @@ await runLocalWorkerJourney(async (context) => {
       kind: "argument",
       source: { kind: "model_memory" },
       mode: "exploratory",
-      selected_hypothesis_id: "H-NONEXISTENT",
+      selected_hypothesis_id: "H-404",
       body_md: "Nonexistent selected hypothesis.",
     },
     authorA,
     422,
   );
   assert.equal(evBadSelected.code, "EVIDENCE_BODY_INVALID");
+  assert.equal(evBadSelected.title, "The selected hypothesis does not exist");
 
   // 5k. Formalization-friction evidence: this route needs the same detail as the
   // friction route (evidenceForms in scientific-journey.mjs covers every write path).
@@ -771,13 +773,14 @@ await runLocalWorkerJourney(async (context) => {
     `/v1/sessions/${sessionIdA}/hypotheses/${hypId1}/kill`,
     {
       hypothesis_id: hypId1,
-      killed_by_evidence_id: "E-NONEXISTENT",
+      killed_by_evidence_id: "E-404",
       reason: "Attempting kill with non-existent evidence.",
     },
     authorA,
     422,
   );
   assert.equal(killWithoutEvidence.code, "EVIDENCE_BODY_INVALID");
+  assert.equal(killWithoutEvidence.title, "The evidence cannot support this hypothesis withdrawal");
 
   // 6b. Attempt to kill with evidence that refutes a Claim instead of this hypothesis -> 422
   const evRefutesClaimRes = await call(

@@ -1,14 +1,15 @@
 import { z } from "zod";
 import { ArtifactUploadIdSchema } from "./artifact-uploads.ts";
+import { IDENTIFIER_PATTERNS } from "./identifiers.ts";
 import { ScreeningPublicationNoticeSchema } from "./screening.ts";
 
 export const ARTIFACT_PUBLICATIONS_SCHEMA_ID =
   "https://a.asimposium.org/schemas/artifact-publications.v1.json";
 export const ARTIFACT_PUBLICATION_MAX_RETRIES = 8;
 const safeId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/);
-const problemId = z.string().regex(/^(?!.*--)P-[A-Z0-9][A-Z0-9-]{1,30}$/);
+const problemId = z.string().regex(IDENTIFIER_PATTERNS.problem);
 const publicationId = z.string().regex(/^AP-[a-f0-9]{32}$/);
-const evidenceId = z.string().regex(/^E-[A-Za-z0-9]{1,78}$/);
+const evidenceId = z.string().regex(IDENTIFIER_PATTERNS.evidence);
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const digest = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 const cursor = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);

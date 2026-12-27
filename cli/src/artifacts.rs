@@ -667,7 +667,7 @@ mod tests {
     fn publication_receipts_refuse_wrong_scope_generation_and_untrusted_links() {
         let mut cases = Vec::new();
         for (field, value) in [
-            ("evidence_id", json!("E-OTHER")),
+            ("evidence_id", json!("E-42")),
             (
                 "evidence_digest",
                 json!(format!("sha256:{}", "e".repeat(64))),

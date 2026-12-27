@@ -207,7 +207,7 @@ async function fixture() {
     dependencies: ClaimDependencyPin[] = [],
   ) => {
     const suffix = claimId === CLAIM && version === 1 ? "" : `C${claimId.slice(2)}V${version}`;
-    const proofId = `E-PROOF${suffix}`;
+    const proofId = `E-PRF${suffix}`;
     const claimBody = {
       falsifier: "An unequal result.",
       kind: "lemma",
@@ -632,7 +632,7 @@ test("ordinary result resolution commits through the actual lifecycle transactio
       no_claim_boundary: BOUNDARY,
       result_claim: f.resultClaim,
     });
-    f.hide("E-PROOF@1");
+    f.hide("E-PRF@1");
     const afterHide = ledgerState(f);
     // A new append-only content control invalidates public reads, while the
     // scientific ledger and the already committed resolution stay unchanged.
@@ -661,7 +661,7 @@ test("a recorded resolution retains its historical scope while current hidden re
       result_claim: f.resultClaim,
       current_result: { status: "supported", through },
     });
-    f.hide("E-PROOF@1");
+    f.hide("E-PRF@1");
     expect(await readPublishedProblemResolution(f.db, PROBLEM, through)).toMatchObject({
       summary: SUMMARY,
       result_claim: f.resultClaim,
@@ -853,7 +853,7 @@ test("a full public page rechecks result science outside its event window before
     expect(release).toBeFunction();
     if (release === undefined)
       throw new Error("The public page did not capture its release guard.");
-    f.hide("E-PROOF@1");
+    f.hide("E-PRF@1");
     await expect(release()).rejects.toThrow("FULL_PACK_SOURCE_CHANGED");
     const refreshed = await readFullPack(f.db, {
       ...input,
@@ -875,7 +875,7 @@ test("a full public page rechecks result science outside its event window before
   }));
 
 for (const [name, mutate] of [
-  ["exact scientific hide", (f: ResolutionFixture) => f.hide("E-PROOF@1")],
+  ["exact scientific hide", (f: ResolutionFixture) => f.hide("E-PRF@1")],
   ["closing synthesis hide", (f: ResolutionFixture) => f.hide("SYNTH-CLOSING@1")],
   ["formulation sequence hide", (f: ResolutionFixture) => f.hide(`#${f.admitted.seq}`)],
   [

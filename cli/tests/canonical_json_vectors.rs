@@ -2,7 +2,10 @@
 //! asimposiumorg-phg): the same file the Worker's TypeScript codec is tested
 //! against, so the two implementations cannot drift apart silently.
 
+mod common;
+
 use asimp::canonical_json::canonical_json;
+use common::{Difference, require_none};
 use serde_json::Value;
 
 // A byte-identical copy of packages/contracts/test/fixtures/canonical-json.vectors.json
@@ -16,6 +19,7 @@ fn every_golden_vector_matches_or_is_reported_skipped() {
     let vectors = doc["vectors"].as_array().expect("vectors array");
     let mut checked = 0;
     let mut skipped = Vec::new();
+    let mut differences = Vec::new();
     for vector in vectors {
         let id = vector["id"].as_str().expect("vector id");
         let requires: Vec<&str> = vector["requires"]
@@ -27,18 +31,27 @@ fn every_golden_vector_matches_or_is_reported_skipped() {
             skipped.push(id.to_string());
             continue;
         }
-        let input: Value = serde_json::from_str(vector["input"].as_str().expect("input"))
-            .unwrap_or_else(|error| panic!("{id}: input parses: {error}"));
         let expected = vector["canonical"].as_str().expect("canonical");
-        assert_eq!(canonical_json(&input).expect(id), expected, "vector {id}");
-        let again: Value = serde_json::from_str(expected).expect("canonical parses");
-        assert_eq!(
-            canonical_json(&again).expect(id),
-            expected,
-            "fixed point {id}"
-        );
+        // The canonical text is a fixed point, so it is a second input.
+        for input in [vector["input"].as_str().expect("input"), expected] {
+            let value: Value =
+                serde_json::from_str(input).unwrap_or_else(|_| panic!("{id}: input parses"));
+            let output = canonical_json(&value).unwrap_or_else(|_| panic!("{id}: is written"));
+            if output != expected {
+                let difference = Difference {
+                    primitive: "canonical-json",
+                    vector: id,
+                    rule: "cli/src/canonical_json.rs canonical_json",
+                    input,
+                    expected,
+                    output: &output,
+                };
+                differences.push(difference.line());
+            }
+        }
         checked += 1;
     }
+    require_none(&differences);
     assert!(checked >= 10, "vectors checked: {checked}");
     // Skips are reported, never silent.
     println!("canonical-json vectors: checked {checked}, skipped {skipped:?}");

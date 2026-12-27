@@ -3079,7 +3079,7 @@
             "properties": {
               "session_id": {
                 "type": "string",
-                "pattern": "^S-[A-Z0-9]{26}$"
+                "pattern": "^S-[A-Za-z0-9]{26}$"
               },
               "problem_id": {
                 "type": "string",
@@ -3151,7 +3151,7 @@
               },
               "target_claim_id": {
                 "type": "string",
-                "pattern": "^C-[A-Za-z0-9][A-Za-z0-9._:-]{0,62}$"
+                "pattern": "^C-[1-9][0-9]{0,15}$"
               },
               "target_version": {
                 "type": "integer",

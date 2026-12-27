@@ -15,6 +15,7 @@ import {
   parseEventTailQuery,
 } from "./event-tail-model.ts";
 import { PublicHypothesisIdSchema } from "./hypotheses.ts";
+import { isIdentifier } from "./identifiers.ts";
 import { CONTENT_REMOVAL_CATEGORIES } from "./moderation-targets.ts";
 import { ProofGapIdSchema } from "./proof-gaps.ts";
 import { QuestionIdSchema, questionsListPath } from "./questions.ts";
@@ -86,18 +87,15 @@ export function eventSnapshotSourcePath(
   const pin = `?through=${through}`;
   switch (kind) {
     case "claim":
-      return id.length <= 47 && /^C-[0-9]+$/.test(id)
-        ? `${base}/claims/${id}@${version}${suffix}${pin}`
-        : null;
+      return isIdentifier("claim", id) ? `${base}/claims/${id}@${version}${suffix}${pin}` : null;
     case "citation":
-      return id.length <= 47 && /^L-[0-9]+$/.test(id)
+      return isIdentifier("citation", id)
         ? `${base}/citations/${id}@${version}${suffix}${pin}`
         : null;
     case "evidence":
     case "review": {
       const evidence = kind === "evidence";
-      const pattern = evidence ? /^E-[0-9A-HJKMNP-TV-Z]{1,78}$/ : /^R-[0-9A-HJKMNP-TV-Z]{1,78}$/;
-      if (version !== 1 || !pattern.test(id)) return null;
+      if (version !== 1 || !isIdentifier(kind, id)) return null;
       const reader = format === "human" ? "/r" : "";
       return `${reader}${base}/${evidence ? "evidence" : "reviews"}/${id}${suffix}${pin}`;
     }

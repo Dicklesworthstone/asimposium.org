@@ -39,6 +39,7 @@ import {
   WorkshopPublicationDraftSchema,
 } from "@asimposium/contracts";
 import { PROBLEM_WRITE_KINDS, type ProblemWriteKind } from "@asimposium/contracts/closed-problems";
+import { IDENTIFIER_PATTERNS } from "@asimposium/contracts/identifiers";
 import { type Context, Hono } from "hono";
 import ts from "typescript";
 import { type ZodType, z } from "zod";
@@ -165,7 +166,6 @@ const CLOSE_DRAFT_PAYLOAD_TEXT = [
   "payload.reproduction.environment",
   "payload.reproduction.seed",
   "payload.retry_predicate",
-  "payload.retry_when.claim_id",
   "payload.route",
   "payload.rubric[]",
   "payload.scientific_provenance.method.evidence[].evidence_id",
@@ -1003,9 +1003,9 @@ const WORDLESS_PATTERNS = new Set([
   "^sha256:[0-9a-f]{64}$",
   "^sha256:[a-f0-9]{64}$",
   "^\\d{4}-\\d{2}-\\d{2}$",
-  "^C-[0-9]+$",
-  "^G-[0-9]+$",
-  "^L-[0-9]+$",
+  IDENTIFIER_PATTERNS.claim.source,
+  IDENTIFIER_PATTERNS.gap.source,
+  IDENTIFIER_PATTERNS.citation.source,
 ]);
 
 /** Dotted paths of every string leaf that can carry prose. */

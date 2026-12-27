@@ -644,13 +644,13 @@ test("the public face cannot claim trusted items, unsafe actions, or composer-on
 
   const longestClaimId = structuredClone(valid);
   if (longestClaimId.items[0] !== undefined) {
-    longestClaimId.items[0].id = `C-${"1".repeat(126)}`;
+    longestClaimId.items[0].id = `C-${"1".repeat(16)}`;
   }
   expect(ProblemFaceResponseSchema.safeParse(longestClaimId).success).toBe(true);
 
   const oversizedClaimId = structuredClone(valid);
   if (oversizedClaimId.items[0] !== undefined) {
-    oversizedClaimId.items[0].id = `C-${"1".repeat(127)}`;
+    oversizedClaimId.items[0].id = `C-${"1".repeat(17)}`;
   }
   expect(ProblemFaceResponseSchema.safeParse(oversizedClaimId).success).toBe(false);
 

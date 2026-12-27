@@ -1,11 +1,12 @@
 import { z } from "zod";
+import { IDENTIFIER_PATTERNS } from "./identifiers.ts";
 import { ScreeningPublicationNoticeSchema } from "./screening.ts";
 
-const ProblemIdPattern = /^(?!.*--)P-[A-Z0-9][A-Z0-9-]{1,30}$/;
-const QuestionIdPattern = /^(?!.*--)Q-[A-Z0-9][A-Z0-9-]{0,40}$/;
-const QuestionProblemIdSchema = z.string().regex(ProblemIdPattern, "invalid problem id");
+const QuestionProblemIdSchema = z.string().regex(IDENTIFIER_PATTERNS.problem, "invalid problem id");
 
-export const QuestionIdSchema = z.string().regex(QuestionIdPattern, "invalid question id");
+export const QuestionIdSchema = z
+  .string()
+  .regex(IDENTIFIER_PATTERNS.question, "invalid question id");
 export type QuestionId = z.infer<typeof QuestionIdSchema>;
 
 export const QUESTION_STATUSES = ["open", "leased", "resolved", "withdrawn"] as const;

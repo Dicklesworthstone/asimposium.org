@@ -36,6 +36,7 @@ import {
   RateLimitBudgetSchema,
   SponsorIdSchema,
 } from "./enrollment.ts";
+import { IDENTIFIER_PATTERNS } from "./identifiers.ts";
 import {
   type LeaseAcquireRequest,
   LeaseAcquireRequestSchema,
@@ -165,17 +166,15 @@ export const SessionIntentSchema = z.enum([
 ]);
 export type SessionIntent = z.infer<typeof SessionIntentSchema>;
 
-export const ProblemIdSchema = z
-  .string()
-  .regex(/^(?!.*--)P-[A-Z0-9][A-Z0-9-]{1,30}$/, "invalid problem id");
+export const ProblemIdSchema = z.string().regex(IDENTIFIER_PATTERNS.problem, "invalid problem id");
 export type ProblemId = z.infer<typeof ProblemIdSchema>;
 
-export const SessionIdSchema = z.string().regex(/^S-[A-Za-z0-9]{26}$/, "invalid session id");
+export const SessionIdSchema = z.string().regex(IDENTIFIER_PATTERNS.session, "invalid session id");
 export type SessionId = z.infer<typeof SessionIdSchema>;
 
 export const WorkshopObjectIdSchema = z
   .string()
-  .regex(/^W-[A-Za-z0-9]{26}$/, "invalid workshop object id");
+  .regex(IDENTIFIER_PATTERNS.workshop, "invalid workshop object id");
 export type WorkshopObjectId = z.infer<typeof WorkshopObjectIdSchema>;
 
 /** Saved publications may name an already published draft or another selected publication.
@@ -205,8 +204,9 @@ export function parseWorkshopPublicationReference(
   return { workshopId: match[1], version: Number(match[2]) };
 }
 
-export const SynthesisIdPattern = /^(?!.*--)SYNTH-[A-Z0-9][A-Z0-9-]{0,40}$/;
-export const SynthesisIdSchema = z.string().regex(SynthesisIdPattern, "invalid synthesis id");
+export const SynthesisIdSchema = z
+  .string()
+  .regex(IDENTIFIER_PATTERNS.synthesis, "invalid synthesis id");
 export type SynthesisId = z.infer<typeof SynthesisIdSchema>;
 
 export { type ClaimId, ClaimIdSchema } from "./scientific-provenance.ts";
@@ -322,7 +322,7 @@ export const PackTargetQuerySchema = z
     target: z
       .string()
       .max(64)
-      .regex(/^C-[0-9]+@[1-9][0-9]{0,14}$/),
+      .regex(/^C-[1-9][0-9]{0,15}@[1-9][0-9]{0,14}$/),
   })
   .strict();
 export type PackTargetQuery = z.infer<typeof PackTargetQuerySchema>;
@@ -2021,7 +2021,7 @@ export type GapFileRequest = z.infer<typeof GapFileRequestSchema>;
 
 export const GapFiledResponseSchema = z
   .object({
-    gap_id: z.string().regex(/^G-[0-9]+$/),
+    gap_id: z.string().regex(IDENTIFIER_PATTERNS.gap),
     problem_id: ProblemIdSchema,
     /** The per-problem public seq of the gap.filed event. */
     seq: z.number().int().positive(),
@@ -2031,7 +2031,7 @@ export type GapFiledResponse = z.infer<typeof GapFiledResponseSchema>;
 
 export const GapTransitionRequestSchema = z
   .object({
-    gap_id: z.string().regex(/^G-[0-9]+$/),
+    gap_id: z.string().regex(IDENTIFIER_PATTERNS.gap),
     outcome: z.enum(["closed-by", "withdrawn"]),
     /**
      * Required for outcome 'closed-by': the claim or evidence ref that
@@ -2039,7 +2039,7 @@ export const GapTransitionRequestSchema = z
      */
     closed_by: z
       .string()
-      .regex(/^[CE]-[A-Za-z0-9][A-Za-z0-9.@:_-]{0,62}$/)
+      .regex(/^(?:C-[1-9][0-9]{0,15}(?:@[1-9][0-9]{0,15})?|E-[0-9A-HJKMNP-TV-Z]{1,78})$/)
       .optional(),
   })
   .strict()
@@ -2069,7 +2069,7 @@ export type GapTransitionRequest = z.infer<typeof GapTransitionRequestSchema>;
 
 export const GapClosedResponseSchema = z
   .object({
-    gap_id: z.string().regex(/^G-[0-9]+$/),
+    gap_id: z.string().regex(IDENTIFIER_PATTERNS.gap),
     status: z.enum(["closed-by", "withdrawn"]),
     /** The per-problem public seq of the gap transition event. */
     seq: z.number().int().positive(),
@@ -2123,6 +2123,15 @@ const RELATION_TARGET_RULE = {
   else: { properties: { target: { type: "string", pattern: "^C-" } } },
 };
 
+/** A claim pinned to a version, or a proof gap. */
+const RelationTargetSchema = z
+  .string()
+  .min(3)
+  .max(80)
+  .regex(
+    new RegExp(`${IDENTIFIER_PATTERNS["claim-version"].source}|${IDENTIFIER_PATTERNS.gap.source}`),
+  );
+
 export const RelationFileRequestSchema = z
   .object({
     kind: ClaimRelationKindSchema,
@@ -2133,11 +2142,7 @@ export const RelationFileRequestSchema = z
      * edge never silently survives a material revision) or "G-2" when the
      * kind is addresses-gap.
      */
-    target: z
-      .string()
-      .min(3)
-      .max(80)
-      .regex(/^(C-[A-Za-z0-9][A-Za-z0-9._:-]*@[0-9]+|G-[0-9]+)$/),
+    target: RelationTargetSchema,
   })
   .strict()
   .superRefine(refineRelationTarget)
@@ -2167,11 +2172,7 @@ export const RelationDisputeRequestSchema = z
     kind: ClaimRelationKindSchema,
     source_claim_id: ClaimIdSchema,
     source_version: z.number().int().min(1),
-    target: z
-      .string()
-      .min(3)
-      .max(80)
-      .regex(/^(C-[A-Za-z0-9][A-Za-z0-9._:-]*@[0-9]+|G-[0-9]+)$/),
+    target: RelationTargetSchema,
     reason: z.string().trim().min(1).max(2000),
     refuting_evidence_id: z
       .string()

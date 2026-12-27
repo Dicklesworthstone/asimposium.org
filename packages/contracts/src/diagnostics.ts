@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { redactCredentials } from "./diagnostic-safety.ts";
 
 export const CONTRACTS_PACKAGE = "@asimposium/contracts";
@@ -12,7 +13,8 @@ export type DiagnosticCode =
   | "NO_ARTIFACT"
   | "STALE_ARTIFACT_ACCEPTED"
   | "STALE_FIXTURE_ACCEPTED"
-  | "VALID_FIXTURE_REJECTED";
+  | "VALID_FIXTURE_REJECTED"
+  | "VECTOR_MISMATCH";
 
 export const REPRODUCE = {
   contract: "bun run --cwd packages/contracts test:contract",
@@ -57,4 +59,58 @@ export function safeDiagnostic(input: SafeDiagnosticInput): string {
   };
 
   return JSON.stringify(record);
+}
+
+export interface VectorFailure {
+  /** Such as `canonical-json` or `identifier/claim`. */
+  readonly primitive: string;
+  readonly vector: string;
+  /** The place in this repository that states the rule. */
+  readonly rule: string;
+  readonly input: string;
+  readonly expected: string;
+  readonly actual: string;
+}
+
+function textDigest(text: string): string {
+  return `sha256:${createHash("sha256").update(text, "utf8").digest("hex")}`;
+}
+
+function characterName(character: string | undefined): string {
+  if (character === undefined) return "end";
+  return `U+${(character.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, "0")}`;
+}
+
+/**
+ * One line for a golden vector that an implementation answers differently (OPS.2a). It names the
+ * vector and the place where the two texts part, by digest, length and one character. It never
+ * prints a text: a later vector may hold something that must not stand in a log.
+ */
+export function vectorDiagnostic(toolVersion: string, failure: VectorFailure): string {
+  const expected = [...failure.expected];
+  const actual = [...failure.actual];
+  let at = 0;
+  while (at < expected.length && expected[at] === actual[at]) at += 1;
+  return JSON.stringify({
+    tool: "bun",
+    tool_version: toolVersion,
+    package: CONTRACTS_PACKAGE,
+    version: CONTRACTS_VERSION,
+    status: "invalid" satisfies DiagnosticStatus,
+    code: "VECTOR_MISMATCH" satisfies DiagnosticCode,
+    primitive: failure.primitive,
+    vector: failure.vector,
+    rule: failure.rule,
+    input_digest: textDigest(failure.input),
+    expected_digest: textDigest(failure.expected),
+    output_digest: textDigest(failure.actual),
+    first_difference: {
+      at,
+      expected: characterName(expected[at]),
+      output: characterName(actual[at]),
+      expected_length: expected.length,
+      output_length: actual.length,
+    },
+    reproduce: REPRODUCE.unit,
+  });
 }

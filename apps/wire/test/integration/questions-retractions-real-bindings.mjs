@@ -1187,13 +1187,14 @@ await runLocalWorkerJourney(async (context) => {
   const invalidTargetRes = await call(
     `/v1/sessions/${sessionIdA}/retract`,
     {
-      target_object: "C-NONEXISTENT",
+      target_object: "C-999999",
       reason: "Attempting to retract a non-existent claim.",
     },
     authorA,
     422,
   );
   assert.equal(invalidTargetRes.code, "RETRACTION_TARGET_INVALID");
+  assert.equal(invalidTargetRes.title, "Retraction target not found");
 
   // 14. A publishable screening warning must not prevent an author from
   // correcting the public record. Its exact notice survives every read face.

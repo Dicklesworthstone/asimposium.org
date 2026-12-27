@@ -20,6 +20,7 @@ use crate::FetchError;
 use crate::{
     Cli, CliOutput, Command, OUTBOUND_USER_AGENT, READ_TIMEOUT, build_url,
     canonical_json::canonical_json,
+    identifiers::is_problem_id,
     input_error,
     protocol::{
         DeprecationNotice, PROTOCOL_VERSION_HEADER, ProtocolMismatch, inspect_success_headers,
@@ -249,18 +250,6 @@ pub enum PullFetchError {
     /// No response body is retained.
     RejectedArchive,
     Network,
-}
-
-/// Exact match to `PROBLEM_ID = /^P-[A-Z0-9][A-Z0-9-]{1,30}$/` (`export.ts:101`).
-pub fn is_valid_problem_id(value: &str) -> bool {
-    let Some(rest) = value.strip_prefix("P-") else {
-        return false;
-    };
-    let b = rest.as_bytes();
-    (2..=31).contains(&b.len())
-        && (b[0].is_ascii_uppercase() || b[0].is_ascii_digit())
-        && b.iter()
-            .all(|&c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'-')
 }
 
 fn is_sha256_hex(value: &str) -> bool {
@@ -718,7 +707,7 @@ fn parse_publication_context(
     let Some(problem) = map
         .get("problem")
         .and_then(Value::as_str)
-        .filter(|s| is_valid_problem_id(s))
+        .filter(|s| is_problem_id(s))
     else {
         return Err(ExportVerifyError::at(
             None,
@@ -900,7 +889,7 @@ pub fn verify_export_ndjson(
     let problem = header_map
         .get("problem")
         .and_then(Value::as_str)
-        .filter(|s| is_valid_problem_id(s))
+        .filter(|s| is_problem_id(s))
         .ok_or_else(|| ExportVerifyError::at(None, "header carries no valid problem id"))?
         .to_owned();
     let title = bounded_non_blank(header_map.get("title"), MAX_TITLE_LENGTH)
@@ -988,7 +977,7 @@ pub fn verify_export_ndjson(
     let trailer_problem = trailer_map
         .get("problem")
         .and_then(Value::as_str)
-        .filter(|s| is_valid_problem_id(s))
+        .filter(|s| is_problem_id(s))
         .ok_or_else(|| {
             ExportVerifyError::at(None, "terminal record carries no valid problem id")
         })?;
@@ -1563,7 +1552,7 @@ pub fn run_with_fetch(
     let Some(problem) = args.problem.as_deref() else {
         return failed(args, 2, "Supply a public problem ID such as P-4DSP.");
     };
-    if !is_valid_problem_id(problem) || !problem_id(problem) {
+    if !is_problem_id(problem) {
         return failed(args, 2, "Supply a public problem ID such as P-4DSP.");
     }
     if let Err(msg) = validate_out_dir(&args.out) {
@@ -1936,17 +1925,6 @@ fn exact_keys(value: &Value, names: &[&str]) -> bool {
     })
 }
 
-fn problem_id(value: &str) -> bool {
-    value.strip_prefix("P-").is_some_and(|suffix| {
-        (2..=31).contains(&suffix.len())
-            && !suffix.contains("--")
-            && suffix.as_bytes()[0].is_ascii_alphanumeric()
-            && suffix
-                .bytes()
-                .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit() || byte == b'-')
-    })
-}
-
 fn text(value: &Value, maximum: usize) -> bool {
     value.as_str().is_some_and(|value| {
         value.encode_utf16().count() <= maximum
@@ -2121,7 +2099,7 @@ fn verify(
         || header["control"] != "export_header"
         || header["license"] != "CC BY 4.0"
         || header["problem"] != problem
-        || !problem_id(problem)
+        || !is_problem_id(problem)
         || !text(&header["title"], 160)
         || !timestamp(&header["generated_at"])
         || !exact_keys(
@@ -2466,7 +2444,7 @@ fn run_with_download(
     args: &PullArgs,
     fetch: impl FnOnce(&str) -> Result<Archive, FetchError>,
 ) -> CliOutput {
-    let Some(problem) = args.problem.as_deref().filter(|id| problem_id(id)) else {
+    let Some(problem) = args.problem.as_deref().filter(|id| is_problem_id(id)) else {
         return failed(args, 2, "Supply a public problem ID such as P-4DSP.");
     };
     let url = match crate::resolve_origin(cli.origin.as_ref())

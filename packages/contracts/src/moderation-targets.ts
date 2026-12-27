@@ -4,6 +4,7 @@ import { CommentaryIdSchema } from "./commentary.ts";
 import { ConflictIdSchema } from "./conflicts.ts";
 import { DeadEndIdSchema } from "./dead-ends.ts";
 import { PublicHypothesisIdSchema } from "./hypotheses.ts";
+import { IDENTIFIER_PATTERNS } from "./identifiers.ts";
 import { PublicLedgerProblemIdSchema } from "./ledger.ts";
 import { ProofGapIdSchema } from "./proof-gaps.ts";
 import { QuestionIdSchema } from "./questions.ts";
@@ -27,16 +28,13 @@ export const MODERATION_LEDGER_TARGETS = [
   {
     kind: "evidence",
     label: "Evidence",
-    id: z.string().regex(/^E-[A-Za-z0-9]{1,78}$/),
+    id: z.string().regex(IDENTIFIER_PATTERNS.evidence),
     created: "evidence.created",
   },
   {
     kind: "review",
     label: "Review",
-    id: z
-      .string()
-      .max(128)
-      .regex(/^R-[A-Za-z0-9][A-Za-z0-9._:-]{0,125}$/),
+    id: z.string().regex(IDENTIFIER_PATTERNS.review),
     created: "review.created",
   },
   { kind: "dead_end", label: "Dead end", id: DeadEndIdSchema, created: "dead_end.recorded" },

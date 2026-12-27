@@ -497,8 +497,8 @@ test("conflict resolution screened before membership removal gets a coarse rollb
     conflict_id: "CF-TEST",
     problem_id: PROBLEM,
     claims: [
-      { claim_id: "C-A", version: 1 },
-      { claim_id: "C-B", version: 1 },
+      { claim_id: "C-1", version: 1 },
+      { claim_id: "C-2", version: 1 },
     ],
     aligned_definitions: "Both claims use the same finite-set definitions.",
     aligned_scope: "Both claims apply to the same finite family of instances.",
@@ -538,7 +538,7 @@ test("conflict resolution screened before membership removal gets a coarse rollb
             `INSERT INTO conflicts(conflict_id,problem_id,seq,claim_a_id,claim_a_version,claim_b_id,claim_b_version,
               aligned_definitions,aligned_scope,aligned_quantifiers,smallest_disagreement,agreed_facts_json,
               discriminating_tests_json,status,author_fellow_id,created_at)
-              VALUES('CF-TEST',?,?,'C-A',1,'C-B',1,'Both claims use the same finite-set definitions.',
+              VALUES('CF-TEST',?,?,'C-1',1,'C-2',1,'Both claims use the same finite-set definitions.',
                 'Both claims apply to the same finite family of instances.',
                 'Both claims quantify over every member of that family.',
                 'Whether the residual vanishes on the boundary instance.',

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { DirectiveIdSchema, SponsorDirectiveVerbSchema } from "./directives.ts";
 import { EnrollmentFirstDirectiveSchema, FellowIdSchema, SponsorIdSchema } from "./enrollment.ts";
 import { publishedJsonSchema } from "./published-schema.ts";
+import { ClaimIdSchema } from "./scientific-provenance.ts";
 import { ProblemIdSchema } from "./sessions.ts";
 
 export const DIRECTIVE_DISCLOSURES_SCHEMA_ID =
@@ -23,10 +24,7 @@ export type DirectiveDisclosureStatus = z.infer<typeof DirectiveDisclosureStatus
 export const DirectiveDisclosureTargetSchema = z
   .object({
     problem_id: ProblemIdSchema,
-    claim_id: z
-      .string()
-      .regex(/^C-[0-9]+$/)
-      .max(47),
+    claim_id: ClaimIdSchema.max(47),
     version: Integer.min(1),
     content_digest: z.string().regex(/^sha256:[a-f0-9]{64}$/),
     publication_event_id: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/),

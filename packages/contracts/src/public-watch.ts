@@ -1,3 +1,5 @@
+import { IDENTIFIER_PATTERNS } from "./identifiers.ts";
+
 /** Public-browser liveness uses existing read contracts, not a second ledger.
  * Keep this transport vocabulary dependency-free: the Worker and the small
  * client island share the exact same route/ETag/cursor grammar. */
@@ -13,7 +15,7 @@ export interface PublicWatchTarget {
   readonly etag: string;
 }
 
-const PROBLEM = /^(?!.*--)P-[A-Z0-9][A-Z0-9-]{1,30}$/;
+const PROBLEM = IDENTIFIER_PATTERNS.problem;
 const REVIEW_PROBLEM = /^(?!.*--)[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const AREA = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const INTEGER = /^(?:0|[1-9][0-9]*)$/;

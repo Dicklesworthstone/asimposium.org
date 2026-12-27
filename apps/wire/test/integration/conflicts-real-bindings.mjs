@@ -221,7 +221,7 @@ await runLocalWorkerJourney(async (context) => {
       ...validPayload,
       claims: [
         { claim_id: claim1Id, version: 1 },
-        { claim_id: "C-NONEXISTENT", version: 1 },
+        { claim_id: "C-999999", version: 1 },
       ],
     },
     authorA,

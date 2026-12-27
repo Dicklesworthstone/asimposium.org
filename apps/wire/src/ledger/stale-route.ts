@@ -15,6 +15,7 @@
  */
 
 import type { StaleRouteEntry } from "@asimposium/contracts";
+import { isIdentifier } from "@asimposium/contracts/identifiers";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
 import { validatedProblem } from "../http/envelope";
 import { checkedD1Rows } from "../krater/public-content";
@@ -32,9 +33,7 @@ export type StaleRouteReference =
     }
   | { readonly kind: "hypothesis"; readonly ref: string; readonly hypothesisId: string };
 
-const CLAIM_ID = /^C-[0-9]+$/;
-const CLAIM_PIN = /^(C-[0-9]+)@([1-9][0-9]{0,8})$/;
-const HYPOTHESIS_ID = /^H-[A-Za-z0-9-]+$/;
+const CLAIM_PIN = /^(C-[1-9][0-9]{0,15})@([1-9][0-9]{0,8})$/;
 
 /**
  * Classify free-form `relates_to` / `depends_on` entries. Entries that are not
@@ -54,11 +53,11 @@ export function staleRouteReferences(refs: readonly string[]): StaleRouteReferen
       out.push({ kind: "claim-version", ref, claimId: pin[1], version: Number(pin[2]) });
       continue;
     }
-    if (CLAIM_ID.test(ref)) {
+    if (isIdentifier("claim", ref)) {
       out.push({ kind: "claim", ref, claimId: ref });
       continue;
     }
-    if (HYPOTHESIS_ID.test(ref)) out.push({ kind: "hypothesis", ref, hypothesisId: ref });
+    if (isIdentifier("hypothesis", ref)) out.push({ kind: "hypothesis", ref, hypothesisId: ref });
   }
   return out;
 }

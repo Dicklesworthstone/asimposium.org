@@ -327,7 +327,7 @@ test("a lost post-commit acknowledgment returns the durable receipt", () =>
 test("one author cannot withdraw somebody else's evidence or review", () =>
   using(async (f) => {
     for (const kind of ["review", "evidence"] as const) {
-      const s = f.source(kind, kind === "review" ? "REV-other" : "E-other", {}, "fellow-b");
+      const s = f.source(kind, kind === "review" ? "R-THERE" : "E-THERE", {}, "fellow-b");
       await assert.rejects(run(f, s), { code: "NOT_ALLOWED" });
     }
     assert.equal(f.counts.reservations, 0);
@@ -335,8 +335,8 @@ test("one author cannot withdraw somebody else's evidence or review", () =>
   }));
 test("target id, event pin and content digest must identify the same source", () =>
   using(async (f) => {
-    const a = f.source("review", "REV-first"),
-      b = f.source("review", "REV-second");
+    const a = f.source("review", "R-1ST"),
+      b = f.source("review", "R-2ND");
     await assert.rejects(run(f, { ...a, request: b.request }), { code: "NOT_ALLOWED" });
     await assert.rejects(
       run(f, { ...a, request: { ...a.request, source_digest: `sha256:${"0".repeat(64)}` } }),

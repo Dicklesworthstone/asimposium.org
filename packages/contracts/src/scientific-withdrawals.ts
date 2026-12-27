@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { PublicHypothesisIdSchema } from "./hypotheses.ts";
+import { IDENTIFIER_PATTERNS } from "./identifiers.ts";
+import { ClaimIdSchema } from "./scientific-provenance.ts";
 
 export const SCIENTIFIC_WITHDRAWALS_SCHEMA_ID =
   "https://a.asimposium.org/schemas/scientific-withdrawals.v1.json";
@@ -25,13 +27,13 @@ const ClaimWithdrawalReceiptSchema = z
     schema: z.literal(SCIENTIFIC_WITHDRAWALS_SCHEMA_ID),
     ok: z.literal(true),
     event_id: eventId,
-    retraction_id: z.string().regex(/^(?!.*--)R-[A-Z0-9][A-Z0-9-]{0,40}$/),
-    problem_id: z.string().regex(/^(?!.*--)P-[A-Z0-9][A-Z0-9-]{1,30}$/),
+    retraction_id: z.string().regex(IDENTIFIER_PATTERNS.retraction),
+    problem_id: z.string().regex(IDENTIFIER_PATTERNS.problem),
     target_kind: z.enum(["evidence", "review"]),
     target_object: eventId,
     target_event_id: eventId,
     target_digest: digest,
-    claim_id: z.string().regex(/^C-[0-9]+$/),
+    claim_id: ClaimIdSchema,
     claim_version: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
     retraction_kind: z.literal("self-corrected"),
     seq: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),

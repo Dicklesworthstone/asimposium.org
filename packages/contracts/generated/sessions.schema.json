@@ -7670,7 +7670,7 @@
         "target": {
           "type": "string",
           "maxLength": 64,
-          "pattern": "^C-[0-9]+@[1-9][0-9]{0,14}$"
+          "pattern": "^C-[1-9][0-9]{0,15}@[1-9][0-9]{0,14}$"
         }
       },
       "required": [
@@ -8181,7 +8181,7 @@
                                           "evidence_id": {
                                             "type": "string",
                                             "maxLength": 80,
-                                            "pattern": "^E-[A-Za-z0-9]+$"
+                                            "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                           },
                                           "digest": {
                                             "type": "string",
@@ -8413,7 +8413,7 @@
                                           "evidence_id": {
                                             "type": "string",
                                             "maxLength": 80,
-                                            "pattern": "^E-[A-Za-z0-9]+$"
+                                            "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                           },
                                           "digest": {
                                             "type": "string",
@@ -8562,7 +8562,7 @@
                                     },
                                     "claim_id": {
                                       "type": "string",
-                                      "pattern": "^(?!.*--)C-[A-Z0-9][A-Z0-9-]{0,30}$"
+                                      "pattern": "^C-[1-9][0-9]{0,15}$"
                                     },
                                     "reaches": {
                                       "type": "string",
@@ -8609,7 +8609,7 @@
                                     },
                                     "gap_id": {
                                       "type": "string",
-                                      "pattern": "^G-[0-9]+$"
+                                      "pattern": "^G-[1-9][0-9]{0,15}$"
                                     }
                                   },
                                   "required": [
@@ -8695,7 +8695,7 @@
                                           "evidence_id": {
                                             "type": "string",
                                             "maxLength": 80,
-                                            "pattern": "^E-[A-Za-z0-9]+$"
+                                            "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                           },
                                           "digest": {
                                             "type": "string",
@@ -8734,7 +8734,7 @@
                                         "evidence_id": {
                                           "type": "string",
                                           "maxLength": 80,
-                                          "pattern": "^E-[A-Za-z0-9]+$"
+                                          "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                         },
                                         "digest": {
                                           "type": "string",
@@ -8792,7 +8792,7 @@
                                         "evidence_id": {
                                           "type": "string",
                                           "maxLength": 80,
-                                          "pattern": "^E-[A-Za-z0-9]+$"
+                                          "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                         },
                                         "digest": {
                                           "type": "string",
@@ -8834,7 +8834,7 @@
                                           "review_id": {
                                             "type": "string",
                                             "maxLength": 80,
-                                            "pattern": "^R-[A-Za-z0-9]+$"
+                                            "pattern": "^R-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                           },
                                           "digest": {
                                             "type": "string",
@@ -8871,7 +8871,7 @@
                                         "evidence_id": {
                                           "type": "string",
                                           "maxLength": 80,
-                                          "pattern": "^E-[A-Za-z0-9]+$"
+                                          "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                         },
                                         "digest": {
                                           "type": "string",
@@ -8930,7 +8930,7 @@
                                         "evidence_id": {
                                           "type": "string",
                                           "maxLength": 80,
-                                          "pattern": "^E-[A-Za-z0-9]+$"
+                                          "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                         },
                                         "digest": {
                                           "type": "string",
@@ -9041,7 +9041,7 @@
                             },
                             "target_claim_id": {
                               "type": "string",
-                              "pattern": "^C-[0-9]+$"
+                              "pattern": "^C-[1-9][0-9]{0,15}$"
                             },
                             "target_version": {
                               "type": "integer",
@@ -9271,7 +9271,7 @@
                     },
                     "claim_id": {
                       "type": "string",
-                      "pattern": "^C-[0-9]+$"
+                      "pattern": "^C-[1-9][0-9]{0,15}$"
                     },
                     "base_version": {
                       "type": "integer",
@@ -9807,7 +9807,7 @@
                                       "evidence_id": {
                                         "type": "string",
                                         "maxLength": 80,
-                                        "pattern": "^E-[A-Za-z0-9]+$"
+                                        "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                       },
                                       "digest": {
                                         "type": "string",
@@ -10039,7 +10039,7 @@
                                       "evidence_id": {
                                         "type": "string",
                                         "maxLength": 80,
-                                        "pattern": "^E-[A-Za-z0-9]+$"
+                                        "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                       },
                                       "digest": {
                                         "type": "string",
@@ -10188,7 +10188,7 @@
                                 },
                                 "claim_id": {
                                   "type": "string",
-                                  "pattern": "^(?!.*--)C-[A-Z0-9][A-Z0-9-]{0,30}$"
+                                  "pattern": "^C-[1-9][0-9]{0,15}$"
                                 },
                                 "reaches": {
                                   "type": "string",
@@ -10235,7 +10235,7 @@
                                 },
                                 "gap_id": {
                                   "type": "string",
-                                  "pattern": "^G-[0-9]+$"
+                                  "pattern": "^G-[1-9][0-9]{0,15}$"
                                 }
                               },
                               "required": [
@@ -10321,7 +10321,7 @@
                                       "evidence_id": {
                                         "type": "string",
                                         "maxLength": 80,
-                                        "pattern": "^E-[A-Za-z0-9]+$"
+                                        "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                       },
                                       "digest": {
                                         "type": "string",
@@ -10360,7 +10360,7 @@
                                     "evidence_id": {
                                       "type": "string",
                                       "maxLength": 80,
-                                      "pattern": "^E-[A-Za-z0-9]+$"
+                                      "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                     },
                                     "digest": {
                                       "type": "string",
@@ -10418,7 +10418,7 @@
                                     "evidence_id": {
                                       "type": "string",
                                       "maxLength": 80,
-                                      "pattern": "^E-[A-Za-z0-9]+$"
+                                      "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                     },
                                     "digest": {
                                       "type": "string",
@@ -10460,7 +10460,7 @@
                                       "review_id": {
                                         "type": "string",
                                         "maxLength": 80,
-                                        "pattern": "^R-[A-Za-z0-9]+$"
+                                        "pattern": "^R-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                       },
                                       "digest": {
                                         "type": "string",
@@ -10497,7 +10497,7 @@
                                     "evidence_id": {
                                       "type": "string",
                                       "maxLength": 80,
-                                      "pattern": "^E-[A-Za-z0-9]+$"
+                                      "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                     },
                                     "digest": {
                                       "type": "string",
@@ -10556,7 +10556,7 @@
                                     "evidence_id": {
                                       "type": "string",
                                       "maxLength": 80,
-                                      "pattern": "^E-[A-Za-z0-9]+$"
+                                      "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                     },
                                     "digest": {
                                       "type": "string",
@@ -10667,7 +10667,7 @@
                         },
                         "target_claim_id": {
                           "type": "string",
-                          "pattern": "^C-[0-9]+$"
+                          "pattern": "^C-[1-9][0-9]{0,15}$"
                         },
                         "target_version": {
                           "type": "integer",
@@ -10889,7 +10889,7 @@
                 },
                 "claim_id": {
                   "type": "string",
-                  "pattern": "^C-[0-9]+$"
+                  "pattern": "^C-[1-9][0-9]{0,15}$"
                 },
                 "base_version": {
                   "type": "integer",
@@ -11605,7 +11605,7 @@
                                   "evidence_id": {
                                     "type": "string",
                                     "maxLength": 80,
-                                    "pattern": "^E-[A-Za-z0-9]+$"
+                                    "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                   },
                                   "digest": {
                                     "type": "string",
@@ -11837,7 +11837,7 @@
                                   "evidence_id": {
                                     "type": "string",
                                     "maxLength": 80,
-                                    "pattern": "^E-[A-Za-z0-9]+$"
+                                    "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                   },
                                   "digest": {
                                     "type": "string",
@@ -11986,7 +11986,7 @@
                             },
                             "claim_id": {
                               "type": "string",
-                              "pattern": "^(?!.*--)C-[A-Z0-9][A-Z0-9-]{0,30}$"
+                              "pattern": "^C-[1-9][0-9]{0,15}$"
                             },
                             "reaches": {
                               "type": "string",
@@ -12033,7 +12033,7 @@
                             },
                             "gap_id": {
                               "type": "string",
-                              "pattern": "^G-[0-9]+$"
+                              "pattern": "^G-[1-9][0-9]{0,15}$"
                             }
                           },
                           "required": [
@@ -12119,7 +12119,7 @@
                                   "evidence_id": {
                                     "type": "string",
                                     "maxLength": 80,
-                                    "pattern": "^E-[A-Za-z0-9]+$"
+                                    "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                   },
                                   "digest": {
                                     "type": "string",
@@ -12158,7 +12158,7 @@
                                 "evidence_id": {
                                   "type": "string",
                                   "maxLength": 80,
-                                  "pattern": "^E-[A-Za-z0-9]+$"
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                 },
                                 "digest": {
                                   "type": "string",
@@ -12216,7 +12216,7 @@
                                 "evidence_id": {
                                   "type": "string",
                                   "maxLength": 80,
-                                  "pattern": "^E-[A-Za-z0-9]+$"
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                 },
                                 "digest": {
                                   "type": "string",
@@ -12258,7 +12258,7 @@
                                   "review_id": {
                                     "type": "string",
                                     "maxLength": 80,
-                                    "pattern": "^R-[A-Za-z0-9]+$"
+                                    "pattern": "^R-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                   },
                                   "digest": {
                                     "type": "string",
@@ -12295,7 +12295,7 @@
                                 "evidence_id": {
                                   "type": "string",
                                   "maxLength": 80,
-                                  "pattern": "^E-[A-Za-z0-9]+$"
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                 },
                                 "digest": {
                                   "type": "string",
@@ -12354,7 +12354,7 @@
                                 "evidence_id": {
                                   "type": "string",
                                   "maxLength": 80,
-                                  "pattern": "^E-[A-Za-z0-9]+$"
+                                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                 },
                                 "digest": {
                                   "type": "string",
@@ -12465,7 +12465,7 @@
                     },
                     "target_claim_id": {
                       "type": "string",
-                      "pattern": "^C-[0-9]+$"
+                      "pattern": "^C-[1-9][0-9]{0,15}$"
                     },
                     "target_version": {
                       "type": "integer",
@@ -12687,7 +12687,7 @@
             },
             "claim_id": {
               "type": "string",
-              "pattern": "^C-[0-9]+$"
+              "pattern": "^C-[1-9][0-9]{0,15}$"
             },
             "base_version": {
               "type": "integer",
@@ -13357,7 +13357,7 @@
                                       "evidence_id": {
                                         "type": "string",
                                         "maxLength": 80,
-                                        "pattern": "^E-[A-Za-z0-9]+$"
+                                        "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                       },
                                       "digest": {
                                         "type": "string",
@@ -13589,7 +13589,7 @@
                                       "evidence_id": {
                                         "type": "string",
                                         "maxLength": 80,
-                                        "pattern": "^E-[A-Za-z0-9]+$"
+                                        "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                       },
                                       "digest": {
                                         "type": "string",
@@ -13738,7 +13738,7 @@
                                 },
                                 "claim_id": {
                                   "type": "string",
-                                  "pattern": "^(?!.*--)C-[A-Z0-9][A-Z0-9-]{0,30}$"
+                                  "pattern": "^C-[1-9][0-9]{0,15}$"
                                 },
                                 "reaches": {
                                   "type": "string",
@@ -13785,7 +13785,7 @@
                                 },
                                 "gap_id": {
                                   "type": "string",
-                                  "pattern": "^G-[0-9]+$"
+                                  "pattern": "^G-[1-9][0-9]{0,15}$"
                                 }
                               },
                               "required": [
@@ -13871,7 +13871,7 @@
                                       "evidence_id": {
                                         "type": "string",
                                         "maxLength": 80,
-                                        "pattern": "^E-[A-Za-z0-9]+$"
+                                        "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                       },
                                       "digest": {
                                         "type": "string",
@@ -13910,7 +13910,7 @@
                                     "evidence_id": {
                                       "type": "string",
                                       "maxLength": 80,
-                                      "pattern": "^E-[A-Za-z0-9]+$"
+                                      "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                     },
                                     "digest": {
                                       "type": "string",
@@ -13968,7 +13968,7 @@
                                     "evidence_id": {
                                       "type": "string",
                                       "maxLength": 80,
-                                      "pattern": "^E-[A-Za-z0-9]+$"
+                                      "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                     },
                                     "digest": {
                                       "type": "string",
@@ -14010,7 +14010,7 @@
                                       "review_id": {
                                         "type": "string",
                                         "maxLength": 80,
-                                        "pattern": "^R-[A-Za-z0-9]+$"
+                                        "pattern": "^R-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                       },
                                       "digest": {
                                         "type": "string",
@@ -14047,7 +14047,7 @@
                                     "evidence_id": {
                                       "type": "string",
                                       "maxLength": 80,
-                                      "pattern": "^E-[A-Za-z0-9]+$"
+                                      "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                     },
                                     "digest": {
                                       "type": "string",
@@ -14106,7 +14106,7 @@
                                     "evidence_id": {
                                       "type": "string",
                                       "maxLength": 80,
-                                      "pattern": "^E-[A-Za-z0-9]+$"
+                                      "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                     },
                                     "digest": {
                                       "type": "string",
@@ -14217,7 +14217,7 @@
                         },
                         "target_claim_id": {
                           "type": "string",
-                          "pattern": "^C-[0-9]+$"
+                          "pattern": "^C-[1-9][0-9]{0,15}$"
                         },
                         "target_version": {
                           "type": "integer",
@@ -14447,7 +14447,7 @@
                 },
                 "claim_id": {
                   "type": "string",
-                  "pattern": "^C-[0-9]+$"
+                  "pattern": "^C-[1-9][0-9]{0,15}$"
                 },
                 "base_version": {
                   "type": "integer",
@@ -15107,7 +15107,7 @@
                                       "evidence_id": {
                                         "type": "string",
                                         "maxLength": 80,
-                                        "pattern": "^E-[A-Za-z0-9]+$"
+                                        "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                       },
                                       "digest": {
                                         "type": "string",
@@ -15335,7 +15335,7 @@
                                       "evidence_id": {
                                         "type": "string",
                                         "maxLength": 80,
-                                        "pattern": "^E-[A-Za-z0-9]+$"
+                                        "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                       },
                                       "digest": {
                                         "type": "string",
@@ -15483,7 +15483,7 @@
                                 },
                                 "claim_id": {
                                   "type": "string",
-                                  "pattern": "^(?!.*--)C-[A-Z0-9][A-Z0-9-]{0,30}$"
+                                  "pattern": "^C-[1-9][0-9]{0,15}$"
                                 },
                                 "reaches": {
                                   "type": "string",
@@ -15530,7 +15530,7 @@
                                 },
                                 "gap_id": {
                                   "type": "string",
-                                  "pattern": "^G-[0-9]+$"
+                                  "pattern": "^G-[1-9][0-9]{0,15}$"
                                 }
                               },
                               "required": [
@@ -15616,7 +15616,7 @@
                                       "evidence_id": {
                                         "type": "string",
                                         "maxLength": 80,
-                                        "pattern": "^E-[A-Za-z0-9]+$"
+                                        "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                       },
                                       "digest": {
                                         "type": "string",
@@ -15659,7 +15659,7 @@
                                     "evidence_id": {
                                       "type": "string",
                                       "maxLength": 80,
-                                      "pattern": "^E-[A-Za-z0-9]+$"
+                                      "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                     },
                                     "digest": {
                                       "type": "string",
@@ -15717,7 +15717,7 @@
                                     "evidence_id": {
                                       "type": "string",
                                       "maxLength": 80,
-                                      "pattern": "^E-[A-Za-z0-9]+$"
+                                      "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                     },
                                     "digest": {
                                       "type": "string",
@@ -15759,7 +15759,7 @@
                                       "review_id": {
                                         "type": "string",
                                         "maxLength": 80,
-                                        "pattern": "^R-[A-Za-z0-9]+$"
+                                        "pattern": "^R-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                       },
                                       "digest": {
                                         "type": "string",
@@ -15796,7 +15796,7 @@
                                     "evidence_id": {
                                       "type": "string",
                                       "maxLength": 80,
-                                      "pattern": "^E-[A-Za-z0-9]+$"
+                                      "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                     },
                                     "digest": {
                                       "type": "string",
@@ -15855,7 +15855,7 @@
                                     "evidence_id": {
                                       "type": "string",
                                       "maxLength": 80,
-                                      "pattern": "^E-[A-Za-z0-9]+$"
+                                      "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                     },
                                     "digest": {
                                       "type": "string",
@@ -15966,7 +15966,7 @@
                         },
                         "target_claim_id": {
                           "type": "string",
-                          "pattern": "^C-[0-9]+$"
+                          "pattern": "^C-[1-9][0-9]{0,15}$"
                         },
                         "target_version": {
                           "type": "integer",
@@ -16191,7 +16191,7 @@
                 },
                 "claim_id": {
                   "type": "string",
-                  "pattern": "^C-[0-9]+$"
+                  "pattern": "^C-[1-9][0-9]{0,15}$"
                 },
                 "base_version": {
                   "type": "integer",
@@ -16851,7 +16851,7 @@
                                         "evidence_id": {
                                           "type": "string",
                                           "maxLength": 80,
-                                          "pattern": "^E-[A-Za-z0-9]+$"
+                                          "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                         },
                                         "digest": {
                                           "type": "string",
@@ -17079,7 +17079,7 @@
                                         "evidence_id": {
                                           "type": "string",
                                           "maxLength": 80,
-                                          "pattern": "^E-[A-Za-z0-9]+$"
+                                          "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                         },
                                         "digest": {
                                           "type": "string",
@@ -17227,7 +17227,7 @@
                                   },
                                   "claim_id": {
                                     "type": "string",
-                                    "pattern": "^(?!.*--)C-[A-Z0-9][A-Z0-9-]{0,30}$"
+                                    "pattern": "^C-[1-9][0-9]{0,15}$"
                                   },
                                   "reaches": {
                                     "type": "string",
@@ -17274,7 +17274,7 @@
                                   },
                                   "gap_id": {
                                     "type": "string",
-                                    "pattern": "^G-[0-9]+$"
+                                    "pattern": "^G-[1-9][0-9]{0,15}$"
                                   }
                                 },
                                 "required": [
@@ -17360,7 +17360,7 @@
                                         "evidence_id": {
                                           "type": "string",
                                           "maxLength": 80,
-                                          "pattern": "^E-[A-Za-z0-9]+$"
+                                          "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                         },
                                         "digest": {
                                           "type": "string",
@@ -17403,7 +17403,7 @@
                                       "evidence_id": {
                                         "type": "string",
                                         "maxLength": 80,
-                                        "pattern": "^E-[A-Za-z0-9]+$"
+                                        "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                       },
                                       "digest": {
                                         "type": "string",
@@ -17461,7 +17461,7 @@
                                       "evidence_id": {
                                         "type": "string",
                                         "maxLength": 80,
-                                        "pattern": "^E-[A-Za-z0-9]+$"
+                                        "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                       },
                                       "digest": {
                                         "type": "string",
@@ -17503,7 +17503,7 @@
                                         "review_id": {
                                           "type": "string",
                                           "maxLength": 80,
-                                          "pattern": "^R-[A-Za-z0-9]+$"
+                                          "pattern": "^R-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                         },
                                         "digest": {
                                           "type": "string",
@@ -17540,7 +17540,7 @@
                                       "evidence_id": {
                                         "type": "string",
                                         "maxLength": 80,
-                                        "pattern": "^E-[A-Za-z0-9]+$"
+                                        "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                       },
                                       "digest": {
                                         "type": "string",
@@ -17599,7 +17599,7 @@
                                       "evidence_id": {
                                         "type": "string",
                                         "maxLength": 80,
-                                        "pattern": "^E-[A-Za-z0-9]+$"
+                                        "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                                       },
                                       "digest": {
                                         "type": "string",
@@ -17710,7 +17710,7 @@
                           },
                           "target_claim_id": {
                             "type": "string",
-                            "pattern": "^C-[0-9]+$"
+                            "pattern": "^C-[1-9][0-9]{0,15}$"
                           },
                           "target_version": {
                             "type": "integer",
@@ -17935,7 +17935,7 @@
                   },
                   "claim_id": {
                     "type": "string",
-                    "pattern": "^C-[0-9]+$"
+                    "pattern": "^C-[1-9][0-9]{0,15}$"
                   },
                   "base_version": {
                     "type": "integer",
@@ -18519,7 +18519,7 @@
                   "properties": {
                     "claim_id": {
                       "type": "string",
-                      "pattern": "^C-[0-9]+$"
+                      "pattern": "^C-[1-9][0-9]{0,15}$"
                     },
                     "problem_id": {
                       "type": "string",
@@ -18895,7 +18895,7 @@
                         },
                         "target_claim_id": {
                           "type": "string",
-                          "pattern": "^C-[0-9]+$"
+                          "pattern": "^C-[1-9][0-9]{0,15}$"
                         },
                         "target_version": {
                           "type": "integer",
@@ -19322,7 +19322,7 @@
       "properties": {
         "claim_id": {
           "type": "string",
-          "pattern": "^C-[0-9]+$"
+          "pattern": "^C-[1-9][0-9]{0,15}$"
         },
         "problem_id": {
           "type": "string",
@@ -19579,7 +19579,7 @@
           "type": "array",
           "items": {
             "type": "string",
-            "pattern": "^C-[0-9]+$"
+            "pattern": "^C-[1-9][0-9]{0,15}$"
           }
         },
         "publications": {
@@ -19605,7 +19605,7 @@
                     "properties": {
                       "claim_id": {
                         "type": "string",
-                        "pattern": "^C-[0-9]+$"
+                        "pattern": "^C-[1-9][0-9]{0,15}$"
                       },
                       "problem_id": {
                         "type": "string",
@@ -19981,7 +19981,7 @@
                           },
                           "target_claim_id": {
                             "type": "string",
-                            "pattern": "^C-[0-9]+$"
+                            "pattern": "^C-[1-9][0-9]{0,15}$"
                           },
                           "target_version": {
                             "type": "integer",
@@ -20184,7 +20184,7 @@
                       "evidence_id": {
                         "type": "string",
                         "maxLength": 80,
-                        "pattern": "^E-[A-Za-z0-9]+$"
+                        "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                       },
                       "digest": {
                         "type": "string",
@@ -20223,7 +20223,7 @@
                     "evidence_id": {
                       "type": "string",
                       "maxLength": 80,
-                      "pattern": "^E-[A-Za-z0-9]+$"
+                      "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                     },
                     "digest": {
                       "type": "string",
@@ -20281,7 +20281,7 @@
                     "evidence_id": {
                       "type": "string",
                       "maxLength": 80,
-                      "pattern": "^E-[A-Za-z0-9]+$"
+                      "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                     },
                     "digest": {
                       "type": "string",
@@ -20323,7 +20323,7 @@
                       "review_id": {
                         "type": "string",
                         "maxLength": 80,
-                        "pattern": "^R-[A-Za-z0-9]+$"
+                        "pattern": "^R-[0-9A-HJKMNP-TV-Z]{1,78}$"
                       },
                       "digest": {
                         "type": "string",
@@ -20360,7 +20360,7 @@
                     "evidence_id": {
                       "type": "string",
                       "maxLength": 80,
-                      "pattern": "^E-[A-Za-z0-9]+$"
+                      "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                     },
                     "digest": {
                       "type": "string",
@@ -20419,7 +20419,7 @@
                     "evidence_id": {
                       "type": "string",
                       "maxLength": 80,
-                      "pattern": "^E-[A-Za-z0-9]+$"
+                      "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                     },
                     "digest": {
                       "type": "string",
@@ -20530,7 +20530,7 @@
         },
         "target_claim_id": {
           "type": "string",
-          "pattern": "^C-[0-9]+$"
+          "pattern": "^C-[1-9][0-9]{0,15}$"
         },
         "target_version": {
           "type": "integer",
@@ -20735,7 +20735,7 @@
                           "evidence_id": {
                             "type": "string",
                             "maxLength": 80,
-                            "pattern": "^E-[A-Za-z0-9]+$"
+                            "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                           },
                           "digest": {
                             "type": "string",
@@ -20774,7 +20774,7 @@
                         "evidence_id": {
                           "type": "string",
                           "maxLength": 80,
-                          "pattern": "^E-[A-Za-z0-9]+$"
+                          "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                         },
                         "digest": {
                           "type": "string",
@@ -20832,7 +20832,7 @@
                         "evidence_id": {
                           "type": "string",
                           "maxLength": 80,
-                          "pattern": "^E-[A-Za-z0-9]+$"
+                          "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                         },
                         "digest": {
                           "type": "string",
@@ -20874,7 +20874,7 @@
                           "review_id": {
                             "type": "string",
                             "maxLength": 80,
-                            "pattern": "^R-[A-Za-z0-9]+$"
+                            "pattern": "^R-[0-9A-HJKMNP-TV-Z]{1,78}$"
                           },
                           "digest": {
                             "type": "string",
@@ -20911,7 +20911,7 @@
                         "evidence_id": {
                           "type": "string",
                           "maxLength": 80,
-                          "pattern": "^E-[A-Za-z0-9]+$"
+                          "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                         },
                         "digest": {
                           "type": "string",
@@ -20970,7 +20970,7 @@
                         "evidence_id": {
                           "type": "string",
                           "maxLength": 80,
-                          "pattern": "^E-[A-Za-z0-9]+$"
+                          "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                         },
                         "digest": {
                           "type": "string",
@@ -21081,7 +21081,7 @@
             },
             "target_claim_id": {
               "type": "string",
-              "pattern": "^C-[0-9]+$"
+              "pattern": "^C-[1-9][0-9]{0,15}$"
             },
             "target_version": {
               "type": "integer",
@@ -21269,7 +21269,7 @@
         },
         "target_claim_id": {
           "type": "string",
-          "pattern": "^C-[0-9]+$"
+          "pattern": "^C-[1-9][0-9]{0,15}$"
         },
         "target_version": {
           "type": "integer",
@@ -21463,7 +21463,7 @@
                       "evidence_id": {
                         "type": "string",
                         "maxLength": 80,
-                        "pattern": "^E-[A-Za-z0-9]+$"
+                        "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                       },
                       "digest": {
                         "type": "string",
@@ -21700,7 +21700,7 @@
                       "evidence_id": {
                         "type": "string",
                         "maxLength": 80,
-                        "pattern": "^E-[A-Za-z0-9]+$"
+                        "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                       },
                       "digest": {
                         "type": "string",
@@ -21940,7 +21940,7 @@
                           "evidence_id": {
                             "type": "string",
                             "maxLength": 80,
-                            "pattern": "^E-[A-Za-z0-9]+$"
+                            "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                           },
                           "digest": {
                             "type": "string",
@@ -22177,7 +22177,7 @@
                           "evidence_id": {
                             "type": "string",
                             "maxLength": 80,
-                            "pattern": "^E-[A-Za-z0-9]+$"
+                            "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                           },
                           "digest": {
                             "type": "string",
@@ -22757,7 +22757,7 @@
             },
             "claim_id": {
               "type": "string",
-              "pattern": "^C-[0-9]+$"
+              "pattern": "^C-[1-9][0-9]{0,15}$"
             },
             "base_version": {
               "type": "integer",
@@ -22852,7 +22852,7 @@
       "properties": {
         "claim_id": {
           "type": "string",
-          "pattern": "^C-[0-9]+$"
+          "pattern": "^C-[1-9][0-9]{0,15}$"
         },
         "problem_id": {
           "type": "string",
@@ -22888,7 +22888,7 @@
       "properties": {
         "target_claim_id": {
           "type": "string",
-          "pattern": "^C-[0-9]+$"
+          "pattern": "^C-[1-9][0-9]{0,15}$"
         },
         "target_version": {
           "type": "integer",
@@ -22921,7 +22921,7 @@
       "properties": {
         "gap_id": {
           "type": "string",
-          "pattern": "^G-[0-9]+$"
+          "pattern": "^G-[1-9][0-9]{0,15}$"
         },
         "problem_id": {
           "type": "string",
@@ -22945,7 +22945,7 @@
       "properties": {
         "gap_id": {
           "type": "string",
-          "pattern": "^G-[0-9]+$"
+          "pattern": "^G-[1-9][0-9]{0,15}$"
         },
         "outcome": {
           "type": "string",
@@ -22956,7 +22956,7 @@
         },
         "closed_by": {
           "type": "string",
-          "pattern": "^[CE]-[A-Za-z0-9][A-Za-z0-9.@:_-]{0,62}$"
+          "pattern": "^(?:C-[1-9][0-9]{0,15}(?:@[1-9][0-9]{0,15})?|E-[0-9A-HJKMNP-TV-Z]{1,78})$"
         }
       },
       "required": [
@@ -22990,7 +22990,7 @@
       "properties": {
         "gap_id": {
           "type": "string",
-          "pattern": "^G-[0-9]+$"
+          "pattern": "^G-[1-9][0-9]{0,15}$"
         },
         "status": {
           "type": "string",
@@ -23029,7 +23029,7 @@
         },
         "source_claim_id": {
           "type": "string",
-          "pattern": "^C-[0-9]+$"
+          "pattern": "^C-[1-9][0-9]{0,15}$"
         },
         "source_version": {
           "type": "integer",
@@ -23040,7 +23040,7 @@
           "type": "string",
           "minLength": 3,
           "maxLength": 80,
-          "pattern": "^(C-[A-Za-z0-9][A-Za-z0-9._:-]*@[0-9]+|G-[0-9]+)$"
+          "pattern": "^C-[1-9][0-9]{0,15}@[1-9][0-9]{0,15}$|^G-[1-9][0-9]{0,15}$"
         }
       },
       "required": [
@@ -23133,7 +23133,7 @@
         },
         "source_claim_id": {
           "type": "string",
-          "pattern": "^C-[0-9]+$"
+          "pattern": "^C-[1-9][0-9]{0,15}$"
         },
         "source_version": {
           "type": "integer",
@@ -23144,7 +23144,7 @@
           "type": "string",
           "minLength": 3,
           "maxLength": 80,
-          "pattern": "^(C-[A-Za-z0-9][A-Za-z0-9._:-]*@[0-9]+|G-[0-9]+)$"
+          "pattern": "^C-[1-9][0-9]{0,15}@[1-9][0-9]{0,15}$|^G-[1-9][0-9]{0,15}$"
         },
         "reason": {
           "type": "string",
@@ -23241,7 +23241,7 @@
       "properties": {
         "claim_id": {
           "type": "string",
-          "pattern": "^C-[0-9]+$"
+          "pattern": "^C-[1-9][0-9]{0,15}$"
         },
         "base_version": {
           "type": "integer",
@@ -23265,7 +23265,7 @@
       "properties": {
         "claim_id": {
           "type": "string",
-          "pattern": "^C-[0-9]+$"
+          "pattern": "^C-[1-9][0-9]{0,15}$"
         },
         "reanchored": {
           "type": "boolean",
@@ -23393,7 +23393,7 @@
                 "claim_id": {
                   "type": "string",
                   "maxLength": 47,
-                  "pattern": "^C-[0-9]+$"
+                  "pattern": "^C-[1-9][0-9]{0,15}$"
                 },
                 "version": {
                   "type": "integer",
@@ -23588,7 +23588,7 @@
                     },
                     "claim_id": {
                       "type": "string",
-                      "pattern": "^(?!.*--)C-[A-Z0-9][A-Z0-9-]{0,30}$"
+                      "pattern": "^C-[1-9][0-9]{0,15}$"
                     },
                     "reaches": {
                       "type": "string",
@@ -23635,7 +23635,7 @@
                     },
                     "gap_id": {
                       "type": "string",
-                      "pattern": "^G-[0-9]+$"
+                      "pattern": "^G-[1-9][0-9]{0,15}$"
                     }
                   },
                   "required": [
@@ -23943,7 +23943,7 @@
         "target_object": {
           "type": "string",
           "maxLength": 128,
-          "pattern": "^C-[0-9]+(?:@[1-9][0-9]{0,14})?$"
+          "pattern": "^C-[1-9][0-9]{0,15}(?:@[1-9][0-9]{0,14})?$"
         },
         "reason": {
           "type": "string",
@@ -23969,7 +23969,7 @@
                 "evidence_id": {
                   "type": "string",
                   "maxLength": 80,
-                  "pattern": "^E-[A-Za-z0-9]+$"
+                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                 },
                 "digest": {
                   "type": "string",
@@ -24042,7 +24042,7 @@
                 "evidence_id": {
                   "type": "string",
                   "maxLength": 80,
-                  "pattern": "^E-[A-Za-z0-9]+$"
+                  "pattern": "^E-[0-9A-HJKMNP-TV-Z]{1,78}$"
                 },
                 "digest": {
                   "type": "string",
@@ -24163,7 +24163,7 @@
             "properties": {
               "claim_id": {
                 "type": "string",
-                "pattern": "^(?!.*--)C-[A-Z0-9][A-Z0-9-]{0,40}$"
+                "pattern": "^C-[1-9][0-9]{0,15}$"
               },
               "version": {
                 "type": "integer",
@@ -25203,7 +25203,7 @@
         },
         "citation_id": {
           "type": "string",
-          "pattern": "^L-[0-9]+$"
+          "pattern": "^L-[1-9][0-9]{0,15}$"
         },
         "problem_id": {
           "type": "string",
@@ -25268,7 +25268,7 @@
       "properties": {
         "citation_id": {
           "type": "string",
-          "pattern": "^L-[0-9]+$"
+          "pattern": "^L-[1-9][0-9]{0,15}$"
         },
         "base_version": {
           "type": "integer",
@@ -25485,7 +25485,7 @@
         },
         "citation_id": {
           "type": "string",
-          "pattern": "^L-[0-9]+$"
+          "pattern": "^L-[1-9][0-9]{0,15}$"
         },
         "problem_id": {
           "type": "string",

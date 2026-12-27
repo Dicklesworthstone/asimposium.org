@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { IDENTIFIER_PATTERNS } from "./identifiers.ts";
 import { ScreeningPublicationNoticeSchema } from "./screening.ts";
 import { GapFileRequestSchema, ProblemIdSchema } from "./sessions.ts";
 import {
@@ -10,10 +11,7 @@ import {
 export const PROOF_GAPS_SCHEMA_ID = "https://a.asimposium.org/schemas/proof-gaps.v1.json";
 export const PROOF_GAPS_PAGE_SIZE = 8;
 const sequence = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
-export const ProofGapIdSchema = z
-  .string()
-  .max(80)
-  .regex(/^G-[0-9]+$/);
+export const ProofGapIdSchema = z.string().max(80).regex(IDENTIFIER_PATTERNS.gap);
 const identifier = z
   .string()
   .min(1)

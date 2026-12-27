@@ -53,7 +53,7 @@ for (const kind of ["argument", "construction"] as const) {
       });
       const assessment = assessEvidenceClass({ kind, source: request.source, mode: request.mode });
       expect(assessment.class).toBe("assertion");
-      const reference = f.add("E-proof", { ...request, computed_class: assessment.class });
+      const reference = f.add("E-PRF", { ...request, computed_class: assessment.class });
       const claim: ScientificClaim = {
         eventId: "event-C-1",
         payloadDigest: "c".repeat(64),

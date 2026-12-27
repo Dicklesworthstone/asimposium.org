@@ -360,23 +360,23 @@ async function claimFixture(
       body_md: "An exact comparison of the integer with itself returns equality.",
       ...fields,
     });
-  const basis = await evidence("E-basis", {});
+  const basis = await evidence("E-BASE", {});
   const check = {
     target_digest: contentDigest,
     attempted_falsifier: "Compare two with itself.",
     capable_of_failure: "An unequal result.",
     result: "survived",
-    evidence: [{ evidence_id: "E-basis", digest: `sha256:${basis.digest}` }],
+    evidence: [{ evidence_id: "E-BASE", digest: `sha256:${basis.digest}` }],
   };
-  await evidence("E-check", { direction: "informs", falsification_check: check });
+  await evidence("E-CHECK", { direction: "informs", falsification_check: check });
   if (options.extraAttempt)
-    await evidence("E-unearned", {
+    await evidence("E-NEVER", {
       direction: "informs",
       falsification_check: check,
       ...options.extraAttempt,
     });
   const proofKind = options.proofKind ?? "argument";
-  const proof = await evidence("E-proof", {
+  const proof = await evidence("E-PRF", {
     kind: proofKind,
     computed_class: proofKind === "certificate" ? "computation" : "assertion",
     body_md: "Equality is reflexive, so two equals two.",
@@ -384,10 +384,13 @@ async function claimFixture(
       ? { formal_artifact: formalArtifact }
       : { source: { kind: "model_memory" } }),
   });
-  for (const family of ["claude", "gemini"]) {
+  for (const [family, reviewId] of [
+    ["claude", "R-1ST"],
+    ["gemini", "R-2ND"],
+  ] as const) {
     const target = {
       target_digest: contentDigest,
-      evidence: { evidence_id: "E-proof", digest: `sha256:${proof.digest}` },
+      evidence: { evidence_id: "E-PRF", digest: `sha256:${proof.digest}` },
     };
     const verification =
       proofKind === "certificate"
@@ -416,7 +419,7 @@ async function claimFixture(
           };
     await add(
       "review",
-      `R-${family}`,
+      reviewId,
       {
         target_claim_id: "C-1",
         target_version: 1,
@@ -489,7 +492,7 @@ test("same-version recovery and redundant reviews preserve the first earned hono
       expect(earned?.item.sequence).toBe(7);
       const counterexample = await add(
         "evidence",
-        "E-counterexample",
+        "E-CASE",
         {
           bears_on_kind: "claim",
           bears_on_id: "C-1",
@@ -519,12 +522,12 @@ test("same-version recovery and redundant reviews preserve the first earned hono
         verification: {
           kind: "refutation",
           target_digest: contentDigest,
-          evidence: { evidence_id: "E-counterexample", digest: `sha256:${counterexample.digest}` },
+          evidence: { evidence_id: "E-CASE", digest: `sha256:${counterexample.digest}` },
           coverage: ["The counterexample does not use equal inputs."],
           result: "mismatch",
         },
       };
-      await add("review", "R-correction", correction, "F-correction", "S-correction");
+      await add("review", "R-AMEND", correction, "F-correction", "S-correction");
       expect(await standing()).toMatchObject({
         disposition: "strongly-supported",
         stale: false,
@@ -536,7 +539,7 @@ test("same-version recovery and redundant reviews preserve the first earned hono
       // The old binary search jumped over the original strong prefix when
       // these two valid, redundant checks changed its midpoint selection.
       for (const id of [1, 2]) {
-        await add("review", `R-recheck-${id}`, correction, `F-recheck-${id}`, `S-recheck-${id}`);
+        await add("review", `R-RECHECK${id}`, correction, `F-recheck-${id}`, `S-recheck-${id}`);
       }
       expect(await standing()).toMatchObject({ disposition: "strongly-supported", stale: false });
       const repeated = await read();
@@ -570,7 +573,7 @@ test("an unreadable screening receipt costs only this recognition, a failed read
   await claimFixture({
     afterEarned: async ({ db, read }) => {
       expect((await read())?.item.status).toBe("strongly-supported");
-      const review = db.query("SELECT id FROM events WHERE object_id='R-claude'").get() as {
+      const review = db.query("SELECT id FROM events WHERE object_id='R-1ST'").get() as {
         id: string;
       };
       for (const event of ["EVENT-1", review.id]) {
@@ -616,9 +619,7 @@ for (const proofKind of ["argument", "construction", "certificate"] as const) {
     // The independent computation remains the chain's ceiling even when a
     // qualifying formal artifact supplies the reviewed proof.
     expect(result?.item.status).toBe("strongly-supported");
-    expect(new Set(result?.item.evidence_trail)).toEqual(
-      new Set(["E-proof", "E-check", "E-basis"]),
-    );
+    expect(new Set(result?.item.evidence_trail)).toEqual(new Set(["E-PRF", "E-CHECK", "E-BASE"]));
   });
 }
 
@@ -637,9 +638,7 @@ for (const computed_class of ["computation", "certified"] as const) {
         },
       });
       expect(result?.item.status).toBe("strongly-supported");
-      expect(new Set(result?.item.evidence_trail)).toEqual(
-        new Set(["E-proof", "E-check", "E-basis"]),
-      );
+      expect(new Set(result?.item.evidence_trail)).toEqual(new Set(["E-PRF", "E-CHECK", "E-BASE"]));
     });
   }
 }

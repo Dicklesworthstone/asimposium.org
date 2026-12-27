@@ -38,7 +38,7 @@ function fixture(reaches = "corroborated", whyItFails = "The bound needs indepen
   });
   f.sql.exec(`INSERT INTO dead_ends SELECT problem_id,object_id,NULL,seq,actor_fellow_id
     FROM events WHERE id='DE-source'`);
-  const base = f.source("evidence", "E-base", { kind: "argument" });
+  const base = f.source("evidence", "E-BASE", { kind: "argument" });
   const through = (
     f.sql.query("SELECT public_seq FROM problems WHERE id='P-DEMO'").get() as { public_seq: number }
   ).public_seq;
@@ -69,7 +69,7 @@ function fixture(reaches = "corroborated", whyItFails = "The bound needs indepen
     };
   };
   const check = (offset = 1, claim = "C-1") =>
-    pending(offset, "evidence.created", "E-check", {
+    pending(offset, "evidence.created", "E-CHECK", {
       bears_on_kind: "claim",
       bears_on_id: claim,
       bears_on_version: 1,
@@ -86,7 +86,7 @@ function fixture(reaches = "corroborated", whyItFails = "The bound needs indepen
         evidence: [{ evidence_id: base.id, digest: base.request.source_digest }],
       },
     });
-  const review = (offset = 2, object = "R-independent") =>
+  const review = (offset = 2, object = "R-1ST") =>
     pending(offset, "review.created", object, {
       target_claim_id: "C-1",
       target_version: 1,
@@ -167,7 +167,7 @@ test("a later batch review sees the earlier falsification attempt and fires one 
   try {
     const check = f.check(),
       review = f.review(),
-      repeat = f.review(3, "R-repeat");
+      repeat = f.review(3, "R-2ND");
     expect(await prepareDeadEndTriggers(f.db, "P-DEMO", review)).toEqual([]);
     const first = await prepareDeadEndTriggers(f.db, "P-DEMO", check);
     const second = await prepareDeadEndTriggers(f.db, "P-DEMO", review, [check]);
@@ -252,9 +252,9 @@ test("an impression-only pending review cannot fire a claim-reaches retry trigge
 test("a batch member about another claim cannot supply this claim's falsification attempt", async () => {
   const f = fixture();
   try {
-    expect(
-      await prepareDeadEndTriggers(f.db, "P-DEMO", f.review(), [f.check(1, "C-OTHER")]),
-    ).toEqual([]);
+    expect(await prepareDeadEndTriggers(f.db, "P-DEMO", f.review(), [f.check(1, "C-9")])).toEqual(
+      [],
+    );
   } finally {
     f.close();
   }
@@ -319,10 +319,10 @@ test("the retry history limit includes the firing and earlier members of the sam
     // one slot for a refutation, then fill that slot in a checkpoint prefix.
     const additional = RETRY_SCIENCE_MAX_EVENTS - 3;
     for (let i = 0; i < additional; i++) {
-      f.source("evidence", `E-prior-${i}`, { direction: "informs" });
+      f.source("evidence", `E-PAST${i}`, { direction: "informs" });
     }
     const counter = (offset: number) =>
-      f.pending(offset, "evidence.created", "E-counter", {
+      f.pending(offset, "evidence.created", "E-CASE", {
         bears_on_kind: "claim",
         bears_on_id: "C-1",
         bears_on_version: 1,
@@ -354,7 +354,7 @@ test("old withdrawals preserve later retries and their historical content guards
         const source = f.source(kind);
         const statement = "Every positive n has the revised bound.";
         f.append(
-          "E-revised",
+          "E-NEXT",
           "claim.revised",
           "claim",
           "C-1",
@@ -377,7 +377,7 @@ test("old withdrawals preserve later retries and their historical content guards
           source.request,
           "withdraw-old-input",
         );
-        const counter = f.pending(4, "evidence.created", "E-counter", {
+        const counter = f.pending(4, "evidence.created", "E-CASE", {
           bears_on_kind: "claim",
           bears_on_id: "C-1",
           bears_on_version: 2,
@@ -417,14 +417,14 @@ test("the prospective immutable review time can settle a refutation at exactly 7
     try {
       const counter = f.source(
         "evidence",
-        "E-counter",
+        "E-CASE",
         { direction: "refutes", computed_class: "computation" },
         "fellow-c",
       );
       const review = f.pending(
         2,
         "review.created",
-        "R-refutation",
+        "R-3RD",
         {
           target_claim_id: "C-1",
           target_version: 1,
