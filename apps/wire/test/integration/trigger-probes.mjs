@@ -228,6 +228,9 @@ export async function assertLedgerTriggersRefuse(db, lane) {
  * the indexed text is exactly the claim's current statement. Workshop bytes
  * cannot ride along under a real claim id. Unlisted and redacted claims
  * may stay indexed: search filters those at query time (search/window.ts).
+ * When a revision is redacted before its index job runs, the job writes
+ * nothing and the prior version stays: search leaves it out as well, because
+ * its text is not the claim's current one.
  *
  * Workshop cursors are checked in the workshop-read lane instead: an object's
  * workshop_seq moves to the pair's next value when it is revised or its
@@ -250,6 +253,8 @@ export async function assertSearchHoldsOnlyPublicClaims(db, { seeded = () => fal
                 head.seq AS head_seq,
                 head.object_version AS head_version,
                 index_job.state AS head_index_state,
+                EXISTS (SELECT 1 FROM event_content content WHERE content.event_id = head.id
+                  AND content.redacted_at IS NOT NULL) AS head_redacted,
                 (SELECT MAX(version.version) FROM claim_versions version
                   WHERE version.problem_id = fts.problem_id AND version.claim_id = fts.claim_id
                     AND version.statement IS fts.statement
@@ -280,14 +285,15 @@ export async function assertSearchHoldsOnlyPublicClaims(db, { seeded = () => fal
     assert.deepEqual(invalid, [], "public claim search holds only public claims");
   };
 
-  // A known prior version can remain while the current head's job is pending.
+  // A known prior version can remain while the current head's job is pending,
+  // and for good when that head was redacted before the job ran.
   // Missing/unpublished ownership and any other statement bytes fail at once.
+  const isPriorVersion = (row) =>
+    row.reason === "statement_mismatch" && row.indexed_prior_version !== null;
+  const staysForGood = (row) => isPriorVersion(row) && row.head_redacted === 1;
   const initial = await readInvalidRows();
   const unexpected = initial.filter(
-    (row) =>
-      row.reason !== "statement_mismatch" ||
-      row.head_index_state !== "pending" ||
-      row.indexed_prior_version === null,
+    (row) => !(isPriorVersion(row) && (row.head_index_state === "pending" || staysForGood(row))),
   );
   if (unexpected.length > 0) await requireCurrentRows(unexpected);
   if (initial.length > 0) {
@@ -311,7 +317,7 @@ export async function assertSearchHoldsOnlyPublicClaims(db, { seeded = () => fal
   for (let attempt = 0; attempt < 50 && (await pendingIndexJobs()) > 0; attempt++) {
     await new Promise((resolve) => setTimeout(resolve, 200));
   }
-  await requireCurrentRows(await readInvalidRows());
+  await requireCurrentRows((await readInvalidRows()).filter((row) => !staysForGood(row)));
   const searchable = `FROM claims
       JOIN problems problem ON problem.id = claims.problem_id
      WHERE problem.public_seq > 0 AND problem.status <> 'private-draft' AND problem.unlisted = 0
